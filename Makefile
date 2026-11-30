@@ -3,8 +3,11 @@
 dev:
 	go run . --demo
 
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -X main.version=$(VERSION)
+
 build:
-	go build -o sup .
+	go build -ldflags "$(LDFLAGS)" -o sup .
 
 test:
 	go test ./...
@@ -17,7 +20,7 @@ INSTALL_DIR ?= $(HOME)/.local/bin
 
 install:
 	mkdir -p $(INSTALL_DIR)
-	go build -o $(INSTALL_DIR)/sup .
+	go build -ldflags "$(LDFLAGS)" -o $(INSTALL_DIR)/sup .
 
 clean:
 	rm -f sup

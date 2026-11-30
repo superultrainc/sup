@@ -54,6 +54,15 @@ sup web 42                               # Repo name or unique part of it (from 
 sup https://github.com/acme/web/pull/42  # Open a PR by URL
 ```
 
+### Updating
+
+```bash
+sup update     # Download the latest release, verify its checksum, replace this binary
+sup --version
+```
+
+Once a day sup checks GitHub in the background and shows `sup vX.Y.Z available · sup update` in the footer. It never installs on its own. Set `SUP_NO_UPDATE_CHECK=1` to turn the check off. If you installed with `go install`, update with `go install github.com/superultrainc/sup@latest` instead.
+
 Tab completion (zsh) suggests PRs from the last listing; `sup web <tab>` lists just that repo's PRs. `install.sh` sets it up; otherwise add this to `~/.zshrc` after `compinit`:
 ```bash
 source <(sup --zsh-completion)
@@ -143,5 +152,6 @@ PRs open instantly once cached. In the background, sup warms every listed PR (ne
 | `SUP_ORG` | Override org detection (comma-separated) | auto-detected |
 | `SUP_DEV_DIR` | Override repo location search | auto-detected |
 | `SUP_IMAGES` | Image rendering: `kitty` or `blocks` | auto-detected |
+| `SUP_NO_UPDATE_CHECK` | Set to `1` to skip the daily update check | unset |
 
 Repos are automatically found in: `~/Development`, `~/dev`, `~/projects`, `~/code`, `~/src`, `~/repos`, `~/github`, `~/git`, `~`

@@ -326,6 +326,7 @@ type model struct {
 	discoverFailed    bool              // a shard failed, so don't prune
 	pendingRows       int               // row batches still loading for the current refresh
 	lastRefresh       time.Time         // when the list was last fully refreshed
+	updateHint        string            // footer note when a newer release exists
 	statusFilterIndex int               // current index in statusFilters array (-1 means no filter)
 	authorFilter      string            // author filter (e.g., "!username"), empty means no author filter
 	repos             []string          // repo names present in m.prs, sorted; rebuilt on every refresh
@@ -758,7 +759,7 @@ func refreshMetaCmd() tea.Msg {
 type startRefreshMsg struct{}
 
 func (m model) Init() tea.Cmd {
-	cmds := []tea.Cmd{func() tea.Msg { return startRefreshMsg{} }, refreshMetaCmd, clockTick()}
+	cmds := []tea.Cmd{func() tea.Msg { return startRefreshMsg{} }, refreshMetaCmd, clockTick(), checkForUpdateCmd}
 	if startPR != nil {
 		pr := *startPR
 		cmds = append(cmds, func() tea.Msg { return openPRMsg{pr} })
@@ -977,6 +978,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refreshing = true
 			return m, m.startRefresh()
 		}
+		return m, nil
+
+	case updateAvailableMsg:
+		m.updateHint = "sup " + msg.tag + " available · sup update"
 		return m, nil
 
 	case clockTickMsg:
@@ -2109,8 +2114,15 @@ func (m model) view() string {
 			s.WriteString("  " + banner(m.actionStatus))
 		} else if m.refreshing {
 			s.WriteString(lp.loading.Render("  " + spinnerFrames[m.spinnerFrame] + " Refreshing"))
-		} else if status := m.freshness(); status != "" {
-			s.WriteString(lp.dim.Render("  " + status))
+		} else {
+			status := m.freshness()
+			// The hint only shows in the quiet state, and only if the line still fits.
+			if m.updateHint != "" && m.mergingText() == "" && displayWidth(fmt.Sprintf("  %d of %d PRs  %s  · %s", len(m.filtered), len(m.prs), status, m.updateHint)) <= rowWidth {
+				status = strings.TrimPrefix(status+" · "+m.updateHint, " · ")
+			}
+			if status != "" {
+				s.WriteString(lp.dim.Render("  " + status))
+			}
 		}
 	}
 
@@ -2273,6 +2285,19 @@ func stripAnsi(s string) string {
 }
 
 func main() {
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "update":
+			if err := runUpdate(); err != nil {
+				fmt.Fprintln(os.Stderr, "Error:", err)
+				os.Exit(1)
+			}
+			return
+		case "--version", "-v":
+			fmt.Println("sup", currentVersion())
+			return
+		}
+	}
 	var prArgs []string
 	for i, arg := range os.Args[1:] {
 		switch arg {

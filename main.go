@@ -466,19 +466,6 @@ var (
 )
 
 // sortPRs puts ready PRs before drafts, most recently updated first.
-func sortPRs(prs []PR) {
-	sort.SliceStable(prs, func(i, j int) bool {
-		a, b := prs[i], prs[j]
-		if a.IsDraft != b.IsDraft {
-			return !a.IsDraft
-		}
-		if !a.UpdatedAt.Equal(b.UpdatedAt) {
-			return a.UpdatedAt.After(b.UpdatedAt)
-		}
-		return prKey(a) < prKey(b)
-	})
-}
-
 func initialModel() model {
 	// Skip cache in demo mode
 	if !demoMode {
@@ -886,6 +873,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, tick()
 		}
+		return m, nil
+
+	case sortMsg:
+		if msg.index == sortBy {
+			sortReverse = !sortReverse
+		} else {
+			sortBy, sortReverse = msg.index, false
+		}
+		sortPRs(m.prs)
+		m.applyFilterKeepingCursor()
 		return m, nil
 
 	case repoJumpMsg:
@@ -1933,7 +1930,7 @@ func (m model) view() string {
 	// Columns are as wide as their widest value in the filtered list (not just
 	// the visible rows, so they don't shift while scrolling), plus a gap.
 	const gap = 2
-	colStatus, colNum, colRepo, colAuthor, colReviewer, colBranch := 6, 1, 4, 6, 8, 6 // header widths
+	colStatus, colNum, colRepo, colAuthor, colReviewer, colBranch := 8, 3, 6, 8, 10, 8 // header widths plus a sort arrow
 	maxTitle, leftDiff, rightDiff := 5, 1, 1
 	for _, pr := range m.filtered {
 		colStatus = max(colStatus, displayWidth(badgeLabels[m.rowKind(pr)]))
@@ -1952,13 +1949,37 @@ func (m model) view() string {
 	colRepo, colAuthor = min(colRepo, 24)+gap, min(colAuthor, 16)+gap
 	colReviewer, colBranch = min(colReviewer, 16)+gap, min(colBranch, 32)+gap
 	colDiff := leftDiff + 1 + rightDiff
-	// The title takes what's left, at least 20; on narrow terminals branch, reviewer and repo give way first.
+	// The title is what people read, so it gets ~45% of the row before others give way:
+	// branch, reviewer and repo shrink first, then branch, reviewer and author drop out.
 	avail := m.width - 2 - colStatus - colNum - colRepo - colAuthor - colReviewer - colBranch - colDiff
-	for _, col := range []*int{&colBranch, &colReviewer, &colRepo} {
-		cut := max(min(20-avail, *col-10), 0)
-		*col, avail = *col-cut, avail+cut
+	want := min(maxTitle+gap, max(30, m.width*45/100))
+	for _, step := range []struct {
+		col *int
+		min int
+	}{{&colBranch, 18}, {&colReviewer, 12}, {&colRepo, 16}, {&colBranch, 0}, {&colReviewer, 0}, {&colAuthor, 0}, {&colRepo, 12}} {
+		if avail >= want || *step.col <= step.min {
+			continue
+		}
+		next := max(*step.col-(want-avail), step.min)
+		if step.min == 0 {
+			next = 0
+		}
+		*step.col, avail = next, avail+*step.col-next
 	}
 	colTitle := max(min(maxTitle+gap, avail), 20)
+	// A dropped column (width 0) renders nothing.
+	cell := func(text string, w int) (string, int) {
+		if w == 0 {
+			return "", 0
+		}
+		return padW(truncate(text, w-gap), w)
+	}
+	hdr := func(h string, w int) string {
+		if w == 0 {
+			return ""
+		}
+		return pad(sortHeader(h), w)
+	}
 
 	s.WriteString("\n")
 	separatorWidth := m.width - 2 // account for "  " prefix
@@ -1983,9 +2004,9 @@ func (m model) view() string {
 
 	// Always show header
 	if m.compactList {
-		s.WriteString(lp.dim.Render("  " + pad("STATUS", colStatus) + pad("#", colNum) + "TITLE"))
+		s.WriteString(lp.dim.Render("  " + pad(sortHeader("STATUS"), colStatus) + pad(sortHeader("#"), colNum) + sortHeader("TITLE")))
 	} else {
-		s.WriteString(lp.dim.Render("  " + pad("STATUS", colStatus) + pad("#", colNum) + pad("REPO", colRepo) + pad("TITLE", colTitle) + pad("AUTHOR", colAuthor) + pad("REVIEWER", colReviewer) + pad("BRANCH", colBranch) + "+/-"))
+		s.WriteString(lp.dim.Render("  " + hdr("STATUS", colStatus) + hdr("#", colNum) + hdr("REPO", colRepo) + hdr("TITLE", colTitle) + hdr("AUTHOR", colAuthor) + hdr("REVIEWER", colReviewer) + hdr("BRANCH", colBranch) + sortHeader("+/-")))
 	}
 	s.WriteString("\n")
 	s.WriteString(lp.dim.Render("  " + strings.Repeat("─", separatorWidth)))
@@ -2041,12 +2062,12 @@ func (m model) view() string {
 
 			kind := m.rowKind(pr)
 			label := badgeLabels[kind]
-			repo, repoW := padW(truncate(pr.Repository.Name, colRepo-gap), colRepo)
+			repo, repoW := cell(pr.Repository.Name, colRepo)
 			num, numW := padW("#"+strconv.Itoa(pr.Number), colNum)
-			title, titleW := padW(truncate(pr.Title, colTitle-gap), colTitle)
-			author, authorW := padW(truncate(pr.Author.Login, colAuthor-gap), colAuthor)
-			reviewer, reviewerW := padW(truncate(getReviewer(pr), colReviewer-gap), colReviewer)
-			branch, branchW := padW(truncate(pr.HeadRefName, colBranch-gap), colBranch)
+			title, titleW := cell(pr.Title, colTitle)
+			author, authorW := cell(pr.Author.Login, colAuthor)
+			reviewer, reviewerW := cell(getReviewer(pr), colReviewer)
+			branch, branchW := cell(pr.HeadRefName, colBranch)
 			addsText, delsText := "+"+strconv.Itoa(pr.Additions), "-"+strconv.Itoa(pr.Deletions)
 			if pr.Partial {
 				addsText, delsText = "", ""
@@ -2191,10 +2212,10 @@ func truncate(s string, max int) string {
 		if len(s) <= max {
 			return s
 		}
-		if max > 3 {
-			return s[:max-3] + "..."
+		if max > 1 {
+			return s[:max-1] + "…"
 		}
-		return "..."
+		return "…"
 	}
 	if displayWidth(s) <= max {
 		return s
@@ -2202,12 +2223,12 @@ func truncate(s string, max int) string {
 	// Truncate rune by rune until we fit
 	runes := []rune(s)
 	for i := len(runes); i > 0; i-- {
-		truncated := string(runes[:i]) + "..."
+		truncated := string(runes[:i]) + "…"
 		if displayWidth(truncated) <= max {
 			return truncated
 		}
 	}
-	return "..."
+	return "…"
 }
 
 // padW pads s to width and returns the resulting display width.

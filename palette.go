@@ -69,6 +69,7 @@ func (m model) paletteCommands() []paletteCommand {
 		if m.repoFilterIndex >= 0 && strings.Contains("all repos", q) {
 			repos = append(repos, paletteCommand{"", "All repos", "Repos", repoJumpMsg{-1}})
 		}
+		out = append(out, m.sortPaletteCommands(q)...)
 		if q != "" {
 			out = append(repos, out...)
 		} else {

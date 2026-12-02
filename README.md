@@ -72,7 +72,7 @@ source <(sup --zsh-completion)
 
 Select a PR and press Enter to open it. To check it out locally, pick "Checkout PR" from the `ctrl+k` palette.
 
-PRs are listed most recently updated first, with drafts at the bottom.
+PRs are listed most recently updated first, with drafts at the bottom. To sort by any column, type `sort` in the `ctrl+k` palette; pick the same column again to reverse it. The header marks the sorted column.
 
 ### Filtering
 

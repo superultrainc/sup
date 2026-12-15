@@ -396,6 +396,11 @@ impl SupApp {
         self.apply_filter(false);
         self.list_scroll_handle
             .scroll_to_item(0, ScrollStrategy::Top);
+        if self.preview_on {
+            self.preview_scroll
+                .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+            self.ensure_preview_loaded(cx);
+        }
         cx.notify();
     }
 
@@ -3064,8 +3069,6 @@ impl Render for SupApp {
 
         let main_view = if self.detail.is_some() {
             pr_view::render_pr_view(self, window, cx)
-        } else if self.preview_on {
-            pr_view::render_split_preview(self, window, cx)
         } else {
             list_view::render_list_screen(self, window, cx)
         };

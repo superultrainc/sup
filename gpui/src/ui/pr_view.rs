@@ -12,14 +12,14 @@ use gpui::{
 
 use crate::assets::{
     arrow_left_icon, check_icon, chevron_down_icon, expand_icon, github_icon, spinner_icon,
-    sup_logo,
+    x_icon,
 };
 use crate::diffparse::DiffFile;
 use crate::images::{ImageEntry, clean_body};
 use crate::markdown::{InlineSpan, MdBlock, parse_inline, parse_markdown};
 use crate::model::{
-    CheckContext, PR, PrCommit, PrDetail, ReviewThread, StatusKind, get_requested_reviewer_names,
-    login, status_kind,
+    CheckContext, PR, PrCommit, PrDetail, ReviewThread, get_requested_reviewer_names, login,
+    status_kind,
 };
 use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
@@ -263,296 +263,145 @@ pub fn render_pr_view(
     page.into_any_element()
 }
 
-/// Renders the split preview pane (compact PR list on left + Conversation tab on right).
-pub fn render_split_preview(
+/// Renders the right-hand preview inspector drawer beside the stable PR table.
+pub fn render_preview_pane(
     app: &mut SupApp,
-    window: &mut Window,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
-    let win_w = window.viewport_size().width.as_f32();
-    let left_w = (win_w * 0.37).clamp(360.0, 490.0);
-
-    let count = app.filtered.len();
-    let scroll_handle = app.list_scroll_handle.clone();
-
-    let compact_list = div()
-        .w(px(left_w))
-        .flex_none()
-        .h_full()
-        .flex()
-        .flex_col()
-        .border_r_1()
-        .border_color(current_theme().border)
-        .bg(current_theme().bg)
-        .child(
-            div()
-                .h(px(50.0))
-                .pl(px(84.0))
-                .pr_3()
-                .window_control_area(WindowControlArea::Drag)
-                .flex()
-                .items_center()
-                .justify_between()
-                .bg(current_theme().bg)
-                .border_b_1()
-                .border_color(current_theme().border)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2p5()
-                        .child(sup_logo(26.0, current_theme().text_bright))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(current_theme().muted)
-                                .child(format!("{} PRs", count)),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("close-preview-btn")
-                        .cursor_pointer()
-                        .px_2()
-                        .py_0p5()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(current_theme().muted)
-                        .hover(|s| {
-                            let t = current_theme();
-                            s.text_color(t.text_bright).bg(t.surface_alt)
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.preview_on = false;
-                            cx.notify();
-                        }))
-                        .child("Close"),
-                ),
-        )
-        .child(
-            div().flex_1().w_full().overflow_hidden().child(
-                gpui::uniform_list(
-                    "pr-compact-list",
-                    count,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                        let mut items = Vec::with_capacity(range.len());
-                        for ix in range {
-                            if let Some(pr) = this.filtered.get(ix) {
-                                let selected = this.cursor == ix;
-                                let kind = this.row_kind(pr);
-                                items.push(render_compact_row(ix, pr, kind, selected, cx));
-                            }
-                        }
-                        items
-                    }),
-                )
-                .track_scroll(&scroll_handle)
-                .size_full(),
-            ),
-        );
-
-    let preview_pane = if let Some(pr) = app.current_pr() {
-        let key = pr.key();
-        let detail = app.detail_cache.get(&key).cloned();
-        let loading = detail.is_none();
-        div()
-            .id("preview-pane")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(current_theme().bg)
-            .child(
-                div()
-                    .px_5()
-                    .py_3()
-                    .bg(current_theme().surface)
-                    .border_b_1()
-                    .border_color(current_theme().border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(current_theme().muted)
-                                            .child(format!("{} #{}", pr.slug(), pr.number)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(current_theme().text_bright)
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(pr.title.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("open-full-pr")
-                            .cursor_pointer()
-                            .flex_none()
-                            .px_3()
-                            .py_1()
-                            .bg(current_theme().accent_bg)
-                            .border_1()
-                            .border_color(current_theme().accent)
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(current_theme().text_bright)
-                            .hover(|s| s.bg(current_theme().accent))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.open_selected_pr(false, cx);
-                            }))
-                            .child("Open full view"),
-                    ),
-            )
-            .child(render_conversation_tab(
-                app,
-                &pr,
-                detail.as_ref(),
-                loading,
-                None,
-                false,
-                true,
-                cx,
-            ))
-            .into_any_element()
-    } else {
-        div()
-            .flex_1()
+    let t = current_theme();
+    let Some(pr) = app.current_pr() else {
+        return div()
+            .size_full()
             .flex()
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(current_theme().muted)
+            .text_color(t.muted)
             .child("Select a pull request to preview")
-            .into_any_element()
+            .into_any_element();
     };
 
+    let key = pr.key();
+    let detail = app.detail_cache.get(&key).cloned();
+    let loading = detail.is_none();
+    let kind = app.row_kind(&pr);
+    let status_fg = t.status_color(kind);
+
     div()
+        .id("preview-pane")
         .size_full()
         .flex()
         .flex_col()
-        .bg(current_theme().bg)
-        .text_color(current_theme().text)
+        .bg(t.bg)
         .child(
             div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .flex()
-                .flex_row()
-                .child(compact_list)
-                .child(preview_pane),
-        )
-        .child(
-            div()
-                .h(px(32.0))
-                .px_4()
-                .bg(current_theme().surface)
-                .border_t_1()
-                .border_color(current_theme().border)
+                .px_5()
+                .py_3()
+                .bg(t.bg)
+                .border_b_1()
+                .border_color(t.border)
                 .flex()
                 .items_center()
                 .justify_between()
+                .gap_3()
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(current_theme().muted)
-                        .child(format!("{} pull requests · Preview", app.filtered.len())),
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(status_fg)
+                                        .child(kind.label()),
+                                )
+                                .child(div().text_color(t.faint).child("·"))
+                                .child(
+                                    div()
+                                        .text_color(t.muted)
+                                        .child(format!("{} #{}", pr.slug(), pr.number)),
+                                )
+                                .child(div().text_color(t.faint).child("·"))
+                                .child(
+                                    div()
+                                        .text_color(t.faint)
+                                        .child(pr.author_login().to_string()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(14.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.text_bright)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(pr.title.clone()),
+                        ),
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(current_theme().faint)
-                        .child("Space close preview · Ctrl+D/U scroll preview · Enter open full PR"),
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .flex_none()
+                        .child(
+                            div()
+                                .id("open-full-pr")
+                                .cursor_pointer()
+                                .h(px(26.0))
+                                .px_2p5()
+                                .rounded_md()
+                                .bg(t.surface)
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .flex()
+                                .items_center()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_bright)
+                                .hover(move |s| s.bg(t.surface_hover))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_selected_pr(false, cx);
+                                }))
+                                .child("Open"),
+                        )
+                        .child(
+                            div()
+                                .id("close-preview-btn")
+                                .cursor_pointer()
+                                .size(px(26.0))
+                                .rounded_md()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .hover(move |s| s.bg(t.surface_alt))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.preview_on = false;
+                                    cx.notify();
+                                }))
+                                .child(x_icon(13.0, t.muted)),
+                        ),
                 ),
         )
-        .into_any_element()
-}
-
-fn render_compact_row(
-    ix: usize,
-    pr: &PR,
-    kind: StatusKind,
-    selected: bool,
-    cx: &mut Context<SupApp>,
-) -> AnyElement {
-    let status_fg = current_theme().status_color(kind);
-    div()
-        .id(("compact", ix))
-        .relative()
-        .w_full()
-        .h(px(46.0))
-        .px_3()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap_0p5()
-        .cursor_pointer()
-        .border_b_1()
-        .border_color(current_theme().divider)
-        .bg(if selected { current_theme().row_selected } else { current_theme().bg })
-        .when(!selected, |s| s.hover(|h| h.bg(current_theme().surface_hover)))
-        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
-            let was_selected = this.cursor == ix;
-            this.select_row(ix, cx);
-            if was_selected || event.click_count() >= 2 {
-                this.open_selected_pr(false, cx);
-            }
-        }))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(13.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(if selected {
-                            current_theme().text_bright
-                        } else {
-                            current_theme().text
-                        })
-                        .child(pr.title.clone()),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(px(11.0))
-                .text_color(current_theme().muted)
-                .child(div().text_color(status_fg).font_weight(gpui::FontWeight::MEDIUM).child(kind.label()))
-                .child(div().text_color(current_theme().faint).child("·"))
-                .child(format!("{} #{}", pr.repository.name, pr.number))
-                .child(div().text_color(current_theme().faint).child("·"))
-                .child(pr.author_login().to_string()),
-        )
+        .child(render_conversation_tab(
+            app,
+            &pr,
+            detail.as_ref(),
+            loading,
+            None,
+            false,
+            true,
+            cx,
+        ))
         .into_any_element()
 }
 

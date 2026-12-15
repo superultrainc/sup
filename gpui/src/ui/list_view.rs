@@ -43,23 +43,30 @@ pub fn render_list_screen(
 ) -> AnyElement {
     let t = current_theme();
     let win_w = window.viewport_size().width.as_f32();
-    let show_branch = win_w >= 1480.0;
-    let show_reviewer = win_w >= 980.0;
-    let show_author = win_w >= 820.0;
+    let preview_w = (win_w * 0.45).clamp(440.0, 640.0);
+    let list_w = if app.preview_on {
+        (win_w - preview_w).max(460.0)
+    } else {
+        win_w
+    };
+    let show_branch = list_w >= 1480.0;
+    let show_reviewer = list_w >= 1020.0;
+    let show_author = list_w >= 860.0;
+    let show_size = list_w >= 780.0;
 
-    div()
-        .size_full()
+    let table_pane = div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
         .flex()
         .flex_col()
-        .bg(t.bg)
-        .text_color(t.text)
-        .child(render_top_bar(app, t, cx))
         .child(render_table_header(
             app,
             t,
             show_author,
             show_reviewer,
             show_branch,
+            show_size,
             cx,
         ))
         .child(render_table_body(
@@ -68,8 +75,39 @@ pub fn render_list_screen(
             show_author,
             show_reviewer,
             show_branch,
+            show_size,
             cx,
-        ))
+        ));
+
+    let mut body = div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .flex_row()
+        .child(table_pane);
+
+    if app.preview_on {
+        body = body.child(
+            div()
+                .w(px(preview_w))
+                .flex_none()
+                .h_full()
+                .border_l_1()
+                .border_color(t.border)
+                .bg(t.bg)
+                .child(crate::ui::pr_view::render_preview_pane(app, cx)),
+        );
+    }
+
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(t.bg)
+        .text_color(t.text)
+        .child(render_top_bar(app, t, cx))
+        .child(body)
         .child(render_footer(app, t))
         .into_any_element()
 }
@@ -315,6 +353,7 @@ fn render_table_header(
     show_author: bool,
     show_reviewer: bool,
     show_branch: bool,
+    show_size: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let sort = app.sort;
@@ -371,7 +410,7 @@ fn render_table_header(
             if let Some(w) = width {
                 el = el.w(px(w)).flex_none();
             } else {
-                el = el.flex_1().min_w(px(240.0));
+                el = el.flex_1().min_w(px(140.0));
             }
             el
         };
@@ -454,7 +493,9 @@ fn render_table_header(
     if show_branch {
         row = row.child(hdr_btn(SortColumn::Branch, Some(COL_BRANCH), false, cx));
     }
-    row = row.child(size_hdr);
+    if show_size {
+        row = row.child(size_hdr);
+    }
 
     row.into_any_element()
 }
@@ -465,6 +506,7 @@ fn render_table_body(
     show_author: bool,
     show_reviewer: bool,
     show_branch: bool,
+    show_size: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     if let Some(err) = &app.error {
@@ -561,6 +603,7 @@ fn render_table_body(
                                 show_author,
                                 show_reviewer,
                                 show_branch,
+                                show_size,
                                 cx,
                             ));
                         }
@@ -585,6 +628,7 @@ fn render_pr_row(
     show_author: bool,
     show_reviewer: bool,
     show_branch: bool,
+    show_size: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let status_fg = t.status_color(kind);
@@ -665,7 +709,7 @@ fn render_pr_row(
         .child(
             div()
                 .flex_1()
-                .min_w(px(240.0))
+                .min_w(px(140.0))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -794,7 +838,9 @@ fn render_pr_row(
                     .child(del_txt),
             )
     };
-    row = row.child(stats_el);
+    if show_size {
+        row = row.child(stats_el);
+    }
 
     row.into_any_element()
 }
@@ -928,7 +974,14 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
         .items_center()
         .gap_4()
         .child(hint("Commands", "⌘K"))
-        .child(hint("Preview", "Space"))
+        .child(hint(
+            if app.preview_on {
+                "Close preview"
+            } else {
+                "Preview"
+            },
+            "Space",
+        ))
         .child(hint("Shortcuts", "?"));
 
     div()

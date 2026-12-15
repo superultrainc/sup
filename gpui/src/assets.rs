@@ -4,8 +4,8 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use gpui::{
-    AssetSource, IntoElement, Result, Rgba, SharedString, Styled, TimedTransformation,
-    Transformation, px, svg,
+    Animation, AnimationExt, AssetSource, IntoElement, ParentElement, Result, Rgba, SharedString,
+    Styled, div, px, svg,
 };
 
 const SUP_LOGO_SVG: &[u8] = include_bytes!("../../sup-negative.svg");
@@ -140,18 +140,57 @@ pub fn sup_logo(height: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
-/// Smooth GPU-composited spinning vector loader arc (zero view re-renders).
-pub fn spinner_icon(size_px: f32, color: Rgba) -> impl IntoElement {
-    svg()
-        .path("icons/loader.svg")
-        .w(px(size_px))
-        .h(px(size_px))
+/// Crisp 2×4 8-dot Braille rotating loader (`⣾⣽⣻⢿⡿⣟⣯⣷`): 7 lit dots with 1 gap travelling
+/// clockwise around the perimeter, phase-locked across all 8 dots via `repeat_synced().with_steps(8)`.
+pub fn spinner_icon(id: &'static str, size_px: f32, color: Rgba) -> impl IntoElement {
+    // Clockwise perimeter ring indices for the 4 rows × 2 columns grid:
+    //   row 0: [0, 1]
+    //   row 1: [7, 2]
+    //   row 2: [6, 3]
+    //   row 3: [5, 4]
+    const GRID: [[usize; 2]; 4] = [[0, 1], [7, 2], [6, 3], [5, 4]];
+
+    let dot_sz = (size_px * 0.19).max(1.8);
+    let gap = (size_px * 0.08).max(1.0);
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+
+    let mut container = div()
         .flex_none()
-        .text_color(color)
-        .with_timed_transformation(TimedTransformation::rotation(
-            Duration::from_millis(850),
-            Transformation::default(),
-        ))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(gap));
+
+    for (r, row_rings) in GRID.iter().enumerate() {
+        let mut row_el = div().flex().flex_row().items_center().gap(px(gap));
+        for (c, &ring_idx) in row_rings.iter().enumerate() {
+            let dot_id = SharedString::from(format!("{id}-d-{r}-{c}"));
+            let dot = div()
+                .w(px(dot_sz))
+                .h(px(dot_sz))
+                .rounded(px(0.5))
+                .bg(color);
+            if animate {
+                row_el = row_el.child(dot.with_animation(
+                    dot_id,
+                    Animation::new(Duration::from_millis(640))
+                        .repeat_synced()
+                        .with_steps(8),
+                    move |this, delta| {
+                        let step = ((delta * 8.0 + 0.01).floor() as usize) % 8;
+                        this.opacity(if step == ring_idx { 0.0 } else { 1.0 })
+                    },
+                ));
+            } else {
+                // Static preview frame matches the classic 7-of-8 Braille glyph
+                row_el = row_el.child(dot.opacity(if ring_idx == 7 { 0.0 } else { 1.0 }));
+            }
+        }
+        container = container.child(row_el);
+    }
+
+    container
 }
 
 pub fn search_icon(size_px: f32, color: Rgba) -> impl IntoElement {

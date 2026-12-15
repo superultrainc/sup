@@ -550,7 +550,9 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .items_center()
         .gap_3()
         .flex_none()
-        .when(app.refreshing, |s| s.child(spinner_icon(13.0, t.amber)))
+        .when(app.refreshing, |s| {
+            s.child(spinner_icon("list-top-spin", 14.0, t.amber))
+        })
         .child(filter_el);
 
     div()
@@ -766,7 +768,7 @@ fn render_table_body(
             .items_center()
             .justify_center()
             .gap_2p5()
-            .child(spinner_icon(16.0, t.accent))
+            .child(spinner_icon("list-load-spin", 16.0, t.accent))
             .child(
                 div()
                     .text_sm()
@@ -1164,7 +1166,7 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
                     .child(status.clone()),
             );
     } else if app.refreshing {
-        left = left.child(div().ml_0p5().child(spinner_icon(12.0, t.amber)));
+        left = left.child(div().ml_0p5().child(spinner_icon("list-ftr-spin", 13.0, t.amber)));
     } else if app.warm_in_flight > 0 && app.warm_total > 0 {
         left = left.child(
             div()
@@ -1172,7 +1174,7 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .child(spinner_icon(11.0, t.muted))
+                .child(spinner_icon("list-warm-spin", 12.0, t.muted))
                 .child(
                     div()
                         .text_size(px(11.0))

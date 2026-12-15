@@ -810,7 +810,7 @@ fn render_pr_header(
                         .child(github_icon(14.5, t.muted)),
                 )
                 .when(loading, |s| {
-                    s.child(div().ml_0p5().child(spinner_icon(12.5, t.amber)))
+                    s.child(div().ml_0p5().child(spinner_icon("pr-hdr-spin", 13.5, t.amber)))
                 }),
         );
 

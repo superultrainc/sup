@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, FontFeatureTag, FontFeatures, FontWeight,
     InteractiveElement, IntoElement, ParentElement, SharedString, SpringAnimation, SpringConfig,
-    Styled, Window, WindowControlArea, div, prelude::*, px, uniform_list,
+    Styled, Window, WindowControlArea, div, list, prelude::*, px,
 };
 
 use crate::assets::{
@@ -696,7 +696,7 @@ fn render_table_header(
     let mut row = div()
         .w_full()
         .h(if is_glass { px(28.0) } else { px(34.0) })
-        .px(if is_glass { px(28.0) } else { px(24.0) })
+        .px(if is_glass { px(25.0) } else { px(24.0) })
         .flex()
         .flex_row()
         .items_center()
@@ -803,44 +803,49 @@ fn render_table_body(
     }
 
     let count = app.filtered.len();
-    let scroll_handle = app.list_scroll_handle.clone();
+    let list_state = app.list_state.clone();
+    let is_glass = crate::theme::current_material().is_glass();
 
-    // Zero outer vertical padding on uniform_list so scrolled rows clip RIGHT AT THE TOP/BOTTOM EDGE of the card
+    // Item 0 & item `count + 1` are 5px glass caps (+ 2px row py = exact 7px top/bottom inset matching
+    // 7px left/right inset, concentric with 14px card corners), while scrolling clips RIGHT at the 0px edge!
     div()
         .flex_1()
         .w_full()
         .overflow_hidden()
         .child(
-            uniform_list(
-                "pr-list",
-                count,
-                cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+            list(
+                list_state,
+                cx.processor(move |this, list_ix: usize, _window, cx| {
+                    if list_ix == 0 || list_ix > count {
+                        return div()
+                            .w_full()
+                            .h(if is_glass { px(5.0) } else { px(0.0) })
+                            .into_any_element();
+                    }
+                    let ix = list_ix - 1;
                     let t = current_theme();
                     let pointer_active = this.pointer_active;
-                    let mut items = Vec::with_capacity(range.len());
-                    for ix in range {
-                        if let Some(pr) = this.filtered.get(ix) {
-                            let selected = this.cursor == ix;
-                            let kind = this.row_kind(pr);
-                            items.push(render_pr_row(
-                                ix,
-                                pr,
-                                kind,
-                                selected,
-                                pointer_active,
-                                t,
-                                show_author,
-                                show_reviewer,
-                                show_branch,
-                                show_size,
-                                cx,
-                            ));
-                        }
+                    if let Some(pr) = this.filtered.get(ix) {
+                        let selected = this.cursor == ix;
+                        let kind = this.row_kind(pr);
+                        render_pr_row(
+                            ix,
+                            pr,
+                            kind,
+                            selected,
+                            pointer_active,
+                            t,
+                            show_author,
+                            show_reviewer,
+                            show_branch,
+                            show_size,
+                            cx,
+                        )
+                    } else {
+                        div().into_any_element()
                     }
-                    items
                 }),
             )
-            .track_scroll(&scroll_handle)
             .size_full(),
         )
         .into_any_element()
@@ -882,7 +887,7 @@ fn render_pr_row(
         // gives truncated titles generous breathing room in split preview.
         .when(is_glass, |s| {
             s.px_4()
-                .rounded(px(10.0))
+                .rounded(px(7.0))
                 .border_1()
                 .border_color(if selected {
                     t.row_selected_border()
@@ -1090,8 +1095,8 @@ fn render_pr_row(
 
     div()
         .w_full()
-        .h(if is_glass { px(42.0) } else { px(38.0) })
-        .when(is_glass, |s| s.px(px(10.0)).py(px(3.5)))
+        .h(if is_glass { px(39.0) } else { px(38.0) })
+        .when(is_glass, |s| s.px(px(7.0)).py(px(2.0)))
         .child(row)
         .into_any_element()
 }

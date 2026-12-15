@@ -60,8 +60,7 @@ fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Bl
 use chrono::Utc;
 use gpui::{
     App, ClipboardItem, Context, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, ScrollHandle, ScrollStrategy, Styled,
-    UniformListScrollHandle, Window, div,
+    KeyDownEvent, ParentElement, Render, ScrollHandle, Styled, Window, div,
 };
 
 use crate::cache::{
@@ -109,7 +108,7 @@ pub struct SupApp {
     pub prs: Vec<PR>,
     pub filtered: Vec<PR>,
     pub cursor: usize,
-    pub list_scroll_handle: UniformListScrollHandle,
+    pub list_state: gpui::ListState,
 
     pub filter: FilterState,
     pub filter_mode: bool,
@@ -266,7 +265,7 @@ impl SupApp {
             prs,
             filtered,
             cursor: 0,
-            list_scroll_handle: UniformListScrollHandle::new(),
+            list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(240.0)),
             filter,
             filter_mode: false,
             sort,
@@ -405,6 +404,14 @@ impl SupApp {
             None
         };
         self.filtered = self.filter.apply(&self.prs);
+        let list_len = if self.filtered.is_empty() {
+            0
+        } else {
+            self.filtered.len() + 2
+        };
+        if self.list_state.item_count() != list_len {
+            self.list_state.reset(list_len);
+        }
         self.cursor = 0;
         if let Some(sel) = prev
             && let Some(idx) = self.filtered.iter().position(|p| p.same(&sel))
@@ -412,16 +419,16 @@ impl SupApp {
             self.cursor = idx;
         }
         if !self.filtered.is_empty() {
-            self.list_scroll_handle
-                .scroll_to_item(self.cursor, ScrollStrategy::Nearest);
+            let reveal_ix = if self.cursor == 0 { 0 } else { self.cursor + 1 };
+            self.list_state.scroll_to_reveal_item(reveal_ix);
         }
     }
 
     pub fn select_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix < self.filtered.len() {
             self.cursor = ix;
-            self.list_scroll_handle
-                .scroll_to_item(self.cursor, ScrollStrategy::Nearest);
+            let reveal_ix = if ix == 0 { 0 } else { ix + 1 };
+            self.list_state.scroll_to_reveal_item(reveal_ix);
             if self.preview_on {
                 self.preview_scroll
                     .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
@@ -446,8 +453,10 @@ impl SupApp {
         self.sort.pick(col);
         sort_prs(&mut self.prs, self.sort);
         self.apply_filter(false);
-        self.list_scroll_handle
-            .scroll_to_item(0, ScrollStrategy::Top);
+        self.list_state.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: gpui::px(0.0),
+        });
         if self.preview_on {
             self.preview_scroll
                 .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));

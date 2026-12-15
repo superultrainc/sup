@@ -66,6 +66,10 @@ const SORT_ARROWS_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 
 <path d="M5.25 6.25L8 3.5L10.75 6.25M5.25 9.75L8 12.5L10.75 9.75" stroke="#FFFFFF" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>"##;
 
+const GITHUB_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path fill-rule="evenodd" clip-rule="evenodd" d="M8 1.5C4.41 1.5 1.5 4.41 1.5 8C1.5 10.87 3.36 13.31 5.95 14.17C6.27 14.23 6.39 14.03 6.39 13.86C6.39 13.7 6.38 13.19 6.38 12.64C4.57 13.03 4.19 11.87 4.19 11.87C3.89 11.12 3.47 10.92 3.47 10.92C2.88 10.52 3.51 10.53 3.51 10.53C4.16 10.58 4.51 11.2 4.51 11.2C5.09 12.19 6.03 11.9 6.41 11.74C6.47 11.32 6.64 11.03 6.82 10.87C5.38 10.71 3.87 10.15 3.87 7.66C3.87 6.95 4.12 6.37 4.54 5.92C4.47 5.75 4.25 5.09 4.6 4.2C4.6 4.2 5.15 4.02 6.39 4.86C6.91 4.72 7.46 4.64 8.01 4.64C8.56 4.64 9.11 4.72 9.63 4.86C10.87 4.02 11.42 4.2 11.42 4.2C11.77 5.09 11.55 5.75 11.48 5.92C11.9 6.37 12.15 6.95 12.15 7.66C12.15 10.16 10.63 10.71 9.19 10.87C9.42 11.07 9.62 11.46 9.62 12.07C9.62 12.94 9.61 13.64 9.61 13.86C9.61 14.03 9.73 14.24 10.06 14.17C12.64 13.31 14.5 10.87 14.5 8C14.5 4.41 11.59 1.5 8 1.5Z" fill="#FFFFFF"/>
+</svg>"##;
+
 pub struct SupAssets;
 
 impl AssetSource for SupAssets {
@@ -85,6 +89,7 @@ impl AssetSource for SupAssets {
             "icons/expand.svg" => Some(EXPAND_SVG),
             "icons/comment.svg" => Some(COMMENT_SVG),
             "icons/sort-arrows.svg" => Some(SORT_ARROWS_SVG),
+            "icons/github.svg" => Some(GITHUB_SVG),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
@@ -106,6 +111,7 @@ impl AssetSource for SupAssets {
             "icons/expand.svg".into(),
             "icons/comment.svg".into(),
             "icons/sort-arrows.svg".into(),
+            "icons/github.svg".into(),
         ])
     }
 }
@@ -144,6 +150,7 @@ pub fn search_icon(size_px: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
+#[allow(dead_code)]
 pub fn refresh_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/refresh.svg")
@@ -153,6 +160,7 @@ pub fn refresh_icon(size_px: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
+#[allow(dead_code)]
 pub fn theme_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/theme.svg")
@@ -172,6 +180,7 @@ pub fn copy_icon(size_px: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
+#[allow(dead_code)]
 pub fn external_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/external.svg")
@@ -238,6 +247,15 @@ pub fn comment_icon(size_px: f32, color: Rgba) -> impl IntoElement {
 pub fn sort_arrows_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/sort-arrows.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn github_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/github.svg")
         .w(px(size_px))
         .h(px(size_px))
         .flex_none()

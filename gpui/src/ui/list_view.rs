@@ -9,8 +9,7 @@ use gpui::{
 };
 
 use crate::assets::{
-    chevron_down_icon, chevron_up_icon, refresh_icon, search_icon, sort_arrows_icon, spinner_icon,
-    sup_logo, theme_icon,
+    chevron_down_icon, chevron_up_icon, search_icon, sort_arrows_icon, spinner_icon, sup_logo,
 };
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
@@ -74,15 +73,6 @@ pub fn render_list_screen(
         .into_any_element()
 }
 
-fn hairline(t: Theme) -> impl IntoElement {
-    div()
-        .w(px(1.0))
-        .h(px(14.0))
-        .mx_1p5()
-        .bg(t.border)
-        .flex_none()
-}
-
 fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement {
     let active_filters = app.filter.active_labels();
     let my_prs_on = !app.current_user.is_empty()
@@ -91,12 +81,12 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         && app.filter.author_filter == format!("@{}", app.current_user);
     let all_on = !my_prs_on && !my_rev_on && !app.filter.is_active();
 
-    // Clean, quiet borderless scope item (no shortcut-letter noise)
+    // Segmented scope item inside a crisp recessed control container
     let scope_btn = |id: &'static str, label: &'static str, active: bool| {
         div()
             .id(id)
             .cursor_pointer()
-            .h(px(26.0))
+            .h(px(24.0))
             .px_2p5()
             .rounded_sm()
             .flex()
@@ -109,25 +99,29 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             })
             .text_color(if active { t.text_bright } else { t.muted })
             .when(active, |s| s.bg(t.surface_alt))
-            .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
+            .hover(move |s| s.text_color(t.text_bright))
             .child(label)
     };
 
-    // Left: official sup SVG logo + clean 3-item scope switcher
+    // Left: official sup SVG logo + segmented scope container (no vertical pipe)
     let left = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_2()
+        .gap_5()
         .min_w_0()
         .flex_none()
         .child(sup_logo(26.0, t.text_bright))
-        .child(hairline(t))
         .child(
             div()
+                .p(px(2.0))
+                .rounded_md()
+                .bg(t.bg)
+                .border_1()
+                .border_color(t.border)
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap(px(2.0))
                 .child(scope_btn("btn-scope-all", "All", all_on).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.clear_all_filters(cx);
@@ -262,68 +256,36 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                     .items_center()
                     .gap_2()
                     .child(search_icon(12.0, t.faint))
-                    .child(div().text_xs().text_color(t.faint).child("Filter…")),
+                    .child(div().text_xs().text_color(t.faint).child("Search")),
             )
-            .child(div().text_size(px(10.5)).text_color(t.faint).child("/"))
+            .child(
+                div()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_xs()
+                    .bg(t.keycap_bg)
+                    .text_size(px(10.0))
+                    .font_family("Menlo")
+                    .text_color(t.muted)
+                    .child("/"),
+            )
             .into_any_element()
     };
 
-    // Right: pure vector icon controls + top-right filter bar (⌘K lives in the footer)
+    // Right: subtle loader only while refreshing + top-right search bar (theme & refresh via shortcuts/⌘K)
     let right = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_1()
+        .gap_3()
         .flex_none()
-        .child(
-            div()
-                .id("btn-theme")
-                .cursor_pointer()
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded_sm()
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(move |s| s.bg(t.surface_alt))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.open_theme_modal(cx);
-                }))
-                .child(theme_icon(
-                    13.5,
-                    if app.theme_modal.is_some() {
-                        t.accent
-                    } else {
-                        t.muted
-                    },
-                )),
-        )
-        .child(
-            div()
-                .id("btn-refresh")
-                .cursor_pointer()
-                .w(px(26.0))
-                .h(px(26.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(move |s| s.bg(t.surface_alt))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.start_refresh(cx);
-                }))
-                .child(if app.refreshing {
-                    spinner_icon(13.0, t.amber).into_any_element()
-                } else {
-                    refresh_icon(13.0, t.muted).into_any_element()
-                }),
-        )
-        .child(hairline(t))
+        .when(app.refreshing, |s| s.child(spinner_icon(13.0, t.amber)))
         .child(filter_el);
 
     div()
         .w_full()
         .h(px(50.0))
-        .px_5()
+        .px_6()
         .flex()
         .flex_row()
         .items_center()
@@ -641,17 +603,6 @@ fn render_pr_row(
         .border_b_1()
         .border_color(t.divider)
         .bg(if selected { t.row_selected } else { t.bg })
-        .when(selected, |s| {
-            s.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_1p5()
-                    .bottom_1p5()
-                    .w(px(3.0))
-                    .bg(t.accent),
-            )
-        })
         .when(!selected && pointer_active, |s| {
             s.hover(move |h| h.bg(t.surface_hover))
         })
@@ -931,21 +882,23 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
         );
     }
 
-    let hint = |k: &'static str, desc: &'static str| {
+    let hint = |desc: &'static str, k: &'static str| {
         div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_1p5()
+            .child(div().text_size(px(11.0)).text_color(t.faint).child(desc))
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .px_1p5()
+                    .py(px(1.0))
+                    .rounded_xs()
+                    .bg(t.keycap_bg)
+                    .text_size(px(10.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.muted)
                     .child(k),
             )
-            .when(!desc.is_empty(), |s| {
-                s.child(div().text_size(px(11.0)).text_color(t.faint).child(desc))
-            })
     };
 
     let right = div()
@@ -953,14 +906,14 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
         .flex_row()
         .items_center()
         .gap_4()
-        .child(hint("⌘K", "Commands"))
-        .child(hint("Space", "Preview"))
-        .child(hint("?", "Shortcuts"));
+        .child(hint("Commands", "⌘K"))
+        .child(hint("Preview", "Space"))
+        .child(hint("Shortcuts", "?"));
 
     div()
         .w_full()
         .h(px(32.0))
-        .px_5()
+        .px_6()
         .flex()
         .flex_row()
         .items_center()

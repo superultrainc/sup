@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use crate::assets::{
-    check_icon, expand_icon, external_icon, spinner_icon, sup_logo, x_icon,
+    check_icon, expand_icon, github_icon, spinner_icon, sup_logo, x_icon,
 };
 use crate::diffparse::DiffFile;
 use crate::images::{ImageEntry, clean_body};
@@ -604,17 +604,6 @@ fn render_pr_header(
         })
         .unwrap_or((false, 0));
 
-    // Show only check failures in header right — review status (`Denied`) already leads the meta line
-    let blocker_text = if failed_checks > 0 {
-        Some(if failed_checks == 1 {
-            "1 failing check".to_string()
-        } else {
-            format!("{failed_checks} failing checks")
-        })
-    } else {
-        None
-    };
-
     // Align PR detail status label & hue directly with the PR list view
     let list_status = status_kind(pr);
     let (state_label, state_fg) = match detail.map(|d| d.state.as_str()) {
@@ -623,28 +612,13 @@ fn render_pr_header(
         _ => (list_status.label(), t.status_color(list_status)),
     };
 
-    let text_action = |id: &'static str, label: &'static str| {
-        div()
-            .id(id)
-            .cursor_pointer()
-            .h(px(26.0))
-            .px_2()
-            .rounded_sm()
-            .flex()
-            .items_center()
-            .text_xs()
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(t.muted)
-            .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
-            .child(label)
-    };
+    let is_blocked = changes_req || failed_checks > 0;
 
     let can_clean_merge = detail.is_some_and(|d| {
         d.state == "OPEN"
             && !d.is_draft
             && d.merge_state_status == "CLEAN"
-            && !changes_req
-            && failed_checks == 0
+            && !is_blocked
     });
 
     let merge_btn = if can_clean_merge {
@@ -667,22 +641,46 @@ fn render_pr_header(
                 }
             }))
             .child("Merge")
-    } else {
-        // Clean disabled button treatment: transparent fill, subtle 1pt border, readable muted label
+    } else if is_blocked {
+        // Unified, self-explanatory blocked merge control (clickable to view requirements / admin override)
         div()
             .id("pr-merge-btn")
             .cursor_pointer()
             .h(px(26.0))
             .px_2p5()
-            .rounded_sm()
+            .rounded_md()
+            .bg(t.del_bg)
+            .border_1()
+            .border_color(crate::theme::mix(t.red, t.border, 0.55))
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(t.red_bright)
+            .hover(move |s| s.border_color(t.red_bright))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(p) = this.current_pr() {
+                    this.open_merge_modal(p, cx);
+                }
+            }))
+            .child(x_icon(10.5, t.red_bright))
+            .child("Merge blocked")
+    } else {
+        div()
+            .id("pr-merge-btn")
+            .cursor_pointer()
+            .h(px(26.0))
+            .px_2p5()
+            .rounded_md()
             .border_1()
             .border_color(t.border)
             .flex()
             .items_center()
             .text_xs()
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(t.faint)
-            .hover(move |s| s.text_color(t.muted).border_color(t.border_strong))
+            .text_color(t.muted)
+            .hover(move |s| s.text_color(t.text_bright).border_color(t.border_strong))
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(p) = this.current_pr() {
                     this.open_merge_modal(p, cx);
@@ -701,14 +699,13 @@ fn render_pr_header(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap_3()
                 .min_w_0()
                 .child(
                     div()
                         .id("pr-back-btn")
                         .cursor_pointer()
                         .h(px(24.0))
-                        .pr_1p5()
                         .rounded_sm()
                         .flex()
                         .items_center()
@@ -721,44 +718,34 @@ fn render_pr_header(
                         }))
                         .child("← Back"),
                 )
-                .child(div().w(px(1.0)).h(px(12.0)).bg(t.border))
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(t.muted)
-                        .child(pr.slug()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family("Menlo")
-                        .text_color(t.faint)
-                        .child(format!("#{}", pr.number)),
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.muted)
+                                .child(pr.slug()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family("Menlo")
+                                .text_color(t.faint)
+                                .child(format!("#{}", pr.number)),
+                        ),
                 ),
         )
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_1p5()
+                .gap_2()
                 .flex_none()
-                .when_some(blocker_text, |s, msg| {
-                    s.child(
-                        div()
-                            .mr_1p5()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(t.red_bright)
-                            .child(x_icon(11.0, t.red_bright))
-                            .child(msg),
-                    )
-                })
                 .child(merge_btn)
-                .child(div().w(px(1.0)).h(px(12.0)).mx_0p5().bg(t.border))
                 .child(
                     div()
                         .id("pr-open-browser-btn")
@@ -778,12 +765,7 @@ fn render_pr_header(
                                 cx.notify();
                             }
                         }))
-                        .child(external_icon(13.5, t.muted)),
-                )
-                .child(
-                    text_action("pr-palette-btn", "⌘K").on_click(cx.listener(|this, _, _, cx| {
-                        this.open_palette(cx);
-                    })),
+                        .child(github_icon(14.5, t.muted)),
                 )
                 .when(loading, |s| {
                     s.child(div().ml_0p5().child(spinner_icon(12.5, t.amber)))
@@ -2493,11 +2475,19 @@ fn render_inline_image(
                                 .bg(th.surface)
                                 .flex()
                                 .items_center()
-                                .gap_1()
-                                .text_size(px(10.5))
-                                .text_color(th.muted)
+                                .gap_1p5()
                                 .child(expand_icon(10.5, th.muted))
-                                .child("Expand · g"),
+                                .child(div().text_size(px(10.5)).text_color(th.muted).child("Expand"))
+                                .child(
+                                    div()
+                                        .px_1()
+                                        .rounded_xs()
+                                        .bg(th.keycap_bg)
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(th.muted)
+                                        .child("g"),
+                                ),
                         ),
                 )
                 .into_any_element()
@@ -3032,35 +3022,39 @@ fn render_pr_footer(
                 .any(|b| matches!(b, MdBlock::Image { .. }))
         });
     let pairs: Vec<(&'static str, &'static str)> = if tab == PrTab::Files {
-        vec![("s", "Layout"), ("n", "Thread"), ("⌘K", "Commands"), ("Esc", "Back")]
+        vec![("Layout", "s"), ("Thread", "n"), ("Commands", "⌘K"), ("Back", "Esc")]
     } else if has_images {
-        vec![("g", "Images"), ("⌘K", "Commands"), ("Tab", "Tabs"), ("Esc", "Back")]
+        vec![("Images", "g"), ("Commands", "⌘K"), ("Tabs", "Tab"), ("Back", "Esc")]
     } else {
-        vec![("⌘K", "Commands"), ("Tab", "Tabs"), ("Esc", "Back")]
+        vec![("Commands", "⌘K"), ("Tabs", "Tab"), ("Back", "Esc")]
     };
 
-    let mut right = div().flex().flex_row().items_center().gap_3();
-    for (k, desc) in pairs {
+    let mut right = div().flex().flex_row().items_center().gap_4();
+    for (desc, k) in pairs {
         right = right.child(
             div()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap_1p5()
+                .child(div().text_size(px(11.0)).text_color(t.faint).child(desc))
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .px_1p5()
+                        .py(px(1.0))
+                        .rounded_xs()
+                        .bg(t.keycap_bg)
+                        .text_size(px(10.5))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(t.muted)
                         .child(k),
-                )
-                .child(div().text_size(px(11.0)).text_color(t.faint).child(desc)),
+                ),
         );
     }
 
     div()
         .w_full()
         .h(px(32.0))
-        .px_5()
+        .px_6()
         .bg(t.surface)
         .border_t_1()
         .border_color(t.border)

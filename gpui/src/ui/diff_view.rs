@@ -488,13 +488,12 @@ pub fn render_diff_tab(
     )
     .size_full();
 
+    // Edge-to-edge flush diff canvas (zero outer padding; runs straight to tree & window edges)
     let main_diff = div()
         .flex_1()
         .min_w_0()
         .h_full()
         .bg(current_theme().bg)
-        .px_4()
-        .py_2()
         .child(list_el);
 
     let body = if show_tree {
@@ -540,9 +539,11 @@ fn render_diff_toolbar(
         div()
             .id(id)
             .cursor_pointer()
-            .px_2()
-            .py_0p5()
+            .h(px(20.0))
+            .px_2p5()
             .when(active, |s| s.bg(t.surface_alt))
+            .flex()
+            .items_center()
             .text_xs()
             .font_weight(if active {
                 gpui::FontWeight::SEMIBOLD
@@ -550,13 +551,16 @@ fn render_diff_toolbar(
                 gpui::FontWeight::MEDIUM
             })
             .text_color(if active { t.text_bright } else { t.muted })
-            .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
+            .hover(move |s| s.text_color(t.text_bright))
             .child(label)
     };
 
+    let split_active = layout == DiffLayout::Split || (layout == DiffLayout::Auto && is_split);
+    let unified_active = !split_active;
+
     div()
         .w_full()
-        .h(px(30.0))
+        .h(px(34.0))
         .px_6()
         .bg(current_theme().bg)
         .border_b_1()
@@ -582,38 +586,40 @@ fn render_diff_toolbar(
             div()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap_4()
                 .child(
-                    seg_btn("diff-auto", "Auto", layout == DiffLayout::Auto).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.set_diff_layout(DiffLayout::Auto, cx);
-                        }),
-                    ),
+                    div()
+                        .p(px(2.0))
+                        .bg(t.surface)
+                        .border_1()
+                        .border_color(t.border)
+                        .flex()
+                        .items_center()
+                        .gap(px(2.0))
+                        .child(
+                            seg_btn("diff-split", "Split", split_active).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.set_diff_layout(DiffLayout::Split, cx);
+                                }),
+                            ),
+                        )
+                        .child(
+                            seg_btn("diff-unified", "Unified", unified_active).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.set_diff_layout(DiffLayout::Unified, cx);
+                                }),
+                            ),
+                        ),
                 )
-                .child(
-                    seg_btn("diff-split", "Split", layout == DiffLayout::Split).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.set_diff_layout(DiffLayout::Split, cx);
-                        }),
-                    ),
-                )
-                .child(
-                    seg_btn("diff-unified", "Unified", layout == DiffLayout::Unified).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.set_diff_layout(DiffLayout::Unified, cx);
-                        }),
-                    ),
-                )
-                .child(div().w(px(1.0)).h(px(12.0)).mx_1p5().bg(t.border))
                 .child(
                     div()
                         .id("diff-wrap-btn")
                         .cursor_pointer()
+                        .h(px(24.0))
                         .px_2()
-                        .py_0p5()
                         .flex()
                         .items_center()
-                        .gap_1()
+                        .gap_1p5()
                         .text_xs()
                         .font_weight(gpui::FontWeight::NORMAL)
                         .text_color(t.muted)
@@ -707,17 +713,6 @@ fn render_file_tree(
                     current_theme().row_selected
                 } else {
                     current_theme().surface
-                })
-                .when(selected, |s| {
-                    s.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0p5()
-                            .bottom_0p5()
-                            .w(px(3.0))
-                            .bg(current_theme().accent),
-                    )
                 })
                 .when(!selected, |s| s.hover(|h| h.bg(current_theme().surface_hover)))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -832,7 +827,12 @@ fn render_diff_row(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     match row {
-        DiffRow::Spacer => div().h(px(14.0)).into_any_element(),
+        DiffRow::Spacer => div()
+            .w_full()
+            .h(px(14.0))
+            .border_b_1()
+            .border_color(current_theme().border)
+            .into_any_element(),
         DiffRow::FileHeader {
             file_idx,
             collapsed,
@@ -850,10 +850,10 @@ fn render_diff_row(
                 .id(("fhdr", ix))
                 .cursor_pointer()
                 .w_full()
-                .h(px(30.0))
-                .px_3()
+                .h(px(32.0))
+                .px_4()
                 .bg(current_theme().surface)
-                .border_1()
+                .border_b_1()
                 .border_color(current_theme().border)
                 .hover(|s| s.bg(current_theme().surface_alt))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -954,7 +954,6 @@ fn render_diff_row(
                 .px_4()
                 .py_3()
                 .bg(current_theme().surface_alt)
-                .border_x_1()
                 .border_b_1()
                 .border_color(current_theme().border)
                 .text_xs()
@@ -982,12 +981,11 @@ fn render_diff_row(
             div()
                 .w_full()
                 .h(px(22.0))
-                .px_3()
+                .px_4()
                 .flex()
                 .items_center()
                 .bg(current_theme().sep_bg)
-                .border_x_1()
-                .border_y_1()
+                .border_b_1()
                 .border_color(current_theme().divider)
                 .text_size(px(11.0))
                 .font_family("Menlo")
@@ -1134,28 +1132,15 @@ fn fmt_lineno(n: usize) -> String {
 }
 
 fn render_unified_line(line: &DiffLine, single_side: bool, wrap: bool) -> AnyElement {
-    let (bg, emph_bg, bar, num_fg, sign) = line_colors(line.kind);
+    let (bg, emph_bg, _bar, num_fg, sign) = line_colors(line.kind);
     let mut row = div()
         .relative()
         .w_full()
         .min_h(px(21.0))
         .bg(bg)
-        .border_x_1()
-        .border_color(current_theme().border)
         .flex()
         .flex_row()
-        .items_start()
-        .when_some(bar, |s, c| {
-            s.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(3.0))
-                    .bg(c),
-            )
-        });
+        .items_start();
 
     if single_side {
         let no = if line.new_no > 0 {
@@ -1248,7 +1233,7 @@ fn render_split_side(
     } else {
         l.kind
     };
-    let (bg, emph_bg, bar, num_fg, sign) = line_colors(kind);
+    let (bg, emph_bg, _bar, num_fg, sign) = line_colors(kind);
     let no = if is_left { l.old_no } else { l.new_no };
 
     div()
@@ -1261,17 +1246,6 @@ fn render_split_side(
         .flex()
         .flex_row()
         .items_start()
-        .when_some(bar, |s, c| {
-            s.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(3.0))
-                    .bg(c),
-            )
-        })
         .child(
             div()
                 .w(px(46.0))
@@ -1315,8 +1289,6 @@ fn render_split_line(left: Option<&DiffLine>, right: Option<&DiffLine>, wrap: bo
     );
     div()
         .w_full()
-        .border_x_1()
-        .border_color(current_theme().border)
         .flex()
         .flex_row()
         .items_stretch()
@@ -1403,7 +1375,6 @@ fn render_inline_diff_thread(
         .px_4()
         .py_2p5()
         .bg(th.surface)
-        .border_x_1()
         .border_y_1()
         .border_color(th.border_strong)
         .flex()

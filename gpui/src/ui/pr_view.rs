@@ -10,9 +10,7 @@ use gpui::{
     Window, div, img, prelude::*, px,
 };
 
-use crate::assets::{
-    check_icon, expand_icon, github_icon, spinner_icon, sup_logo, x_icon,
-};
+use crate::assets::{expand_icon, github_icon, spinner_icon, sup_logo};
 use crate::diffparse::DiffFile;
 use crate::images::{ImageEntry, clean_body};
 use crate::markdown::{InlineSpan, MdBlock, parse_inline, parse_markdown};
@@ -625,13 +623,15 @@ fn render_pr_header(
         div()
             .id("pr-merge-btn")
             .cursor_pointer()
-            .h(px(26.0))
+            .h(px(28.0))
             .px_3()
             .rounded_md()
             .bg(t.green)
             .flex()
             .items_center()
+            .justify_center()
             .text_xs()
+            .line_height(px(14.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(t.bg)
             .hover(move |s| s.bg(t.green_bright))
@@ -642,45 +642,44 @@ fn render_pr_header(
             }))
             .child("Merge")
     } else if is_blocked {
-        // Unified, self-explanatory blocked merge control (clickable to view requirements / admin override)
+        // Borderless, clean tinted blocked control — no stroke, no X icon
         div()
             .id("pr-merge-btn")
             .cursor_pointer()
-            .h(px(26.0))
-            .px_2p5()
+            .h(px(28.0))
+            .px_3()
             .rounded_md()
             .bg(t.del_bg)
-            .border_1()
-            .border_color(crate::theme::mix(t.red, t.border, 0.55))
             .flex()
             .items_center()
-            .gap_1p5()
+            .justify_center()
             .text_xs()
+            .line_height(px(14.0))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(t.red_bright)
-            .hover(move |s| s.border_color(t.red_bright))
+            .hover(move |s| s.bg(t.del_emph))
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(p) = this.current_pr() {
                     this.open_merge_modal(p, cx);
                 }
             }))
-            .child(x_icon(10.5, t.red_bright))
             .child("Merge blocked")
     } else {
         div()
             .id("pr-merge-btn")
             .cursor_pointer()
-            .h(px(26.0))
-            .px_2p5()
+            .h(px(28.0))
+            .px_3()
             .rounded_md()
-            .border_1()
-            .border_color(t.border)
+            .bg(t.surface_alt)
             .flex()
             .items_center()
+            .justify_center()
             .text_xs()
+            .line_height(px(14.0))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(t.muted)
-            .hover(move |s| s.text_color(t.text_bright).border_color(t.border_strong))
+            .hover(move |s| s.text_color(t.text_bright))
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(p) = this.current_pr() {
                     this.open_merge_modal(p, cx);
@@ -889,64 +888,47 @@ fn render_tab_bar(
             .child(t.label());
 
         if let Some(c) = count {
-            if t == PrTab::Checks {
+            // GitHub-style rounded counter pill on every tab; semantic tint on Checks (no X icon)
+            let th = current_theme();
+            let (pill_bg, pill_fg, pill_txt, bold) = if t == PrTab::Checks {
                 match checks_summary {
-                    Some((_, f, _)) if f > 0 => {
-                        btn = btn.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(3.0))
-                                .child(x_icon(10.5, current_theme().red_bright))
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(current_theme().red_bright)
-                                        .child(f.to_string()),
-                                ),
-                        );
-                    }
-                    Some((p, 0, 0)) if p > 0 => {
-                        btn = btn.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(3.0))
-                                .child(check_icon(10.5, current_theme().green_bright))
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(current_theme().green_bright)
-                                        .child(p.to_string()),
-                                ),
-                        );
-                    }
-                    _ => {
-                        btn = btn.child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(if is_active {
-                                    current_theme().muted
-                                } else {
-                                    current_theme().faint
-                                })
-                                .child(c.to_string()),
-                        );
-                    }
+                    Some((_, f, _)) if f > 0 => (th.del_bg, th.red_bright, f.to_string(), true),
+                    Some((p, 0, 0)) if p > 0 => (th.add_bg, th.green_bright, p.to_string(), false),
+                    _ => (
+                        th.surface_alt,
+                        if is_active { th.text_secondary } else { th.muted },
+                        c.to_string(),
+                        false,
+                    ),
                 }
             } else {
-                btn = btn.child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(if is_active {
-                            current_theme().muted
-                        } else {
-                            current_theme().faint
-                        })
-                        .child(c.to_string()),
-                );
-            }
+                (
+                    th.surface_alt,
+                    if is_active { th.text_secondary } else { th.muted },
+                    c.to_string(),
+                    false,
+                )
+            };
+            btn = btn.child(
+                div()
+                    .h(px(18.0))
+                    .min_w(px(18.0))
+                    .px_1p5()
+                    .rounded_full()
+                    .bg(pill_bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.0))
+                    .line_height(px(12.0))
+                    .font_weight(if bold {
+                        gpui::FontWeight::SEMIBOLD
+                    } else {
+                        gpui::FontWeight::MEDIUM
+                    })
+                    .text_color(pill_fg)
+                    .child(pill_txt),
+            );
         } else {
             btn = btn.child(
                 div()
@@ -2480,10 +2462,16 @@ fn render_inline_image(
                                 .child(div().text_size(px(10.5)).text_color(th.muted).child("Expand"))
                                 .child(
                                     div()
-                                        .px_1()
-                                        .rounded_xs()
+                                        .h(px(17.0))
+                                        .min_w(px(17.0))
+                                        .px_1p5()
+                                        .rounded_sm()
                                         .bg(th.keycap_bg)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .text_size(px(10.0))
+                                        .line_height(px(12.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(th.muted)
                                         .child("g"),
@@ -3036,14 +3024,25 @@ fn render_pr_footer(
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .child(div().text_size(px(11.0)).text_color(t.faint).child(desc))
                 .child(
                     div()
+                        .text_size(px(11.0))
+                        .line_height(px(14.0))
+                        .text_color(t.faint)
+                        .child(desc),
+                )
+                .child(
+                    div()
+                        .h(px(18.0))
+                        .min_w(px(18.0))
                         .px_1p5()
-                        .py(px(1.0))
-                        .rounded_xs()
+                        .rounded_sm()
                         .bg(t.keycap_bg)
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_size(px(10.5))
+                        .line_height(px(12.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(t.muted)
                         .child(k),

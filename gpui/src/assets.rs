@@ -208,6 +208,7 @@ pub fn chevron_up_icon(size_px: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
+#[allow(dead_code)]
 pub fn x_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/x-mark.svg")

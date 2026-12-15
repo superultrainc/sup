@@ -535,16 +535,20 @@ fn render_diff_toolbar(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let t = current_theme();
+    // Match the All/Mine/Reviews segmented picker design from the main list
     let seg_btn = |id: &'static str, label: &'static str, active: bool| {
         div()
             .id(id)
             .cursor_pointer()
-            .h(px(20.0))
-            .px_2p5()
+            .h(px(22.0))
+            .px_3()
+            .rounded_md()
             .when(active, |s| s.bg(t.surface_alt))
             .flex()
             .items_center()
-            .text_xs()
+            .justify_center()
+            .text_size(px(12.0))
+            .line_height(px(14.0))
             .font_weight(if active {
                 gpui::FontWeight::SEMIBOLD
             } else {
@@ -560,7 +564,7 @@ fn render_diff_toolbar(
 
     div()
         .w_full()
-        .h(px(34.0))
+        .h(px(38.0))
         .px_6()
         .bg(current_theme().bg)
         .border_b_1()
@@ -589,7 +593,8 @@ fn render_diff_toolbar(
                 .gap_4()
                 .child(
                     div()
-                        .p(px(2.0))
+                        .p(px(3.0))
+                        .rounded_lg()
                         .bg(t.surface)
                         .border_1()
                         .border_color(t.border)

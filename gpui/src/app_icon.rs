@@ -15,7 +15,8 @@ pub struct AppIconSpec {
     pub png: &'static [u8],
 }
 
-pub const DEFAULT_APP_ICON_ID: &str = "tahoe-glass";
+#[cfg(test)]
+const DEFAULT_APP_ICON_ID: &str = "tahoe-glass";
 
 pub const APP_ICONS: [AppIconSpec; 4] = [
     AppIconSpec {

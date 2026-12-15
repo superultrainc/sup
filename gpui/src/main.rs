@@ -50,6 +50,26 @@ fn parse_tab_env(s: &str) -> PrTab {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn set_macos_app_icon() {
+    use objc2::AnyThread;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    const ICON_PNG: &[u8] = include_bytes!("../assets/AppIcon.png");
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let data = NSData::with_bytes(ICON_PNG);
+    if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+        let app = NSApplication::sharedApplication(mtm);
+        unsafe {
+            app.setApplicationIconImage(Some(&image));
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut demo_mode = false;
@@ -151,6 +171,8 @@ fn main() {
         };
 
         if interactive {
+            #[cfg(target_os = "macos")]
+            set_macos_app_icon();
             cx.activate(true);
         }
 

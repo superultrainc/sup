@@ -14,7 +14,7 @@ use crate::assets::{
 };
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
-use crate::theme::{Theme, current_theme, mix};
+use crate::theme::{TRANSPARENT, Theme, current_theme, mix};
 use crate::ui::SupApp;
 
 fn tabular_nums() -> FontFeatures {
@@ -95,7 +95,6 @@ pub fn render_list_screen(
                 .h_full()
                 .border_l_1()
                 .border_color(t.border)
-                .bg(t.bg)
                 .child(crate::ui::pr_view::render_preview_pane(app, cx)),
         );
     }
@@ -104,7 +103,7 @@ pub fn render_list_screen(
         .size_full()
         .flex()
         .flex_col()
-        .bg(t.bg)
+        .bg(t.window_bg())
         .text_color(t.text)
         .child(render_top_bar(app, t, cx))
         .child(body)
@@ -157,7 +156,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             div()
                 .p(px(3.0))
                 .rounded_lg()
-                .bg(t.surface)
+                .bg(t.chrome_surface())
                 .border_1()
                 .border_color(t.border)
                 .flex()
@@ -283,7 +282,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .h(px(30.0))
             .px_2p5()
             .rounded_lg()
-            .bg(t.surface)
+            .bg(t.chrome_surface())
             .border_1()
             .border_color(t.border)
             .hover(move |s| s.border_color(t.border_strong))
@@ -339,7 +338,6 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .items_center()
         .justify_between()
         .gap_4()
-        .bg(t.bg)
         .border_b_1()
         .border_color(t.border)
         .child(left)
@@ -471,7 +469,6 @@ fn render_table_header(
         .flex_row()
         .items_center()
         .gap_5()
-        .bg(t.bg)
         .border_b_1()
         .border_color(t.border)
         .child(hdr_btn(SortColumn::Status, Some(COL_STATUS), false, cx))
@@ -656,9 +653,13 @@ fn render_pr_row(
         .cursor_pointer()
         .border_b_1()
         .border_color(t.divider)
-        .bg(if selected { t.row_selected } else { t.bg })
+        .bg(if selected {
+            t.row_selected_bg()
+        } else {
+            TRANSPARENT
+        })
         .when(!selected && pointer_active, |s| {
-            s.hover(move |h| h.bg(t.surface_hover))
+            s.hover(move |h| h.bg(t.row_hover_bg()))
         })
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
             let was_selected = this.cursor == ix;
@@ -992,7 +993,7 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
         .flex_row()
         .items_center()
         .justify_between()
-        .bg(t.surface)
+        .bg(t.footer_bg())
         .border_t_1()
         .border_color(t.border)
         .child(left)

@@ -3,9 +3,10 @@
 
 use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, TitlebarOptions,
-    WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
 };
 
+use crate::theme::{current_material, current_theme};
 use crate::ui::{LaunchConfig, SupApp};
 
 actions!(
@@ -40,17 +41,63 @@ actions!(
     ]
 );
 
+pub fn window_background_for_current_material(interactive: bool) -> WindowBackgroundAppearance {
+    if interactive && current_material().blurred {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Opaque
+    }
+}
+
 pub fn main_window_options(interactive: bool, cx: &mut App) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         focus: interactive,
+        window_background: window_background_for_current_material(interactive),
         titlebar: Some(TitlebarOptions {
             title: None,
             appears_transparent: true,
             traffic_light_position: Some(point(px(16.0), px(19.0))),
         }),
         ..Default::default()
+    }
+}
+
+/// Syncs macOS NSApplication appearance (DarkAqua / Aqua) to match the active Rex theme
+/// so behind-window vibrancy, traffic lights, menus, and About panel harmonize with the theme.
+#[cfg(target_os = "macos")]
+pub fn sync_macos_appearance(is_dark: bool) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication};
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let name = unsafe {
+        if is_dark {
+            NSAppearanceNameDarkAqua
+        } else {
+            NSAppearanceNameAqua
+        }
+    };
+    if let Some(appearance) = NSAppearance::appearanceNamed(name) {
+        let app = NSApplication::sharedApplication(mtm);
+        app.setAppearance(Some(&appearance));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn sync_macos_appearance(_is_dark: bool) {}
+
+/// Updates all open windows' macOS background material live (Blurred <-> Opaque).
+pub fn apply_material_to_windows(cx: &mut App) {
+    let bg = window_background_for_current_material(true);
+    for win in cx.windows() {
+        let _ = win.update(cx, |_, window, _| {
+            window.set_background_appearance(bg);
+            window.refresh();
+        });
     }
 }
 
@@ -104,6 +151,7 @@ pub fn handle_reopen(default_cfg: LaunchConfig, cx: &mut App) {
 
 /// Registers native macOS menus, keybindings, Dock menu, and app-level lifecycle actions.
 pub fn setup_native_app(default_cfg: LaunchConfig, cx: &mut App) {
+    sync_macos_appearance(current_theme().is_dark);
     cx.bind_keys([
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("cmd-alt-h", HideOthers, None),

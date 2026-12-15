@@ -900,6 +900,166 @@ pub fn set_theme_by_id(id: &str) -> Option<Theme> {
     Some(t)
 }
 
+// ---------------------------------------------------------------------------
+// macOS Window Material (Rex-style glass + theme tint layering)
+// ---------------------------------------------------------------------------
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct WindowMaterialSpec {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub blurred: bool,
+    pub dark_alpha: f32,
+    pub light_alpha: f32,
+}
+
+pub const WINDOW_MATERIALS: [WindowMaterialSpec; 4] = [
+    WindowMaterialSpec {
+        id: "glass",
+        name: "Glass",
+        blurred: true,
+        dark_alpha: 0.78,
+        light_alpha: 0.82,
+    },
+    WindowMaterialSpec {
+        id: "clear-glass",
+        name: "Clear Glass",
+        blurred: true,
+        dark_alpha: 0.64,
+        light_alpha: 0.70,
+    },
+    WindowMaterialSpec {
+        id: "subtle-glass",
+        name: "Subtle Glass",
+        blurred: true,
+        dark_alpha: 0.90,
+        light_alpha: 0.92,
+    },
+    WindowMaterialSpec {
+        id: "opaque",
+        name: "Opaque",
+        blurred: false,
+        dark_alpha: 1.0,
+        light_alpha: 1.0,
+    },
+];
+
+pub fn find_material_spec(id: &str) -> Option<&'static WindowMaterialSpec> {
+    let q = id.trim().to_lowercase();
+    WINDOW_MATERIALS
+        .iter()
+        .find(|m| m.id == q || m.name.to_lowercase() == q)
+}
+
+fn material_pref_path() -> std::path::PathBuf {
+    cache_dir().join("material")
+}
+
+fn load_saved_material() -> &'static WindowMaterialSpec {
+    if std::env::var_os("SUP_SCREENSHOT").is_some() {
+        return &WINDOW_MATERIALS[3]; // Opaque for headless screenshot captures
+    }
+    if let Ok(env_id) = std::env::var("SUP_MATERIAL")
+        && let Some(spec) = find_material_spec(&env_id)
+    {
+        return spec;
+    }
+    if let Ok(saved) = fs::read_to_string(material_pref_path())
+        && let Some(spec) = find_material_spec(&saved)
+    {
+        return spec;
+    }
+    &WINDOW_MATERIALS[0] // Default: Glass (Rex usesPaneGlass + blendTheme)
+}
+
+fn active_material_lock() -> &'static RwLock<&'static WindowMaterialSpec> {
+    static ACTIVE: OnceLock<RwLock<&'static WindowMaterialSpec>> = OnceLock::new();
+    ACTIVE.get_or_init(|| RwLock::new(load_saved_material()))
+}
+
+pub fn current_material() -> &'static WindowMaterialSpec {
+    *active_material_lock().read().unwrap()
+}
+
+pub fn set_material_by_id(id: &str) -> Option<&'static WindowMaterialSpec> {
+    let spec = find_material_spec(id)?;
+    *active_material_lock().write().unwrap() = spec;
+    if std::env::var_os("SUP_MATERIAL").is_none() {
+        let _ = fs::write(material_pref_path(), spec.id);
+    }
+    Some(spec)
+}
+
+pub const TRANSPARENT: Rgba = Rgba {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 0.0,
+};
+
+impl Theme {
+    /// Single translucent theme wash layered over macOS's behind-window blur material.
+    pub fn window_bg(&self) -> Rgba {
+        let m = current_material();
+        let a = if self.is_dark {
+            m.dark_alpha
+        } else {
+            m.light_alpha
+        };
+        with_alpha(self.bg, a)
+    }
+
+    /// Subtle frosted surface for top-bar segmented controls & inputs over glass.
+    pub fn chrome_surface(&self) -> Rgba {
+        let m = current_material();
+        if !m.blurred {
+            return self.surface;
+        }
+        with_alpha(self.surface, if self.is_dark { 0.56 } else { 0.62 })
+    }
+
+    /// Translucent selected-row tint so glass breathes gently behind the active row.
+    pub fn row_selected_bg(&self) -> Rgba {
+        let m = current_material();
+        if !m.blurred {
+            return self.row_selected;
+        }
+        with_alpha(self.row_selected, if self.is_dark { 0.64 } else { 0.68 })
+    }
+
+    /// Soft hover tint over glass.
+    pub fn row_hover_bg(&self) -> Rgba {
+        let m = current_material();
+        if !m.blurred {
+            return self.surface_hover;
+        }
+        with_alpha(self.surface_hover, if self.is_dark { 0.45 } else { 0.50 })
+    }
+
+    /// Subtle translucent strip for the bottom status bar.
+    pub fn footer_bg(&self) -> Rgba {
+        let m = current_material();
+        if !m.blurred {
+            return self.surface;
+        }
+        with_alpha(self.surface, if self.is_dark { 0.52 } else { 0.58 })
+    }
+
+    /// Slightly denser glass backdrop for code diffs so syntax colors stay razor sharp.
+    pub fn diff_bg(&self) -> Rgba {
+        let m = current_material();
+        if !m.blurred {
+            return self.bg;
+        }
+        let base = if self.is_dark {
+            m.dark_alpha
+        } else {
+            m.light_alpha
+        };
+        with_alpha(self.bg, (base + 0.10).min(0.94))
+    }
+}
+
 /// Parses a GitHub label hex color (e.g. "0e8a16") into subtle palette-harmonized (bg, fg).
 pub fn label_colors(hex_str: &str) -> (Rgba, Rgba) {
     let t = current_theme();

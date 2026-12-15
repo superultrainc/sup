@@ -522,6 +522,7 @@ pub enum PaletteAction {
     OpenThemePicker,
     SelectTheme(&'static str),
     SelectAppIcon(&'static str),
+    SelectMaterial(&'static str),
     ToggleHelp,
     Quit,
 }
@@ -770,6 +771,14 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             action: PaletteAction::SelectAppIcon(spec.id),
         });
     }
+    for mat in crate::theme::WINDOW_MATERIALS {
+        actions.push(PaletteItem {
+            section: "Appearance",
+            label: format!("Material: {}", mat.name),
+            shortcut: "",
+            action: PaletteAction::SelectMaterial(mat.id),
+        });
+    }
     if !q.is_empty() {
         for spec in REX_THEMES {
             actions.push(PaletteItem {
@@ -908,8 +917,12 @@ pub fn render_palette_modal(
                 PaletteAction::SelectAppIcon(id) => crate::app_icon::find_app_icon(id),
                 _ => None,
             };
-            let is_active_icon = icon_spec
-                .is_some_and(|spec| spec.id == crate::app_icon::current_app_icon().id);
+            let is_active_choice = icon_spec
+                .is_some_and(|spec| spec.id == crate::app_icon::current_app_icon().id)
+                || matches!(
+                    &it.action,
+                    PaletteAction::SelectMaterial(id) if *id == crate::theme::current_material().id
+                );
             list_col = list_col.child(
                 div()
                     .id(("pal-item", idx))
@@ -958,7 +971,7 @@ pub fn render_palette_modal(
                                     .child(it.label.clone()),
                             ),
                     )
-                    .when(is_active_icon, |s| {
+                    .when(is_active_choice, |s| {
                         s.child(
                             div()
                                 .text_xs()

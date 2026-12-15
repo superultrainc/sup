@@ -227,7 +227,7 @@ pub fn render_pr_view(
         .relative()
         .flex()
         .flex_col()
-        .bg(current_theme().bg)
+        .bg(current_theme().window_bg())
         .text_color(current_theme().text)
         .child(render_pr_header(
             &pr,
@@ -292,12 +292,10 @@ pub fn render_preview_pane(
         .size_full()
         .flex()
         .flex_col()
-        .bg(t.bg)
         .child(
             div()
                 .px_5()
                 .py_3()
-                .bg(t.bg)
                 .border_b_1()
                 .border_color(t.border)
                 .flex()
@@ -818,7 +816,7 @@ fn render_pr_header(
                 .child(div().text_color(current_theme().red_bright).child(format!("−{dels}"))),
         );
 
-    // Identical header geometry across all detail tabs — sits directly on bg (seamless with invisible titlebar)
+    // Identical header geometry across all detail tabs — sits directly on window glass (seamless with invisible titlebar)
     div()
         .w_full()
         .px_6()
@@ -827,7 +825,6 @@ fn render_pr_header(
         .flex()
         .flex_col()
         .gap(px(5.0))
-        .bg(current_theme().bg)
         .child(top_row)
         .child(
             div()
@@ -970,7 +967,6 @@ fn render_tab_bar(
         .flex_row()
         .items_center()
         .justify_between()
-        .bg(current_theme().bg)
         .border_b_1()
         .border_color(current_theme().border)
         .child(tabs);
@@ -2126,14 +2122,13 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
         label_sec = label_sec.child(wrap);
     }
 
-    // Right sidebar sits directly on the background color (no elevated card panel)
+    // Right sidebar sits directly on the window glass (no elevated card panel)
     div()
         .w(px(280.0))
         .flex_none()
         .h_full()
         .border_l_1()
         .border_color(current_theme().border)
-        .bg(current_theme().bg)
         .px_5()
         .py_5()
         .flex()
@@ -3084,7 +3079,7 @@ fn render_pr_footer(
         .w_full()
         .h(px(32.0))
         .px_6()
-        .bg(t.surface)
+        .bg(t.footer_bg())
         .border_t_1()
         .border_color(t.border)
         .flex()

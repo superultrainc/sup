@@ -493,7 +493,7 @@ pub fn render_diff_tab(
         .flex_1()
         .min_w_0()
         .h_full()
-        .bg(current_theme().bg)
+        .bg(current_theme().diff_bg())
         .child(list_el);
 
     let body = if show_tree {
@@ -566,7 +566,6 @@ fn render_diff_toolbar(
         .w_full()
         .h(px(38.0))
         .px_6()
-        .bg(current_theme().bg)
         .border_b_1()
         .border_color(current_theme().border)
         .flex()
@@ -806,7 +805,7 @@ fn render_file_tree(
         .flex_none()
         .h_full()
         .overflow_y_scroll()
-        .bg(current_theme().surface)
+        .bg(current_theme().chrome_surface())
         .border_r_1()
         .border_color(current_theme().border)
         .py_2()

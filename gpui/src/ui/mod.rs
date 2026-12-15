@@ -2337,6 +2337,13 @@ impl SupApp {
                     cx.notify();
                 }
             }
+            PaletteAction::SelectMaterial(id) => {
+                if let Some(mat) = crate::theme::set_material_by_id(id) {
+                    crate::macos_app::apply_material_to_windows(cx);
+                    self.action_status = Some(format!("Material: {}", mat.name));
+                    cx.notify();
+                }
+            }
             PaletteAction::ToggleHelp => {
                 self.help_mode = !self.help_mode;
                 cx.notify();
@@ -2356,6 +2363,7 @@ impl SupApp {
         let was_dark = current_theme().is_dark;
         if let Some(next) = set_theme_by_id(id) {
             if next.is_dark != was_dark {
+                crate::macos_app::sync_macos_appearance(next.is_dark);
                 // Re-highlight diffs when switching between Dark and Light Rex themes
                 self.patch_cache.clear();
                 for entry in self.pr_cache.values_mut() {

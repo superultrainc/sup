@@ -56,38 +56,59 @@ pub fn render_list_screen(
     let show_author = list_w >= 860.0;
     let show_size = list_w >= 780.0;
 
-    let table_pane = div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .flex()
-        .flex_col()
-        .when(is_glass, |s| {
-            s.rounded(px(14.0))
-                .bg(t.pane_bg())
-                .border_1()
-                .border_color(t.pane_border())
-                .shadow(t.pane_shadow())
-                .overflow_hidden()
-        })
-        .child(render_table_header(
-            app,
-            t,
-            show_author,
-            show_reviewer,
-            show_branch,
-            show_size,
-            cx,
-        ))
-        .child(render_table_body(
-            app,
-            t,
-            show_author,
-            show_reviewer,
-            show_branch,
-            show_size,
-            cx,
-        ));
+    let table_header = render_table_header(
+        app,
+        t,
+        show_author,
+        show_reviewer,
+        show_branch,
+        show_size,
+        cx,
+    );
+    let table_body = render_table_body(
+        app,
+        t,
+        show_author,
+        show_reviewer,
+        show_branch,
+        show_size,
+        cx,
+    );
+
+    let left_col = if is_glass {
+        // Column headers float cleanly ABOVE the rounded glass card — zero separating line inside the card
+        let table_card = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .rounded(px(14.0))
+            .bg(t.pane_bg())
+            .border_1()
+            .border_color(t.pane_border())
+            .shadow(t.pane_shadow())
+            .overflow_hidden()
+            .child(table_body);
+
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(table_header)
+            .child(table_card)
+    } else {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(table_header)
+            .child(table_body)
+    };
 
     let mut body = div()
         .flex_1()
@@ -96,7 +117,7 @@ pub fn render_list_screen(
         .flex()
         .flex_row()
         .when(is_glass, |s| s.px_2p5().gap_2p5())
-        .child(table_pane);
+        .child(left_col);
 
     if app.preview_on {
         body = body.child(
@@ -104,16 +125,25 @@ pub fn render_list_screen(
                 .w(px(preview_w))
                 .flex_none()
                 .h_full()
-                .when(is_glass, |s| {
-                    s.rounded(px(14.0))
-                        .bg(t.pane_bg())
-                        .border_1()
-                        .border_color(t.pane_border())
-                        .shadow(t.pane_shadow())
-                        .overflow_hidden()
-                })
-                .when(!is_glass, |s| s.border_l_1().border_color(t.border))
-                .child(crate::ui::pr_view::render_preview_pane(app, cx)),
+                .flex()
+                .flex_col()
+                .when(is_glass, |s| s.pt(px(28.0)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .when(is_glass, |s| {
+                            s.rounded(px(14.0))
+                                .bg(t.pane_bg())
+                                .border_1()
+                                .border_color(t.pane_border())
+                                .shadow(t.pane_shadow())
+                                .overflow_hidden()
+                        })
+                        .when(!is_glass, |s| s.border_l_1().border_color(t.border))
+                        .child(crate::ui::pr_view::render_preview_pane(app, cx)),
+                ),
         );
     }
 
@@ -260,7 +290,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .items_center()
             .justify_between()
             .flex_none()
-            .w(px(268.0))
+            .w(px(256.0))
             .h(px(30.0))
             .pl_3p5()
             .pr_2()
@@ -321,7 +351,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .justify_between()
             .gap_2()
             .h(px(30.0))
-            .min_w(px(236.0))
+            .min_w(px(256.0))
             .max_w(px(380.0))
             .pl_3()
             .pr_1p5()
@@ -381,13 +411,14 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .flex()
             .items_center()
             .justify_between()
-            .w(px(236.0))
+            .w(px(256.0))
             .h(px(30.0))
             .pl_3p5()
             .pr_2()
             .rounded_full()
             .bg(t.chrome_surface())
-            .when(!is_glass, |s| s.border_1().border_color(t.border))
+            .border_1()
+            .border_color(if is_glass { TRANSPARENT } else { t.border })
             .hover(move |s| s.bg(t.surface_hover))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.filter_mode = true;
@@ -571,14 +602,13 @@ fn render_table_header(
     let is_glass = crate::theme::current_material().is_glass();
     let mut row = div()
         .w_full()
-        .h(px(34.0))
-        .px(if is_glass { px(27.0) } else { px(24.0) })
+        .h(if is_glass { px(28.0) } else { px(34.0) })
+        .px(if is_glass { px(28.0) } else { px(24.0) })
         .flex()
         .flex_row()
         .items_center()
         .gap_5()
-        .border_b_1()
-        .border_color(if is_glass { t.divider } else { t.border })
+        .when(!is_glass, |s| s.border_b_1().border_color(t.border))
         .child(hdr_btn(SortColumn::Status, Some(COL_STATUS), false, cx))
         .child(hdr_btn(SortColumn::Repo, Some(COL_REPO), false, cx))
         .child(hdr_btn(SortColumn::Number, Some(COL_NUM), true, cx))
@@ -686,7 +716,7 @@ fn render_table_body(
     div()
         .flex_1()
         .w_full()
-        .when(is_glass, |s| s.py_1())
+        .when(is_glass, |s| s.py_2())
         .overflow_hidden()
         .child(
             uniform_list(

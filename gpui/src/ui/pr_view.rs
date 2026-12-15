@@ -314,10 +314,9 @@ pub fn render_preview_pane(
         .flex_col()
         .child(
             div()
-                .px_5()
-                .py_3()
-                .border_b_1()
-                .border_color(t.border)
+                .px_6()
+                .pt_4()
+                .pb_2()
                 .flex()
                 .items_center()
                 .justify_between()

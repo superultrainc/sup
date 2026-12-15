@@ -154,6 +154,58 @@ pub struct SupApp {
     pub pointer_active: bool,
 }
 
+/// Standard macOS text-field backward deletion:
+/// - `⌘+Backspace`: delete to start of current line (or clear single-line input)
+/// - `⌥+Backspace`: delete previous word
+/// - `Backspace`: delete one character
+fn edit_backspace(buf: &mut String, mods: gpui::Modifiers, multiline: bool) {
+    if mods.platform {
+        if multiline {
+            if buf.ends_with('\n') {
+                buf.pop();
+            } else if let Some(nl) = buf.rfind('\n') {
+                buf.truncate(nl + 1);
+            } else {
+                buf.clear();
+            }
+        } else {
+            buf.clear();
+        }
+    } else if mods.alt {
+        delete_word_backward(buf);
+    } else {
+        buf.pop();
+    }
+}
+
+fn delete_word_backward(buf: &mut String) {
+    while let Some(c) = buf.chars().last() {
+        if c == '\n' {
+            break;
+        }
+        if c.is_whitespace() {
+            buf.pop();
+        } else {
+            break;
+        }
+    }
+    while let Some(c) = buf.chars().last() {
+        if c.is_whitespace() || c == '\n' {
+            break;
+        }
+        buf.pop();
+    }
+}
+
+fn read_clipboard_text(cx: &Context<SupApp>, single_line: bool) -> Option<String> {
+    let raw = cx.read_from_clipboard()?.text()?;
+    if single_line {
+        Some(raw.replace(['\r', '\n'], " "))
+    } else {
+        Some(raw.replace("\r\n", "\n"))
+    }
+}
+
 impl SupApp {
     pub fn new(cfg: LaunchConfig, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
@@ -1378,13 +1430,15 @@ impl SupApp {
                     }
                 }
                 "backspace" => {
-                    if mods.platform {
-                        s.query.clear();
-                    } else {
-                        s.query.pop();
+                    edit_backspace(&mut s.query, mods, false);
+                }
+                "w" if mods.control => delete_word_backward(&mut s.query),
+                "u" if mods.control => s.query.clear(),
+                "v" if mods.platform => {
+                    if let Some(pasted) = read_clipboard_text(cx, true) {
+                        s.query.push_str(&pasted);
                     }
                 }
-                "u" if mods.control => s.query.clear(),
                 _ => {
                     if !mods.control
                         && !mods.platform
@@ -2445,12 +2499,22 @@ impl SupApp {
                     }
                 }
                 "backspace" => {
-                    tm.query.pop();
+                    edit_backspace(&mut tm.query, mods, false);
+                    tm.cursor = 0;
+                }
+                "w" if mods.control => {
+                    delete_word_backward(&mut tm.query);
                     tm.cursor = 0;
                 }
                 "u" if mods.control => {
                     tm.query.clear();
                     tm.cursor = 0;
+                }
+                "v" if mods.platform => {
+                    if let Some(pasted) = read_clipboard_text(cx, true) {
+                        tm.query.push_str(&pasted);
+                        tm.cursor = 0;
+                    }
                 }
                 _ => {
                     if !mods.control
@@ -2517,16 +2581,22 @@ impl SupApp {
                 }
             }
             "backspace" => {
-                if mods.platform {
-                    p.query.clear();
-                } else {
-                    p.query.pop();
-                }
+                edit_backspace(&mut p.query, mods, false);
+                p.cursor = 0;
+            }
+            "w" if mods.control => {
+                delete_word_backward(&mut p.query);
                 p.cursor = 0;
             }
             "u" if mods.control => {
                 p.query.clear();
                 p.cursor = 0;
+            }
+            "v" if mods.platform => {
+                if let Some(pasted) = read_clipboard_text(cx, true) {
+                    p.query.push_str(&pasted);
+                    p.cursor = 0;
+                }
             }
             _ => {
                 if !mods.control
@@ -2698,9 +2768,15 @@ impl SupApp {
         match key {
             "enter" => cm.body.push('\n'),
             "backspace" => {
-                cm.body.pop();
+                edit_backspace(&mut cm.body, mods, true);
             }
+            "w" if mods.control => delete_word_backward(&mut cm.body),
             "u" if mods.control => cm.body.clear(),
+            "v" if mods.platform => {
+                if let Some(pasted) = read_clipboard_text(cx, false) {
+                    cm.body.push_str(&pasted);
+                }
+            }
             _ => {
                 if !mods.control
                     && !mods.platform
@@ -2754,12 +2830,22 @@ impl SupApp {
                 }
             }
             "backspace" => {
-                pk.query.pop();
+                edit_backspace(&mut pk.query, mods, false);
+                pk.cursor = 0;
+            }
+            "w" if mods.control => {
+                delete_word_backward(&mut pk.query);
                 pk.cursor = 0;
             }
             "u" if mods.control => {
                 pk.query.clear();
                 pk.cursor = 0;
+            }
+            "v" if mods.platform => {
+                if let Some(pasted) = read_clipboard_text(cx, true) {
+                    pk.query.push_str(&pasted);
+                    pk.cursor = 0;
+                }
             }
             _ => {
                 if !mods.control
@@ -2789,13 +2875,28 @@ impl SupApp {
             cx.quit();
             return;
         }
+        let any_text_input_active = self.palette.is_some()
+            || self.theme_modal.is_some()
+            || self.comment_modal.is_some()
+            || self.picker_modal.is_some()
+            || self.filter_mode
+            || self
+                .detail
+                .as_ref()
+                .and_then(|v| v.search.as_ref())
+                .is_some_and(|s| s.typing);
+
         // Let macOS Command shortcuts (Cmd+H, Opt+Cmd+H, Cmd+Q, Cmd+W, Cmd+M, Cmd+N,
-        // Cmd+K, Cmd+,, Cmd+R, Cmd+F, Cmd+C/V/X/A/Z, Ctrl+Cmd+F) flow to GPUI's menu & action keymap.
+        // Cmd+K, Cmd+,, Cmd+R, Cmd+F, Ctrl+Cmd+F) flow to GPUI's menu & action keymap —
+        // EXCEPT Cmd+Backspace (clear line) and Cmd+V (paste) when a text field is focused!
         if mods.platform {
             if key == "enter" && self.comment_modal.is_some() {
                 self.submit_comment_modal(cx);
+                return;
             }
-            return;
+            if !(any_text_input_active && (key == "backspace" || key == "v")) {
+                return;
+            }
         }
 
         if self.palette.is_some() {
@@ -2872,11 +2973,12 @@ impl SupApp {
                     cx.notify();
                 }
                 "backspace" => {
-                    if mods.platform {
-                        self.filter.filter_text.clear();
-                    } else {
-                        self.filter.filter_text.pop();
-                    }
+                    edit_backspace(&mut self.filter.filter_text, mods, false);
+                    self.apply_filter(false);
+                    cx.notify();
+                }
+                "w" if mods.control => {
+                    delete_word_backward(&mut self.filter.filter_text);
                     self.apply_filter(false);
                     cx.notify();
                 }
@@ -2884,6 +2986,13 @@ impl SupApp {
                     self.filter.filter_text.clear();
                     self.apply_filter(false);
                     cx.notify();
+                }
+                "v" if mods.platform => {
+                    if let Some(pasted) = read_clipboard_text(cx, true) {
+                        self.filter.filter_text.push_str(&pasted);
+                        self.apply_filter(false);
+                        cx.notify();
+                    }
                 }
                 _ => {
                     if !mods.control

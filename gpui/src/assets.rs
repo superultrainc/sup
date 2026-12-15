@@ -38,6 +38,34 @@ const EXTERNAL_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16"
 <path d="M9.25 3H13V6.75M13 3L7.5 8.5" stroke="#FFFFFF" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>"##;
 
+const CHEVRON_DOWN_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M4.25 6.25L8 10L11.75 6.25" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"##;
+
+const CHEVRON_UP_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M4.25 9.75L8 6L11.75 9.75" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"##;
+
+const X_MARK_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round"/>
+</svg>"##;
+
+const CHECK_MARK_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M3.5 8.5L6.5 11.5L12.5 4.75" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"##;
+
+const EXPAND_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M9.5 3.5H12.5V6.5M6.5 12.5H3.5V9.5M12.5 3.5L8.75 7.25M3.5 12.5L7.25 8.75" stroke="#FFFFFF" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"##;
+
+const COMMENT_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M3 3.75H13V10.75H6.5L3.5 13.25V10.75H3V3.75Z" stroke="#FFFFFF" stroke-width="1.35" stroke-linejoin="round"/>
+</svg>"##;
+
+const SORT_ARROWS_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M5.25 6.25L8 3.5L10.75 6.25M5.25 9.75L8 12.5L10.75 9.75" stroke="#FFFFFF" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"##;
+
 pub struct SupAssets;
 
 impl AssetSource for SupAssets {
@@ -50,6 +78,13 @@ impl AssetSource for SupAssets {
             "icons/theme.svg" => Some(THEME_SVG),
             "icons/copy.svg" => Some(COPY_SVG),
             "icons/external.svg" => Some(EXTERNAL_SVG),
+            "icons/chevron-down.svg" => Some(CHEVRON_DOWN_SVG),
+            "icons/chevron-up.svg" => Some(CHEVRON_UP_SVG),
+            "icons/x-mark.svg" => Some(X_MARK_SVG),
+            "icons/check-mark.svg" => Some(CHECK_MARK_SVG),
+            "icons/expand.svg" => Some(EXPAND_SVG),
+            "icons/comment.svg" => Some(COMMENT_SVG),
+            "icons/sort-arrows.svg" => Some(SORT_ARROWS_SVG),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
@@ -64,6 +99,13 @@ impl AssetSource for SupAssets {
             "icons/theme.svg".into(),
             "icons/copy.svg".into(),
             "icons/external.svg".into(),
+            "icons/chevron-down.svg".into(),
+            "icons/chevron-up.svg".into(),
+            "icons/x-mark.svg".into(),
+            "icons/check-mark.svg".into(),
+            "icons/expand.svg".into(),
+            "icons/comment.svg".into(),
+            "icons/sort-arrows.svg".into(),
         ])
     }
 }
@@ -120,6 +162,7 @@ pub fn theme_icon(size_px: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
+#[allow(dead_code)]
 pub fn copy_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/copy.svg")
@@ -132,6 +175,69 @@ pub fn copy_icon(size_px: f32, color: Rgba) -> impl IntoElement {
 pub fn external_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/external.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn chevron_down_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/chevron-down.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn chevron_up_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/chevron-up.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn x_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/x-mark.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn check_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/check-mark.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn expand_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/expand.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn comment_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/comment.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn sort_arrows_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/sort-arrows.svg")
         .w(px(size_px))
         .h(px(size_px))
         .flex_none()

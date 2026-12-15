@@ -335,6 +335,7 @@ impl SupApp {
         self.filtered.get(self.cursor).cloned()
     }
 
+    #[allow(dead_code)]
     pub fn freshness_text(&self) -> Option<String> {
         let t = self.last_refresh?;
         let elapsed = t.elapsed();

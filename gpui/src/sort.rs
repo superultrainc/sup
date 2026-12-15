@@ -101,6 +101,7 @@ impl SortState {
     }
 
     /// Marks the sorted column header: `↓` natural order, `↑` reversed.
+    #[allow(dead_code)]
     pub fn header_label(&self, header: &str) -> String {
         if self.by.header() != header {
             return header.to_string();

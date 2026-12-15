@@ -397,9 +397,9 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         pill: 0xe9edf7,
         accent: 0x2457ec,
         red: 0xb5202c,
-        green: 0x225a22,
-        yellow: 0x9a6200,
-        blue: 0x2854e9,
+        green: 0x267330,
+        yellow: 0xb36800,
+        blue: 0x5758a8,
         magenta: 0x6e46db,
         cyan: 0x316e7e,
     },
@@ -670,9 +670,9 @@ impl Theme {
 
             let text_bright = mix(fg, white, 0.40);
             let text = fg;
-            let text_secondary = mix(fg, bg, 0.16);
-            let muted = mix(fg, bg, 0.34);
-            let faint = mix(fg, bg, 0.50);
+            let text_secondary = mix(fg, bg, 0.14);
+            let muted = mix(fg, bg, 0.27);
+            let faint = mix(fg, bg, 0.39);
 
             let accent_bg = mix(bg, accent, 0.17);
             let green_bright = mix(green, white, 0.18);
@@ -719,9 +719,9 @@ impl Theme {
                 del_emph: mix(bg, red, 0.25),
                 del_bar: red,
                 del_num: red_bright,
-                sep_bg: mix(bg, blue, 0.11),
+                sep_bg: mix(bg, fg, 0.032),
                 sep_fg: muted,
-                empty_bg: mix(bg, fg, 0.025),
+                empty_bg: mix(bg, fg, 0.024),
                 branch_bg: mix(bg, blue, 0.15),
                 branch_fg: mix(blue, white, 0.18),
                 author_band: mix(bg, accent, 0.10),
@@ -744,9 +744,9 @@ impl Theme {
 
             let text_bright = mix(fg, black, 0.25);
             let text = fg;
-            let text_secondary = mix(fg, bg, 0.16);
-            let muted = mix(fg, bg, 0.34);
-            let faint = mix(fg, bg, 0.46);
+            let text_secondary = mix(fg, bg, 0.14);
+            let muted = mix(fg, bg, 0.28);
+            let faint = mix(fg, bg, 0.36);
 
             let accent_bg = mix(bg, accent, 0.12);
             let green_bright = mix(green, black, 0.10);

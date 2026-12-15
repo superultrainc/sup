@@ -1,24 +1,40 @@
 //! PR list view: calm, breathable typography-first desktop UI supporting all 34 Rex themes (Dark & Light)
 //! with virtualized `uniform_list`, official `sup` SVG logo, GPU spinning loader, and top-right filter.
 
+use std::sync::OnceLock;
+
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::*, px, uniform_list,
+    AnyElement, Context, FontFeatureTag, FontFeatures, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, Styled, Window, div, prelude::*, px, uniform_list,
 };
 
-use crate::assets::{refresh_icon, search_icon, spinner_icon, sup_logo, theme_icon};
+use crate::assets::{
+    chevron_down_icon, chevron_up_icon, refresh_icon, search_icon, sort_arrows_icon, spinner_icon,
+    sup_logo, theme_icon,
+};
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
-use crate::theme::{Theme, current_theme};
+use crate::theme::{Theme, current_theme, mix};
 use crate::ui::SupApp;
 
+fn tabular_nums() -> FontFeatures {
+    static TNUM: OnceLock<FontFeatures> = OnceLock::new();
+    TNUM.get_or_init(|| {
+        FontFeatures::new([(
+            FontFeatureTag::new(*b"tnum").expect("valid tnum tag"),
+            1,
+        )])
+    })
+    .clone()
+}
+
 const COL_STATUS: f32 = 100.0;
-const COL_REPO: f32 = 152.0;
-const COL_NUM: f32 = 54.0;
-const COL_AUTHOR: f32 = 124.0;
-const COL_REVIEWER: f32 = 124.0;
+const COL_REPO: f32 = 136.0;
+const COL_NUM: f32 = 60.0;
+const COL_AUTHOR: f32 = 132.0;
+const COL_REVIEWER: f32 = 132.0;
 const COL_BRANCH: f32 = 180.0;
-const COL_SIZE: f32 = 96.0;
+const COL_SIZE: f32 = 112.0;
 
 pub fn render_list_screen(
     app: &mut SupApp,
@@ -139,7 +155,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 .items_center()
                 .min_w_0()
                 .flex_1()
-                .child(div().w(px(1.5)).h(px(14.0)).rounded_xs().bg(t.accent))
+                .child(div().w(px(1.5)).h(px(14.0)).bg(t.accent))
                 .child(
                     div()
                         .ml_1p5()
@@ -166,7 +182,6 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                         .ml_0p5()
                         .w(px(1.5))
                         .h(px(14.0))
-                        .rounded_xs()
                         .bg(t.accent),
                 )
         };
@@ -179,7 +194,6 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .w(px(260.0))
             .h(px(28.0))
             .px_2p5()
-            .rounded_md()
             .bg(t.bg)
             .border_1()
             .border_color(t.accent)
@@ -200,7 +214,6 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 div()
                     .px_2()
                     .py_0p5()
-                    .rounded_sm()
                     .bg(t.accent_bg)
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
@@ -214,7 +227,6 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 .cursor_pointer()
                 .px_1p5()
                 .py_0p5()
-                .rounded_sm()
                 .text_xs()
                 .text_color(t.muted)
                 .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
@@ -256,35 +268,13 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .into_any_element()
     };
 
-    // Right: quiet icon-only controls + top-right filter bar
+    // Right: pure vector icon controls + top-right filter bar (⌘K lives in the footer)
     let right = div()
         .flex()
         .flex_row()
         .items_center()
         .gap_1()
         .flex_none()
-        .child(
-            div()
-                .id("btn-palette")
-                .cursor_pointer()
-                .h(px(26.0))
-                .px_2()
-                .rounded_sm()
-                .flex()
-                .items_center()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if app.palette.is_some() {
-                    t.accent
-                } else {
-                    t.muted
-                })
-                .hover(move |s| s.bg(t.surface_alt).text_color(t.text_bright))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.open_palette(cx);
-                }))
-                .child("⌘K"),
-        )
         .child(
             div()
                 .id("btn-theme")
@@ -314,7 +304,6 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 .cursor_pointer()
                 .w(px(26.0))
                 .h(px(26.0))
-                .rounded_sm()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -361,23 +350,52 @@ fn render_table_header(
     let hdr_btn =
         |col: SortColumn, width: Option<f32>, align_right: bool, cx: &mut Context<SupApp>| {
             let active = sort.by == col;
-            let label = sort.header_label(col.header());
+            let label = col.header();
+            let grp = SharedString::from(format!("hdr-grp-{}", col.name()));
             let mut el = div()
                 .id(SharedString::from(format!("hdr-{}", col.name())))
+                .group(grp.clone())
                 .cursor_pointer()
                 .flex()
                 .items_center()
+                .gap(px(6.0))
                 .text_size(px(10.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if active { t.accent } else { t.faint })
                 .hover(move |s| s.text_color(t.text))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pick_sort(col, cx);
-                }))
-                .child(label);
+                }));
+
             if align_right {
                 el = el.justify_end();
             }
+
+            // Always place the sort chevron 5pt AFTER its label inside one tight group;
+            // right-align the whole group for numeric columns so icons never detach.
+            let icon = if active {
+                div()
+                    .w(px(10.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(if sort.reverse {
+                        chevron_up_icon(10.0, t.accent).into_any_element()
+                    } else {
+                        chevron_down_icon(10.0, t.accent).into_any_element()
+                    })
+            } else {
+                div()
+                    .w(px(10.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(0.65)
+                    .group_hover(grp, |s| s.opacity(1.0))
+                    .child(sort_arrows_icon(10.0, t.muted))
+            };
+            el = el.gap(px(5.0)).child(label).child(icon);
+
             if let Some(w) = width {
                 el = el.w(px(w)).flex_none();
             } else {
@@ -385,6 +403,54 @@ fn render_table_header(
             }
             el
         };
+
+    // Single unified right-aligned "+/−" header with trailing sort chevron
+    let size_active = sort.by == SortColumn::Size;
+    let size_hdr = div()
+        .id("hdr-size")
+        .group("hdr-grp-size")
+        .cursor_pointer()
+        .w(px(COL_SIZE))
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(px(5.0))
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(if size_active { t.accent } else { t.faint })
+        .hover(move |s| s.text_color(t.text))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.pick_sort(SortColumn::Size, cx);
+        }))
+        .child("+/−")
+        .when(size_active, |s| {
+            s.child(
+                div()
+                    .w(px(10.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(if sort.reverse {
+                        chevron_up_icon(10.0, t.accent).into_any_element()
+                    } else {
+                        chevron_down_icon(10.0, t.accent).into_any_element()
+                    }),
+            )
+        })
+        .when(!size_active, |s| {
+            s.child(
+                div()
+                    .w(px(10.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(0.65)
+                    .group_hover("hdr-grp-size", |g| g.opacity(1.0))
+                    .child(sort_arrows_icon(10.0, t.muted)),
+            )
+        });
 
     let mut row = div()
         .w_full()
@@ -416,7 +482,7 @@ fn render_table_header(
     if show_branch {
         row = row.child(hdr_btn(SortColumn::Branch, Some(COL_BRANCH), false, cx));
     }
-    row = row.child(hdr_btn(SortColumn::Size, Some(COL_SIZE), true, cx));
+    row = row.child(size_hdr);
 
     row.into_any_element()
 }
@@ -565,7 +631,7 @@ fn render_pr_row(
         .id(ix)
         .relative()
         .w_full()
-        .h(px(42.0))
+        .h(px(38.0))
         .px_6()
         .flex()
         .flex_row()
@@ -583,7 +649,6 @@ fn render_pr_row(
                     .top_1p5()
                     .bottom_1p5()
                     .w(px(3.0))
-                    .rounded_r_sm()
                     .bg(t.accent),
             )
         })
@@ -597,17 +662,14 @@ fn render_pr_row(
                 this.open_selected_pr(false, cx);
             }
         }))
-        // Pure typographic status label — no dot, no containing pill
+        // Pure typographic status label — identical weight in selected & unselected rows
         .child(
             div()
                 .w(px(COL_STATUS))
                 .flex_none()
-                .text_size(px(12.0))
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
+                .text_size(px(12.5))
+                .line_height(px(20.0))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(status_fg)
                 .child(kind.label()),
         )
@@ -620,24 +682,25 @@ fn render_pr_row(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(px(12.5))
+                .line_height(px(20.0))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(if selected { t.text_secondary } else { t.muted })
                 .child(pr.repository.name.clone()),
         )
-        // PR number (directly left of title)
+        // PR number (directly left of title, tabular UI numerals for exact baseline lock)
         .child(
             div()
                 .w(px(COL_NUM))
                 .flex_none()
                 .flex()
                 .justify_end()
-                .pt(px(1.0))
-                .text_size(px(12.0))
-                .font_family("SF Mono")
-                .text_color(if selected { t.muted } else { t.faint })
+                .text_size(px(12.5))
+                .line_height(px(20.0))
+                .font_features(tabular_nums())
+                .text_color(if selected { t.text_secondary } else { t.faint })
                 .child(format!("#{}", pr.number)),
         )
-        // Title (primary typographic anchor)
+        // Title (primary typographic anchor — identical weight on selection so text never shifts)
         .child(
             div()
                 .flex_1()
@@ -646,11 +709,8 @@ fn render_pr_row(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(px(13.5))
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
+                .line_height(px(20.0))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(title_color)
                 .child(pr.title.clone()),
         );
@@ -663,7 +723,8 @@ fn render_pr_row(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(12.0))
+                .text_size(px(12.5))
+                .line_height(px(20.0))
                 .text_color(if selected { t.text_secondary } else { t.muted })
                 .child(pr.author_login().to_string()),
         );
@@ -677,7 +738,8 @@ fn render_pr_row(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(12.0))
+                .text_size(px(12.5))
+                .line_height(px(20.0))
                 .text_color(if reviewer.is_empty() {
                     t.faint
                 } else if selected {
@@ -697,25 +759,51 @@ fn render_pr_row(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(11.0))
+                .text_size(px(11.5))
+                .line_height(px(20.0))
                 .font_family("Menlo")
                 .text_color(if selected { t.muted } else { t.faint })
                 .child(pr.head_ref_name.clone()),
         );
     }
 
-    // +/- stats (monospaced tabular; +0 / -0 muted)
+    // +/- stats (separate fixed-width right-aligned tabular columns matching row baseline)
     let stats_el = if pr.partial {
         div()
             .w(px(COL_SIZE))
             .flex_none()
             .flex()
             .justify_end()
-            .text_xs()
-            .font_family("Menlo")
+            .text_size(px(12.5))
+            .line_height(px(20.0))
+            .font_features(tabular_nums())
             .text_color(t.faint)
             .child("—")
     } else {
+        let add_txt = if pr.additions == 0 {
+            "0".to_string()
+        } else {
+            format!("+{}", pr.additions)
+        };
+        let del_txt = if pr.deletions == 0 {
+            "0".to_string()
+        } else {
+            format!("−{}", pr.deletions)
+        };
+        let add_col = if is_draft || pr.additions == 0 {
+            t.faint
+        } else if selected {
+            t.green_bright
+        } else {
+            mix(t.green_bright, t.muted, 0.22)
+        };
+        let del_col = if is_draft || pr.deletions == 0 {
+            t.faint
+        } else if selected {
+            t.red_bright
+        } else {
+            mix(t.red_bright, t.muted, 0.22)
+        };
         div()
             .w(px(COL_SIZE))
             .flex_none()
@@ -723,32 +811,26 @@ fn render_pr_row(
             .flex_row()
             .items_center()
             .justify_end()
-            .pt(px(1.0))
-            .gap_1p5()
+            .gap_2()
             .text_size(px(12.0))
-            .font_family("SF Mono")
-            .font_weight(if selected {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::NORMAL
-            })
+            .line_height(px(20.0))
+            .font_features(tabular_nums())
+            .font_weight(FontWeight::NORMAL)
             .child(
                 div()
-                    .text_color(if is_draft || pr.additions == 0 {
-                        t.faint
-                    } else {
-                        t.green_bright
-                    })
-                    .child(format!("+{}", pr.additions)),
+                    .w(px(54.0))
+                    .flex()
+                    .justify_end()
+                    .text_color(add_col)
+                    .child(add_txt),
             )
             .child(
                 div()
-                    .text_color(if is_draft || pr.deletions == 0 {
-                        t.faint
-                    } else {
-                        t.red_bright
-                    })
-                    .child(format!("-{}", pr.deletions)),
+                    .w(px(46.0))
+                    .flex()
+                    .justify_end()
+                    .text_color(del_col)
+                    .child(del_txt),
             )
     };
     row = row.child(stats_el);
@@ -805,6 +887,15 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
             );
     }
 
+    let sort_desc = if app.sort.reverse {
+        format!("Sorted by {} ↑", app.sort.by.name())
+    } else {
+        format!("Sorted by {}", app.sort.by.name())
+    };
+    left = left
+        .child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
+        .child(div().text_xs().text_color(t.faint).child(sort_desc));
+
     if let Some(status) = &app.action_status {
         let is_err = status.starts_with("Error");
         left = left
@@ -838,10 +929,6 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
                         )),
                 ),
         );
-    } else if let Some(fresh) = app.freshness_text() {
-        left = left
-            .child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
-            .child(div().text_xs().text_color(t.faint).child(fresh));
     }
 
     let hint = |k: &'static str, desc: &'static str| {
@@ -984,7 +1071,6 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
                 .id("help-card")
                 .on_click(|_, _, _| {})
                 .p_6()
-                .rounded_xl()
                 .bg(t.surface)
                 .border_1()
                 .border_color(t.border_strong)

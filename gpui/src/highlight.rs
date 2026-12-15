@@ -83,6 +83,14 @@ fn syntect_to_rgba(style: Style, ui_theme: Theme) -> Rgba {
         if c.r > 220 && c.g < 140 && c.b < 140 {
             return ui_theme.text_secondary;
         }
+        // Lift dim low-saturation comment grays (#747369 in base16-eighties) to
+        // full-opacity secondary foreground so comments maintain >= 4.5:1 contrast
+        // on both addition and deletion diff backgrounds.
+        let max_c = c.r.max(c.g).max(c.b);
+        let min_c = c.r.min(c.g).min(c.b);
+        if max_c < 155 && max_c.saturating_sub(min_c) < 35 {
+            return ui_theme.text_secondary;
+        }
     } else if c.r < 55 && c.g < 55 && c.b < 55 {
         return ui_theme.text;
     }

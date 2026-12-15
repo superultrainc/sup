@@ -488,6 +488,18 @@ fn changed_spans(toks: &[WordToken<'_>], keep: &[bool]) -> Vec<Span> {
         out.push(s);
         i += 1;
     }
+    // Coalesce fragmented multi-island highlights on a short rewritten expression
+    // (e.g. `delete(p.inflight, j.ID)` or `[j.ID] = res`) into one clean highlight run.
+    if out.len() >= 2 {
+        let first = out.first().unwrap().start;
+        let last = out.last().unwrap().end;
+        if last.saturating_sub(first) <= 36 {
+            return vec![Span {
+                start: first,
+                end: last,
+            }];
+        }
+    }
     out
 }
 

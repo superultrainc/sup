@@ -296,8 +296,8 @@
         "headRefOid": "022adf1",
         "updatedAt": "2026-12-15T09:56:30.239194-05:00",
         "isDraft": false,
-        "additions": 34,
-        "deletions": 89,
+        "additions": 4,
+        "deletions": 11,
         "author": {
           "login": "alex"
         },
@@ -325,7 +325,7 @@
       },
       "detail": {
         "title": "Fix memory leak in worker pool",
-        "body": "Fixes the slow leak we saw in the worker pool on the nightly soak test (SU-2231).\n\n![Pool memory over 12h: before (red) and after (green)](demo:memory)\n\nEach finished job left its result channel referenced from the pool's `inflight` map, so memory grew by about 4 MB per 10k jobs. Entries are now removed when the job completes, and the old `Drain` helper that papered over it is gone.\n\nBefore: RSS 1.9 GB after 12h.\nAfter: flat at 310 MB.",
+        "body": "Fixes the slow leak we saw in the worker pool on the nightly soak test (SU-2231).\n\n![Pool memory over 12h: before (red) and after (green)](demo:memory)\n\nEach finished job left its result channel referenced from the pool's `inflight` map, so memory grew by about 4 MB per 10k jobs. Entries are now removed when the job completes, and the old `Drain` helper that papered over it is gone.",
         "bodyHTML": "",
         "url": "",
         "state": "OPEN",
@@ -336,8 +336,8 @@
         },
         "baseRefName": "main",
         "headRefName": "fix/worker-memory",
-        "additions": 34,
-        "deletions": 89,
+        "additions": 4,
+        "deletions": 11,
         "changedFiles": 2,
         "reviewDecision": "CHANGES_REQUESTED",
         "mergeable": "MERGEABLE",
@@ -505,7 +505,7 @@
                     "body": "What about jobs that panic? This line is skipped if Execute panics.",
                     "bodyHTML": "",
                     "createdAt": "2026-12-14T04:09:30.239956-05:00",
-                    "diffHunk": "@@ -41,15 +41,6 @@ func (p *Pool) run(j *Job) {\n \tres := j.Execute(ctx)\n-\tp.mu.Lock()\n-\tp.inflight[j.ID] = res\n-\tp.mu.Unlock()\n+\tp.mu.Lock()\n+\tdelete(p.inflight, j.ID)"
+                    "diffHunk": "@@ -41,6 +41,6 @@ func (p *Pool) run(j *Job) {\n \tres := j.Execute(ctx)\n \tp.mu.Lock()\n-\tp.inflight[j.ID] = res\n+\tdelete(p.inflight, j.ID)"
                   }
                 ]
               }
@@ -513,7 +513,7 @@
           ]
         }
       },
-      "patch": "diff --git a/internal/pool/pool.go b/internal/pool/pool.go\nindex 00336a9..54b2cbf 100644\n--- a/internal/pool/pool.go\n+++ b/internal/pool/pool.go\n@@ -41,15 +41,6 @@ func (p *Pool) run(j *Job) {\n \tres := j.Execute(ctx)\n-\tp.mu.Lock()\n-\tp.inflight[j.ID] = res\n-\tp.mu.Unlock()\n+\tp.mu.Lock()\n+\tdelete(p.inflight, j.ID)\n+\tp.mu.Unlock()\n \tj.done <- res\n }\n-\n-// Drain clears results nobody read.\n-func (p *Pool) Drain() {\n-\tp.mu.Lock()\n-\tdefer p.mu.Unlock()\n-\tfor id := range p.inflight {\n-\t\tdelete(p.inflight, id)\n-\t}\n-}\ndiff --git a/internal/pool/pool_test.go b/internal/pool/pool_test.go\nindex 9536fe2..fd0f1a8 100644\n--- a/internal/pool/pool_test.go\n+++ b/internal/pool/pool_test.go\n@@ -60,3 +60,5 @@ func TestPoolRuns(t *testing.T) {\n \tp.Wait()\n-\tp.Drain()\n+\tif n := len(p.inflight); n != 0 {\n+\t\tt.Fatalf(\"inflight = %d, want 0\", n)\n+\t}\n }\n"
+      "patch": "diff --git a/internal/pool/pool.go b/internal/pool/pool.go\nindex 00336a9..54b2cbf 100644\n--- a/internal/pool/pool.go\n+++ b/internal/pool/pool.go\n@@ -41,15 +41,6 @@ func (p *Pool) run(j *Job) {\n \tres := j.Execute(ctx)\n \tp.mu.Lock()\n-\tp.inflight[j.ID] = res\n+\tdelete(p.inflight, j.ID)\n \tp.mu.Unlock()\n \tj.done <- res\n }\n-\n-// Drain clears results nobody read.\n-func (p *Pool) Drain() {\n-\tp.mu.Lock()\n-\tdefer p.mu.Unlock()\n-\tfor id := range p.inflight {\n-\t\tdelete(p.inflight, id)\n-\t}\n-}\ndiff --git a/internal/pool/pool_test.go b/internal/pool/pool_test.go\nindex 9536fe2..fd0f1a8 100644\n--- a/internal/pool/pool_test.go\n+++ b/internal/pool/pool_test.go\n@@ -60,3 +60,5 @@ func TestPoolRuns(t *testing.T) {\n \tp.Wait()\n-\tp.Drain()\n+\tif n := len(p.inflight); n != 0 {\n+\t\tt.Fatalf(\"inflight = %d, want 0\", n)\n+\t}\n }\n"
     },
     {
       "pr": {

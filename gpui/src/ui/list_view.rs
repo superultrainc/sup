@@ -5,7 +5,8 @@ use std::sync::OnceLock;
 
 use gpui::{
     AnyElement, Context, FontFeatureTag, FontFeatures, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Styled, Window, div, prelude::*, px, uniform_list,
+    ParentElement, SharedString, Styled, Window, WindowControlArea, div, prelude::*, px,
+    uniform_list,
 };
 
 use crate::assets::{
@@ -292,7 +293,9 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
     div()
         .w_full()
         .h(px(50.0))
-        .px_6()
+        .pl(px(84.0))
+        .pr_6()
+        .window_control_area(WindowControlArea::Drag)
         .flex()
         .flex_row()
         .items_center()

@@ -17,7 +17,7 @@ mod ui;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size,
 };
 use gpui_platform::application;
 
@@ -143,8 +143,9 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             focus: interactive,
             titlebar: Some(TitlebarOptions {
-                title: Some("sup".into()),
-                ..Default::default()
+                title: None,
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(16.0), px(19.0))),
             }),
             ..Default::default()
         };

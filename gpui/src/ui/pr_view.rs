@@ -7,7 +7,7 @@ use chrono::{DateTime, Local, Utc};
 use gpui::{
     AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
     ObjectFit, ParentElement, ScrollHandle, SharedString, Styled, StyledText, UnderlineStyle,
-    Window, div, img, prelude::*, px,
+    Window, WindowControlArea, div, img, prelude::*, px,
 };
 
 use crate::assets::{expand_icon, github_icon, spinner_icon, sup_logo};
@@ -266,8 +266,10 @@ pub fn render_split_preview(
         .bg(current_theme().bg)
         .child(
             div()
-                .h(px(42.0))
-                .px_3()
+                .h(px(50.0))
+                .pl(px(84.0))
+                .pr_3()
+                .window_control_area(WindowControlArea::Drag)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -688,7 +690,11 @@ fn render_pr_header(
             .child("Merge")
     };
 
+    // Top utility row shares the invisible titlebar band (centered with macOS traffic lights at y=19..31)
     let top_row = div()
+        .h(px(36.0))
+        .pl(px(60.0))
+        .window_control_area(WindowControlArea::Drag)
         .flex()
         .flex_row()
         .items_center()
@@ -813,7 +819,7 @@ fn render_pr_header(
     div()
         .w_full()
         .px_6()
-        .pt(px(10.0))
+        .pt(px(7.0))
         .pb(px(8.0))
         .flex()
         .flex_col()

@@ -1493,23 +1493,35 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
         }
         matched_any = true;
 
+        let card_fill = if t.is_dark {
+            crate::theme::with_alpha(crate::theme::hex(0xffffff), 0.065)
+        } else {
+            crate::theme::with_alpha(crate::theme::hex(0xffffff), 0.82)
+        };
+        let card_border = if t.is_dark {
+            crate::theme::with_alpha(crate::theme::hex(0xffffff), 0.06)
+        } else {
+            crate::theme::with_alpha(crate::theme::hex(0x000000), 0.06)
+        };
+
         let mut group_card = div()
             .relative()
             .w_full()
-            .rounded(px(14.0))
+            .rounded(px(16.0))
             .flex()
             .flex_col()
-            .child(squircle_surface(14.0, t.chrome_surface(), t.border, None));
+            .child(squircle_surface(16.0, card_fill, card_border, None));
 
         for (i, (label, key, _)) in filtered.iter().enumerate() {
             if i > 0 {
-                group_card = group_card.child(div().mx_4().h(px(1.0)).bg(t.divider));
+                group_card = group_card.child(div().mx(px(16.0)).h(px(1.0)).bg(t.divider));
             }
             group_card = group_card.child(
                 div()
                     .w_full()
-                    .h(px(40.0))
-                    .px_4()
+                    .h(px(42.0))
+                    .pl(px(16.0))
+                    .pr(px(8.0))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1524,10 +1536,10 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                     )
                     .child(
                         div()
-                            .w(px(108.0))
-                            .h(px(24.0))
-                            .px_3()
-                            .rounded(px(7.0))
+                            .w(px(88.0))
+                            .h(px(26.0))
+                            .px_2p5()
+                            .rounded(px(8.0))
                             .bg(t.keycap_fill())
                             .border_1()
                             .border_color(t.keycap_border())
@@ -1548,13 +1560,13 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap(px(8.0))
                 .child(
                     div()
-                        .px_1()
+                        .px(px(4.0))
                         .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.text_bright)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.muted)
                         .child(*sec_title),
                 )
                 .child(group_card),
@@ -1595,34 +1607,37 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
         }
     };
 
+    // Superwhisper macOS modal grammar: symmetric 16px outer inset on all 4 sides,
+    // 24px continuous squircle shell, 16px continuous SettingsCards, 8px concentric keycaps.
     let card = div()
         .id("help-card")
         .relative()
         .on_click(|_, _, _| {})
-        .w(px(560.0))
-        .h(px(600.0))
-        .rounded(px(22.0))
+        .w(px(520.0))
+        .h(px(580.0))
+        .rounded(px(24.0))
         .shadow(t.modal_shadow())
         .flex()
         .flex_col()
         .child(squircle_surface(
-            22.0,
+            24.0,
             t.modal_surface,
             t.border_strong,
             Some(t.pane_top_highlight()),
         ))
-        // Header: title + crisp circular close button
+        // Header: symmetric 16px left/right/top padding
         .child(
             div()
-                .px_6()
-                .pt_5()
-                .pb_3()
+                .px(px(16.0))
+                .pt(px(16.0))
+                .pb(px(12.0))
                 .flex()
                 .items_center()
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(16.0))
+                        .px(px(4.0))
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.text_bright)
                         .child("Shortcuts"),
@@ -1631,7 +1646,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                     div()
                         .id("help-close-btn")
                         .cursor_pointer()
-                        .size(px(26.0))
+                        .size(px(24.0))
                         .rounded_full()
                         .bg(t.chrome_surface())
                         .flex()
@@ -1643,17 +1658,14 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                             this.help_query.clear();
                             cx.notify();
                         }))
-                        .child(x_icon(11.0, t.muted)),
+                        .child(x_icon(10.5, t.muted)),
                 ),
         )
-        // Rex-style rounded filter bar + subtle caption
+        // Filter capsule aligned cleanly on the exact 16px rail
         .child(
             div()
-                .px_6()
-                .pb_3()
-                .flex()
-                .flex_col()
-                .gap_2()
+                .px(px(16.0))
+                .pb(px(14.0))
                 .child(
                     div()
                         .w_full()
@@ -1720,16 +1732,9 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                                     .child(x_icon(10.0, t.text_secondary)),
                             )
                         }),
-                )
-                .child(
-                    div()
-                        .px_1()
-                        .text_size(px(11.5))
-                        .text_color(t.faint)
-                        .child("Search by action or key, such as ⌘K, Space, or merge."),
                 ),
         )
-        // Scrollable grouped section cards
+        // Scrollable grouped SettingsCards with symmetric 16px left/right/bottom inset inside scroll content
         .child(
             div()
                 .id("help-scroll-body")
@@ -1738,9 +1743,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                 .w_full()
                 .overflow_y_scroll()
                 .track_scroll(&app.help_scroll)
-                .px_6()
-                .pb_6()
-                .child(sections_col),
+                .child(sections_col.px(px(16.0)).pb(px(16.0))),
         );
 
     div()

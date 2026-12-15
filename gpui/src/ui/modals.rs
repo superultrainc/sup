@@ -886,18 +886,6 @@ pub fn render_palette_modal(
                     } else {
                         current_theme().surface
                     })
-                    .when(selected, |s| {
-                        s.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0p5()
-                                .bottom_0p5()
-                                .w(px(3.0))
-                                .rounded_r_sm()
-                                .bg(current_theme().accent),
-                        )
-                    })
                     .when(!selected, |s| s.hover(|h| h.bg(current_theme().surface_hover)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.palette = None;
@@ -966,13 +954,13 @@ pub fn render_palette_modal(
                     div()
                         .px_4()
                         .py_3()
+                        .rounded_t(px(11.0))
                         .bg(current_theme().bg)
                         .border_b_1()
                         .border_color(current_theme().border)
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(current_theme().accent))
                         .child(
                             div()
                                 .flex_1()
@@ -1006,6 +994,7 @@ pub fn render_palette_modal(
                     div()
                         .px_4()
                         .py_2()
+                        .rounded_b(px(11.0))
                         .bg(current_theme().surface_alt)
                         .border_t_1()
                         .border_color(current_theme().border)
@@ -1337,6 +1326,7 @@ pub fn render_merge_modal(
                     div()
                         .px_5()
                         .py_4()
+                        .rounded_t(px(11.0))
                         .bg(current_theme().surface_alt)
                         .border_b_1()
                         .border_color(current_theme().border)
@@ -1365,6 +1355,7 @@ pub fn render_merge_modal(
                     div()
                         .px_5()
                         .py_3()
+                        .rounded_b(px(11.0))
                         .bg(current_theme().surface_alt)
                         .border_t_1()
                         .border_color(current_theme().border)
@@ -1408,7 +1399,6 @@ pub fn render_confirm_modal(
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .child(div().h(px(3.0)).w_full().bg(accent))
                 .child(
                     div()
                         .p_5()
@@ -1439,6 +1429,7 @@ pub fn render_confirm_modal(
                     div()
                         .px_5()
                         .py_3()
+                        .rounded_b(px(11.0))
                         .bg(current_theme().surface_alt)
                         .border_t_1()
                         .border_color(current_theme().border)
@@ -1570,11 +1561,11 @@ pub fn render_comment_modal(
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .child(div().h(px(3.0)).w_full().bg(accent))
                 .child(
                     div()
                         .px_5()
                         .py_3p5()
+                        .rounded_t(px(11.0))
                         .bg(current_theme().surface_alt)
                         .border_b_1()
                         .border_color(current_theme().border)
@@ -1628,6 +1619,7 @@ pub fn render_comment_modal(
                     div()
                         .px_5()
                         .py_3()
+                        .rounded_b(px(11.0))
                         .bg(current_theme().surface_alt)
                         .border_t_1()
                         .border_color(current_theme().border)
@@ -1744,17 +1736,6 @@ pub fn render_picker_modal(
                     } else {
                         current_theme().surface
                     })
-                    .when(is_cur, |s| {
-                        s.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0p5()
-                                .bottom_0p5()
-                                .w(px(3.0))
-                                .bg(current_theme().accent),
-                        )
-                    })
                     .flex()
                     .items_center()
                     .justify_between()
@@ -1859,6 +1840,7 @@ pub fn render_picker_modal(
                     div()
                         .px_4()
                         .py_3()
+                        .rounded_t(px(11.0))
                         .bg(current_theme().surface_alt)
                         .border_b_1()
                         .border_color(current_theme().border)
@@ -1900,6 +1882,7 @@ pub fn render_picker_modal(
                     div()
                         .px_4()
                         .py_3()
+                        .rounded_b(px(11.0))
                         .bg(current_theme().surface_alt)
                         .border_t_1()
                         .border_color(current_theme().border)
@@ -2140,6 +2123,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                     div()
                         .px_4()
                         .h(px(32.0))
+                        .rounded_b(px(11.0))
                         .bg(t.surface_alt)
                         .border_t_1()
                         .border_color(t.border)

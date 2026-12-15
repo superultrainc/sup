@@ -1,14 +1,15 @@
 //! Virtualized syntax-highlighted diff view (unified & side-by-side split) with file tree sidebar
 //! and inline review threads, styled in Cinder Peak.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
     AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Rgba, SpringAnimation,
-    SpringConfig, Styled, StyledText, Window, div, list, prelude::*, px,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Rgba, ScrollHandle,
+    SpringAnimation, SpringConfig, Styled, StyledText, Window, div, list, prelude::*, px,
 };
 
 use crate::assets::{check_icon, comment_icon};
@@ -91,6 +92,8 @@ pub struct DiffViewState {
     pub file_marks: Vec<usize>,
     pub thread_marks: Vec<usize>,
     pub list_state: ListState,
+    pub file_tree_scroll: ScrollHandle,
+    pub last_tree_file: Cell<usize>,
     pub last_split: bool,
 }
 
@@ -107,6 +110,8 @@ impl DiffViewState {
             file_marks: Vec::new(),
             thread_marks: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(360.0)),
+            file_tree_scroll: ScrollHandle::new(),
+            last_tree_file: Cell::new(0),
             last_split: false,
         }
     }
@@ -509,9 +514,12 @@ pub fn render_diff_tab(
             .w_full()
             .flex()
             .flex_row()
+            .overflow_hidden()
             .child(render_file_tree(
                 &files_arc,
                 cur_file,
+                &view.diff.file_tree_scroll,
+                &view.diff.last_tree_file,
                 detail_clone.as_ref(),
                 cx,
             ))
@@ -686,6 +694,8 @@ fn file_status_color(status: &str) -> Rgba {
 fn render_file_tree(
     files: &[DiffFile],
     current: usize,
+    file_tree_scroll: &ScrollHandle,
+    last_tree_file: &Cell<usize>,
     detail: Option<&PrDetail>,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
@@ -700,8 +710,20 @@ fn render_file_tree(
 
     let t = current_theme();
     let is_glass = crate::theme::current_material().is_glass();
-    let mut list_col = div().flex().flex_col().gap_0p5().w_full();
+    let mut scroll_col = div()
+        .id("diff-file-tree-scroll")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scroll()
+        .track_scroll(file_tree_scroll)
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .pb_3();
     let mut prev_dir = String::new();
+    let mut child_ix: usize = 0;
+    let mut active_child_ix: Option<usize> = None;
 
     for (i, f) in files.iter().enumerate() {
         let p = Path::new(f.path());
@@ -718,8 +740,9 @@ fn render_file_tree(
             .to_string();
 
         if !dir.is_empty() && dir != prev_dir {
-            list_col = list_col.child(
+            scroll_col = scroll_col.child(
                 div()
+                    .flex_none()
                     .pl(if is_glass { px(16.0) } else { px(24.0) })
                     .pr_3()
                     .pt_2()
@@ -732,17 +755,22 @@ fn render_file_tree(
                     .text_ellipsis()
                     .child(dir.clone()),
             );
+            child_ix += 1;
         }
         prev_dir = dir.clone();
 
         let selected = i == current;
+        if selected {
+            active_child_ix = Some(child_ix);
+        }
         let sc = file_status_color(&f.status);
         let tcount = threads_by_path.get(f.path()).copied().unwrap_or(0);
 
-        list_col = list_col.child(
+        scroll_col = scroll_col.child(
             div()
                 .id(("ftree", i))
                 .relative()
+                .flex_none()
                 .cursor_pointer()
                 .h(px(30.0))
                 .when(is_glass, |s| {
@@ -841,6 +869,16 @@ fn render_file_tree(
                         }),
                 ),
         );
+        child_ix += 1;
+    }
+
+    // Keep the active file visible in the sidebar whenever scrolling the diff changes the current file
+    // (only fires on file change, so manual trackpad scrolling in the sidebar is never overridden).
+    if current != last_tree_file.get() {
+        last_tree_file.set(current);
+        if let Some(ix) = active_child_ix {
+            file_tree_scroll.scroll_to_item(ix);
+        }
     }
 
     div()
@@ -848,23 +886,27 @@ fn render_file_tree(
         .w(px(FILE_TREE_W))
         .flex_none()
         .h_full()
-        .overflow_y_scroll()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
         .when(is_glass, |s| s.rounded_bl(px(12.0)))
         .bg(if is_glass { TRANSPARENT } else { t.surface })
         .border_r_1()
         .border_color(t.border)
-        .py_2p5()
         .child(
             div()
+                .flex_none()
                 .pl(if is_glass { px(16.0) } else { px(24.0) })
                 .pr_3()
+                .pt_2p5()
                 .pb_2()
                 .text_size(px(10.5))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(t.muted)
                 .child("FILES"),
         )
-        .child(list_col)
+        .child(scroll_col)
         .into_any_element()
 }
 

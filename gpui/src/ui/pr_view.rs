@@ -583,6 +583,8 @@ fn render_merge_dropdown_overlay(
         .id("merge-menu-backdrop")
         .absolute()
         .inset_0()
+        .occlude()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -3016,6 +3018,8 @@ fn render_gallery_modal(
         .id("gallery-backdrop")
         .absolute()
         .inset_0()
+        .occlude()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
         .bg(current_theme().modal_backdrop())
         .flex()
         .items_center()

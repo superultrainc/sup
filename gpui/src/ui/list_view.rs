@@ -1747,6 +1747,8 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
         .id("help-backdrop")
         .absolute()
         .inset_0()
+        .occlude()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
         .bg(t.modal_backdrop())
         .flex()
         .items_center()

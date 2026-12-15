@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["gpui"]
+
+[profile.dev]
+# gpui is slow unoptimized; keep our crate fast to rebuild and deps fast to run.
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3

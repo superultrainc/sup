@@ -1,0 +1,28 @@
+[package]
+name = "sup-gpui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "sup-gpui"
+path = "src/main.rs"
+
+[features]
+# Lets the app render its own window to a PNG (SUP_SCREENSHOT) for checks.
+screenshot = ["gpui/test-support", "gpui_platform/test-support"]
+
+[dependencies]
+# Pinned to the rev Zed itself builds against (zed main, 2026-12-15).
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "8b275c12f6cf8a08607308fdada607dc163741e9", default-features = false, features = ["font-kit"] }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "8b275c12f6cf8a08607308fdada607dc163741e9", default-features = false, features = ["font-kit", "runtime_shaders"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock", "std"] }
+ureq = { version = "2", features = ["json"] }
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+regex = "1"
+smallvec = "1"
+sha1 = "0.10"

@@ -1,0 +1,1344 @@
+//! Direct GitHub GraphQL & REST client using `gh auth token`, ported from `github.go`, `main.go`, `refresh.go`, `merge.go`, `picker.go`.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::model::{Actor, PR, PrDetail, Repository, null_as_default};
+use crate::openarg::slug_from_remote;
+
+pub const DEFAULT_GITHUB_API: &str = "https://api.github.com";
+
+const PR_ROW_FIELDS: &str = r#"number title headRefName headRefOid updatedAt isDraft additions deletions
+	author { login } reviewDecision isInMergeQueue autoMergeRequest { enabledAt }
+	reviewRequests(first: 5) { totalCount nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
+	reviews(last: 5) { nodes { author { login } state } }"#;
+
+const PR_DETAIL_QUERY: &str = r#"{
+	repository(owner: __OWNER__, name: __NAME__) {
+		pullRequest(number: __NUMBER__) {
+			title body bodyHTML url state isDraft createdAt
+			author { login }
+			baseRefName headRefName additions deletions changedFiles reviewDecision mergeable
+			id isCrossRepository headRefOid updatedAt mergeStateStatus viewerCanMergeAsAdmin
+			autoMergeRequest { mergeMethod }
+			repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod }
+			baseRef {
+				rules(first: 50) { nodes { type parameters { ... on PullRequestParameters { allowedMergeMethods } } } }
+				branchProtectionRule { requiresLinearHistory }
+			}
+			labels(first: 20) { nodes { name color } }
+			assignees(first: 10) { nodes { login } }
+			allCommits: commits(first: 100) { nodes { commit {
+				abbreviatedOid messageHeadline committedDate
+				author { name user { login } }
+				statusCheckRollup { state }
+			} } }
+			reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name slug } } } }
+			files(first: 100) { nodes { path additions deletions } }
+			commits(last: 1) { totalCount nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
+				__typename
+				... on CheckRun { name conclusion status checkSuite { workflowRun { workflow { name } } } }
+				... on StatusContext { context state }
+			} } } } } }
+			comments(first: 100) { nodes { author { login } body bodyHTML createdAt } }
+			reviews(first: 100) { nodes { author { login } state body bodyHTML submittedAt } }
+			reviewThreads(first: 100) { nodes {
+				path line startLine originalLine diffSide isResolved isOutdated
+				comments(first: 50) { nodes { author { login } body bodyHTML createdAt diffHunk } }
+			} }
+		}
+	}
+}"#;
+
+pub const PR_REFRESH_BATCH: usize = 10;
+const SEARCH_PAGE_SIZE: usize = 100;
+
+static HTTP_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static TOKEN: OnceLock<Mutex<String>> = OnceLock::new();
+
+fn agent() -> &'static ureq::Agent {
+    HTTP_AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(30))
+            .build()
+    })
+}
+
+fn token_lock() -> &'static Mutex<String> {
+    TOKEN.get_or_init(|| Mutex::new(String::new()))
+}
+
+pub fn cache_dir() -> PathBuf {
+    let base = std::env::var("XDG_CACHE_HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+            PathBuf::from(home).join(".cache")
+        });
+    let dir = base.join("sup");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+fn token_cache_path() -> PathBuf {
+    cache_dir().join("token")
+}
+
+pub fn load_gh_token() -> Result<String> {
+    {
+        let guard = token_lock().lock().unwrap();
+        if !guard.is_empty() {
+            return Ok(guard.clone());
+        }
+    }
+    if let Ok(raw) = fs::read_to_string(token_cache_path()) {
+        let t = raw.trim().to_string();
+        if !t.is_empty() {
+            *token_lock().lock().unwrap() = t.clone();
+            return Ok(t);
+        }
+    }
+    refresh_gh_token()
+}
+
+pub fn refresh_gh_token() -> Result<String> {
+    let out = Command::new("gh")
+        .args(["auth", "token"])
+        .output()
+        .context("failed to run `gh auth token`")?;
+    if !out.status.success() {
+        bail!(
+            "failed to read gh auth token ({}). Run: gh auth login",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if t.is_empty() {
+        bail!("empty token from `gh auth token`");
+    }
+    *token_lock().lock().unwrap() = t.clone();
+    let path = token_cache_path();
+    let _ = fs::write(&path, &t);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(t)
+}
+
+pub fn invalidate_gh_token() {
+    let _ = fs::remove_file(token_cache_path());
+    token_lock().lock().unwrap().clear();
+}
+
+pub fn is_control(c: char) -> bool {
+    let code = c as u32;
+    (code < 0x20 && c != '\n' && c != '\r' && c != '\t') || (0x7f..=0x9f).contains(&code)
+}
+
+pub fn strip_controls(s: &str) -> String {
+    s.chars().filter(|&c| !is_control(c)).collect()
+}
+
+/// Drops terminal control characters (ESC, BEL, C1...) from a JSON reply while keeping `\n`, `\r`, `\t`.
+pub fn strip_json_controls(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'\\' && i + 1 < b.len() {
+            if b[i + 1] == b'u' && i + 6 <= b.len() {
+                if let Ok(hex_str) = std::str::from_utf8(&b[i + 2..i + 6])
+                    && let Ok(v) = u32::from_str_radix(hex_str, 16)
+                    && let Some(ch) = char::from_u32(v)
+                    && is_control(ch)
+                {
+                    i += 6;
+                    continue;
+                }
+            }
+            out.push(c);
+            out.push(b[i + 1]);
+            i += 2;
+        } else if c == 0x7f {
+            i += 1;
+        } else if c == 0xc2 && i + 1 < b.len() && (0x80..=0x9f).contains(&b[i + 1]) {
+            i += 2;
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn graphql_post_once(query: &str, token: &str) -> Result<(u16, Vec<u8>)> {
+    let url = format!("{DEFAULT_GITHUB_API}/graphql");
+    let body = json!({ "query": query });
+    let resp = agent()
+        .post(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Content-Type", "application/json")
+        .set("Accept", "application/json")
+        .send_json(body);
+
+    match resp {
+        Ok(r) => {
+            let status = r.status();
+            let mut bytes = Vec::new();
+            r.into_reader().read_to_end(&mut bytes)?;
+            Ok((status, strip_json_controls(&bytes)))
+        }
+        Err(ureq::Error::Status(status, r)) => {
+            let mut bytes = Vec::new();
+            let _ = r.into_reader().read_to_end(&mut bytes);
+            Ok((status, strip_json_controls(&bytes)))
+        }
+        Err(e) => Err(anyhow!("graphql request failed: {e}")),
+    }
+}
+
+pub fn graphql_post(query: &str) -> Result<Vec<u8>> {
+    let token = load_gh_token()?;
+    let (mut status, mut data) = graphql_post_once(query, &token)?;
+    if status == 401 {
+        invalidate_gh_token();
+        let fresh = refresh_gh_token().context("auth refresh failed")?;
+        let res = graphql_post_once(query, &fresh)?;
+        status = res.0;
+        data = res.1;
+    }
+    if status >= 400 {
+        bail!(
+            "graphql {status}: {}",
+            String::from_utf8_lossy(&data).trim()
+        );
+    }
+    Ok(data)
+}
+
+pub fn graphql_errors(data: &[u8]) -> Result<()> {
+    #[derive(Deserialize)]
+    struct ErrItem {
+        #[serde(default)]
+        message: String,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        #[serde(default)]
+        errors: Vec<ErrItem>,
+    }
+    if let Ok(r) = serde_json::from_slice::<Resp>(data)
+        && let Some(first) = r.errors.first()
+        && !first.message.is_empty()
+    {
+        bail!("{}", first.message);
+    }
+    Ok(())
+}
+
+fn api_error(status: u16, data: &[u8]) -> anyhow::Error {
+    #[derive(Deserialize)]
+    struct Detail {
+        #[serde(default)]
+        message: String,
+    }
+    #[derive(Deserialize)]
+    struct ErrBody {
+        #[serde(default)]
+        message: String,
+        #[serde(default)]
+        errors: Vec<Detail>,
+    }
+    if let Ok(e) = serde_json::from_slice::<ErrBody>(data)
+        && !e.message.is_empty()
+    {
+        let mut parts = vec![e.message];
+        for d in e.errors {
+            if !d.message.is_empty() {
+                parts.push(d.message);
+            }
+        }
+        return anyhow!("{}", parts.join(": "));
+    }
+    anyhow!("GitHub API {status}")
+}
+
+fn github_rest_once(
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+    token: &str,
+) -> Result<(u16, Vec<u8>)> {
+    let url = format!("{DEFAULT_GITHUB_API}{path}");
+    let mut req = agent()
+        .request(method, &url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Accept", "application/vnd.github+json")
+        .set(
+            "X-GitHub-Api-Version",
+            if path.contains("/merge-async") {
+                "2026-03-10"
+            } else {
+                "2022-11-28"
+            },
+        );
+    let resp = if let Some(b) = body {
+        req = req.set("Content-Type", "application/json");
+        req.send_json(b.clone())
+    } else {
+        req.call()
+    };
+    match resp {
+        Ok(r) => {
+            let status = r.status();
+            let mut bytes = Vec::new();
+            r.into_reader().read_to_end(&mut bytes)?;
+            Ok((status, strip_json_controls(&bytes)))
+        }
+        Err(ureq::Error::Status(status, r)) => {
+            let mut bytes = Vec::new();
+            let _ = r.into_reader().read_to_end(&mut bytes);
+            Ok((status, strip_json_controls(&bytes)))
+        }
+        Err(e) => Err(anyhow!("REST {method} {path} failed: {e}")),
+    }
+}
+
+pub fn github_rest(
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<Vec<u8>> {
+    let token = load_gh_token()?;
+    let (mut status, mut data) = github_rest_once(method, path, body, &token)?;
+    if status == 401 {
+        invalidate_gh_token();
+        let fresh = refresh_gh_token().context("auth refresh failed")?;
+        let res = github_rest_once(method, path, body, &fresh)?;
+        status = res.0;
+        data = res.1;
+    }
+    if status >= 400 {
+        return Err(api_error(status, &data));
+    }
+    Ok(data)
+}
+
+pub fn repo_path(pr: &PR) -> String {
+    format!(
+        "/repos/{}/{}",
+        pr.repository.owner.login, pr.repository.name
+    )
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MetaCache {
+    pub orgs: Vec<String>,
+    pub current_user: String,
+}
+
+pub fn fetch_viewer() -> Result<(String, Vec<String>)> {
+    let out = graphql_post("{ viewer { login organizations(first: 100) { nodes { login } } } }")?;
+    graphql_errors(&out)?;
+    #[derive(Deserialize)]
+    struct OrgNode {
+        login: String,
+    }
+    #[derive(Deserialize)]
+    struct Orgs {
+        #[serde(default)]
+        nodes: Vec<OrgNode>,
+    }
+    #[derive(Deserialize)]
+    struct Viewer {
+        #[serde(default)]
+        login: String,
+        #[serde(default)]
+        organizations: Option<Orgs>,
+    }
+    #[derive(Deserialize)]
+    struct Data {
+        viewer: Viewer,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        data: Data,
+    }
+    let resp: Resp = serde_json::from_slice(&out)?;
+    let orgs = resp
+        .data
+        .viewer
+        .organizations
+        .map(|o| o.nodes.into_iter().map(|n| n.login).collect())
+        .unwrap_or_default();
+    Ok((resp.data.viewer.login, orgs))
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PrStub {
+    #[serde(deserialize_with = "null_as_default")]
+    pub number: i64,
+    pub updated_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub head_ref_oid: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub title: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub head_ref_name: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub is_draft: bool,
+    pub author: Option<Actor>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub repository: Repository,
+}
+
+impl PrStub {
+    pub fn as_pr(&self) -> PR {
+        PR {
+            number: self.number,
+            updated_at: self.updated_at,
+            head_ref_oid: self.head_ref_oid.clone(),
+            title: self.title.clone(),
+            head_ref_name: self.head_ref_name.clone(),
+            is_draft: self.is_draft,
+            author: self.author.clone(),
+            repository: self.repository.clone(),
+            partial: true,
+            ..Default::default()
+        }
+    }
+}
+
+pub fn search_shards(orgs: &[String], mine_mode: bool) -> Vec<String> {
+    if mine_mode {
+        return vec!["involves:@me is:pr is:open".to_string()];
+    }
+    let mut shards = Vec::new();
+    let mut mine = "author:@me is:pr is:open".to_string();
+    for o in orgs {
+        shards.push(format!("org:{o} is:pr is:open"));
+        mine.push_str(&format!(" -org:{o}"));
+    }
+    shards.push(mine);
+    shards
+}
+
+struct SearchPage {
+    stubs: Vec<PrStub>,
+    issue_count: usize,
+    end_cursor: String,
+    has_next: bool,
+}
+
+fn fetch_search_page(query: &str, after: &str) -> Result<SearchPage> {
+    let q_json = serde_json::to_string(query)?;
+    let after_arg = if after.is_empty() {
+        "null".to_string()
+    } else {
+        serde_json::to_string(after)?
+    };
+    let gql = format!(
+        r#"{{ search(query: {q_json}, type: ISSUE, first: {SEARCH_PAGE_SIZE}, after: {after_arg}) {{
+            issueCount pageInfo {{ endCursor hasNextPage }}
+            nodes {{ ... on PullRequest {{ number updatedAt headRefOid title headRefName isDraft author {{ login }} repository {{ name owner {{ login }} }} }} }}
+        }} }}"#
+    );
+    let out = graphql_post(&gql).context("failed to fetch PRs")?;
+    graphql_errors(&out).context("failed to fetch PRs")?;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct PageInfo {
+        #[serde(default, deserialize_with = "null_as_default")]
+        end_cursor: String,
+        #[serde(default)]
+        has_next_page: bool,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Search {
+        #[serde(default)]
+        issue_count: usize,
+        page_info: PageInfo,
+        #[serde(default, deserialize_with = "null_as_default")]
+        nodes: Vec<PrStub>,
+    }
+    #[derive(Deserialize)]
+    struct Data {
+        search: Option<Search>,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        data: Data,
+    }
+
+    let resp: Resp = serde_json::from_slice(&out).context("failed to parse PRs")?;
+    let Some(s) = resp.data.search else {
+        bail!("failed to fetch PRs: no search results in reply");
+    };
+    let stubs = s.nodes.into_iter().filter(|n| n.number > 0).collect();
+    Ok(SearchPage {
+        stubs,
+        issue_count: s.issue_count,
+        end_cursor: s.page_info.end_cursor,
+        has_next: s.page_info.has_next_page,
+    })
+}
+
+/// Discovers open PRs for one search shard, fetching newest-first and oldest-first in parallel.
+pub fn discover_shard(query: &str) -> Result<Vec<PrStub>> {
+    let q_desc = format!("{query} sort:created-desc");
+    let q_asc = format!("{query} sort:created-asc");
+
+    let (desc_res, asc_res) = std::thread::scope(|s| {
+        let h1 = s.spawn(|| fetch_search_page(&q_desc, ""));
+        let h2 = s.spawn(|| fetch_search_page(&q_asc, ""));
+        (h1.join().unwrap(), h2.join().unwrap())
+    });
+
+    let desc = desc_res?;
+    let mut seen = HashSet::new();
+    let mut stubs = Vec::new();
+    fn push_unique(seen: &mut HashSet<String>, stubs: &mut Vec<PrStub>, page: Vec<PrStub>) {
+        for st in page {
+            let k = st.as_pr().key();
+            if seen.insert(k) {
+                stubs.push(st);
+            }
+        }
+    }
+
+    let issue_count = desc.issue_count;
+    let mut has_next = desc.has_next;
+    let mut cursor = desc.end_cursor;
+    push_unique(&mut seen, &mut stubs, desc.stubs);
+
+    if let Ok(asc) = asc_res {
+        push_unique(&mut seen, &mut stubs, asc.stubs);
+    }
+
+    while has_next && stubs.len() < issue_count {
+        let next = fetch_search_page(&q_desc, &cursor)?;
+        has_next = next.has_next;
+        cursor = next.end_cursor;
+        push_unique(&mut seen, &mut stubs, next.stubs);
+    }
+
+    Ok(stubs)
+}
+
+/// Fetches full PR row fields for up to `PR_REFRESH_BATCH` PRs in one aliased GraphQL request.
+pub fn fetch_pr_batch(prs: &[PR]) -> Result<Vec<PR>> {
+    if prs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut q = String::from("{");
+    for (i, p) in prs.iter().enumerate() {
+        let owner = serde_json::to_string(&p.repository.owner.login)?;
+        let name = serde_json::to_string(&p.repository.name)?;
+        q.push_str(&format!(
+            "p{i}: repository(owner: {owner}, name: {name}) {{ pullRequest(number: {}) {{ {PR_ROW_FIELDS} }} }}\n",
+            p.number
+        ));
+    }
+    q.push('}');
+
+    let out = graphql_post(&q)?;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RepoWrap {
+        pull_request: Option<PR>,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        #[serde(default)]
+        data: HashMap<String, Option<RepoWrap>>,
+    }
+    let resp: Resp = serde_json::from_slice(&out)?;
+    let mut updated = Vec::new();
+    for (i, p) in prs.iter().enumerate() {
+        let key = format!("p{i}");
+        if let Some(Some(wrap)) = resp.data.get(&key)
+            && let Some(mut u) = wrap.pull_request.clone()
+        {
+            u.repository = p.repository.clone();
+            u.partial = false;
+            updated.push(u);
+        }
+    }
+    Ok(updated)
+}
+
+pub fn fetch_pr_detail(pr: &PR) -> Result<(PrDetail, Vec<u8>)> {
+    let owner = serde_json::to_string(&pr.repository.owner.login)?;
+    let name = serde_json::to_string(&pr.repository.name)?;
+    let q = PR_DETAIL_QUERY
+        .replace("__OWNER__", &owner)
+        .replace("__NAME__", &name)
+        .replace("__NUMBER__", &pr.number.to_string());
+    let out = graphql_post(&q)?;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RepoWrap {
+        pull_request: Option<PrDetail>,
+    }
+    #[derive(Deserialize)]
+    struct Data {
+        repository: Option<RepoWrap>,
+    }
+    #[derive(Deserialize)]
+    struct ErrItem {
+        #[serde(default)]
+        message: String,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        data: Option<Data>,
+        #[serde(default)]
+        errors: Vec<ErrItem>,
+    }
+    let resp: Resp = serde_json::from_slice(&out).context("failed to parse PR detail")?;
+    let detail = resp
+        .data
+        .and_then(|d| d.repository)
+        .and_then(|r| r.pull_request);
+    match detail {
+        Some(d) => {
+            let raw = serde_json::to_vec(&d)?;
+            Ok((d, raw))
+        }
+        None => {
+            if let Some(e) = resp.errors.first()
+                && !e.message.is_empty()
+            {
+                bail!("{}", e.message);
+            }
+            bail!("PR not found");
+        }
+    }
+}
+
+pub fn fetch_pr_patch(pr: &PR) -> Result<String> {
+    let url = format!("{DEFAULT_GITHUB_API}{}/pulls/{}", repo_path(pr), pr.number);
+    let get = |token: &str| -> Result<(u16, Vec<u8>)> {
+        let resp = agent()
+            .get(&url)
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Accept", "application/vnd.github.diff")
+            .call();
+        match resp {
+            Ok(r) => {
+                let status = r.status();
+                let mut bytes = Vec::new();
+                r.into_reader().read_to_end(&mut bytes)?;
+                Ok((status, bytes))
+            }
+            Err(ureq::Error::Status(status, r)) => {
+                let mut bytes = Vec::new();
+                let _ = r.into_reader().read_to_end(&mut bytes);
+                Ok((status, bytes))
+            }
+            Err(e) => Err(anyhow!("diff fetch failed: {e}")),
+        }
+    };
+
+    let token = load_gh_token()?;
+    let (mut status, mut data) = get(&token)?;
+    if status == 401 {
+        invalidate_gh_token();
+        let fresh = refresh_gh_token().context("auth refresh failed")?;
+        let res = get(&fresh)?;
+        status = res.0;
+        data = res.1;
+    }
+    if status >= 400 {
+        if status == 406 {
+            bail!("diff too large for the GitHub API — press o to view it on GitHub");
+        }
+        bail!("diff {status}: {}", String::from_utf8_lossy(&data).trim());
+    }
+    Ok(String::from_utf8_lossy(&data).into_owned())
+}
+
+pub fn submit_review(action: &str, pr: &PR, body: &str) -> Result<()> {
+    let event = match action {
+        "approve" => "APPROVE",
+        "request-changes" => "REQUEST_CHANGES",
+        "comment" => "COMMENT",
+        _ => bail!("unknown review action: {action}"),
+    };
+    let payload = if body.is_empty() {
+        json!({ "event": event })
+    } else {
+        json!({ "event": event, "body": body })
+    };
+    github_rest(
+        "POST",
+        &format!("{}/pulls/{}/reviews", repo_path(pr), pr.number),
+        Some(&payload),
+    )?;
+    Ok(())
+}
+
+pub fn close_pr(pr: &PR) -> Result<()> {
+    let payload = json!({ "state": "closed" });
+    github_rest(
+        "PATCH",
+        &format!("{}/pulls/{}", repo_path(pr), pr.number),
+        Some(&payload),
+    )?;
+    Ok(())
+}
+
+pub fn set_draft(pr: &PR, draft: bool) -> Result<()> {
+    let owner = serde_json::to_string(&pr.repository.owner.login)?;
+    let name = serde_json::to_string(&pr.repository.name)?;
+    let out = graphql_post(&format!(
+        "query {{ repository(owner: {owner}, name: {name}) {{ pullRequest(number: {}) {{ id }} }} }}",
+        pr.number
+    ))?;
+    graphql_errors(&out)?;
+    #[derive(Deserialize)]
+    struct PrId {
+        id: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Repo {
+        pull_request: PrId,
+    }
+    #[derive(Deserialize)]
+    struct Data {
+        repository: Repo,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        data: Data,
+    }
+    let resp: Resp = serde_json::from_slice(&out)?;
+    let id_json = serde_json::to_string(&resp.data.repository.pull_request.id)?;
+    let mutation = if draft {
+        "convertPullRequestToDraft"
+    } else {
+        "markPullRequestReadyForReview"
+    };
+    let out2 = graphql_post(&format!(
+        "mutation {{ {mutation}(input: {{pullRequestId: {id_json}}}) {{ clientMutationId }} }}"
+    ))?;
+    graphql_errors(&out2)?;
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeOutcome {
+    pub delete_ref: Option<String>,
+    pub queued: bool,
+}
+
+pub fn merge_pr(
+    pr: &PR,
+    detail: &PrDetail,
+    method_id: &str,
+    delete_branch: bool,
+    auto: bool,
+    admin: bool,
+) -> Result<MergeOutcome> {
+    if auto {
+        let id_json = serde_json::to_string(&detail.id)?;
+        let out = graphql_post(&format!(
+            "mutation {{ enablePullRequestAutoMerge(input: {{pullRequestId: {id_json}, mergeMethod: {method_id}}}) {{ clientMutationId }} }}"
+        ))?;
+        graphql_errors(&out)?;
+        return Ok(MergeOutcome {
+            delete_ref: None,
+            queued: false,
+        });
+    }
+
+    let payload = json!({
+        "merge_method": method_id.to_lowercase(),
+        "sha": detail.head_ref_oid,
+    });
+    let res = github_rest(
+        "PUT",
+        &format!("{}/pulls/{}/merge", repo_path(pr), pr.number),
+        Some(&payload),
+    );
+    if let Err(err) = res {
+        let lower = err.to_string().to_lowercase();
+        if lower.contains("asynchronous merge") {
+            let queued = merge_async(pr, &detail.head_ref_oid, method_id, admin)?;
+            if queued {
+                return Ok(MergeOutcome {
+                    delete_ref: None,
+                    queued: true,
+                });
+            }
+        } else if lower.contains("merge queue") {
+            gh_merge(pr, detail, method_id, delete_branch, admin)?;
+            return Ok(MergeOutcome {
+                delete_ref: None,
+                queued: !admin,
+            });
+        } else {
+            return Err(err);
+        }
+    }
+
+    let delete_ref = if delete_branch && !detail.is_cross_repo && !detail.head_ref_name.is_empty() {
+        Some(detail.head_ref_name.clone())
+    } else {
+        None
+    };
+    Ok(MergeOutcome {
+        delete_ref,
+        queued: false,
+    })
+}
+
+fn merge_async(pr: &PR, sha: &str, method_id: &str, admin: bool) -> Result<bool> {
+    let path = format!("{}/pulls/{}/merge-async", repo_path(pr), pr.number);
+    let mut req = json!({
+        "merge_method": method_id.to_lowercase(),
+        "sha": sha,
+        "bypass_rules": admin,
+    });
+    if admin {
+        req["merge_action"] = json!("direct_merge");
+    }
+
+    #[derive(Deserialize)]
+    struct Details {
+        #[serde(default)]
+        uuid: String,
+        #[serde(default)]
+        message: String,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        #[serde(default)]
+        status: String,
+        #[serde(default)]
+        details: Option<Details>,
+    }
+
+    let mut out = github_rest("PUT", &path, Some(&req))?;
+    for i in 0..=120 {
+        let r: Resp = serde_json::from_slice(&out)?;
+        match r.status.as_str() {
+            "merged" => return Ok(false),
+            "enqueued" => return Ok(true),
+            "failed" => {
+                let msg = r
+                    .details
+                    .map(|d| d.message)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "merge failed".to_string());
+                bail!("{msg}");
+            }
+            _ => {}
+        }
+        let uuid = r.details.map(|d| d.uuid).unwrap_or_default();
+        if i >= 120 || uuid.is_empty() {
+            bail!("merge still pending on GitHub");
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        out = github_rest("GET", &format!("{path}/{uuid}"), None)?;
+    }
+    bail!("merge still pending on GitHub")
+}
+
+fn gh_merge(
+    pr: &PR,
+    detail: &PrDetail,
+    method_id: &str,
+    delete_branch: bool,
+    admin: bool,
+) -> Result<()> {
+    let flag = match method_id {
+        "SQUASH" => "--squash",
+        "MERGE" => "--merge",
+        "REBASE" => "--rebase",
+        _ => "--squash",
+    };
+    let mut args = vec![
+        "pr".to_string(),
+        "merge".to_string(),
+        pr.number.to_string(),
+        "--repo".to_string(),
+        pr.slug(),
+        flag.to_string(),
+        "--match-head-commit".to_string(),
+        detail.head_ref_oid.clone(),
+    ];
+    if delete_branch {
+        args.push("--delete-branch".to_string());
+    }
+    if admin {
+        args.push("--admin".to_string());
+    }
+    let out = Command::new("gh").args(&args).output()?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if !stderr.is_empty() {
+            bail!("{stderr}");
+        }
+        bail!("gh pr merge exited with {}", out.status);
+    }
+    Ok(())
+}
+
+pub fn delete_branch(pr: &PR, branch: &str) -> Result<()> {
+    let encoded: String = branch
+        .split('/')
+        .map(|seg| urlencoding(seg))
+        .collect::<Vec<_>>()
+        .join("/");
+    let res = github_rest(
+        "DELETE",
+        &format!("{}/git/refs/heads/{encoded}", repo_path(pr)),
+        None,
+    );
+    if let Err(err) = res {
+        if err.to_string().contains("Reference does not exist") {
+            return Ok(());
+        }
+        bail!(
+            "merged #{}, but deleting the branch failed: {err}",
+            pr.number
+        );
+    }
+    Ok(())
+}
+
+fn urlencoding(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReviewerCandidate {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub team: bool,
+    #[serde(skip)]
+    pub suggested: bool,
+}
+
+pub fn fetch_reviewer_candidates(pr: &PR) -> Result<Vec<ReviewerCandidate>> {
+    let owner = pr.repository.owner.login.clone();
+    let repo = pr.repository.name.clone();
+    let number = pr.number;
+    let owner_q = serde_json::to_string(&owner)?;
+    let repo_q = serde_json::to_string(&repo)?;
+
+    let q_users = format!(
+        r#"{{ repository(owner: {owner_q}, name: {repo_q}) {{
+            assignableUsers(first: 100) {{ nodes {{ login name }} }}
+            pullRequest(number: {number}) {{ suggestedReviewers {{ reviewer {{ login name }} }} }}
+        }} }}"#
+    );
+    let q_org = format!(
+        r#"{{ organization(login: {owner_q}) {{
+            teams(first: 100) {{ nodes {{ slug name }} }}
+            membersWithRole(first: 100) {{ nodes {{ login name }} }}
+        }} }}"#
+    );
+
+    let (users_out, org_out) = std::thread::scope(|s| {
+        let h1 = s.spawn(|| graphql_post(&q_users));
+        let h2 = s.spawn(|| graphql_post(&q_org));
+        (h1.join().unwrap(), h2.join().unwrap())
+    });
+
+    let users_bytes = users_out?;
+    #[derive(Deserialize, Default)]
+    struct Person {
+        #[serde(default, deserialize_with = "null_as_default")]
+        login: String,
+        #[serde(default, deserialize_with = "null_as_default")]
+        name: String,
+    }
+    #[derive(Deserialize, Default)]
+    struct Suggested {
+        #[serde(default)]
+        reviewer: Option<Person>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(rename_all = "camelCase")]
+    struct PrWrap {
+        #[serde(default, deserialize_with = "null_as_default")]
+        suggested_reviewers: Vec<Suggested>,
+    }
+    #[derive(Deserialize, Default)]
+    struct PersonNodes {
+        #[serde(default, deserialize_with = "null_as_default")]
+        nodes: Vec<Person>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(rename_all = "camelCase")]
+    struct RepoData {
+        #[serde(default)]
+        assignable_users: PersonNodes,
+        #[serde(default)]
+        pull_request: Option<PrWrap>,
+    }
+    #[derive(Deserialize, Default)]
+    struct UsersData {
+        #[serde(default)]
+        repository: Option<RepoData>,
+    }
+    #[derive(Deserialize, Default)]
+    struct UsersResp {
+        #[serde(default)]
+        data: UsersData,
+    }
+
+    let uresp: UsersResp = serde_json::from_slice(&users_bytes)?;
+    let mut cands = Vec::new();
+    let mut seen = HashSet::new();
+
+    if let Some(repo_data) = uresp.data.repository {
+        if let Some(pr_wrap) = repo_data.pull_request {
+            for s in pr_wrap.suggested_reviewers {
+                if let Some(r) = s.reviewer
+                    && !r.login.is_empty()
+                    && seen.insert(r.login.clone())
+                {
+                    cands.push(ReviewerCandidate {
+                        id: r.login,
+                        name: r.name,
+                        team: false,
+                        suggested: true,
+                    });
+                }
+            }
+        }
+        for u in repo_data.assignable_users.nodes {
+            if !u.login.is_empty() && seen.insert(u.login.clone()) {
+                cands.push(ReviewerCandidate {
+                    id: u.login,
+                    name: u.name,
+                    team: false,
+                    suggested: false,
+                });
+            }
+        }
+    }
+
+    if let Ok(org_bytes) = org_out {
+        #[derive(Deserialize, Default)]
+        struct Team {
+            #[serde(default, deserialize_with = "null_as_default")]
+            slug: String,
+            #[serde(default, deserialize_with = "null_as_default")]
+            name: String,
+        }
+        #[derive(Deserialize, Default)]
+        struct TeamNodes {
+            #[serde(default, deserialize_with = "null_as_default")]
+            nodes: Vec<Team>,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(rename_all = "camelCase")]
+        struct OrgData {
+            #[serde(default)]
+            teams: TeamNodes,
+            #[serde(default)]
+            members_with_role: PersonNodes,
+        }
+        #[derive(Deserialize, Default)]
+        struct OrgWrap {
+            #[serde(default)]
+            organization: Option<OrgData>,
+        }
+        #[derive(Deserialize, Default)]
+        struct OrgResp {
+            #[serde(default)]
+            data: OrgWrap,
+        }
+        if let Ok(oresp) = serde_json::from_slice::<OrgResp>(&org_bytes)
+            && let Some(org) = oresp.data.organization
+        {
+            for u in org.members_with_role.nodes {
+                if !u.login.is_empty() && seen.insert(u.login.clone()) {
+                    cands.push(ReviewerCandidate {
+                        id: u.login,
+                        name: u.name,
+                        team: false,
+                        suggested: false,
+                    });
+                }
+            }
+            for t in org.teams.nodes {
+                if !t.slug.is_empty() {
+                    let id = format!("{owner}/{}", t.slug);
+                    if seen.insert(id.clone()) {
+                        cands.push(ReviewerCandidate {
+                            id,
+                            name: t.name,
+                            team: true,
+                            suggested: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(cands)
+}
+
+pub fn save_reviewers(pr: &PR, add: &[String], remove: &[String]) -> Result<()> {
+    let path = format!("{}/pulls/{}/requested_reviewers", repo_path(pr), pr.number);
+    let body_for = |ids: &[String]| {
+        let mut reviewers = Vec::new();
+        let mut team_reviewers = Vec::new();
+        for id in ids {
+            if let Some((_, slug)) = id.split_once('/') {
+                team_reviewers.push(slug.to_string());
+            } else {
+                reviewers.push(id.clone());
+            }
+        }
+        json!({ "reviewers": reviewers, "team_reviewers": team_reviewers })
+    };
+    if !add.is_empty() {
+        github_rest("POST", &path, Some(&body_for(add)))?;
+    }
+    if !remove.is_empty() {
+        github_rest("DELETE", &path, Some(&body_for(remove)))?;
+    }
+    Ok(())
+}
+
+/// Downloads an image, attaching the GitHub token only for GitHub hosts (signed URLs carry their own auth).
+pub fn download_image(raw_url: &str) -> Result<Vec<u8>> {
+    let url = raw_file_url(raw_url);
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        bail!("bad image url");
+    }
+    let mut req = agent().get(&url);
+    if is_github_host(&url)
+        && let Ok(token) = load_gh_token()
+    {
+        req = req.set("Authorization", &format!("Bearer {token}"));
+    }
+    let resp = req.call().map_err(|e| anyhow!("image download failed: {e}"))?;
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    resp.into_reader()
+        .take(15 * 1024 * 1024)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn is_github_host(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or("");
+    let host = rest.split('/').next().unwrap_or("");
+    matches!(host, "github.com" | "api.github.com" | "raw.githubusercontent.com")
+}
+
+/// Maps `https://github.com/owner/repo/blob/...` or `/raw/...` to `raw.githubusercontent.com`.
+pub fn raw_file_url(raw: &str) -> String {
+    let Some(rest) = raw.strip_prefix("https://github.com/") else {
+        return raw.to_string();
+    };
+    let parts: Vec<&str> = rest.splitn(4, '/').collect();
+    if parts.len() == 4 && (parts[2] == "blob" || parts[2] == "raw") {
+        return format!(
+            "https://raw.githubusercontent.com/{}/{}/{}",
+            parts[0], parts[1], parts[3]
+        );
+    }
+    raw.to_string()
+}
+
+const DEFAULT_DEV_DIRS: [&str; 9] = [
+    "Development",
+    "dev",
+    "projects",
+    "code",
+    "src",
+    "repos",
+    "github",
+    "git",
+    "",
+];
+
+/// Searches common dev directories for a local clone of `owner/name`, verifying its origin remote.
+pub fn find_repo_path(owner: &str, name: &str) -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let mut candidates = Vec::new();
+    if let Ok(dev_dir) = std::env::var("SUP_DEV_DIR")
+        && !dev_dir.is_empty()
+    {
+        candidates.push(PathBuf::from(dev_dir).join(name));
+    }
+    for d in DEFAULT_DEV_DIRS {
+        if d.is_empty() {
+            candidates.push(home.join(name));
+        } else {
+            candidates.push(home.join(d).join(name));
+        }
+    }
+    let want = format!("{owner}/{name}");
+    for path in candidates {
+        if !path.join(".git").exists() {
+            continue;
+        }
+        let Ok(out) = Command::new("git")
+            .args(["-C", &path.to_string_lossy(), "remote", "get-url", "origin"])
+            .output()
+        else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let remote = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if let Ok(slug) = slug_from_remote(&remote)
+            && slug.eq_ignore_ascii_case(&want)
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Returns the worktree path if `branch` is already checked out in a worktree.
+pub fn find_worktree_path(repo_path: &PathBuf, branch: &str) -> Option<PathBuf> {
+    let out = Command::new("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(repo_path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let target = format!("branch refs/heads/{branch}");
+    let mut current = String::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if let Some(p) = line.strip_prefix("worktree ") {
+            current = p.to_string();
+        } else if line == target && !current.is_empty() {
+            return Some(PathBuf::from(current));
+        }
+    }
+    None
+}
+
+/// Checks out `pr` locally via `gh pr checkout` (or returns existing worktree path).
+pub fn checkout_pr(pr: &PR) -> Result<PathBuf> {
+    let slug = pr.slug();
+    let Some(repo_path) = find_repo_path(&pr.repository.owner.login, &pr.repository.name) else {
+        bail!(
+            "No clone of {slug} found (clone with `gh repo clone {slug}` or set SUP_DEV_DIR)"
+        );
+    };
+    if let Some(wt) = find_worktree_path(&repo_path, &pr.head_ref_name) {
+        return Ok(wt);
+    }
+    let out = Command::new("gh")
+        .args(["pr", "checkout", &pr.number.to_string(), "--repo", &slug])
+        .current_dir(&repo_path)
+        .output()?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!(
+            "gh pr checkout failed: {}",
+            if stderr.is_empty() {
+                out.status.to_string()
+            } else {
+                stderr
+            }
+        );
+    }
+    Ok(repo_path)
+}
+
+/// Writes checkout path to `SUP_SELECTION_FILE` (without following symlinks) if configured.
+pub fn write_selection_if_env(dir: &PathBuf) {
+    let Ok(path) = std::env::var("SUP_SELECTION_FILE") else {
+        return;
+    };
+    if path.is_empty() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(target_os = "macos")]
+        const O_NOFOLLOW: i32 = 0x0100;
+        #[cfg(not(target_os = "macos"))]
+        const O_NOFOLLOW: i32 = 0x20000;
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .custom_flags(O_NOFOLLOW)
+            .mode(0o600)
+            .open(&path)
+        {
+            let _ = f.write_all(dir.to_string_lossy().as_bytes());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_strip_controls() {
+        assert_eq!(strip_controls("hello\x1b[31mworld\n\t\r"), "hello[31mworld\n\t\r");
+        let j = br#"{"a":"ok\u001b[0m\n\t","b":"hi"}"#;
+        let cleaned = strip_json_controls(j);
+        assert_eq!(
+            String::from_utf8(cleaned).unwrap(),
+            r#"{"a":"ok[0m\n\t","b":"hi"}"#
+        );
+    }
+
+    #[test]
+    fn test_raw_file_url() {
+        assert_eq!(
+            raw_file_url("https://github.com/acme/web/blob/main/img.png"),
+            "https://raw.githubusercontent.com/acme/web/main/img.png"
+        );
+        assert_eq!(
+            raw_file_url("https://user-images.githubusercontent.com/1/a.png"),
+            "https://user-images.githubusercontent.com/1/a.png"
+        );
+    }
+}

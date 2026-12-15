@@ -1138,18 +1138,25 @@ fn render_tab_bar(
                 .border_1()
                 .border_color(if s.typing { current_theme().accent } else { current_theme().border_strong })
                 .child(div().text_xs().text_color(current_theme().accent).child("/"))
+                .when(s.typing && s.query.is_empty(), |d| {
+                    d.child(div().w(px(1.5)).h(px(12.0)).bg(current_theme().accent))
+                })
                 .child(
                     div()
                         .text_xs()
-                        .text_color(current_theme().text_bright)
+                        .text_color(if s.query.is_empty() {
+                            current_theme().faint
+                        } else {
+                            current_theme().text_bright
+                        })
                         .child(if s.query.is_empty() {
                             "Search tab…".to_string()
                         } else {
                             s.query.clone()
                         }),
                 )
-                .when(s.typing, |d| {
-                    d.child(div().w(px(2.0)).h(px(12.0)).bg(current_theme().accent))
+                .when(s.typing && !s.query.is_empty(), |d| {
+                    d.child(div().w(px(1.5)).h(px(12.0)).bg(current_theme().accent))
                 }),
         );
     }

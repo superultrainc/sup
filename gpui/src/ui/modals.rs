@@ -986,7 +986,26 @@ pub fn render_palette_modal(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
+                        .child(if palette.query.is_empty() {
+                            div()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .mr(px(1.5))
+                                        .w(px(1.5))
+                                        .h(px(16.0))
+                                        .rounded_xs()
+                                        .bg(current_theme().accent),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(14.0))
+                                        .text_color(current_theme().faint)
+                                        .child("Search commands, repositories, or sort…"),
+                                )
+                        } else {
                             div()
                                 .flex_1()
                                 .flex()
@@ -994,19 +1013,18 @@ pub fn render_palette_modal(
                                 .child(
                                     div()
                                         .text_size(px(14.0))
-                                        .text_color(if palette.query.is_empty() {
-                                            current_theme().faint
-                                        } else {
-                                            current_theme().text_bright
-                                        })
-                                        .child(if palette.query.is_empty() {
-                                            "Search commands, repositories, or sort…".to_string()
-                                        } else {
-                                            palette.query.clone()
-                                        }),
+                                        .text_color(current_theme().text_bright)
+                                        .child(palette.query.clone()),
                                 )
-                                .child(div().ml_0p5().w(px(2.0)).h(px(16.0)).bg(current_theme().accent)),
-                        )
+                                .child(
+                                    div()
+                                        .ml(px(1.5))
+                                        .w(px(1.5))
+                                        .h(px(16.0))
+                                        .rounded_xs()
+                                        .bg(current_theme().accent),
+                                )
+                        })
                         .child(
                             div()
                                 .text_xs()
@@ -2120,27 +2138,43 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(
+                        .child(if tm.query.is_empty() {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap_1()
+                                .child(
+                                    div()
+                                        .mr(px(1.5))
+                                        .w(px(1.5))
+                                        .h(px(15.0))
+                                        .rounded_xs()
+                                        .bg(t.accent),
+                                )
                                 .child(
                                     div()
                                         .text_sm()
-                                        .text_color(if tm.query.is_empty() {
-                                            t.faint
-                                        } else {
-                                            t.text_bright
-                                        })
-                                        .child(if tm.query.is_empty() {
-                                            "Filter Rex themes (dark, light, name)…".to_string()
-                                        } else {
-                                            tm.query.clone()
-                                        }),
+                                        .text_color(t.faint)
+                                        .child("Filter Rex themes (dark, light, name)…"),
                                 )
-                                .child(div().w(px(1.5)).h(px(15.0)).rounded_xs().bg(t.accent)),
-                        )
+                        } else {
+                            div()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(t.text_bright)
+                                        .child(tm.query.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .ml(px(1.5))
+                                        .w(px(1.5))
+                                        .h(px(15.0))
+                                        .rounded_xs()
+                                        .bg(t.accent),
+                                )
+                        })
                         .child(
                             div()
                                 .text_xs()

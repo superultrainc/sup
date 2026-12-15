@@ -100,8 +100,8 @@ pub fn select_app_icon(id: &str) -> Option<&'static AppIconSpec> {
 fn apply_platform_icon(png_bytes: &[u8]) {
     use objc2::AnyThread;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSImage};
-    use objc2_foundation::NSData;
+    use objc2_app_kit::{NSApplication, NSImage, NSWorkspace, NSWorkspaceIconCreationOptions};
+    use objc2_foundation::{NSBundle, NSData};
 
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -111,6 +111,20 @@ fn apply_platform_icon(png_bytes: &[u8]) {
         let app = NSApplication::sharedApplication(mtm);
         unsafe {
             app.setApplicationIconImage(Some(&image));
+        }
+        app.dockTile().display();
+
+        // Sync the .app bundle's custom icon via NSWorkspace so Cmd+Tab, Finder,
+        // and Spotlight stay 100% in sync with the live Dock icon.
+        let bundle_path = NSBundle::mainBundle().bundlePath();
+        if bundle_path.to_string().ends_with(".app") {
+            let ws = NSWorkspace::sharedWorkspace();
+            ws.setIcon_forFile_options(
+                Some(&image),
+                &bundle_path,
+                NSWorkspaceIconCreationOptions::empty(),
+            );
+            ws.noteFileSystemChanged_(&bundle_path);
         }
     }
 }

@@ -51,7 +51,46 @@ fn parse_tab_env(s: &str) -> PrTab {
     }
 }
 
+/// Ensures standard Homebrew / user binary directories are on `PATH` when launched
+/// as a macOS `.app` bundle from Finder, Spotlight, or the Dock.
+#[cfg(target_os = "macos")]
+fn ensure_macos_path() {
+    let cur = std::env::var("PATH").unwrap_or_default();
+    let home = std::env::var("HOME").unwrap_or_default();
+    let extras = [
+        if home.is_empty() {
+            String::new()
+        } else {
+            format!("{home}/.local/bin")
+        },
+        "/opt/homebrew/bin".to_string(),
+        "/opt/homebrew/sbin".to_string(),
+        "/usr/local/bin".to_string(),
+    ];
+    let mut parts: Vec<String> = cur
+        .split(':')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    let mut changed = false;
+    for dir in extras {
+        if !dir.is_empty() && !parts.iter().any(|p| p == &dir) {
+            parts.push(dir);
+            changed = true;
+        }
+    }
+    if changed {
+        // SAFETY: Called once at process startup in `main` before any worker threads exist.
+        unsafe {
+            std::env::set_var("PATH", parts.join(":"));
+        }
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "macos")]
+    ensure_macos_path();
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut demo_mode = false;
     let mut mine_mode = false;

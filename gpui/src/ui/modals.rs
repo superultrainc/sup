@@ -15,6 +15,25 @@ use crate::theme::{REX_THEMES, RexThemeSpec, current_theme, hex};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
 
+fn modal_shadow() -> smallvec::SmallVec<[gpui::BoxShadow; 2]> {
+    let is_dark = current_theme().is_dark;
+    let (a_far, a_near) = if is_dark { (0.62, 0.36) } else { (0.24, 0.12) };
+    smallvec::smallvec![
+        gpui::BoxShadow {
+            color: gpui::hsla(0.0, 0.0, 0.0, a_far),
+            offset: gpui::point(px(0.0), px(22.0)),
+            blur_radius: px(52.0),
+            spread_radius: px(-4.0),
+        },
+        gpui::BoxShadow {
+            color: gpui::hsla(0.0, 0.0, 0.0, a_near),
+            offset: gpui::point(px(0.0), px(6.0)),
+            blur_radius: px(16.0),
+            spread_radius: px(0.0),
+        },
+    ]
+}
+
 // ---------------------------------------------------------------------------
 // Merge logic (ported 1:1 from merge.go)
 // ---------------------------------------------------------------------------
@@ -947,6 +966,7 @@ pub fn render_palette_modal(
                 .bg(current_theme().surface)
                 .border_1()
                 .border_color(current_theme().border_strong)
+                .shadow(modal_shadow())
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -1319,6 +1339,7 @@ pub fn render_merge_modal(
                 .bg(current_theme().surface)
                 .border_1()
                 .border_color(current_theme().border_strong)
+                .shadow(modal_shadow())
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -1396,6 +1417,7 @@ pub fn render_confirm_modal(
                 .bg(current_theme().surface)
                 .border_1()
                 .border_color(current_theme().border_strong)
+                .shadow(modal_shadow())
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -1558,6 +1580,7 @@ pub fn render_comment_modal(
                 .bg(current_theme().surface)
                 .border_1()
                 .border_color(current_theme().border_strong)
+                .shadow(modal_shadow())
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -1833,6 +1856,7 @@ pub fn render_picker_modal(
                 .bg(current_theme().surface)
                 .border_1()
                 .border_color(current_theme().border_strong)
+                .shadow(modal_shadow())
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -2078,6 +2102,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                 .bg(t.surface)
                 .border_1()
                 .border_color(t.border_strong)
+                .shadow(modal_shadow())
                 .overflow_hidden()
                 .flex()
                 .flex_col()

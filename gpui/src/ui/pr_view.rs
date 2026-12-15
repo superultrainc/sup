@@ -10,7 +10,10 @@ use gpui::{
     Window, WindowControlArea, div, img, prelude::*, px,
 };
 
-use crate::assets::{expand_icon, github_icon, spinner_icon, sup_logo};
+use crate::assets::{
+    arrow_left_icon, check_icon, chevron_down_icon, expand_icon, github_icon, spinner_icon,
+    sup_logo,
+};
 use crate::diffparse::DiffFile;
 use crate::images::{ImageEntry, clean_body};
 use crate::markdown::{InlineSpan, MdBlock, parse_inline, parse_markdown};
@@ -21,6 +24,7 @@ use crate::model::{
 use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
 use crate::ui::diff_view::{DiffViewState, render_diff_tab};
+use crate::ui::modals::{ALL_MERGE_METHODS, MergeMethod, allowed_merge_methods};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PrTab {
@@ -102,6 +106,8 @@ pub struct PrDetailViewState {
     pub checks_scroll: ScrollHandle,
     pub search: Option<DetailSearch>,
     pub gallery: Option<GalleryState>,
+    pub merge_menu_open: bool,
+    pub preferred_merge_method: Option<&'static str>,
 }
 
 impl PrDetailViewState {
@@ -129,6 +135,8 @@ impl PrDetailViewState {
             checks_scroll: ScrollHandle::new(),
             search: None,
             gallery: None,
+            merge_menu_open: false,
+            preferred_merge_method: None,
         }
     }
 
@@ -193,6 +201,8 @@ pub fn render_pr_view(
     let tab = view.tab;
     let search = view.search.clone();
     let files_arc = view.diff.files.clone();
+    let merge_menu_open = view.merge_menu_open;
+    let preferred_merge_method = view.preferred_merge_method;
     let win_w = window.viewport_size().width.as_f32();
     let show_sidebar = win_w >= 1020.0;
 
@@ -224,6 +234,8 @@ pub fn render_pr_view(
             detail.as_ref(),
             &files_arc,
             loading,
+            preferred_merge_method,
+            merge_menu_open,
             cx,
         ))
         .child(render_tab_bar(
@@ -235,6 +247,14 @@ pub fn render_pr_view(
         ))
         .child(body)
         .child(render_pr_footer(app, tab, search.as_ref()));
+
+    if merge_menu_open {
+        page = page.child(render_merge_dropdown_overlay(
+            detail.as_ref(),
+            preferred_merge_method,
+            cx,
+        ));
+    }
 
     if let Some(gallery) = app.detail.as_ref().and_then(|v| v.gallery.clone()) {
         page = page.child(render_gallery_modal(app, &gallery, cx));
@@ -551,11 +571,152 @@ fn render_compact_row(
         .into_any_element()
 }
 
+fn resolve_merge_method(
+    detail: Option<&PrDetail>,
+    preferred: Option<&'static str>,
+) -> MergeMethod {
+    let allowed = detail
+        .map(allowed_merge_methods)
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| ALL_MERGE_METHODS.to_vec());
+    let want = preferred.or_else(|| {
+        detail
+            .map(|d| d.repository.viewer_default_merge_method.as_str())
+            .filter(|s| !s.is_empty())
+    });
+    if let Some(id) = want
+        && let Some(m) = allowed.iter().copied().find(|m| m.id == id)
+    {
+        return m;
+    }
+    allowed.into_iter().next().unwrap_or(ALL_MERGE_METHODS[0])
+}
+
+fn merge_method_description(id: &str) -> &'static str {
+    match id {
+        "SQUASH" => "Combine all commits into one commit on the base branch",
+        "MERGE" => "All commits will be added via a merge commit",
+        "REBASE" => "Rebase and add all commits onto the base branch",
+        _ => "",
+    }
+}
+
+fn render_merge_dropdown_overlay(
+    detail: Option<&PrDetail>,
+    preferred: Option<&'static str>,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let t = current_theme();
+    let active = resolve_merge_method(detail, preferred);
+    let methods = detail
+        .map(allowed_merge_methods)
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| ALL_MERGE_METHODS.to_vec());
+
+    let mut menu = div()
+        .id("merge-method-menu")
+        .absolute()
+        .top(px(46.0))
+        .right(px(58.0))
+        .w(px(292.0))
+        .p_1p5()
+        .rounded_lg()
+        .bg(t.surface)
+        .border_1()
+        .border_color(t.border_strong)
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        });
+
+    for m in methods {
+        let is_selected = m.id == active.id;
+        let mid = m.id;
+        menu = menu.child(
+            div()
+                .id(SharedString::from(format!("merge-opt-{}", m.id)))
+                .cursor_pointer()
+                .px_2p5()
+                .py_2()
+                .rounded_md()
+                .bg(if is_selected { t.surface_alt } else { t.surface })
+                .hover(move |s| s.bg(t.surface_hover))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(v) = this.detail.as_mut() {
+                        v.preferred_merge_method = Some(mid);
+                        v.merge_menu_open = false;
+                    }
+                    if let Some(p) = this.current_pr() {
+                        this.open_merge_modal_with_method(p, Some(mid), cx);
+                    } else {
+                        cx.notify();
+                    }
+                }))
+                .flex()
+                .items_start()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(14.0))
+                        .pt(px(2.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(is_selected, |s| s.child(check_icon(12.0, t.accent))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.text_bright)
+                                .child(m.label),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .line_height(px(15.0))
+                                .text_color(t.muted)
+                                .child(merge_method_description(m.id)),
+                        ),
+                ),
+        );
+    }
+
+    div()
+        .id("merge-menu-backdrop")
+        .absolute()
+        .inset_0()
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if let Some(v) = this.detail.as_mut() {
+                    v.merge_menu_open = false;
+                }
+                cx.notify();
+            }),
+        )
+        .child(menu)
+        .into_any_element()
+}
+
 fn render_pr_header(
     pr: &PR,
     detail: Option<&PrDetail>,
     parsed_files: &[DiffFile],
     loading: bool,
+    preferred_merge_method: Option<&'static str>,
+    merge_menu_open: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let title = detail
@@ -621,74 +782,83 @@ fn render_pr_header(
             && !is_blocked
     });
 
-    let merge_btn = if can_clean_merge {
-        div()
-            .id("pr-merge-btn")
-            .cursor_pointer()
-            .h(px(28.0))
-            .px_3()
-            .rounded_md()
-            .bg(t.green)
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_xs()
-            .line_height(px(14.0))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(t.bg)
-            .hover(move |s| s.bg(t.green_bright))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(p) = this.current_pr() {
-                    this.open_merge_modal(p, cx);
-                }
-            }))
-            .child("Merge")
+    let active_method = resolve_merge_method(detail, preferred_merge_method);
+    let active_method_id = active_method.id;
+
+    let (btn_bg, btn_hover, btn_fg, chev_sep, primary_label) = if can_clean_merge {
+        (t.green, t.green_bright, t.bg, t.bg, active_method.label)
     } else if is_blocked {
-        // Borderless, clean tinted blocked control — no stroke, no X icon
-        div()
-            .id("pr-merge-btn")
-            .cursor_pointer()
-            .h(px(28.0))
-            .px_3()
-            .rounded_md()
-            .bg(t.del_bg)
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_xs()
-            .line_height(px(14.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(t.red_bright)
-            .hover(move |s| s.bg(t.del_emph))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(p) = this.current_pr() {
-                    this.open_merge_modal(p, cx);
-                }
-            }))
-            .child("Merge blocked")
+        (
+            t.del_bg,
+            t.del_emph,
+            t.red_bright,
+            t.border,
+            active_method.label,
+        )
     } else {
-        div()
-            .id("pr-merge-btn")
-            .cursor_pointer()
-            .h(px(28.0))
-            .px_3()
-            .rounded_md()
-            .bg(t.surface_alt)
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_xs()
-            .line_height(px(14.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(t.muted)
-            .hover(move |s| s.text_color(t.text_bright))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(p) = this.current_pr() {
-                    this.open_merge_modal(p, cx);
-                }
-            }))
-            .child("Merge")
+        (
+            t.surface_alt,
+            t.surface_hover,
+            t.text_secondary,
+            t.border,
+            active_method.label,
+        )
     };
+
+    // Split merge button: primary action (Squash and merge / Merge commit / Rebase) + ▾ dropdown
+    let merge_btn = div()
+        .h(px(28.0))
+        .rounded_md()
+        .overflow_hidden()
+        .bg(btn_bg)
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .id("pr-merge-btn")
+                .cursor_pointer()
+                .h_full()
+                .pl_3()
+                .pr_2p5()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .line_height(px(14.0))
+                .font_weight(if can_clean_merge {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::MEDIUM
+                })
+                .text_color(btn_fg)
+                .hover(move |s| s.bg(btn_hover))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(p) = this.current_pr() {
+                        this.open_merge_modal_with_method(p, Some(active_method_id), cx);
+                    }
+                }))
+                .child(primary_label),
+        )
+        .child(div().w(px(1.0)).h(px(14.0)).opacity(0.28).bg(chev_sep))
+        .child(
+            div()
+                .id("pr-merge-menu-btn")
+                .cursor_pointer()
+                .w(px(26.0))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(merge_menu_open, |s| s.bg(btn_hover))
+                .hover(move |s| s.bg(btn_hover))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(v) = this.detail.as_mut() {
+                        v.merge_menu_open = !v.merge_menu_open;
+                    }
+                    cx.notify();
+                }))
+                .child(chevron_down_icon(11.0, btn_fg)),
+        );
 
     // Top utility row shares the invisible titlebar band (centered with macOS traffic lights at y=19..31)
     let top_row = div()
@@ -704,24 +874,23 @@ fn render_pr_header(
             div()
                 .flex()
                 .items_center()
-                .gap_3()
+                .gap_2()
                 .min_w_0()
                 .child(
                     div()
                         .id("pr-back-btn")
                         .cursor_pointer()
-                        .h(px(24.0))
+                        .w(px(26.0))
+                        .h(px(26.0))
                         .rounded_sm()
                         .flex()
                         .items_center()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(t.muted)
-                        .hover(move |s| s.text_color(t.text_bright))
+                        .justify_center()
+                        .hover(move |s| s.bg(t.surface_alt))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_detail(cx);
                         }))
-                        .child("← Back"),
+                        .child(arrow_left_icon(14.5, t.muted)),
                 )
                 .child(
                     div()
@@ -815,7 +984,7 @@ fn render_pr_header(
                 .child(div().text_color(current_theme().red_bright).child(format!("−{dels}"))),
         );
 
-    // Identical header geometry across all detail tabs (zero layout shift on tab switch)
+    // Identical header geometry across all detail tabs — sits directly on bg (seamless with invisible titlebar)
     div()
         .w_full()
         .px_6()
@@ -824,7 +993,7 @@ fn render_pr_header(
         .flex()
         .flex_col()
         .gap(px(5.0))
-        .bg(current_theme().surface)
+        .bg(current_theme().bg)
         .child(top_row)
         .child(
             div()
@@ -967,7 +1136,7 @@ fn render_tab_bar(
         .flex_row()
         .items_center()
         .justify_between()
-        .bg(current_theme().surface)
+        .bg(current_theme().bg)
         .border_b_1()
         .border_color(current_theme().border)
         .child(tabs);
@@ -1326,17 +1495,30 @@ fn render_comment_card(
             .into_any_element()
     };
 
-    let mut card = div()
-        .w_full()
-        .px_4()
-        .py(if is_description { px(16.0) } else { px(12.0) })
-        .rounded_md()
-        .bg(th.surface)
-        .border_1()
-        .border_color(if highlighted { th.accent } else { th.border })
-        .flex()
-        .flex_col()
-        .gap(if is_description { px(12.0) } else { px(6.0) });
+    // Opening PR description sits directly on the background (no redundant outer card);
+    // conversation replies keep subtle surface cards below.
+    let mut card = if is_description {
+        div()
+            .w_full()
+            .pb_5()
+            .border_b_1()
+            .border_color(if highlighted { th.accent } else { th.divider })
+            .flex()
+            .flex_col()
+            .gap_3()
+    } else {
+        div()
+            .w_full()
+            .px_4()
+            .py(px(12.0))
+            .rounded_md()
+            .bg(th.surface)
+            .border_1()
+            .border_color(if highlighted { th.accent } else { th.border })
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+    };
 
     card = card
         .child(
@@ -2103,13 +2285,14 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
         label_sec = label_sec.child(wrap);
     }
 
+    // Right sidebar sits directly on the background color (no elevated card panel)
     div()
         .w(px(280.0))
         .flex_none()
         .h_full()
         .border_l_1()
         .border_color(current_theme().border)
-        .bg(current_theme().surface)
+        .bg(current_theme().bg)
         .px_5()
         .py_5()
         .flex()
@@ -2460,7 +2643,7 @@ fn render_inline_image(
                                 .px_1p5()
                                 .py_0p5()
                                 .rounded_sm()
-                                .bg(th.surface)
+                                .bg(th.bg)
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
@@ -3018,9 +3201,9 @@ fn render_pr_footer(
     let pairs: Vec<(&'static str, &'static str)> = if tab == PrTab::Files {
         vec![("Layout", "s"), ("Thread", "n"), ("Commands", "⌘K"), ("Back", "Esc")]
     } else if has_images {
-        vec![("Images", "g"), ("Commands", "⌘K"), ("Tabs", "Tab"), ("Back", "Esc")]
+        vec![("Images", "g"), ("Commands", "⌘K"), ("Back", "Esc")]
     } else {
-        vec![("Commands", "⌘K"), ("Tabs", "Tab"), ("Back", "Esc")]
+        vec![("Commands", "⌘K"), ("Back", "Esc")]
     };
 
     let mut right = div().flex().flex_row().items_center().gap_4();

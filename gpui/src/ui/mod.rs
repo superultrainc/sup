@@ -1699,6 +1699,18 @@ impl SupApp {
     }
 
     pub fn open_merge_modal(&mut self, pr: PR, cx: &mut Context<Self>) {
+        self.open_merge_modal_with_method(pr, None, cx);
+    }
+
+    pub fn open_merge_modal_with_method(
+        &mut self,
+        pr: PR,
+        method_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(v) = self.detail.as_mut() {
+            v.merge_menu_open = false;
+        }
         let key = pr.key();
         if self.merging.contains_key(&key) {
             self.action_status = Some(format!("#{} is already merging", pr.number));
@@ -1711,7 +1723,11 @@ impl SupApp {
             self.detail_cache.insert(key.clone(), entry.detail.clone());
         }
         let detail = self.detail_cache.get(&key);
-        self.merge_modal = Some(MergeModalState::new(pr.clone(), detail));
+        let mut state = MergeModalState::new(pr.clone(), detail);
+        if let Some(m) = method_id {
+            state.method = m.to_string();
+        }
+        self.merge_modal = Some(state);
         self.action_status = None;
         cx.notify();
         if !self.demo_mode && !self.detail_cache.contains_key(&key) {

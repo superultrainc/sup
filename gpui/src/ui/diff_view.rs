@@ -588,11 +588,7 @@ fn render_diff_toolbar(
             .justify_center()
             .text_size(px(12.5))
             .line_height(px(14.0))
-            .font_weight(if active {
-                gpui::FontWeight::SEMIBOLD
-            } else {
-                gpui::FontWeight::MEDIUM
-            })
+            .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(if active { t.text_bright } else { t.muted })
             .hover(move |s| s.text_color(t.text_bright))
             .active(|s| s.opacity(0.78))
@@ -799,15 +795,11 @@ fn render_file_tree(
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .text_xs()
-                                .font_weight(if selected {
-                                    gpui::FontWeight::SEMIBOLD
-                                } else {
-                                    gpui::FontWeight::NORMAL
-                                })
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(if selected {
                                     current_theme().text_bright
                                 } else {
-                                    current_theme().text_secondary
+                                    current_theme().muted
                                 })
                                 .child(name),
                         ),

@@ -670,25 +670,41 @@ fn render_pr_header(
 
     let active_method = resolve_merge_method(detail, preferred_merge_method);
     let active_method_id = active_method.id;
+    let primary_label = active_method.label;
+    let green_pill = t.glass_green_pill();
 
-    let (btn_bg, btn_hover, btn_fg, primary_label) = if can_clean_merge {
-        (t.green, t.green_bright, t.bg, active_method.label)
+    let (btn_bg, btn_hover, btn_border, btn_fg, btn_shadow): (
+        gpui::Background,
+        gpui::Rgba,
+        gpui::Rgba,
+        gpui::Rgba,
+        Vec<gpui::BoxShadow>,
+    ) = if can_clean_merge {
+        (
+            green_pill.fill,
+            green_pill.hover_overlay,
+            green_pill.border,
+            green_pill.fg,
+            green_pill.shadow,
+        )
     } else {
-        // Unified capsule glass split button (no vertical pipe divider; clean 28px chevron hit target)
-        (t.control_bg(), t.surface_hover, t.text_bright, active_method.label)
+        (
+            t.control_bg().into(),
+            t.surface_hover,
+            t.border,
+            t.text_bright,
+            t.pill_shadow(),
+        )
     };
 
-    // Split merge capsule button: primary action (Squash and merge / Merge commit / Rebase) + ▾ dropdown
+    // Apple Liquid Glass split merge capsule: directional tinted gradient + specular rim + lift shadow
     let merge_btn = div()
         .h(px(30.0))
         .rounded_full()
-        .overflow_hidden()
         .bg(btn_bg)
-        .when(!can_clean_merge, |s| {
-            s.border_1()
-                .border_color(t.border)
-                .shadow(t.pill_shadow())
-        })
+        .border_1()
+        .border_color(btn_border)
+        .shadow(btn_shadow)
         .flex()
         .items_center()
         .child(
@@ -704,11 +720,7 @@ fn render_pr_header(
                 .justify_center()
                 .text_xs()
                 .line_height(px(14.0))
-                .font_weight(if can_clean_merge {
-                    gpui::FontWeight::SEMIBOLD
-                } else {
-                    gpui::FontWeight::MEDIUM
-                })
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(btn_fg)
                 .hover(move |s| s.bg(btn_hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -3076,30 +3088,34 @@ fn render_pr_footer(
     tab: PrTab,
     search: Option<&DetailSearch>,
 ) -> AnyElement {
+    let t = current_theme();
     let left = if let Some(status) = &app.action_status {
         let is_err = status.starts_with("Error");
+        let fg = if is_err { t.red_bright } else { t.green_bright };
         div()
-            .px_2()
-            .py_0p5()
-            .bg(if is_err { current_theme().del_bg } else { current_theme().add_bg })
-            .text_xs()
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(if is_err {
-                current_theme().red_bright
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .child(if is_err {
+                x_icon(11.0, fg).into_any_element()
             } else {
-                current_theme().green_bright
+                check_icon(11.0, fg).into_any_element()
             })
-            .child(status.clone())
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(fg)
+                    .child(status.clone()),
+            )
     } else if let Some(s) = search {
         div()
-            .text_xs()
-            .text_color(current_theme().accent)
+            .text_size(px(12.0))
+            .text_color(t.text_secondary)
             .child(format!("Searching: \"{}\"", s.query))
     } else {
         div()
     };
-
-    let t = current_theme();
     let has_images = app
         .detail
         .as_ref()

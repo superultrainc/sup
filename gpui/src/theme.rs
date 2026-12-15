@@ -946,6 +946,15 @@ impl WindowMaterialSpec {
     }
 }
 
+#[derive(Clone)]
+pub struct GlassPillStyle {
+    pub fill: gpui::Background,
+    pub hover_overlay: Rgba,
+    pub border: Rgba,
+    pub fg: Rgba,
+    pub shadow: Vec<gpui::BoxShadow>,
+}
+
 pub const WINDOW_MATERIALS: [WindowMaterialSpec; 4] = [
     WindowMaterialSpec {
         id: "liquid-glass",
@@ -1207,6 +1216,7 @@ impl Theme {
     }
 
     /// Gentle outer lift shadow for continuous-squircle selected row cards.
+    #[allow(dead_code)]
     pub fn row_selected_drop_shadow(&self) -> Vec<gpui::BoxShadow> {
         let m = current_material();
         if !m.is_glass() {
@@ -1423,6 +1433,61 @@ impl Theme {
                 inset: false,
             }]
         }
+    }
+
+    /// Apple Liquid Glass tinted primary action pill (directional sheen + specular rim + lift shadow).
+    pub fn glass_tinted_pill(&self, base: Rgba) -> GlassPillStyle {
+        let is_glass = current_material().is_glass();
+        let top_a = if is_glass { 0.84 } else { 1.0 };
+        let bot_a = if is_glass { 0.94 } else { 1.0 };
+        let top = with_alpha(mix(base, hex(0xffffff), 0.16), top_a);
+        let bot = with_alpha(mix(base, hex(0x000000), 0.14), bot_a);
+        let fill = gpui::linear_gradient(
+            180.0,
+            gpui::linear_color_stop(top, 0.0),
+            gpui::linear_color_stop(bot, 1.0),
+        );
+        let hover_bg = with_alpha(hex(0xffffff), 0.14);
+        let border = with_alpha(mix(hex(0xffffff), base, 0.25), if self.is_dark { 0.34 } else { 0.28 });
+        let shadow = vec![
+            gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 1.0, if self.is_dark { 0.28 } else { 0.38 }),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                blur_radius: gpui::px(0.0),
+                spread_radius: gpui::px(0.0),
+                inset: true,
+            },
+            gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, if self.is_dark { 0.28 } else { 0.14 }),
+                offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
+                blur_radius: gpui::px(6.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            },
+        ];
+        GlassPillStyle {
+            fill,
+            hover_overlay: hover_bg,
+            border,
+            fg: hex(0xffffff),
+            shadow,
+        }
+    }
+
+    pub fn glass_green_pill(&self) -> GlassPillStyle {
+        // Rich translucent emerald calibrated with theme green (never flat olive pastel)
+        let base = mix(hex(0x289948), self.green, 0.30);
+        self.glass_tinted_pill(base)
+    }
+
+    pub fn glass_red_pill(&self) -> GlassPillStyle {
+        let base = mix(hex(0xc9383a), self.red, 0.35);
+        self.glass_tinted_pill(base)
+    }
+
+    pub fn glass_amber_pill(&self) -> GlassPillStyle {
+        let base = mix(hex(0xc47b24), self.amber, 0.35);
+        self.glass_tinted_pill(base)
     }
 
     /// Short-throw modal elevation (Superwhisper macOS reference) + top glass catch-light.

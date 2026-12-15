@@ -947,15 +947,11 @@ pub fn render_palette_modal(
                             .child(
                                 div()
                                     .text_size(px(13.0))
-                                    .font_weight(if selected {
-                                        gpui::FontWeight::SEMIBOLD
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(if selected {
                                         t.text_bright
                                     } else {
-                                        t.text
+                                        t.text_secondary
                                     })
                                     .child(it.label.clone()),
                             ),
@@ -1269,12 +1265,12 @@ pub fn render_merge_modal(
                     .child(
                         div()
                             .text_size(px(13.0))
-                            .font_weight(if is_sel {
-                                gpui::FontWeight::SEMIBOLD
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if is_sel {
+                                current_theme().text_bright
                             } else {
-                                gpui::FontWeight::NORMAL
+                                current_theme().text_secondary
                             })
-                            .text_color(if is_sel { current_theme().text_bright } else { current_theme().text })
                             .child(mm.label),
                     ),
             );
@@ -1417,53 +1413,114 @@ pub fn render_merge_modal(
                     .child("↑↓ method · Enter / y confirm"),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("merge-cancel")
-                            .cursor_pointer()
-                            .px_3()
-                            .py_1p5()
-                            .rounded_md()
-                            .bg(current_theme().surface_alt)
-                            .border_1()
-                            .border_color(current_theme().border)
-                            .text_xs()
-                            .text_color(current_theme().text_secondary)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.merge_modal = None;
-                                cx.notify();
-                            }))
-                            .child("Cancel"),
-                    )
-                    .child(
-                        div()
-                            .id("merge-confirm")
-                            .cursor_pointer()
-                            .px_3p5()
-                            .py_1p5()
-                            .rounded_md()
-                            .bg(current_theme().green)
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(current_theme().bg)
-                            .hover(|s| s.bg(current_theme().green_bright))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.confirm_merge(cx);
-                            }))
-                            .child(confirm_label),
-                    ),
+                {
+                    let t = current_theme();
+                    let green_pill = t.glass_green_pill();
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("merge-cancel")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(t.control_bg())
+                                .border_1()
+                                .border_color(t.border)
+                                .shadow(t.pill_shadow())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
+                                .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.merge_modal = None;
+                                    cx.notify();
+                                }))
+                                .child("Cancel"),
+                        )
+                        .child(
+                            div()
+                                .id("merge-confirm")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(green_pill.fill)
+                                .border_1()
+                                .border_color(green_pill.border)
+                                .shadow(green_pill.shadow)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(green_pill.fg)
+                                .hover(move |s| s.bg(green_pill.hover_overlay))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_merge(cx);
+                                }))
+                                .child(confirm_label),
+                        )
+                },
             )
     };
+
+    let t = current_theme();
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let card = div()
+        .id("merge-card")
+        .relative()
+        .on_click(|_, _, _| {})
+        .w(px(500.0))
+        .rounded(px(22.0))
+        .shadow(modal_shadow())
+        .flex()
+        .flex_col()
+        .child(squircle_surface(
+            22.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ))
+        .child(
+            div()
+                .px_6()
+                .pt_5()
+                .pb_1()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(15.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.text_bright)
+                        .child(format!("Merge PR #{}", md.pr.number)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(format!("{} · {}", md.pr.title, md.pr.slug())),
+                ),
+        )
+        .child(body)
+        .child(div().px_6().pt_1().pb_5().child(footer));
 
     div()
         .id("merge-backdrop")
         .absolute()
         .inset_0()
-        .bg(current_theme().modal_backdrop())
+        .bg(t.modal_backdrop())
         .flex()
         .items_center()
         .justify_center()
@@ -1471,59 +1528,22 @@ pub fn render_merge_modal(
             this.merge_modal = None;
             cx.notify();
         }))
-        .child(
-            div()
-                .id("merge-card")
-                .on_click(|_, _, _| {})
-                .w(px(520.0))
-                .rounded_xl()
-                .bg(current_theme().modal_surface)
-                .border_1()
-                .border_color(current_theme().border_strong)
-                .shadow(modal_shadow())
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .px_5()
-                        .py_4()
-                        .rounded_t(px(11.0))
-                        .bg(current_theme().surface_alt)
-                        .border_b_1()
-                        .border_color(current_theme().border)
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(current_theme().text_bright)
-                                .child(format!("Merge PR #{}", md.pr.number)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(current_theme().muted)
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(format!("{} · {}", md.pr.title, md.pr.slug())),
-                        ),
-                )
-                .child(body)
-                .child(
-                    div()
-                        .px_5()
-                        .py_3()
-                        .rounded_b(px(11.0))
-                        .bg(current_theme().surface_alt)
-                        .border_t_1()
-                        .border_color(current_theme().border)
-                        .child(footer),
-                ),
-        )
+        .child(if animate {
+            card.with_spring(
+                "merge-modal-pop",
+                SpringAnimation::new(SpringConfig::new(460.0, 32.0, 1.0))
+                    .to(1.0_f32)
+                    .from(0.0_f32)
+                    .with_epsilon(0.005),
+                |this, p| {
+                    let prog = p.clamp(0.0, 1.0);
+                    this.mt(px((1.0 - prog) * 10.0)).opacity(prog)
+                },
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        })
         .into_any_element()
 }
 
@@ -1531,17 +1551,120 @@ pub fn render_confirm_modal(
     cm: &ConfirmModalState,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
-    let accent = match cm.action.as_str() {
-        "approve" => current_theme().green,
-        "close" => current_theme().red,
-        _ => current_theme().amber,
+    let t = current_theme();
+    let pill = match cm.action.as_str() {
+        "approve" => t.glass_green_pill(),
+        "close" => t.glass_red_pill(),
+        _ => t.glass_amber_pill(),
     };
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+
+    let card = div()
+        .id("confirm-card")
+        .relative()
+        .on_click(|_, _, _| {})
+        .w(px(416.0))
+        .rounded(px(22.0))
+        .shadow(modal_shadow())
+        .flex()
+        .flex_col()
+        .child(squircle_surface(
+            22.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ))
+        .child(
+            div()
+                .px_6()
+                .pt_6()
+                .pb_5()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(16.0))
+                        .line_height(px(21.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.text_bright)
+                        .child(cm.title()),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .line_height(px(19.0))
+                        .text_color(t.text)
+                        .child(cm.pr.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child(format!("{} · {}", cm.pr.slug(), cm.pr.author_login())),
+                )
+                .child(
+                    div()
+                        .mt_4()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("confirm-cancel")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(t.control_bg())
+                                .border_1()
+                                .border_color(t.border)
+                                .shadow(t.pill_shadow())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
+                                .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_modal = None;
+                                    cx.notify();
+                                }))
+                                .child("Cancel"),
+                        )
+                        .child(
+                            div()
+                                .id("confirm-ok")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(pill.fill)
+                                .border_1()
+                                .border_color(pill.border)
+                                .shadow(pill.shadow)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(pill.fg)
+                                .hover(move |s| s.bg(pill.hover_overlay))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.execute_confirm(cx);
+                                }))
+                                .child(cm.button_label()),
+                        ),
+                ),
+        );
 
     div()
         .id("confirm-backdrop")
         .absolute()
         .inset_0()
-        .bg(current_theme().modal_backdrop())
+        .bg(t.modal_backdrop())
         .flex()
         .items_center()
         .justify_center()
@@ -1549,99 +1672,22 @@ pub fn render_confirm_modal(
             this.confirm_modal = None;
             cx.notify();
         }))
-        .child(
-            div()
-                .id("confirm-card")
-                .on_click(|_, _, _| {})
-                .w(px(460.0))
-                .rounded_xl()
-                .bg(current_theme().modal_surface)
-                .border_1()
-                .border_color(current_theme().border_strong)
-                .shadow(modal_shadow())
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .p_5()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(current_theme().text_bright)
-                                .child(cm.title()),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(current_theme().text)
-                                .child(cm.pr.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(current_theme().muted)
-                                .child(format!("{} · {}", cm.pr.slug(), cm.pr.author_login())),
-                        ),
-                )
-                .child(
-                    div()
-                        .px_5()
-                        .py_3()
-                        .rounded_b(px(11.0))
-                        .bg(current_theme().surface_alt)
-                        .border_t_1()
-                        .border_color(current_theme().border)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().text_xs().text_color(current_theme().faint).child("y / Enter confirm · Esc cancel"))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id("confirm-cancel")
-                                        .cursor_pointer()
-                                        .px_3()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .bg(current_theme().surface)
-                                        .border_1()
-                                        .border_color(current_theme().border)
-                                        .text_xs()
-                                        .text_color(current_theme().text_secondary)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.confirm_modal = None;
-                                            cx.notify();
-                                        }))
-                                        .child("Cancel"),
-                                )
-                                .child(
-                                    div()
-                                        .id("confirm-ok")
-                                        .cursor_pointer()
-                                        .px_3p5()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .bg(accent)
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(current_theme().bg)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.execute_confirm(cx);
-                                        }))
-                                        .child(cm.button_label()),
-                                ),
-                        ),
-                ),
-        )
+        .child(if animate {
+            card.with_spring(
+                "confirm-modal-pop",
+                SpringAnimation::new(SpringConfig::new(460.0, 32.0, 1.0))
+                    .to(1.0_f32)
+                    .from(0.0_f32)
+                    .with_epsilon(0.005),
+                |this, p| {
+                    let prog = p.clamp(0.0, 1.0);
+                    this.mt(px((1.0 - prog) * 10.0)).opacity(prog)
+                },
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        })
         .into_any_element()
 }
 
@@ -1650,7 +1696,6 @@ pub fn render_comment_modal(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let is_rc = cd.action == "request-changes";
-    let accent = if is_rc { current_theme().red } else { current_theme().amber };
     let title = if is_rc {
         format!("Request changes on PR #{}", cd.pr.number)
     } else {
@@ -1701,142 +1746,195 @@ pub fn render_comment_modal(
         mentions_el = mcol;
     }
 
+    let t = current_theme();
+    let pill = if is_rc {
+        t.glass_red_pill()
+    } else {
+        t.glass_green_pill()
+    };
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+
+    let card = div()
+        .id("comment-card")
+        .relative()
+        .on_click(|_, _, _| {})
+        .w(px(560.0))
+        .rounded(px(22.0))
+        .shadow(modal_shadow())
+        .flex()
+        .flex_col()
+        .child(squircle_surface(
+            22.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ))
+        .child(
+            div()
+                .px_6()
+                .pt_5()
+                .pb_3()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_size(px(15.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.text_bright)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(cd.pr.title.clone()),
+                ),
+        )
+        .child(
+            div()
+                .px_6()
+                .pb_4()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .min_h(px(140.0))
+                        .max_h(px(260.0))
+                        .p_3p5()
+                        .rounded(px(12.0))
+                        .bg(t.chrome_surface())
+                        .border_1()
+                        .border_color(t.border)
+                        .text_size(px(13.0))
+                        .line_height(px(20.0))
+                        .text_color(if cd.body.is_empty() {
+                            t.faint
+                        } else {
+                            t.text_bright
+                        })
+                        .child(if cd.body.is_empty() {
+                            "Write a comment… type @ to mention someone".to_string()
+                        } else {
+                            format!("{}▏", cd.body)
+                        }),
+                )
+                .child(mentions_el),
+        )
+        .child(
+            div()
+                .px_6()
+                .pb_5()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(div().text_size(px(11.5)).text_color(t.faint).child("Send"))
+                        .child(
+                            div()
+                                .h(px(17.0))
+                                .px(px(5.0))
+                                .rounded(px(4.5))
+                                .bg(t.keycap_fill())
+                                .border_1()
+                                .border_color(t.keycap_border())
+                                .shadow(t.keycap_shadow())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(10.0))
+                                .text_color(t.muted)
+                                .child("⌘↩"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("comment-cancel")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(t.control_bg())
+                                .border_1()
+                                .border_color(t.border)
+                                .shadow(t.pill_shadow())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
+                                .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dismiss_comment_saving_draft(cx);
+                                }))
+                                .child("Cancel"),
+                        )
+                        .child(
+                            div()
+                                .id("comment-send")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(pill.fill)
+                                .border_1()
+                                .border_color(pill.border)
+                                .shadow(pill.shadow)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(pill.fg)
+                                .hover(move |s| s.bg(pill.hover_overlay))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.submit_comment_modal(cx);
+                                }))
+                                .child(submit_label),
+                        ),
+                ),
+        );
+
     div()
         .id("comment-backdrop")
         .absolute()
         .inset_0()
-        .bg(current_theme().modal_backdrop())
+        .bg(t.modal_backdrop())
         .flex()
         .items_center()
         .justify_center()
         .on_click(cx.listener(|this, _, _, cx| {
             this.dismiss_comment_saving_draft(cx);
         }))
-        .child(
-            div()
-                .id("comment-card")
-                .on_click(|_, _, _| {})
-                .w(px(580.0))
-                .rounded_xl()
-                .bg(current_theme().modal_surface)
-                .border_1()
-                .border_color(current_theme().border_strong)
-                .shadow(modal_shadow())
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .px_5()
-                        .py_3p5()
-                        .rounded_t(px(11.0))
-                        .bg(current_theme().surface_alt)
-                        .border_b_1()
-                        .border_color(current_theme().border)
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(current_theme().text_bright)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(current_theme().muted)
-                                .child(cd.pr.title.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .p_5()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .min_h(px(140.0))
-                                .max_h(px(260.0))
-                                .p_3()
-                                .rounded_md()
-                                .bg(current_theme().bg)
-                                .border_1()
-                                .border_color(current_theme().border_strong)
-                                .text_size(px(13.0))
-                                .line_height(px(20.0))
-                                .text_color(if cd.body.is_empty() {
-                                    current_theme().faint
-                                } else {
-                                    current_theme().text_bright
-                                })
-                                .child(if cd.body.is_empty() {
-                                    "Write a comment… type @ to mention someone".to_string()
-                                } else {
-                                    format!("{}▏", cd.body)
-                                }),
-                        )
-                        .child(mentions_el),
-                )
-                .child(
-                    div()
-                        .px_5()
-                        .py_3()
-                        .rounded_b(px(11.0))
-                        .bg(current_theme().surface_alt)
-                        .border_t_1()
-                        .border_color(current_theme().border)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(current_theme().faint)
-                                .child("Ctrl+S / ⌘Enter send · Esc save draft"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id("comment-cancel")
-                                        .cursor_pointer()
-                                        .px_3()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .bg(current_theme().surface)
-                                        .border_1()
-                                        .border_color(current_theme().border)
-                                        .text_xs()
-                                        .text_color(current_theme().text_secondary)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.dismiss_comment_saving_draft(cx);
-                                        }))
-                                        .child("Close"),
-                                )
-                                .child(
-                                    div()
-                                        .id("comment-send")
-                                        .cursor_pointer()
-                                        .px_3p5()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .bg(accent)
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(current_theme().bg)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.submit_comment_modal(cx);
-                                        }))
-                                        .child(submit_label),
-                                ),
-                        ),
-                ),
-        )
+        .child(if animate {
+            card.with_spring(
+                "comment-modal-pop",
+                SpringAnimation::new(SpringConfig::new(460.0, 32.0, 1.0))
+                    .to(1.0_f32)
+                    .from(0.0_f32)
+                    .with_epsilon(0.005),
+                |this, p| {
+                    let prog = p.clamp(0.0, 1.0);
+                    this.mt(px((1.0 - prog) * 10.0)).opacity(prog)
+                },
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        })
         .into_any_element()
 }
 
@@ -1940,15 +2038,11 @@ pub fn render_picker_modal(
                             .child(
                                 div()
                                     .text_size(px(13.0))
-                                    .font_weight(if is_cur {
-                                        gpui::FontWeight::SEMIBOLD
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(if is_cur {
                                         current_theme().text_bright
                                     } else {
-                                        current_theme().text
+                                        current_theme().text_secondary
                                     })
                                     .child(c.id.clone()),
                             )
@@ -1976,11 +2070,158 @@ pub fn render_picker_modal(
     }
 
     let (add, remove) = p.changes();
+    let t = current_theme();
+    let green_pill = t.glass_green_pill();
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+
+    let card = div()
+        .id("picker-card")
+        .relative()
+        .on_click(|_, _, _| {})
+        .w(px(520.0))
+        .rounded(px(22.0))
+        .shadow(modal_shadow())
+        .flex()
+        .flex_col()
+        .child(squircle_surface(
+            22.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ))
+        .child(
+            div()
+                .px_5()
+                .pt_4()
+                .pb_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(15.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.text_bright)
+                        .child("Request reviewers"),
+                )
+                .when(p.stale, |s| {
+                    s.child(div().text_xs().text_color(t.muted).child("Updating…"))
+                }),
+        )
+        .child(
+            div()
+                .mx_4()
+                .mb_2()
+                .px_3p5()
+                .h(px(34.0))
+                .rounded_full()
+                .bg(t.chrome_surface())
+                .border_1()
+                .border_color(t.border)
+                .flex()
+                .items_center()
+                .text_size(px(13.0))
+                .text_color(if p.query.is_empty() {
+                    t.faint
+                } else {
+                    t.text_bright
+                })
+                .child(if p.query.is_empty() {
+                    "Filter people or teams…".to_string()
+                } else {
+                    format!("{}▏", p.query)
+                }),
+        )
+        .child(list_col)
+        .child(
+            div()
+                .px_5()
+                .pt_3()
+                .pb_4()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .when(!add.is_empty(), |s| {
+                            s.child(
+                                div()
+                                    .text_color(t.green_bright)
+                                    .child(format!("+ {}", add.join(", "))),
+                            )
+                        })
+                        .when(!remove.is_empty(), |s| {
+                            s.child(
+                                div()
+                                    .text_color(t.red_bright)
+                                    .child(format!("− {}", remove.join(", "))),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("picker-cancel")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(t.control_bg())
+                                .border_1()
+                                .border_color(t.border)
+                                .shadow(t.pill_shadow())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
+                                .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.picker_modal = None;
+                                    cx.notify();
+                                }))
+                                .child("Cancel"),
+                        )
+                        .child(
+                            div()
+                                .id("picker-save")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(green_pill.fill)
+                                .border_1()
+                                .border_color(green_pill.border)
+                                .shadow(green_pill.shadow)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(green_pill.fg)
+                                .hover(move |s| s.bg(green_pill.hover_overlay))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.save_picker_modal(cx);
+                                }))
+                                .child("Save"),
+                        ),
+                ),
+        );
+
     div()
         .id("picker-backdrop")
         .absolute()
         .inset_0()
-        .bg(current_theme().modal_backdrop())
+        .bg(t.modal_backdrop())
         .flex()
         .items_center()
         .justify_center()
@@ -1988,118 +2229,22 @@ pub fn render_picker_modal(
             this.picker_modal = None;
             cx.notify();
         }))
-        .child(
-            div()
-                .id("picker-card")
-                .on_click(|_, _, _| {})
-                .w(px(540.0))
-                .rounded_xl()
-                .bg(current_theme().modal_surface)
-                .border_1()
-                .border_color(current_theme().border_strong)
-                .shadow(modal_shadow())
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .px_4()
-                        .py_3()
-                        .rounded_t(px(11.0))
-                        .bg(current_theme().surface_alt)
-                        .border_b_1()
-                        .border_color(current_theme().border)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(current_theme().text_bright)
-                                .child("Request reviewers"),
-                        )
-                        .when(p.stale, |s| {
-                            s.child(div().text_xs().text_color(current_theme().muted).child("Updating…"))
-                        }),
-                )
-                .child(
-                    div()
-                        .px_4()
-                        .py_2p5()
-                        .bg(current_theme().bg)
-                        .border_b_1()
-                        .border_color(current_theme().border)
-                        .text_size(px(13.0))
-                        .text_color(if p.query.is_empty() {
-                            current_theme().faint
-                        } else {
-                            current_theme().text_bright
-                        })
-                        .child(if p.query.is_empty() {
-                            "Filter people or teams…".to_string()
-                        } else {
-                            format!("{}▏", p.query)
-                        }),
-                )
-                .child(list_col)
-                .child(
-                    div()
-                        .px_4()
-                        .py_3()
-                        .rounded_b(px(11.0))
-                        .bg(current_theme().surface_alt)
-                        .border_t_1()
-                        .border_color(current_theme().border)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .text_xs()
-                                .when(!add.is_empty(), |s| {
-                                    s.child(
-                                        div()
-                                            .text_color(current_theme().green_bright)
-                                            .child(format!("+ {}", add.join(", "))),
-                                    )
-                                })
-                                .when(!remove.is_empty(), |s| {
-                                    s.child(
-                                        div()
-                                            .text_color(current_theme().red_bright)
-                                            .child(format!("− {}", remove.join(", "))),
-                                    )
-                                })
-                                .when(add.is_empty() && remove.is_empty(), |s| {
-                                    s.child(
-                                        div()
-                                            .text_color(current_theme().faint)
-                                            .child("Space toggle · Enter save"),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .id("picker-save")
-                                .cursor_pointer()
-                                .px_3p5()
-                                .py_1p5()
-                                .rounded_md()
-                                .bg(current_theme().green)
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(current_theme().bg)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.save_picker_modal(cx);
-                                }))
-                                .child("Save"),
-                        ),
-                ),
-        )
+        .child(if animate {
+            card.with_spring(
+                "picker-modal-pop",
+                SpringAnimation::new(SpringConfig::new(460.0, 32.0, 1.0))
+                    .to(1.0_f32)
+                    .from(0.0_f32)
+                    .with_epsilon(0.005),
+                |this, p| {
+                    let prog = p.clamp(0.0, 1.0);
+                    this.mt(px((1.0 - prog) * 10.0)).opacity(prog)
+                },
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        })
         .into_any_element()
 }
 
@@ -2206,15 +2351,11 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_weight(if selected || is_active {
-                                        gpui::FontWeight::SEMIBOLD
-                                    } else {
-                                        gpui::FontWeight::MEDIUM
-                                    })
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(if selected {
                                         t.text_bright
                                     } else {
-                                        t.text
+                                        t.text_secondary
                                     })
                                     .child(spec.name),
                             )

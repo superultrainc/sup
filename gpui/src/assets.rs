@@ -74,6 +74,10 @@ const ARROW_LEFT_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 1
 <path d="M12.75 8H3.5M7.25 4.25L3.5 8L7.25 11.75" stroke="#FFFFFF" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>"##;
 
+const SLASH_KEY_SVG: &[u8] = br##"<svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M7.35 2.4L4.65 9.6" stroke="#FFFFFF" stroke-width="1.25" stroke-linecap="round"/>
+</svg>"##;
+
 pub struct SupAssets;
 
 impl AssetSource for SupAssets {
@@ -95,6 +99,7 @@ impl AssetSource for SupAssets {
             "icons/sort-arrows.svg" => Some(SORT_ARROWS_SVG),
             "icons/github.svg" => Some(GITHUB_SVG),
             "icons/arrow-left.svg" => Some(ARROW_LEFT_SVG),
+            "icons/slash-key.svg" => Some(SLASH_KEY_SVG),
             other => crate::app_icon::APP_ICONS
                 .iter()
                 .find(|spec| spec.asset_path == other)
@@ -121,6 +126,7 @@ impl AssetSource for SupAssets {
             "icons/sort-arrows.svg".into(),
             "icons/github.svg".into(),
             "icons/arrow-left.svg".into(),
+            "icons/slash-key.svg".into(),
         ];
         for spec in crate::app_icon::APP_ICONS {
             out.push(spec.asset_path.into());
@@ -318,6 +324,16 @@ pub fn github_icon(size_px: f32, color: Rgba) -> impl IntoElement {
 pub fn arrow_left_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/arrow-left.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+/// Mathematically centered `/` key glyph so the Search keycap never drifts off-center from font metrics.
+pub fn slash_key_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/slash-key.svg")
         .w(px(size_px))
         .h(px(size_px))
         .flex_none()

@@ -110,6 +110,7 @@ pub struct SupApp {
     pub filtered: Vec<PR>,
     pub cursor: usize,
     pub list_state: gpui::ListState,
+    pub hovered_row: Option<usize>,
 
     pub filter: FilterState,
     pub filter_mode: bool,
@@ -270,6 +271,7 @@ impl SupApp {
             filtered,
             cursor: 0,
             list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(240.0)),
+            hovered_row: None,
             filter,
             filter_mode: false,
             sort,
@@ -422,16 +424,78 @@ impl SupApp {
             self.cursor = idx;
         }
         if !self.filtered.is_empty() {
-            if self.cursor == 0 {
-                self.list_state.scroll_to(gpui::ListOffset {
-                    item_ix: 0,
-                    offset_in_item: gpui::px(0.0),
-                });
-            } else if self.cursor + 1 == self.filtered.len() {
-                self.list_state.scroll_to_end();
+            self.reveal_row_with_inset(self.cursor);
+        }
+    }
+
+    /// Scrolls the PR list just enough to reveal `ix` with exact 8px top/bottom breathing room
+    /// around the active selected card (matching its 8px leading/trailing horizontal padding).
+    fn reveal_row_with_inset(&self, ix: usize) {
+        let count = self.filtered.len();
+        if count == 0 || ix >= count {
+            return;
+        }
+        if ix == 0 {
+            self.list_state.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: gpui::px(0.0),
+            });
+            return;
+        }
+        if ix + 1 == count {
+            self.list_state.scroll_to_end();
+            return;
+        }
+        if !crate::theme::current_material().is_glass() {
+            self.list_state.scroll_to_reveal_item(ix);
+            return;
+        }
+
+        let vh = self.list_state.viewport_bounds().size.height.as_f32();
+        if vh <= 1.0 {
+            self.list_state.scroll_to_reveal_item(ix);
+            return;
+        }
+
+        // Exact glass row heights: row 0 = 46px (8+36+2), middle = 40px (2+36+2), last = 46px (2+36+8).
+        let y_of_item = |i: usize| -> f32 {
+            if i == 0 {
+                0.0
             } else {
-                self.list_state.scroll_to_reveal_item(self.cursor);
+                46.0 + (i - 1) as f32 * 40.0
             }
+        };
+        let offset_for_y = |y: f32| -> gpui::ListOffset {
+            let y = y.max(0.0);
+            if y < 46.0 || count <= 1 {
+                gpui::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: gpui::px(y),
+                }
+            } else {
+                let rem = y - 46.0;
+                let k = (rem / 40.0).floor() as usize;
+                let item_ix = (1 + k).min(count - 1);
+                let off = rem - (item_ix - 1) as f32 * 40.0;
+                gpui::ListOffset {
+                    item_ix,
+                    offset_in_item: gpui::px(off.max(0.0)),
+                }
+            }
+        };
+
+        let top = self.list_state.logical_scroll_top();
+        let cur_y = y_of_item(top.item_ix) + top.offset_in_item.as_f32();
+        let row_top = y_of_item(ix);
+        let row_bot = row_top + 40.0;
+        // Row already has 2px top/bottom padding; +6px gives exact 8px concentric inset top & bottom.
+        let want_top = (row_top - 6.0).max(0.0);
+        let want_bot = row_bot + 6.0;
+
+        if want_top < cur_y {
+            self.list_state.scroll_to(offset_for_y(want_top));
+        } else if want_bot > cur_y + vh {
+            self.list_state.scroll_to(offset_for_y(want_bot - vh));
         }
     }
 
@@ -475,16 +539,7 @@ impl SupApp {
     pub fn select_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix < self.filtered.len() {
             self.cursor = ix;
-            if ix == 0 {
-                self.list_state.scroll_to(gpui::ListOffset {
-                    item_ix: 0,
-                    offset_in_item: gpui::px(0.0),
-                });
-            } else if ix + 1 == self.filtered.len() {
-                self.list_state.scroll_to_end();
-            } else {
-                self.list_state.scroll_to_reveal_item(ix);
-            }
+            self.reveal_row_with_inset(ix);
             if self.preview_on {
                 self.preview_scroll
                     .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));

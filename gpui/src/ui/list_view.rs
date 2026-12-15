@@ -11,14 +11,14 @@ use gpui::{
 };
 
 use crate::assets::{
-    chevron_down_icon, chevron_up_icon, search_icon, sort_arrows_icon, spinner_icon, sup_logo,
-    x_icon,
+    chevron_down_icon, chevron_up_icon, search_icon, slash_key_icon, sort_arrows_icon,
+    spinner_icon, sup_logo, x_icon,
 };
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
 use crate::theme::{TRANSPARENT, Theme, current_theme, mix};
 use crate::ui::SupApp;
-use crate::ui::squircle::{squircle_border, squircle_fill, squircle_surface};
+use crate::ui::squircle::{squircle_border, squircle_fill, squircle_surface_clipped};
 
 #[derive(Clone, Copy)]
 struct ColumnVis {
@@ -322,11 +322,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .justify_center()
             .text_size(px(12.5))
             .line_height(px(14.0))
-            .font_weight(if active {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            })
+            .font_weight(FontWeight::MEDIUM)
             .text_color(if active { t.text_bright } else { t.muted })
             .hover(move |s| s.text_color(t.text_bright))
             .active(|s| s.opacity(0.78))
@@ -587,7 +583,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .w(px(search_target_w))
             .h(px(30.0))
             .pl_3p5()
-            .pr_2()
+            .pr(px(6.0))
             .rounded_full()
             .bg(t.chrome_surface())
             .border_1()
@@ -607,10 +603,8 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             )
             .child(
                 div()
-                    .h(px(18.0))
-                    .min_w(px(18.0))
-                    .px(px(4.5))
-                    .rounded(px(4.5))
+                    .size(px(18.0))
+                    .rounded(px(6.0))
                     .bg(t.keycap_fill())
                     .border_1()
                     .border_color(t.keycap_border())
@@ -618,11 +612,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(10.0))
-                    .line_height(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.muted)
-                    .child("/"),
+                    .child(slash_key_icon(11.0, t.muted)),
             );
 
         if animate {
@@ -938,6 +928,7 @@ fn render_table_body(
                 cx.processor(move |this, ix: usize, _window, cx| {
                     let t = current_theme();
                     let pointer_active = this.pointer_active;
+                    let hovered = pointer_active && this.hovered_row == Some(ix);
                     let total = this.filtered.len();
                     if let Some(pr) = this.filtered.get(ix) {
                         let selected = this.cursor == ix;
@@ -948,6 +939,7 @@ fn render_table_body(
                             pr,
                             kind,
                             selected,
+                            hovered,
                             pointer_active,
                             t,
                             cols,
@@ -970,6 +962,7 @@ fn render_pr_row(
     pr: &PR,
     kind: StatusKind,
     selected: bool,
+    hovered: bool,
     pointer_active: bool,
     t: Theme,
     cols: ColumnVis,
@@ -992,8 +985,8 @@ fn render_pr_row(
         .id(ix)
         .relative()
         .size_full()
-        // Apple continuous 12px squircle on selected rows (exact 20px card - 8px even inset = 12px!)
-        // with zero border box layout shift.
+        // Apple continuous 12px squircle clipped strictly inside the 20px outer card squircle
+        // so scrolled rows never poke out past the top/bottom curved corners.
         .when(is_glass, |s| s.px_4().rounded(px(12.0)))
         .when(!is_glass, |s| {
             s.px_6().border_b_1().border_color(t.divider)
@@ -1006,17 +999,37 @@ fn render_pr_row(
         .when(selected && !is_glass, |s| s.bg(t.row_selected))
         .when(!selected, |s| s.bg(TRANSPARENT))
         .when(selected && is_glass, |s| {
-            s.shadow(t.row_selected_drop_shadow())
-                .child(squircle_surface(
-                    12.0,
-                    t.row_selected_fill(),
-                    t.row_selected_border(),
-                    Some(t.row_top_highlight()),
-                ))
+            s.child(squircle_surface_clipped(
+                12.0,
+                20.0,
+                t.row_selected_fill(),
+                t.row_selected_border(),
+                Some(t.row_top_highlight()),
+            ))
         })
-        .when(!selected && pointer_active, |s| {
+        .when(!selected && hovered && is_glass, |s| {
+            s.child(squircle_surface_clipped(
+                12.0,
+                20.0,
+                t.row_hover_bg(),
+                TRANSPARENT,
+                None,
+            ))
+        })
+        .when(!selected && pointer_active && !is_glass, |s| {
             s.hover(move |h| h.bg(t.row_hover_bg()))
         })
+        .on_hover(cx.listener(move |this, is_hovered: &bool, _window, cx| {
+            if *is_hovered {
+                if this.hovered_row != Some(ix) {
+                    this.hovered_row = Some(ix);
+                    cx.notify();
+                }
+            } else if this.hovered_row == Some(ix) {
+                this.hovered_row = None;
+                cx.notify();
+            }
+        }))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
             let was_selected = this.cursor == ix;
             this.select_row(ix, cx);

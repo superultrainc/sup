@@ -13,7 +13,7 @@ use gpui::{
 
 use crate::diffparse::{DiffFile, DiffLine, DiffLineKind};
 use crate::model::{PrDetail, ReviewThread, login};
-use crate::theme::DARK;
+use crate::theme::current_theme;
 use crate::ui::SupApp;
 use crate::ui::pr_view::rel_time;
 
@@ -398,7 +398,7 @@ pub fn render_diff_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.red_bright)
+            .text_color(current_theme().red_bright)
             .child(err)
             .into_any_element();
     }
@@ -410,7 +410,7 @@ pub fn render_diff_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.amber)
+            .text_color(current_theme().amber)
             .child("Loading diff…")
             .into_any_element();
     }
@@ -422,7 +422,7 @@ pub fn render_diff_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.muted)
+            .text_color(current_theme().muted)
             .child("No file changes.")
             .into_any_element();
     }
@@ -437,9 +437,19 @@ pub fn render_diff_tab(
 
     let layout = view.diff.layout;
     let wrap = view.diff.wrap;
-    let file_count = view.diff.files.len();
+    let file_count = view
+        .detail
+        .as_ref()
+        .map(|d| d.changed_files.max(view.diff.files.len() as i64) as usize)
+        .unwrap_or_else(|| view.diff.files.len());
     let total_adds: usize = view.diff.files.iter().map(|f| f.additions).sum();
     let total_dels: usize = view.diff.files.iter().map(|f| f.deletions).sum();
+    let (shown_adds, shown_dels) = view
+        .detail
+        .as_ref()
+        .filter(|d| d.additions > 0 || d.deletions > 0)
+        .map(|d| (d.additions.max(0) as usize, d.deletions.max(0) as usize))
+        .unwrap_or((total_adds, total_dels));
     let thread_count = view.diff.thread_marks.len();
     let cur_file = view.diff.current_file_index();
     let list_state = view.diff.list_state.clone();
@@ -448,8 +458,8 @@ pub fn render_diff_tab(
 
     let toolbar = render_diff_toolbar(
         file_count,
-        total_adds,
-        total_dels,
+        shown_adds,
+        shown_dels,
         thread_count,
         layout,
         wrap,
@@ -476,7 +486,7 @@ pub fn render_diff_tab(
         .flex_1()
         .min_w_0()
         .h_full()
-        .bg(DARK.bg)
+        .bg(current_theme().bg)
         .px_4()
         .py_3()
         .child(list_el);
@@ -520,22 +530,23 @@ fn render_diff_toolbar(
     wrap: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
+    let t = current_theme();
     let seg_btn = |id: &'static str, label: &'static str, active: bool| {
         div()
             .id(id)
             .cursor_pointer()
-            .px_2p5()
+            .px_2()
             .py_0p5()
             .rounded_sm()
-            .bg(if active { DARK.accent_bg } else { DARK.bg })
+            .when(active, |s| s.bg(t.surface_alt))
             .text_xs()
             .font_weight(if active {
                 gpui::FontWeight::SEMIBOLD
             } else {
                 gpui::FontWeight::MEDIUM
             })
-            .text_color(if active { DARK.accent } else { DARK.muted })
-            .hover(|s| s.text_color(DARK.text_bright))
+            .text_color(if active { t.text_bright } else { t.muted })
+            .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
             .child(label)
     };
 
@@ -543,9 +554,9 @@ fn render_diff_toolbar(
         .w_full()
         .h(px(36.0))
         .px_5()
-        .bg(DARK.bg)
+        .bg(current_theme().bg)
         .border_b_1()
-        .border_color(DARK.border)
+        .border_color(current_theme().border)
         .flex()
         .items_center()
         .justify_between()
@@ -558,7 +569,7 @@ fn render_diff_toolbar(
                     div()
                         .text_xs()
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(DARK.text_secondary)
+                        .text_color(current_theme().text_secondary)
                         .child(format!(
                             "{file_count} {}",
                             if file_count == 1 {
@@ -575,8 +586,8 @@ fn render_diff_toolbar(
                         .gap_1p5()
                         .text_xs()
                         .font_family("Menlo")
-                        .child(div().text_color(DARK.green_bright).child(format!("+{adds}")))
-                        .child(div().text_color(DARK.red_bright).child(format!("-{dels}"))),
+                        .child(div().text_color(current_theme().green_bright).child(format!("+{adds}")))
+                        .child(div().text_color(current_theme().red_bright).child(format!("-{dels}"))),
                 )
                 .when(threads > 0, |s| {
                     s.child(
@@ -584,9 +595,9 @@ fn render_diff_toolbar(
                             .px_2()
                             .py_0p5()
                             .rounded_full()
-                            .bg(gpui::rgb(0x2b2116))
+                            .bg(current_theme().amber_bg)
                             .text_size(px(11.0))
-                            .text_color(DARK.amber)
+                            .text_color(current_theme().amber)
                             .child(format!(
                                 "{threads} {}",
                                 if threads == 1 { "thread" } else { "threads" }
@@ -598,63 +609,48 @@ fn render_diff_toolbar(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap_1()
                 .child(
-                    div()
-                        .p_0p5()
-                        .rounded_md()
-                        .bg(DARK.surface)
-                        .border_1()
-                        .border_color(DARK.border)
-                        .flex()
-                        .items_center()
-                        .gap_0p5()
-                        .child(
-                            seg_btn("diff-auto", "Auto", layout == DiffLayout::Auto).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.set_diff_layout(DiffLayout::Auto, cx);
-                                }),
-                            ),
-                        )
-                        .child(
-                            seg_btn("diff-split", "Split", layout == DiffLayout::Split).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.set_diff_layout(DiffLayout::Split, cx);
-                                }),
-                            ),
-                        )
-                        .child(
-                            seg_btn("diff-unified", "Unified", layout == DiffLayout::Unified)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.set_diff_layout(DiffLayout::Unified, cx);
-                                })),
-                        ),
+                    seg_btn("diff-auto", "Auto", layout == DiffLayout::Auto).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.set_diff_layout(DiffLayout::Auto, cx);
+                        }),
+                    ),
                 )
+                .child(
+                    seg_btn("diff-split", "Split", layout == DiffLayout::Split).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.set_diff_layout(DiffLayout::Split, cx);
+                        }),
+                    ),
+                )
+                .child(
+                    seg_btn("diff-unified", "Unified", layout == DiffLayout::Unified).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.set_diff_layout(DiffLayout::Unified, cx);
+                        }),
+                    ),
+                )
+                .child(div().w(px(1.0)).h(px(12.0)).mx_1p5().bg(t.border))
                 .child(
                     div()
                         .id("diff-wrap-btn")
                         .cursor_pointer()
-                        .px_2p5()
-                        .py_1()
-                        .rounded_md()
-                        .bg(if wrap {
-                            DARK.accent_bg
-                        } else {
-                            DARK.surface
-                        })
-                        .border_1()
-                        .border_color(if wrap { DARK.accent } else { DARK.border })
+                        .px_2()
+                        .py_0p5()
+                        .rounded_sm()
                         .text_xs()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(if wrap {
-                            DARK.text_bright
+                        .font_weight(if wrap {
+                            gpui::FontWeight::SEMIBOLD
                         } else {
-                            DARK.muted
+                            gpui::FontWeight::MEDIUM
                         })
+                        .text_color(if wrap { t.accent } else { t.muted })
+                        .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.toggle_diff_wrap(cx);
                         }))
-                        .child("Wrap"),
+                        .child(if wrap { "✓ Wrap" } else { "Wrap" }),
                 ),
         )
         .into_any_element()
@@ -662,10 +658,10 @@ fn render_diff_toolbar(
 
 fn file_status_color(status: &str) -> Rgba {
     match status {
-        "added" => DARK.green_bright,
-        "deleted" => DARK.red_bright,
-        "renamed" => DARK.purple,
-        _ => DARK.amber,
+        "added" => current_theme().green_bright,
+        "deleted" => current_theme().red_bright,
+        "renamed" => current_theme().purple,
+        _ => current_theme().amber,
     }
 }
 
@@ -709,7 +705,7 @@ fn render_file_tree(
                     .pb_0p5()
                     .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(DARK.faint)
+                    .text_color(current_theme().faint)
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
@@ -735,9 +731,9 @@ fn render_file_tree(
                 .justify_between()
                 .gap_2()
                 .bg(if selected {
-                    DARK.row_selected
+                    current_theme().row_selected
                 } else {
-                    DARK.surface
+                    current_theme().surface
                 })
                 .when(selected, |s| {
                     s.child(
@@ -748,10 +744,10 @@ fn render_file_tree(
                             .bottom_0p5()
                             .w(px(3.0))
                             .rounded_r_sm()
-                            .bg(DARK.accent),
+                            .bg(current_theme().accent),
                     )
                 })
-                .when(!selected, |s| s.hover(|h| h.bg(DARK.surface_hover)))
+                .when(!selected, |s| s.hover(|h| h.bg(current_theme().surface_hover)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(v) = this.detail.as_ref() {
                         v.diff.jump_to_file(i);
@@ -786,9 +782,9 @@ fn render_file_tree(
                                     gpui::FontWeight::NORMAL
                                 })
                                 .text_color(if selected {
-                                    DARK.text_bright
+                                    current_theme().text_bright
                                 } else {
-                                    DARK.text_secondary
+                                    current_theme().text_secondary
                                 })
                                 .child(name),
                         ),
@@ -807,21 +803,21 @@ fn render_file_tree(
                                     .w(px(6.0))
                                     .h(px(6.0))
                                     .rounded_full()
-                                    .bg(DARK.amber)
+                                    .bg(current_theme().amber)
                                     .mr_0p5(),
                             )
                         })
                         .when(f.additions > 0, |s| {
                             s.child(
                                 div()
-                                    .text_color(DARK.green)
+                                    .text_color(current_theme().green)
                                     .child(format!("+{}", f.additions)),
                             )
                         })
                         .when(f.deletions > 0, |s| {
                             s.child(
                                 div()
-                                    .text_color(DARK.red)
+                                    .text_color(current_theme().red)
                                     .child(format!("-{}", f.deletions)),
                             )
                         }),
@@ -835,9 +831,9 @@ fn render_file_tree(
         .flex_none()
         .h_full()
         .overflow_y_scroll()
-        .bg(DARK.surface)
+        .bg(current_theme().surface)
         .border_r_1()
-        .border_color(DARK.border)
+        .border_color(current_theme().border)
         .py_2()
         .child(
             div()
@@ -845,7 +841,7 @@ fn render_file_tree(
                 .pb_2()
                 .text_size(px(11.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(DARK.muted)
+                .text_color(current_theme().muted)
                 .child(format!("FILES ({})", files.len())),
         )
         .child(list_col)
@@ -882,10 +878,10 @@ fn render_diff_row(
                 .py_2()
                 .rounded_t_md()
                 .when(*collapsed, |s| s.rounded_b_md())
-                .bg(DARK.surface)
+                .bg(current_theme().surface)
                 .border_1()
-                .border_color(DARK.border)
-                .hover(|s| s.bg(DARK.surface_alt))
+                .border_color(current_theme().border)
+                .hover(|s| s.bg(current_theme().surface_alt))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_diff_file_collapsed(fi, cx);
                 }))
@@ -902,7 +898,7 @@ fn render_diff_row(
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.muted)
+                                .text_color(current_theme().muted)
                                 .child(if *collapsed { "▸" } else { "▾" }),
                         )
                         .child(
@@ -910,7 +906,7 @@ fn render_diff_row(
                                 .px_1p5()
                                 .py_0p5()
                                 .rounded_xs()
-                                .bg(DARK.chip_bg)
+                                .bg(current_theme().chip_bg)
                                 .text_size(px(10.5))
                                 .font_family("Menlo")
                                 .font_weight(gpui::FontWeight::BOLD)
@@ -927,7 +923,7 @@ fn render_diff_row(
                                 .text_size(px(12.5))
                                 .font_family("Menlo")
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(current_theme().text_bright)
                                 .child(path_label),
                         ),
                 )
@@ -943,9 +939,9 @@ fn render_diff_row(
                                     .px_1p5()
                                     .py_0p5()
                                     .rounded_full()
-                                    .bg(gpui::rgb(0x2b2116))
+                                    .bg(current_theme().amber_bg)
                                     .text_size(px(10.5))
-                                    .text_color(DARK.amber)
+                                    .text_color(current_theme().amber)
                                     .child(format!(
                                         "{thread_count} {}",
                                         if *thread_count == 1 {
@@ -963,16 +959,20 @@ fn render_diff_row(
                                 .gap_1p5()
                                 .text_xs()
                                 .font_family("Menlo")
-                                .child(
-                                    div()
-                                        .text_color(DARK.green_bright)
-                                        .child(format!("+{}", f.additions)),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(DARK.red_bright)
-                                        .child(format!("-{}", f.deletions)),
-                                ),
+                                .when(f.additions > 0, |s| {
+                                    s.child(
+                                        div()
+                                            .text_color(current_theme().green_bright)
+                                            .child(format!("+{}", f.additions)),
+                                    )
+                                })
+                                .when(f.deletions > 0, |s| {
+                                    s.child(
+                                        div()
+                                            .text_color(current_theme().red_bright)
+                                            .child(format!("-{}", f.deletions)),
+                                    )
+                                }),
                         ),
                 )
                 .into_any_element()
@@ -985,13 +985,13 @@ fn render_diff_row(
                 .w_full()
                 .px_4()
                 .py_3()
-                .bg(DARK.surface_alt)
+                .bg(current_theme().surface_alt)
                 .border_x_1()
                 .border_b_1()
-                .border_color(DARK.border)
+                .border_color(current_theme().border)
                 .rounded_b_md()
                 .text_xs()
-                .text_color(DARK.muted)
+                .text_color(current_theme().muted)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_diff_file_collapsed(fi, cx);
                 }))
@@ -1016,13 +1016,13 @@ fn render_diff_row(
                 .w_full()
                 .px_3()
                 .py_1()
-                .bg(DARK.sep_bg)
+                .bg(current_theme().sep_bg)
                 .border_x_1()
                 .border_y_1()
-                .border_color(DARK.divider)
+                .border_color(current_theme().divider)
                 .text_size(px(11.5))
                 .font_family("Menlo")
-                .text_color(DARK.sep_fg)
+                .text_color(current_theme().sep_fg)
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -1034,8 +1034,10 @@ fn render_diff_row(
             hunk_idx,
             line_idx,
         } => {
-            let line = &files[*file_idx].hunks[*hunk_idx].lines[*line_idx];
-            render_unified_line(line, wrap)
+            let f = &files[*file_idx];
+            let single_side = f.status == "added" || f.status == "deleted";
+            let line = &f.hunks[*hunk_idx].lines[*line_idx];
+            render_unified_line(line, single_side, wrap)
         }
         DiffRow::SplitLine {
             file_idx,
@@ -1055,20 +1057,20 @@ fn render_diff_row(
 fn line_colors(kind: DiffLineKind) -> (Rgba, Option<Rgba>, Option<Rgba>, Rgba, &'static str) {
     match kind {
         DiffLineKind::Add => (
-            DARK.add_bg,
-            Some(DARK.add_emph),
-            Some(DARK.add_bar),
-            DARK.add_num,
+            current_theme().add_bg,
+            Some(current_theme().add_emph),
+            Some(current_theme().add_bar),
+            current_theme().add_num,
             "+",
         ),
         DiffLineKind::Del => (
-            DARK.del_bg,
-            Some(DARK.del_emph),
-            Some(DARK.del_bar),
-            DARK.del_num,
+            current_theme().del_bg,
+            Some(current_theme().del_emph),
+            Some(current_theme().del_bar),
+            current_theme().del_num,
             "-",
         ),
-        DiffLineKind::Context => (DARK.bg, None, None, DARK.faint, " "),
+        DiffLineKind::Context => (current_theme().bg, None, None, current_theme().faint, " "),
     }
 }
 
@@ -1141,7 +1143,7 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
         .text_size(px(12.0))
         .line_height(px(19.0))
         .font_family("Menlo")
-        .text_color(DARK.text);
+        .text_color(current_theme().text);
 
     if !wrap {
         el = el.overflow_hidden().whitespace_nowrap().text_ellipsis();
@@ -1158,15 +1160,15 @@ fn fmt_lineno(n: usize) -> String {
     }
 }
 
-fn render_unified_line(line: &DiffLine, wrap: bool) -> AnyElement {
+fn render_unified_line(line: &DiffLine, single_side: bool, wrap: bool) -> AnyElement {
     let (bg, emph_bg, bar, num_fg, sign) = line_colors(line.kind);
-    div()
+    let mut row = div()
         .relative()
         .w_full()
         .min_h(px(21.0))
         .bg(bg)
         .border_x_1()
-        .border_color(DARK.border)
+        .border_color(current_theme().border)
         .flex()
         .flex_row()
         .items_start()
@@ -1180,24 +1182,18 @@ fn render_unified_line(line: &DiffLine, wrap: bool) -> AnyElement {
                     .w(px(3.0))
                     .bg(c),
             )
-        })
-        .child(
+        });
+
+    if single_side {
+        let no = if line.new_no > 0 {
+            line.new_no
+        } else {
+            line.old_no
+        };
+        row = row.child(
             div()
                 .w(px(46.0))
                 .pl_2()
-                .pr_1p5()
-                .flex_none()
-                .flex()
-                .justify_end()
-                .text_size(px(11.0))
-                .line_height(px(19.0))
-                .font_family("Menlo")
-                .text_color(num_fg)
-                .child(fmt_lineno(line.old_no)),
-        )
-        .child(
-            div()
-                .w(px(44.0))
                 .pr_2()
                 .flex_none()
                 .flex()
@@ -1206,22 +1202,57 @@ fn render_unified_line(line: &DiffLine, wrap: bool) -> AnyElement {
                 .line_height(px(19.0))
                 .font_family("Menlo")
                 .text_color(num_fg)
-                .child(fmt_lineno(line.new_no)),
-        )
-        .child(
-            div()
-                .w(px(16.0))
-                .flex_none()
-                .text_size(px(12.0))
-                .line_height(px(19.0))
-                .font_family("Menlo")
-                .text_color(num_fg)
-                .child(sign),
-        )
-        .child(div().flex_1().min_w_0().pr_3().child(render_code_styled(
-            line, emph_bg, wrap,
-        )))
-        .into_any_element()
+                .child(fmt_lineno(no)),
+        );
+    } else {
+        row = row
+            .child(
+                div()
+                    .w(px(42.0))
+                    .pl_2()
+                    .pr_1p5()
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .text_size(px(11.0))
+                    .line_height(px(19.0))
+                    .font_family("Menlo")
+                    .text_color(num_fg)
+                    .child(fmt_lineno(line.old_no)),
+            )
+            .child(
+                div()
+                    .w(px(40.0))
+                    .pr_2()
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .text_size(px(11.0))
+                    .line_height(px(19.0))
+                    .font_family("Menlo")
+                    .text_color(num_fg)
+                    .child(fmt_lineno(line.new_no)),
+            );
+    }
+
+    row.child(
+        div()
+            .w(px(16.0))
+            .flex_none()
+            .text_size(px(12.0))
+            .line_height(px(19.0))
+            .font_family("Menlo")
+            .text_color(num_fg)
+            .child(sign),
+    )
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .pr_3()
+            .child(render_code_styled(line, emph_bg, wrap)),
+    )
+    .into_any_element()
 }
 
 fn render_split_side(line: Option<&DiffLine>, is_left: bool, wrap: bool) -> AnyElement {
@@ -1230,7 +1261,7 @@ fn render_split_side(line: Option<&DiffLine>, is_left: bool, wrap: bool) -> AnyE
             .flex_1()
             .min_w_0()
             .min_h(px(21.0))
-            .bg(DARK.empty_bg)
+            .bg(current_theme().empty_bg)
             .into_any_element();
     };
     let (bg, emph_bg, bar, num_fg, sign) = line_colors(l.kind);
@@ -1294,12 +1325,12 @@ fn render_split_line(left: Option<&DiffLine>, right: Option<&DiffLine>, wrap: bo
     div()
         .w_full()
         .border_x_1()
-        .border_color(DARK.border)
+        .border_color(current_theme().border)
         .flex()
         .flex_row()
         .items_stretch()
         .child(render_split_side(left, true, wrap))
-        .child(div().w(px(1.0)).flex_none().bg(DARK.divider))
+        .child(div().w(px(1.0)).flex_none().bg(current_theme().divider))
         .child(render_split_side(right, false, wrap))
         .into_any_element()
 }
@@ -1308,19 +1339,74 @@ fn render_inline_diff_thread(t: &ReviewThread, label: &str) -> AnyElement {
     let Some(first) = t.comments.nodes.first() else {
         return div().into_any_element();
     };
-    let border_col = if t.is_resolved {
-        DARK.border
-    } else {
-        DARK.amber
-    };
+    let th = current_theme();
+
+    // Collapse resolved inline review threads to a compact single summary row
+    if t.is_resolved {
+        let count = t.comments.nodes.len();
+        let reply_label = if count == 1 {
+            "1 comment".to_string()
+        } else {
+            format!("{count} comments")
+        };
+        return div()
+            .w_full()
+            .px_4()
+            .py_1p5()
+            .bg(th.bg)
+            .border_x_1()
+            .border_color(th.border)
+            .child(
+                div()
+                    .w_full()
+                    .h(px(28.0))
+                    .px_3()
+                    .rounded_md()
+                    .bg(th.surface)
+                    .border_1()
+                    .border_color(th.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(th.muted)
+                                    .child(login(&first.author).to_string()),
+                            )
+                            .child(div().text_color(th.faint).child("·"))
+                            .child(div().text_color(th.green_bright).child("Resolved"))
+                            .child(div().text_color(th.faint).child("·"))
+                            .child(div().text_color(th.faint).child(reply_label))
+                            .when(!label.is_empty(), |s| {
+                                s.child(div().text_color(th.faint).child(format!("· {label}")))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(th.faint)
+                            .child(rel_time(first.created_at)),
+                    ),
+            )
+            .into_any_element();
+    }
+
+    let border_col = th.amber;
 
     let mut inner = div()
         .w_full()
         .relative()
         .rounded_md()
-        .bg(DARK.surface)
+        .bg(current_theme().surface)
         .border_1()
-        .border_color(DARK.border_strong)
+        .border_color(current_theme().border_strong)
         .overflow_hidden()
         .child(
             div()
@@ -1336,9 +1422,9 @@ fn render_inline_diff_thread(t: &ReviewThread, label: &str) -> AnyElement {
                 .pl_4()
                 .pr_3()
                 .py_1p5()
-                .bg(DARK.surface_alt)
+                .bg(current_theme().surface_alt)
                 .border_b_1()
-                .border_color(DARK.divider)
+                .border_color(current_theme().divider)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -1351,20 +1437,20 @@ fn render_inline_diff_thread(t: &ReviewThread, label: &str) -> AnyElement {
                             div()
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(current_theme().text_bright)
                                 .child(login(&first.author).to_string()),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.muted)
+                                .text_color(current_theme().muted)
                                 .child(format!("commented {}", rel_time(first.created_at))),
                         )
                         .when(!label.is_empty(), |s| {
                             s.child(
                                 div()
                                     .text_xs()
-                                    .text_color(DARK.faint)
+                                    .text_color(current_theme().faint)
                                     .child(format!("· {label}")),
                             )
                         }),
@@ -1375,9 +1461,9 @@ fn render_inline_diff_thread(t: &ReviewThread, label: &str) -> AnyElement {
                             .px_2()
                             .py_0p5()
                             .rounded_full()
-                            .bg(DARK.add_bg)
+                            .bg(current_theme().add_bg)
                             .text_size(px(10.5))
-                            .text_color(DARK.green_bright)
+                            .text_color(current_theme().green_bright)
                             .child("Resolved"),
                     )
                 }),
@@ -1389,7 +1475,7 @@ fn render_inline_diff_thread(t: &ReviewThread, label: &str) -> AnyElement {
                 .pl_4()
                 .pr_3()
                 .py_2()
-                .when(idx > 0, |s| s.border_t_1().border_color(DARK.divider))
+                .when(idx > 0, |s| s.border_t_1().border_color(current_theme().divider))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -1403,13 +1489,13 @@ fn render_inline_diff_thread(t: &ReviewThread, label: &str) -> AnyElement {
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(DARK.text_bright)
+                                    .text_color(current_theme().text_bright)
                                     .child(login(&c.author).to_string()),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(DARK.muted)
+                                    .text_color(current_theme().muted)
                                     .child(rel_time(c.created_at)),
                             ),
                     )
@@ -1418,7 +1504,7 @@ fn render_inline_diff_thread(t: &ReviewThread, label: &str) -> AnyElement {
                     div()
                         .text_size(px(12.5))
                         .line_height(px(19.0))
-                        .text_color(DARK.text)
+                        .text_color(current_theme().text)
                         .child(c.body.trim().to_string()),
                 ),
         );
@@ -1428,9 +1514,9 @@ fn render_inline_diff_thread(t: &ReviewThread, label: &str) -> AnyElement {
         .w_full()
         .px_4()
         .py_2()
-        .bg(DARK.bg)
+        .bg(current_theme().bg)
         .border_x_1()
-        .border_color(DARK.border)
+        .border_color(current_theme().border)
         .child(inner)
         .into_any_element()
 }

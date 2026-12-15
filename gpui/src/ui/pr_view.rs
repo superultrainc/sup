@@ -10,6 +10,7 @@ use gpui::{
     Window, div, img, prelude::*, px,
 };
 
+use crate::assets::{refresh_icon, spinner_icon, sup_logo};
 use crate::diffparse::DiffFile;
 use crate::images::{ImageEntry, clean_body, collect_detail_images};
 use crate::markdown::{InlineSpan, MdBlock, parse_inline, parse_markdown};
@@ -17,7 +18,7 @@ use crate::model::{
     CheckContext, PR, PrCommit, PrDetail, ReviewThread, StatusKind, get_requested_reviewer_names,
     login,
 };
-use crate::theme::{DARK, label_colors};
+use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
 use crate::ui::diff_view::{DiffViewState, render_diff_tab};
 
@@ -215,8 +216,8 @@ pub fn render_pr_view(
         .relative()
         .flex()
         .flex_col()
-        .bg(DARK.bg)
-        .text_color(DARK.text)
+        .bg(current_theme().bg)
+        .text_color(current_theme().text)
         .child(render_pr_header(&pr, detail.as_ref(), loading, cx))
         .child(render_tab_bar(
             &pr,
@@ -254,8 +255,8 @@ pub fn render_split_preview(
         .flex()
         .flex_col()
         .border_r_1()
-        .border_color(DARK.border)
-        .bg(DARK.bg)
+        .border_color(current_theme().border)
+        .bg(current_theme().bg)
         .child(
             div()
                 .h(px(42.0))
@@ -263,26 +264,19 @@ pub fn render_split_preview(
                 .flex()
                 .items_center()
                 .justify_between()
-                .bg(DARK.surface)
+                .bg(current_theme().surface)
                 .border_b_1()
-                .border_color(DARK.border)
+                .border_color(current_theme().border)
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(DARK.accent))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(DARK.text_bright)
-                                .child("sup"),
-                        )
+                        .child(sup_logo(18.0, current_theme().text_bright))
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.muted)
+                                .text_color(current_theme().muted)
                                 .child(format!("{} PRs", count)),
                         ),
                 )
@@ -292,18 +286,19 @@ pub fn render_split_preview(
                         .cursor_pointer()
                         .px_2()
                         .py_0p5()
-                        .rounded_md()
-                        .bg(DARK.surface_alt)
-                        .border_1()
-                        .border_color(DARK.border)
+                        .rounded_sm()
                         .text_xs()
-                        .text_color(DARK.muted)
-                        .hover(|s| s.text_color(DARK.text_bright))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(current_theme().muted)
+                        .hover(|s| {
+                            let t = current_theme();
+                            s.text_color(t.text_bright).bg(t.surface_alt)
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.preview_on = false;
                             cx.notify();
                         }))
-                        .child("Close preview"),
+                        .child("Close"),
                 ),
         )
         .child(
@@ -339,14 +334,14 @@ pub fn render_split_preview(
             .h_full()
             .flex()
             .flex_col()
-            .bg(DARK.bg)
+            .bg(current_theme().bg)
             .child(
                 div()
                     .px_5()
                     .py_3()
-                    .bg(DARK.surface)
+                    .bg(current_theme().surface)
                     .border_b_1()
-                    .border_color(DARK.border)
+                    .border_color(current_theme().border)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -366,7 +361,7 @@ pub fn render_split_preview(
                                         div()
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(DARK.muted)
+                                            .text_color(current_theme().muted)
                                             .child(format!("{} #{}", pr.slug(), pr.number)),
                                     ),
                             )
@@ -374,7 +369,7 @@ pub fn render_split_preview(
                                 div()
                                     .text_base()
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(DARK.text_bright)
+                                    .text_color(current_theme().text_bright)
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
@@ -389,13 +384,13 @@ pub fn render_split_preview(
                             .px_3()
                             .py_1()
                             .rounded_md()
-                            .bg(DARK.accent_bg)
+                            .bg(current_theme().accent_bg)
                             .border_1()
-                            .border_color(DARK.accent)
+                            .border_color(current_theme().accent)
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(DARK.text_bright)
-                            .hover(|s| s.bg(DARK.accent))
+                            .text_color(current_theme().text_bright)
+                            .hover(|s| s.bg(current_theme().accent))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_selected_pr(false, cx);
                             }))
@@ -420,7 +415,7 @@ pub fn render_split_preview(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.muted)
+            .text_color(current_theme().muted)
             .child("Select a pull request to preview")
             .into_any_element()
     };
@@ -429,8 +424,8 @@ pub fn render_split_preview(
         .size_full()
         .flex()
         .flex_col()
-        .bg(DARK.bg)
-        .text_color(DARK.text)
+        .bg(current_theme().bg)
+        .text_color(current_theme().text)
         .child(
             div()
                 .flex_1()
@@ -445,22 +440,22 @@ pub fn render_split_preview(
             div()
                 .h(px(32.0))
                 .px_4()
-                .bg(DARK.surface)
+                .bg(current_theme().surface)
                 .border_t_1()
-                .border_color(DARK.border)
+                .border_color(current_theme().border)
                 .flex()
                 .items_center()
                 .justify_between()
                 .child(
                     div()
                         .text_xs()
-                        .text_color(DARK.muted)
+                        .text_color(current_theme().muted)
                         .child(format!("{} pull requests · Preview", app.filtered.len())),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(DARK.faint)
+                        .text_color(current_theme().faint)
                         .child("Space close preview · Ctrl+D/U scroll preview · Enter open full PR"),
                 ),
         )
@@ -474,7 +469,7 @@ fn render_compact_row(
     selected: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
-    let (dot_fg, _, _) = DARK.status_colors(kind);
+    let status_fg = current_theme().status_color(kind);
     div()
         .id(("compact", ix))
         .relative()
@@ -487,8 +482,8 @@ fn render_compact_row(
         .gap_0p5()
         .cursor_pointer()
         .border_b_1()
-        .border_color(DARK.divider)
-        .bg(if selected { DARK.row_selected } else { DARK.bg })
+        .border_color(current_theme().divider)
+        .bg(if selected { current_theme().row_selected } else { current_theme().bg })
         .when(selected, |s| {
             s.child(
                 div()
@@ -496,12 +491,12 @@ fn render_compact_row(
                     .left_0()
                     .top_1()
                     .bottom_1()
-                    .w(px(3.0))
+                    .w(px(2.5))
                     .rounded_r_sm()
-                    .bg(DARK.accent),
+                    .bg(current_theme().accent),
             )
         })
-        .when(!selected, |s| s.hover(|h| h.bg(DARK.surface_hover)))
+        .when(!selected, |s| s.hover(|h| h.bg(current_theme().surface_hover)))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
             let was_selected = this.cursor == ix;
             this.select_row(ix, cx);
@@ -514,7 +509,6 @@ fn render_compact_row(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(7.0)).h(px(7.0)).rounded_full().flex_none().bg(dot_fg))
                 .child(
                     div()
                         .flex_1()
@@ -528,26 +522,25 @@ fn render_compact_row(
                             gpui::FontWeight::MEDIUM
                         })
                         .text_color(if selected {
-                            DARK.text_bright
+                            current_theme().text_bright
                         } else {
-                            DARK.text
+                            current_theme().text
                         })
                         .child(pr.title.clone()),
                 ),
         )
         .child(
             div()
-                .pl(px(15.0))
                 .flex()
                 .items_center()
                 .gap_2()
                 .text_size(px(11.0))
-                .text_color(DARK.muted)
+                .text_color(current_theme().muted)
+                .child(div().text_color(status_fg).font_weight(gpui::FontWeight::MEDIUM).child(kind.label()))
+                .child(div().text_color(current_theme().faint).child("·"))
                 .child(format!("{} #{}", pr.repository.name, pr.number))
-                .child(div().text_color(DARK.faint).child("·"))
-                .child(pr.author_login().to_string())
-                .child(div().text_color(DARK.faint).child("·"))
-                .child(div().text_color(dot_fg).child(kind.label())),
+                .child(div().text_color(current_theme().faint).child("·"))
+                .child(pr.author_login().to_string()),
         )
         .into_any_element()
 }
@@ -588,13 +581,77 @@ fn render_pr_header(
         .map(|d| d.commits.total_count.max(d.all_commits.nodes.len() as i64))
         .unwrap_or(0);
 
-    let (state_label, state_fg, state_bg, state_border) = match detail.map(|d| (d.state.as_str(), d.is_draft)) {
-        Some(("MERGED", _)) => ("Merged", DARK.purple, gpui::rgb(0x231e30), gpui::rgb(0x3a3250)),
-        Some(("CLOSED", _)) => ("Closed", DARK.red_bright, DARK.del_bg, gpui::rgb(0x4b2623)),
-        Some((_, true)) | None if pr.is_draft => {
-            ("Draft", DARK.muted, DARK.surface_alt, DARK.border_strong)
-        }
-        _ => ("Open", DARK.green_bright, DARK.add_bg, gpui::rgb(0x313b27)),
+    let t = current_theme();
+    let (state_label, state_fg) = match detail.map(|d| (d.state.as_str(), d.is_draft)) {
+        Some(("MERGED", _)) => ("Merged", t.purple),
+        Some(("CLOSED", _)) => ("Closed", t.red_bright),
+        Some((_, true)) | None if pr.is_draft => ("Draft", t.muted),
+        _ => ("Open", t.green_bright),
+    };
+
+    let text_action = |id: &'static str, label: &'static str| {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .h(px(26.0))
+            .px_2()
+            .rounded_sm()
+            .flex()
+            .items_center()
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(t.muted)
+            .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
+            .child(label)
+    };
+
+    let can_clean_merge = detail.is_some_and(|d| {
+        d.state == "OPEN"
+            && !d.is_draft
+            && d.merge_state_status == "CLEAN"
+            && d.review_decision.as_deref() != Some("CHANGES_REQUESTED")
+            && !d.checks().iter().any(|c| check_state(&c.result()) < 0)
+    });
+
+    let merge_btn = if can_clean_merge {
+        div()
+            .id("pr-merge-btn")
+            .cursor_pointer()
+            .h(px(26.0))
+            .px_3()
+            .rounded_sm()
+            .bg(t.green)
+            .flex()
+            .items_center()
+            .text_xs()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(t.bg)
+            .hover(move |s| s.bg(t.green_bright))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(p) = this.current_pr() {
+                    this.open_merge_modal(p, cx);
+                }
+            }))
+            .child("Merge")
+    } else {
+        div()
+            .id("pr-merge-btn")
+            .cursor_pointer()
+            .h(px(26.0))
+            .px_2p5()
+            .rounded_sm()
+            .flex()
+            .items_center()
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(t.muted)
+            .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(p) = this.current_pr() {
+                    this.open_merge_modal(p, cx);
+                }
+            }))
+            .child("Merge")
     };
 
     let top_row = div()
@@ -607,43 +664,26 @@ fn render_pr_header(
             div()
                 .flex()
                 .items_center()
-                .gap_2p5()
+                .gap_2()
                 .min_w_0()
                 .child(
-                    div()
-                        .id("pr-back-btn")
-                        .cursor_pointer()
-                        .flex_none()
-                        .h(px(26.0))
-                        .px_2p5()
-                        .rounded_md()
-                        .bg(DARK.surface_alt)
-                        .border_1()
-                        .border_color(DARK.border)
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(DARK.text_secondary)
-                        .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.close_detail(cx);
-                        }))
-                        .child("← Back"),
+                    text_action("pr-back-btn", "← Back").on_click(cx.listener(|this, _, _, cx| {
+                        this.close_detail(cx);
+                    })),
                 )
+                .child(div().w(px(1.0)).h(px(12.0)).bg(t.border))
                 .child(
                     div()
                         .text_xs()
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(DARK.muted)
+                        .text_color(t.muted)
                         .child(pr.slug()),
                 )
                 .child(
                     div()
                         .text_xs()
                         .font_family("Menlo")
-                        .text_color(DARK.faint)
+                        .text_color(t.faint)
                         .child(format!("#{}", pr.number)),
                 ),
         )
@@ -651,123 +691,58 @@ fn render_pr_header(
             div()
                 .flex()
                 .items_center()
-                .gap_1p5()
+                .gap_1()
                 .flex_none()
-                .when(loading, |s| {
-                    s.child(
-                        div()
-                            .text_xs()
-                            .text_color(DARK.amber)
-                            .mr_1()
-                            .child("Updating…"),
-                    )
-                })
+                .child(merge_btn)
+                .child(div().w(px(1.0)).h(px(12.0)).mx_1().bg(t.border))
                 .child(
-                    div()
-                        .id("pr-merge-btn")
-                        .cursor_pointer()
-                        .h(px(26.0))
-                        .px_2p5()
-                        .rounded_md()
-                        .bg(DARK.add_bg)
-                        .border_1()
-                        .border_color(DARK.green)
-                        .flex()
-                        .items_center()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(DARK.green_bright)
-                        .hover(|s| s.bg(DARK.green).text_color(DARK.bg))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(p) = this.current_pr() {
-                                this.open_merge_modal(p, cx);
-                            }
-                        }))
-                        .child("Merge"),
+                    text_action("pr-palette-btn", "⌘K").on_click(cx.listener(|this, _, _, cx| {
+                        this.open_palette(cx);
+                    })),
                 )
                 .child(
-                    div()
-                        .id("pr-palette-btn")
-                        .cursor_pointer()
-                        .h(px(26.0))
-                        .px_2p5()
-                        .rounded_md()
-                        .bg(DARK.surface_alt)
-                        .border_1()
-                        .border_color(DARK.border)
-                        .flex()
-                        .items_center()
-                        .text_xs()
-                        .text_color(DARK.text_secondary)
-                        .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_palette(cx);
-                        }))
-                        .child("⌘K"),
+                    text_action("pr-theme-btn", "Theme").on_click(cx.listener(|this, _, _, cx| {
+                        this.open_theme_modal(cx);
+                    })),
                 )
                 .child(
-                    div()
-                        .id("pr-copy-btn")
-                        .cursor_pointer()
-                        .h(px(26.0))
-                        .px_2p5()
-                        .rounded_md()
-                        .bg(DARK.surface_alt)
-                        .border_1()
-                        .border_color(DARK.border)
-                        .flex()
-                        .items_center()
-                        .text_xs()
-                        .text_color(DARK.text_secondary)
-                        .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    text_action("pr-copy-btn", "Copy link").on_click(cx.listener(
+                        |this, _, _, cx| {
                             this.copy_current_pr_link(cx);
-                        }))
-                        .child("Copy link"),
+                        },
+                    )),
                 )
                 .child(
-                    div()
-                        .id("pr-open-browser-btn")
-                        .cursor_pointer()
-                        .h(px(26.0))
-                        .px_2p5()
-                        .rounded_md()
-                        .bg(DARK.surface_alt)
-                        .border_1()
-                        .border_color(DARK.border)
-                        .flex()
-                        .items_center()
-                        .text_xs()
-                        .text_color(DARK.text_secondary)
-                        .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    text_action("pr-open-browser-btn", "GitHub ↗").on_click(cx.listener(
+                        |this, _, _, cx| {
                             if let Some(p) = this.current_pr() {
                                 this.open_in_browser(&p);
-                                this.action_status = Some(format!("Opened PR #{} in browser", p.number));
+                                this.action_status =
+                                    Some(format!("Opened PR #{} in browser", p.number));
                                 cx.notify();
                             }
-                        }))
-                        .child("GitHub ↗"),
+                        },
+                    )),
                 )
                 .child(
                     div()
                         .id("pr-reload-btn")
                         .cursor_pointer()
+                        .w(px(26.0))
                         .h(px(26.0))
-                        .px_2p5()
-                        .rounded_md()
-                        .bg(DARK.surface_alt)
-                        .border_1()
-                        .border_color(DARK.border)
+                        .rounded_sm()
                         .flex()
                         .items_center()
-                        .text_xs()
-                        .text_color(DARK.text_secondary)
-                        .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
+                        .justify_center()
+                        .hover(move |s| s.bg(t.surface_alt))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.reload_detail(cx);
                         }))
-                        .child("Reload"),
+                        .child(if loading {
+                            spinner_icon(13.0, t.amber).into_any_element()
+                        } else {
+                            refresh_icon(13.0, t.muted).into_any_element()
+                        }),
                 ),
         );
 
@@ -779,35 +754,23 @@ fn render_pr_header(
         .gap_2()
         .child(
             div()
-                .px_2p5()
-                .py_0p5()
-                .rounded_full()
-                .bg(state_bg)
-                .border_1()
-                .border_color(state_border)
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(state_fg))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(state_fg)
-                        .child(state_label),
-                ),
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(state_fg)
+                .child(state_label),
         )
+        .child(div().text_xs().text_color(t.faint).child("·"))
         .child(
             div()
                 .text_xs()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(DARK.text)
+                .text_color(current_theme().text)
                 .child(author),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(DARK.muted)
+                .text_color(current_theme().muted)
                 .child(if commit_count > 0 {
                     format!(
                         "wants to merge {} {} into",
@@ -819,9 +782,9 @@ fn render_pr_header(
                 }),
         )
         .child(branch_chip(&base))
-        .child(div().text_xs().text_color(DARK.muted).child("from"))
+        .child(div().text_xs().text_color(current_theme().muted).child("from"))
         .child(branch_chip(&head))
-        .child(div().text_xs().text_color(DARK.faint).child("·"))
+        .child(div().text_xs().text_color(current_theme().faint).child("·"))
         .child(
             div()
                 .flex()
@@ -829,14 +792,14 @@ fn render_pr_header(
                 .gap_1p5()
                 .text_xs()
                 .font_family("Menlo")
-                .child(div().text_color(DARK.green_bright).child(format!("+{adds}")))
-                .child(div().text_color(DARK.red_bright).child(format!("-{dels}"))),
+                .child(div().text_color(current_theme().green_bright).child(format!("+{adds}")))
+                .child(div().text_color(current_theme().red_bright).child(format!("-{dels}"))),
         )
         .when(files_count > 0, |s| {
             s.child(
                 div()
                     .text_xs()
-                    .text_color(DARK.muted)
+                    .text_color(current_theme().muted)
                     .child(format!(
                         "across {} {}",
                         files_count,
@@ -853,14 +816,14 @@ fn render_pr_header(
         .flex()
         .flex_col()
         .gap_2()
-        .bg(DARK.surface)
+        .bg(current_theme().surface)
         .child(top_row)
         .child(
             div()
                 .text_size(px(19.0))
                 .line_height(px(25.0))
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_color(DARK.text_bright)
+                .text_color(current_theme().text_bright)
                 .child(title),
         )
         .child(meta_row)
@@ -872,10 +835,10 @@ fn branch_chip(name: &str) -> impl IntoElement {
         .px_2()
         .py_0p5()
         .rounded_md()
-        .bg(DARK.branch_bg)
+        .bg(current_theme().branch_bg)
         .text_size(px(11.5))
         .font_family("Menlo")
-        .text_color(DARK.branch_fg)
+        .text_color(current_theme().branch_fg)
         .child(name.to_string())
 }
 
@@ -921,37 +884,32 @@ fn render_tab_bar(
                 gpui::FontWeight::MEDIUM
             })
             .text_color(if is_active {
-                DARK.text_bright
+                current_theme().text_bright
             } else {
-                DARK.muted
+                current_theme().muted
             })
-            .hover(|s| s.text_color(DARK.text_bright))
+            .hover(|s| s.text_color(current_theme().text_bright))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_detail_tab(t, cx);
             }))
             .child(t.label());
 
         if let Some(c) = count {
+            let is_fail = t == PrTab::Checks && checks_fail;
             btn = btn.child(
                 div()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_full()
-                    .bg(if t == PrTab::Checks && checks_fail {
-                        DARK.del_bg
-                    } else if is_active {
-                        DARK.accent_bg
+                    .text_size(px(11.0))
+                    .font_weight(if is_fail {
+                        gpui::FontWeight::SEMIBOLD
                     } else {
-                        DARK.chip_bg
+                        gpui::FontWeight::NORMAL
                     })
-                    .text_size(px(10.5))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(if t == PrTab::Checks && checks_fail {
-                        DARK.red_bright
+                    .text_color(if is_fail {
+                        current_theme().red_bright
                     } else if is_active {
-                        DARK.accent
+                        current_theme().muted
                     } else {
-                        DARK.muted
+                        current_theme().faint
                     })
                     .child(c.to_string()),
             );
@@ -959,7 +917,7 @@ fn render_tab_bar(
             btn = btn.child(
                 div()
                     .text_size(px(10.0))
-                    .text_color(DARK.faint)
+                    .text_color(current_theme().faint)
                     .child(format!("{}", idx + 1)),
             );
         }
@@ -973,7 +931,7 @@ fn render_tab_bar(
                     .bottom_0()
                     .h(px(2.0))
                     .rounded_t_sm()
-                    .bg(DARK.accent),
+                    .bg(current_theme().accent),
             );
         }
 
@@ -988,9 +946,9 @@ fn render_tab_bar(
         .flex_row()
         .items_center()
         .justify_between()
-        .bg(DARK.surface)
+        .bg(current_theme().surface)
         .border_b_1()
-        .border_color(DARK.border)
+        .border_color(current_theme().border)
         .child(tabs);
 
     if let Some(s) = search {
@@ -1002,14 +960,14 @@ fn render_tab_bar(
                 .px_2p5()
                 .py_1()
                 .rounded_md()
-                .bg(DARK.bg)
+                .bg(current_theme().bg)
                 .border_1()
-                .border_color(if s.typing { DARK.accent } else { DARK.border_strong })
-                .child(div().text_xs().text_color(DARK.accent).child("/"))
+                .border_color(if s.typing { current_theme().accent } else { current_theme().border_strong })
+                .child(div().text_xs().text_color(current_theme().accent).child("/"))
                 .child(
                     div()
                         .text_xs()
-                        .text_color(DARK.text_bright)
+                        .text_color(current_theme().text_bright)
                         .child(if s.query.is_empty() {
                             "Search tab…".to_string()
                         } else {
@@ -1017,7 +975,7 @@ fn render_tab_bar(
                         }),
                 )
                 .when(s.typing, |d| {
-                    d.child(div().w(px(2.0)).h(px(12.0)).bg(DARK.accent))
+                    d.child(div().w(px(2.0)).h(px(12.0)).bg(current_theme().accent))
                 }),
         );
     }
@@ -1045,7 +1003,7 @@ fn render_conversation_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.red_bright)
+            .text_color(current_theme().red_bright)
             .child(format!("Failed to load pull request: {e}"))
             .into_any_element();
     }
@@ -1057,7 +1015,7 @@ fn render_conversation_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.amber)
+            .text_color(current_theme().amber)
             .child(if loading {
                 "Loading conversation…"
             } else {
@@ -1166,7 +1124,7 @@ fn render_conversation_tab(
         div()
             .pl(px(22.0))
             .h(px(16.0))
-            .child(div().w(px(2.0)).h_full().bg(DARK.border))
+            .child(div().w(px(2.0)).h_full().bg(current_theme().border))
     };
 
     let mut i = 0;
@@ -1254,8 +1212,9 @@ fn render_conversation_tab(
         .overflow_y_scroll()
         .track_scroll(&scroll_handle)
         .px_6()
-        .py_5()
-        .child(div().w_full().max_w(px(860.0)).child(timeline));
+        .pt_5()
+        .pb_8()
+        .child(div().w_full().child(timeline));
 
     if show_sidebar {
         div()
@@ -1283,11 +1242,7 @@ fn render_comment_card(
     search_q: Option<&str>,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
-    let header_bg = if is_author {
-        DARK.author_band
-    } else {
-        DARK.surface
-    };
+    let th = current_theme();
     let highlighted = search_q.is_some_and(|q| {
         body.to_lowercase().contains(q) || author.to_lowercase().contains(q)
     });
@@ -1297,7 +1252,7 @@ fn render_comment_card(
         div()
             .text_sm()
             .italic()
-            .text_color(DARK.faint)
+            .text_color(th.faint)
             .child("No description provided.")
             .into_any_element()
     } else {
@@ -1307,17 +1262,17 @@ fn render_comment_card(
     div()
         .w_full()
         .rounded_lg()
-        .bg(DARK.surface)
+        .bg(th.surface)
         .border_1()
-        .border_color(if highlighted { DARK.accent } else { DARK.border })
+        .border_color(if highlighted { th.accent } else { th.border })
         .overflow_hidden()
         .child(
             div()
                 .px_4()
                 .py_2p5()
-                .bg(header_bg)
+                .bg(th.surface)
                 .border_b_1()
-                .border_color(DARK.border)
+                .border_color(th.divider)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -1330,33 +1285,28 @@ fn render_comment_card(
                             div()
                                 .text_size(px(13.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(th.text_bright)
                                 .child(author.to_string()),
                         )
+                        .child(div().text_xs().text_color(th.faint).child("·"))
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.muted)
+                                .text_color(th.muted)
                                 .child(format!("commented {}", rel_time(at))),
                         ),
                 )
                 .when(is_author, |s| {
                     s.child(
                         div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .bg(DARK.surface_alt)
-                            .border_1()
-                            .border_color(DARK.border_strong)
-                            .text_size(px(10.5))
+                            .text_size(px(11.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(DARK.text_secondary)
+                            .text_color(th.faint)
                             .child("Author"),
                     )
                 }),
         )
-        .child(div().px_4().py_3p5().child(body_el))
+        .child(div().px_4().py_3p5().child(div().max_w(px(740.0)).child(body_el)))
         .into_any_element()
 }
 
@@ -1370,10 +1320,10 @@ fn render_review_item(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let (verb, accent) = match state {
-        "APPROVED" => ("approved these changes", DARK.green_bright),
-        "CHANGES_REQUESTED" => ("requested changes", DARK.red_bright),
-        "DISMISSED" => ("had a review dismissed", DARK.muted),
-        _ => ("reviewed", DARK.cyan),
+        "APPROVED" => ("approved these changes", current_theme().green_bright),
+        "CHANGES_REQUESTED" => ("requested changes", current_theme().red_bright),
+        "DISMISSED" => ("had a review dismissed", current_theme().muted),
+        _ => ("reviewed", current_theme().cyan),
     };
 
     let cleaned = clean_body(body);
@@ -1389,13 +1339,13 @@ fn render_review_item(
                 div()
                     .text_size(px(13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(DARK.text_bright)
+                    .text_color(current_theme().text_bright)
                     .child(author.to_string()),
             )
             .child(
                 div()
                     .text_size(px(13.0))
-                    .text_color(DARK.muted)
+                    .text_color(current_theme().muted)
                     .child(format!("{verb} · {}", rel_time(at))),
             )
             .into_any_element();
@@ -1407,9 +1357,9 @@ fn render_review_item(
         .w_full()
         .relative()
         .rounded_lg()
-        .bg(DARK.surface)
+        .bg(current_theme().surface)
         .border_1()
-        .border_color(if highlighted { DARK.accent } else { DARK.border })
+        .border_color(if highlighted { current_theme().accent } else { current_theme().border })
         .overflow_hidden()
         .child(
             div()
@@ -1425,9 +1375,9 @@ fn render_review_item(
                 .pl_5()
                 .pr_4()
                 .py_2p5()
-                .bg(DARK.surface_alt)
+                .bg(current_theme().surface_alt)
                 .border_b_1()
-                .border_color(DARK.border)
+                .border_color(current_theme().border)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -1436,13 +1386,13 @@ fn render_review_item(
                     div()
                         .text_size(px(13.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(DARK.text_bright)
+                        .text_color(current_theme().text_bright)
                         .child(author.to_string()),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(DARK.muted)
+                        .text_color(current_theme().muted)
                         .child(format!("{verb} {}", rel_time(at))),
                 ),
         )
@@ -1479,9 +1429,9 @@ fn render_thread_item(
             .px_4()
             .py_2()
             .rounded_md()
-            .bg(DARK.surface)
+            .bg(current_theme().surface)
             .border_1()
-            .border_color(DARK.divider)
+            .border_color(current_theme().divider)
             .flex()
             .items_center()
             .justify_between()
@@ -1490,25 +1440,25 @@ fn render_thread_item(
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(DARK.green))
+                    .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(current_theme().green))
                     .child(
                         div()
                             .text_xs()
-                            .text_color(DARK.muted)
+                            .text_color(current_theme().muted)
                             .child("Resolved conversation on"),
                     )
                     .child(
                         div()
                             .text_xs()
                             .font_family("Menlo")
-                            .text_color(DARK.cyan)
+                            .text_color(current_theme().cyan)
                             .child(loc),
                     ),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(DARK.faint)
+                    .text_color(current_theme().faint)
                     .child(format!("{n} {}", if n == 1 { "comment" } else { "comments" })),
             )
             .into_any_element();
@@ -1526,12 +1476,12 @@ fn render_thread_item(
         .w_full()
         .relative()
         .rounded_lg()
-        .bg(DARK.surface)
+        .bg(current_theme().surface)
         .border_1()
         .border_color(if highlighted {
-            DARK.accent
+            current_theme().accent
         } else {
-            DARK.border_strong
+            current_theme().border_strong
         })
         .overflow_hidden()
         .child(
@@ -1541,16 +1491,16 @@ fn render_thread_item(
                 .top_0()
                 .bottom_0()
                 .w(px(3.0))
-                .bg(DARK.amber),
+                .bg(current_theme().amber),
         )
         .child(
             div()
                 .pl_5()
                 .pr_4()
                 .py_2()
-                .bg(DARK.surface_alt)
+                .bg(current_theme().surface_alt)
                 .border_b_1()
-                .border_color(DARK.border)
+                .border_color(current_theme().border)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -1559,7 +1509,7 @@ fn render_thread_item(
                         .text_xs()
                         .font_family("Menlo")
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(DARK.branch_fg)
+                        .text_color(current_theme().branch_fg)
                         .child(loc),
                 )
                 .when(t.is_outdated, |s| {
@@ -1568,9 +1518,9 @@ fn render_thread_item(
                             .px_2()
                             .py_0p5()
                             .rounded_full()
-                            .bg(DARK.chip_bg)
+                            .bg(current_theme().chip_bg)
                             .text_size(px(10.5))
-                            .text_color(DARK.muted)
+                            .text_color(current_theme().muted)
                             .child("Outdated"),
                     )
                 }),
@@ -1592,17 +1542,17 @@ fn render_thread_item(
         };
         let mut snippet = div()
             .w_full()
-            .bg(DARK.bg)
+            .bg(current_theme().bg)
             .border_b_1()
-            .border_color(DARK.border)
+            .border_color(current_theme().border)
             .py_1();
         for l in tail {
             let (bg, fg) = if l.starts_with('+') {
-                (DARK.add_bg, DARK.add_num)
+                (current_theme().add_bg, current_theme().add_num)
             } else if l.starts_with('-') {
-                (DARK.del_bg, DARK.del_num)
+                (current_theme().del_bg, current_theme().del_num)
             } else {
-                (DARK.bg, DARK.text_secondary)
+                (current_theme().bg, current_theme().text_secondary)
             };
             snippet = snippet.child(
                 div()
@@ -1630,7 +1580,7 @@ fn render_thread_item(
                 .pl_5()
                 .pr_4()
                 .py_3()
-                .when(idx > 0, |s| s.border_t_1().border_color(DARK.divider))
+                .when(idx > 0, |s| s.border_t_1().border_color(current_theme().divider))
                 .flex()
                 .flex_col()
                 .gap_1p5()
@@ -1643,13 +1593,13 @@ fn render_thread_item(
                             div()
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(current_theme().text_bright)
                                 .child(login(&c.author).to_string()),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.muted)
+                                .text_color(current_theme().muted)
                                 .child(rel_time(c.created_at)),
                         ),
                 )
@@ -1683,19 +1633,19 @@ fn render_commit_group(commits: &[&PrCommit]) -> AnyElement {
                         .h(px(7.0))
                         .rounded_full()
                         .border_1()
-                        .border_color(DARK.muted),
+                        .border_color(current_theme().muted),
                 )
                 .child(
                     div()
                         .text_xs()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(DARK.text)
+                        .text_color(current_theme().text)
                         .child(author),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(DARK.muted)
+                        .text_color(current_theme().muted)
                         .child(format!(
                             "added {} {} · {}",
                             n,
@@ -1711,7 +1661,7 @@ fn render_commit_group(commits: &[&PrCommit]) -> AnyElement {
                 div()
                     .pl_4()
                     .text_xs()
-                    .text_color(DARK.faint)
+                    .text_color(current_theme().faint)
                     .child(format!("… {} more in Commits", n - 5)),
             );
             break;
@@ -1727,10 +1677,10 @@ fn render_commit_group(commits: &[&PrCommit]) -> AnyElement {
                         .px_1p5()
                         .py_0p5()
                         .rounded_sm()
-                        .bg(DARK.chip_bg)
+                        .bg(current_theme().chip_bg)
                         .text_size(px(11.0))
                         .font_family("Menlo")
-                        .text_color(DARK.muted)
+                        .text_color(current_theme().muted)
                         .child(c.commit.abbreviated_oid.clone()),
                 )
                 .child(
@@ -1740,7 +1690,7 @@ fn render_commit_group(commits: &[&PrCommit]) -> AnyElement {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_xs()
-                        .text_color(DARK.text_secondary)
+                        .text_color(current_theme().text_secondary)
                         .child(c.commit.message_headline.clone()),
                 ),
         );
@@ -1879,22 +1829,22 @@ fn render_merge_box(d: &PrDetail) -> AnyElement {
     }
 
     let overall_color = if rows.iter().any(|r| r.ok < 0) {
-        DARK.red
+        current_theme().red
     } else if rows.iter().any(|r| r.ok == 0) {
-        DARK.amber
+        current_theme().amber
     } else if rows.iter().any(|r| r.merged) {
-        DARK.purple
+        current_theme().purple
     } else {
-        DARK.green
+        current_theme().green
     };
 
     let mut card = div()
         .w_full()
         .relative()
         .rounded_lg()
-        .bg(DARK.surface)
+        .bg(current_theme().surface)
         .border_1()
-        .border_color(DARK.border_strong)
+        .border_color(current_theme().border_strong)
         .overflow_hidden()
         .child(
             div()
@@ -1908,20 +1858,20 @@ fn render_merge_box(d: &PrDetail) -> AnyElement {
 
     for (i, r) in rows.into_iter().enumerate() {
         let dot = if r.merged {
-            DARK.purple
+            current_theme().purple
         } else if r.ok > 0 {
-            DARK.green_bright
+            current_theme().green_bright
         } else if r.ok < 0 {
-            DARK.red_bright
+            current_theme().red_bright
         } else {
-            DARK.amber
+            current_theme().amber
         };
         card = card.child(
             div()
                 .pl_5()
                 .pr_4()
                 .py_3()
-                .when(i > 0, |s| s.border_t_1().border_color(DARK.divider))
+                .when(i > 0, |s| s.border_t_1().border_color(current_theme().divider))
                 .flex()
                 .items_start()
                 .gap_3()
@@ -1943,11 +1893,11 @@ fn render_merge_box(d: &PrDetail) -> AnyElement {
                             div()
                                 .text_size(px(13.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(current_theme().text_bright)
                                 .child(r.title),
                         )
                         .when(!r.sub.is_empty(), |s| {
-                            s.child(div().text_xs().text_color(DARK.muted).child(r.sub))
+                            s.child(div().text_xs().text_color(current_theme().muted).child(r.sub))
                         }),
                 ),
         );
@@ -1963,25 +1913,25 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
     let mut rev_sec = div().flex().flex_col().gap_2().child(
         div()
             .flex()
-            .justify_between()
             .items_center()
+            .gap_1p5()
             .child(
                 div()
                     .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(DARK.muted)
+                    .text_color(current_theme().muted)
                     .child("REVIEWERS"),
             )
-            .child(div().text_size(px(10.5)).text_color(DARK.faint).child("r")),
+            .child(div().text_size(px(10.5)).text_color(current_theme().faint).child("r")),
     );
 
     let mut any_rev = false;
     for login_name in &order {
         let state = latest.get(login_name).map(String::as_str).unwrap_or("");
         let (dot, label) = match state {
-            "APPROVED" => (DARK.green_bright, "Approved"),
-            "CHANGES_REQUESTED" => (DARK.red_bright, "Changes"),
-            _ => (DARK.cyan, "Commented"),
+            "APPROVED" => (current_theme().green_bright, "Approved"),
+            "CHANGES_REQUESTED" => (current_theme().red_bright, "Changes"),
+            _ => (current_theme().cyan, "Commented"),
         };
         rev_sec = rev_sec.child(
             div()
@@ -1991,16 +1941,15 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
                 .child(
                     div()
                         .text_size(px(12.5))
-                        .text_color(DARK.text)
+                        .text_color(current_theme().text)
                         .child(login_name.clone()),
                 )
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot))
-                        .child(div().text_size(px(11.0)).text_color(dot).child(label)),
+                        .text_size(px(11.5))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(dot)
+                        .child(label),
                 ),
         );
         any_rev = true;
@@ -2017,41 +1966,35 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
                 .child(
                     div()
                         .text_size(px(12.5))
-                        .text_color(DARK.text)
+                        .text_color(current_theme().text)
                         .child(name.clone()),
                 )
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(DARK.amber))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(DARK.amber)
-                                .child("Pending"),
-                        ),
+                        .text_size(px(11.5))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(current_theme().amber)
+                        .child("Pending"),
                 ),
         );
         any_rev = true;
     }
     if !any_rev {
-        rev_sec = rev_sec.child(div().text_xs().text_color(DARK.faint).child("No reviewers"));
+        rev_sec = rev_sec.child(div().text_xs().text_color(current_theme().faint).child("No reviewers"));
     }
 
     let mut assign_sec = div().flex().flex_col().gap_1p5().child(
         div()
             .text_size(px(11.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(DARK.muted)
+            .text_color(current_theme().muted)
             .child("ASSIGNEES"),
     );
     if d.assignees.nodes.is_empty() {
         assign_sec = assign_sec.child(
             div()
                 .text_xs()
-                .text_color(DARK.faint)
+                .text_color(current_theme().faint)
                 .child("No one assigned"),
         );
     } else {
@@ -2059,7 +2002,7 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
             assign_sec = assign_sec.child(
                 div()
                     .text_size(px(12.5))
-                    .text_color(DARK.text)
+                    .text_color(current_theme().text)
                     .child(a.login.clone()),
             );
         }
@@ -2069,11 +2012,11 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
         div()
             .text_size(px(11.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(DARK.muted)
+            .text_color(current_theme().muted)
             .child("LABELS"),
     );
     if d.labels.nodes.is_empty() {
-        label_sec = label_sec.child(div().text_xs().text_color(DARK.faint).child("None yet"));
+        label_sec = label_sec.child(div().text_xs().text_color(current_theme().faint).child("None yet"));
     } else {
         let mut wrap = div().flex().flex_row().flex_wrap().gap_1p5();
         for l in &d.labels.nodes {
@@ -2098,17 +2041,17 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
         .flex_none()
         .h_full()
         .border_l_1()
-        .border_color(DARK.border)
-        .bg(DARK.surface)
+        .border_color(current_theme().border)
+        .bg(current_theme().surface)
         .px_4()
         .py_5()
         .flex()
         .flex_col()
         .gap_5()
         .child(rev_sec)
-        .child(div().h(px(1.0)).w_full().bg(DARK.divider))
+        .child(div().h(px(1.0)).w_full().bg(current_theme().divider))
         .child(assign_sec)
-        .child(div().h(px(1.0)).w_full().bg(DARK.divider))
+        .child(div().h(px(1.0)).w_full().bg(current_theme().divider))
         .child(label_sec)
         .into_any_element()
 }
@@ -2119,23 +2062,23 @@ fn render_compact_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
 
     for login_name in &order {
         let dot = match latest.get(login_name).map(String::as_str) {
-            Some("APPROVED") => DARK.green_bright,
-            Some("CHANGES_REQUESTED") => DARK.red_bright,
-            _ => DARK.cyan,
+            Some("APPROVED") => current_theme().green_bright,
+            Some("CHANGES_REQUESTED") => current_theme().red_bright,
+            _ => current_theme().cyan,
         };
         row = row.child(
             div()
                 .px_2()
                 .py_0p5()
                 .rounded_full()
-                .bg(DARK.surface_alt)
+                .bg(current_theme().surface_alt)
                 .border_1()
-                .border_color(DARK.border)
+                .border_color(current_theme().border)
                 .flex()
                 .items_center()
                 .gap_1p5()
                 .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot))
-                .child(div().text_xs().text_color(DARK.text).child(login_name.clone())),
+                .child(div().text_xs().text_color(current_theme().text).child(login_name.clone())),
         );
     }
     for name in requested_reviewers(pr, d) {
@@ -2145,14 +2088,14 @@ fn render_compact_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
                     .px_2()
                     .py_0p5()
                     .rounded_full()
-                    .bg(DARK.surface_alt)
+                    .bg(current_theme().surface_alt)
                     .border_1()
-                    .border_color(DARK.border)
+                    .border_color(current_theme().border)
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(DARK.amber))
-                    .child(div().text_xs().text_color(DARK.text).child(name)),
+                    .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(current_theme().amber))
+                    .child(div().text_xs().text_color(current_theme().text).child(name)),
             );
         }
     }
@@ -2194,7 +2137,7 @@ fn render_markdown_blocks(
                         .pt(px(pt))
                         .text_size(px(sz))
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(DARK.text_bright)
+                        .text_color(current_theme().text_bright)
                         .child(text.clone()),
                 );
             }
@@ -2208,15 +2151,15 @@ fn render_markdown_blocks(
                         .w(px(14.0))
                         .h(px(14.0))
                         .rounded_xs()
-                        .bg(DARK.add_bg)
+                        .bg(current_theme().add_bg)
                         .border_1()
-                        .border_color(DARK.green)
+                        .border_color(current_theme().green)
                         .flex()
                         .items_center()
                         .justify_center()
                         .text_size(px(10.0))
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(DARK.green_bright)
+                        .text_color(current_theme().green_bright)
                         .child("✓")
                         .into_any_element(),
                     Some(false) => div()
@@ -2224,16 +2167,16 @@ fn render_markdown_blocks(
                         .w(px(14.0))
                         .h(px(14.0))
                         .rounded_xs()
-                        .bg(DARK.bg)
+                        .bg(current_theme().bg)
                         .border_1()
-                        .border_color(DARK.border_strong)
+                        .border_color(current_theme().border_strong)
                         .into_any_element(),
                     None => div()
                         .mt(px(7.0))
                         .w(px(5.0))
                         .h(px(5.0))
                         .rounded_full()
-                        .bg(DARK.muted)
+                        .bg(current_theme().muted)
                         .into_any_element(),
                 };
                 col = col.child(
@@ -2259,7 +2202,7 @@ fn render_markdown_blocks(
                             div()
                                 .text_size(px(13.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(DARK.muted)
+                                .text_color(current_theme().muted)
                                 .child(marker.clone()),
                         )
                         .child(div().flex_1().min_w_0().child(render_inline_text(text))),
@@ -2271,9 +2214,9 @@ fn render_markdown_blocks(
                         .pl_3()
                         .py_1()
                         .border_l_2()
-                        .border_color(DARK.border_strong)
+                        .border_color(current_theme().border_strong)
                         .text_size(px(13.0))
-                        .text_color(DARK.muted)
+                        .text_color(current_theme().muted)
                         .child(text.clone()),
                 );
             }
@@ -2282,21 +2225,21 @@ fn render_markdown_blocks(
                     div()
                         .w_full()
                         .rounded_md()
-                        .bg(DARK.bg)
+                        .bg(current_theme().bg)
                         .border_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .overflow_hidden()
                         .when(!lang.is_empty(), |s| {
                             s.child(
                                 div()
                                     .px_3()
                                     .py_1()
-                                    .bg(DARK.surface_alt)
+                                    .bg(current_theme().surface_alt)
                                     .border_b_1()
-                                    .border_color(DARK.divider)
+                                    .border_color(current_theme().divider)
                                     .text_size(px(10.5))
                                     .font_family("Menlo")
-                                    .text_color(DARK.muted)
+                                    .text_color(current_theme().muted)
                                     .child(lang.clone()),
                             )
                         })
@@ -2307,7 +2250,7 @@ fn render_markdown_blocks(
                                 .text_size(px(12.0))
                                 .line_height(px(18.0))
                                 .font_family("Menlo")
-                                .text_color(DARK.text)
+                                .text_color(current_theme().text)
                                 .child(code.clone()),
                         ),
                 );
@@ -2316,7 +2259,7 @@ fn render_markdown_blocks(
                 col = col.child(render_inline_image(app, bi, url, alt, *width, cx));
             }
             MdBlock::Rule => {
-                col = col.child(div().my_1().h(px(1.0)).w_full().bg(DARK.border));
+                col = col.child(div().my_1().h(px(1.0)).w_full().bg(current_theme().border));
             }
         }
     }
@@ -2341,8 +2284,8 @@ fn render_inline_text(text: &str) -> AnyElement {
                 highlights.push((
                     start..end,
                     HighlightStyle {
-                        color: Some(DARK.text_bright.into()),
-                        background_color: Some(DARK.chip_bg.into()),
+                        color: Some(current_theme().text_bright.into()),
+                        background_color: Some(current_theme().chip_bg.into()),
                         font_weight: Some(FontWeight::MEDIUM),
                         ..Default::default()
                     },
@@ -2355,7 +2298,7 @@ fn render_inline_text(text: &str) -> AnyElement {
                 highlights.push((
                     start..end,
                     HighlightStyle {
-                        color: Some(DARK.text_bright.into()),
+                        color: Some(current_theme().text_bright.into()),
                         font_weight: Some(FontWeight::BOLD),
                         ..Default::default()
                     },
@@ -2380,10 +2323,10 @@ fn render_inline_text(text: &str) -> AnyElement {
                 highlights.push((
                     start..end,
                     HighlightStyle {
-                        color: Some(DARK.accent.into()),
+                        color: Some(current_theme().accent.into()),
                         underline: Some(UnderlineStyle {
                             thickness: px(1.0),
-                            color: Some(DARK.accent.into()),
+                            color: Some(current_theme().accent.into()),
                             wavy: false,
                         }),
                         ..Default::default()
@@ -2402,7 +2345,7 @@ fn render_inline_text(text: &str) -> AnyElement {
     div()
         .text_size(px(13.5))
         .line_height(px(21.0))
-        .text_color(DARK.text)
+        .text_color(current_theme().text)
         .child(styled)
         .into_any_element()
 }
@@ -2418,8 +2361,8 @@ fn render_inline_image(
     let url_owned = url.to_string();
     match app.image_cache.get(url) {
         Some(ImageEntry::Ready(loaded)) => {
-            let max_w = css_width.map(|w| w.min(680) as f32).unwrap_or(680.0);
-            let max_h = 420.0_f32;
+            let max_w = css_width.map(|w| w.min(600) as f32).unwrap_or(600.0);
+            let max_h = 260.0_f32;
             let nat_w = loaded.width as f32;
             let nat_h = loaded.height as f32;
             let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
@@ -2429,7 +2372,7 @@ fn render_inline_image(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap_1p5()
                 .my_1()
                 .child(
                     div()
@@ -2437,11 +2380,11 @@ fn render_inline_image(
                         .cursor_pointer()
                         .w(px(disp_w))
                         .h(px(disp_h))
-                        .rounded_md()
+                        .rounded_lg()
                         .overflow_hidden()
                         .border_1()
-                        .border_color(DARK.border_strong)
-                        .hover(|s| s.border_color(DARK.accent))
+                        .border_color(current_theme().border)
+                        .hover(|s| s.border_color(current_theme().accent))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_gallery_at(&url_owned, cx);
                         }))
@@ -2453,7 +2396,7 @@ fn render_inline_image(
                         ),
                 )
                 .when(!alt.is_empty(), |s| {
-                    s.child(div().text_xs().text_color(DARK.muted).child(alt.to_string()))
+                    s.child(div().text_xs().text_color(current_theme().muted).child(alt.to_string()))
                 })
                 .into_any_element()
         }
@@ -2461,11 +2404,11 @@ fn render_inline_image(
             .px_3()
             .py_2()
             .rounded_md()
-            .bg(DARK.bg)
+            .bg(current_theme().bg)
             .border_1()
-            .border_color(DARK.border)
+            .border_color(current_theme().border)
             .text_xs()
-            .text_color(DARK.muted)
+            .text_color(current_theme().muted)
             .child(format!(
                 "Image unavailable ({err}){}",
                 if alt.is_empty() {
@@ -2479,11 +2422,11 @@ fn render_inline_image(
             .px_3()
             .py_2()
             .rounded_md()
-            .bg(DARK.bg)
+            .bg(current_theme().bg)
             .border_1()
-            .border_color(DARK.border)
+            .border_color(current_theme().border)
             .text_xs()
-            .text_color(DARK.amber)
+            .text_color(current_theme().amber)
             .child(if alt.is_empty() {
                 "Loading image…".to_string()
             } else {
@@ -2508,7 +2451,7 @@ fn render_commits_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.red_bright)
+            .text_color(current_theme().red_bright)
             .child(format!("Error: {e}"))
             .into_any_element();
     }
@@ -2519,7 +2462,7 @@ fn render_commits_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.amber)
+            .text_color(current_theme().amber)
             .child(if loading {
                 "Loading commits…"
             } else {
@@ -2534,7 +2477,7 @@ fn render_commits_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.muted)
+            .text_color(current_theme().muted)
             .child("No commits loaded. Press R to reload.")
             .into_any_element();
     }
@@ -2569,16 +2512,16 @@ fn render_commits_tab(
 
         let mut day_card = div()
             .rounded_lg()
-            .bg(DARK.surface)
+            .bg(current_theme().surface)
             .border_1()
-            .border_color(DARK.border)
+            .border_color(current_theme().border)
             .overflow_hidden();
         for (k, c) in commits[i..j].iter().enumerate() {
             let check_dot = c.commit.status_check_rollup.as_ref().map(|r| {
                 let col = match check_state(&r.state) {
-                    1 => DARK.green_bright,
-                    -1 => DARK.red_bright,
-                    _ => DARK.amber,
+                    1 => current_theme().green_bright,
+                    -1 => current_theme().red_bright,
+                    _ => current_theme().amber,
                 };
                 div().w(px(7.0)).h(px(7.0)).rounded_full().bg(col)
             });
@@ -2586,7 +2529,7 @@ fn render_commits_tab(
                 div()
                     .px_4()
                     .py_3()
-                    .when(k > 0, |s| s.border_t_1().border_color(DARK.divider))
+                    .when(k > 0, |s| s.border_t_1().border_color(current_theme().divider))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -2601,7 +2544,7 @@ fn render_commits_tab(
                                 div()
                                     .text_size(px(13.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(DARK.text_bright)
+                                    .text_color(current_theme().text_bright)
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
@@ -2613,11 +2556,11 @@ fn render_commits_tab(
                                     .items_center()
                                     .gap_2()
                                     .text_xs()
-                                    .text_color(DARK.muted)
+                                    .text_color(current_theme().muted)
                                     .child(
                                         div()
                                             .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(DARK.text_secondary)
+                                            .text_color(current_theme().text_secondary)
                                             .child(c.author_name().to_string()),
                                     )
                                     .child(format!(
@@ -2633,12 +2576,12 @@ fn render_commits_tab(
                             .px_2()
                             .py_1()
                             .rounded_md()
-                            .bg(DARK.chip_bg)
+                            .bg(current_theme().chip_bg)
                             .border_1()
-                            .border_color(DARK.border)
+                            .border_color(current_theme().border)
                             .text_xs()
                             .font_family("Menlo")
-                            .text_color(DARK.text_secondary)
+                            .text_color(current_theme().text_secondary)
                             .child(c.commit.abbreviated_oid.clone()),
                     ),
             );
@@ -2653,7 +2596,7 @@ fn render_commits_tab(
                     div()
                         .text_xs()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(DARK.muted)
+                        .text_color(current_theme().muted)
                         .child(format!("Commits on {day}")),
                 )
                 .child(day_card),
@@ -2689,7 +2632,7 @@ fn render_checks_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.red_bright)
+            .text_color(current_theme().red_bright)
             .child(format!("Error: {e}"))
             .into_any_element();
     }
@@ -2700,7 +2643,7 @@ fn render_checks_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.amber)
+            .text_color(current_theme().amber)
             .child(if loading {
                 "Loading checks…"
             } else {
@@ -2717,7 +2660,7 @@ fn render_checks_tab(
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(DARK.muted)
+            .text_color(current_theme().muted)
             .child("No checks reported on the latest commit.")
             .into_any_element();
     }
@@ -2729,11 +2672,11 @@ fn render_checks_tab(
     });
     let (passed, failed, pending) = count_checks(&checks);
     let (title, summary_color) = if failed > 0 {
-        ("Some checks were not successful", DARK.red_bright)
+        ("Some checks were not successful", current_theme().red_bright)
     } else if pending > 0 {
-        ("Some checks haven't completed yet", DARK.amber)
+        ("Some checks haven't completed yet", current_theme().amber)
     } else {
-        ("All checks have passed", DARK.green_bright)
+        ("All checks have passed", current_theme().green_bright)
     };
     let mut parts = Vec::new();
     if failed > 0 {
@@ -2756,17 +2699,17 @@ fn render_checks_tab(
         .w_full()
         .max_w(px(880.0))
         .rounded_lg()
-        .bg(DARK.surface)
+        .bg(current_theme().surface)
         .border_1()
-        .border_color(DARK.border)
+        .border_color(current_theme().border)
         .overflow_hidden()
         .child(
             div()
                 .px_4()
                 .py_3()
-                .bg(DARK.surface_alt)
+                .bg(current_theme().surface_alt)
                 .border_b_1()
-                .border_color(DARK.border)
+                .border_color(current_theme().border)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -2780,14 +2723,14 @@ fn render_checks_tab(
                             div()
                                 .text_size(px(14.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(current_theme().text_bright)
                                 .child(title),
                         ),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(DARK.muted)
+                        .text_color(current_theme().muted)
                         .child(parts.join(", ")),
                 ),
         );
@@ -2795,15 +2738,15 @@ fn render_checks_tab(
     for (i, c) in checks.iter().enumerate() {
         let res = c.result();
         let dot = match check_state(&res) {
-            1 => DARK.green_bright,
-            -1 => DARK.red_bright,
-            _ => DARK.amber,
+            1 => current_theme().green_bright,
+            -1 => current_theme().red_bright,
+            _ => current_theme().amber,
         };
         card = card.child(
             div()
                 .px_4()
                 .py_2p5()
-                .when(i > 0, |s| s.border_t_1().border_color(DARK.divider))
+                .when(i > 0, |s| s.border_t_1().border_color(current_theme().divider))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -2816,7 +2759,7 @@ fn render_checks_tab(
                         .child(
                             div()
                                 .text_size(px(13.0))
-                                .text_color(DARK.text)
+                                .text_color(current_theme().text)
                                 .child(c.display_name()),
                         ),
                 )
@@ -2873,13 +2816,13 @@ fn render_gallery_modal(
         Some(ImageEntry::Failed(e)) => div()
             .p_6()
             .text_sm()
-            .text_color(DARK.red_bright)
+            .text_color(current_theme().red_bright)
             .child(format!("Could not load image: {e}"))
             .into_any_element(),
         _ => div()
             .p_6()
             .text_sm()
-            .text_color(DARK.amber)
+            .text_color(current_theme().amber)
             .child("Loading full-resolution image…")
             .into_any_element(),
     };
@@ -2888,7 +2831,7 @@ fn render_gallery_modal(
         .id("gallery-backdrop")
         .absolute()
         .inset_0()
-        .bg(DARK.modal_backdrop())
+        .bg(current_theme().modal_backdrop())
         .flex()
         .items_center()
         .justify_center()
@@ -2904,9 +2847,9 @@ fn render_gallery_modal(
                 .on_click(|_, _, _| {})
                 .p_4()
                 .rounded_xl()
-                .bg(DARK.surface)
+                .bg(current_theme().surface)
                 .border_1()
-                .border_color(DARK.border_strong)
+                .border_color(current_theme().border_strong)
                 .flex()
                 .flex_col()
                 .gap_3()
@@ -2920,7 +2863,7 @@ fn render_gallery_modal(
                             div()
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(current_theme().text_bright)
                                 .child(if alt.is_empty() {
                                     "Image Preview".to_string()
                                 } else {
@@ -2933,7 +2876,7 @@ fn render_gallery_modal(
                                 .items_center()
                                 .gap_2()
                                 .text_xs()
-                                .text_color(DARK.muted)
+                                .text_color(current_theme().muted)
                                 .when(total > 1, |s| {
                                     s.child(format!("{} / {}", gallery.index + 1, total))
                                 })
@@ -2944,7 +2887,7 @@ fn render_gallery_modal(
                     div()
                         .rounded_md()
                         .overflow_hidden()
-                        .bg(DARK.bg)
+                        .bg(current_theme().bg)
                         .p_2()
                         .flex()
                         .items_center()
@@ -2966,53 +2909,98 @@ fn render_pr_footer(
             .px_2()
             .py_0p5()
             .rounded_full()
-            .bg(if is_err { DARK.del_bg } else { DARK.add_bg })
+            .bg(if is_err { current_theme().del_bg } else { current_theme().add_bg })
             .text_xs()
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(if is_err {
-                DARK.red_bright
+                current_theme().red_bright
             } else {
-                DARK.green_bright
+                current_theme().green_bright
             })
             .child(status.clone())
     } else if let Some(s) = search {
         div()
             .text_xs()
-            .text_color(DARK.accent)
+            .text_color(current_theme().accent)
             .child(format!("Searching: \"{}\"", s.query))
     } else {
+        let slug_label = app
+            .detail
+            .as_ref()
+            .map(|v| format!("{} #{}", v.pr.slug(), v.pr.number))
+            .unwrap_or_default();
         div()
             .text_xs()
-            .text_color(DARK.muted)
-            .child(tab.label())
+            .text_color(current_theme().faint)
+            .child(slug_label)
     };
 
+    let t = current_theme();
     let has_images = app
         .detail
         .as_ref()
         .and_then(|v| v.detail.as_ref())
         .is_some_and(|d| !collect_detail_images(d).is_empty());
 
-    let hints = if tab == PrTab::Files {
-        "s layout · w wrap · x fold · [ ] file · n/N thread · Tab tabs · Esc back"
+    let pairs: Vec<(&'static str, &'static str)> = if tab == PrTab::Files {
+        vec![
+            ("s", "Layout"),
+            ("w", "Wrap"),
+            ("x", "Fold"),
+            ("[ ]", "File"),
+            ("n/N", "Thread"),
+            ("Tab", "Tabs"),
+            ("Esc", "Back"),
+        ]
     } else if has_images {
-        "Tab / 1–4 tabs · j/k scroll · i images · / search · o GitHub · R reload · Esc back"
+        vec![
+            ("Tab", "Tabs"),
+            ("j/k", "Scroll"),
+            ("i", "Images"),
+            ("/", "Search"),
+            ("r", "Reviewers"),
+            ("Esc", "Back"),
+        ]
     } else {
-        "Tab / 1–4 tabs · j/k scroll · / search · o GitHub · R reload · Esc back"
+        vec![
+            ("Tab", "Tabs"),
+            ("j/k", "Scroll"),
+            ("/", "Search"),
+            ("r", "Reviewers"),
+            ("Esc", "Back"),
+        ]
     };
+
+    let mut right = div().flex().flex_row().items_center().gap_3();
+    for (k, desc) in pairs {
+        right = right.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(t.muted)
+                        .child(k),
+                )
+                .child(div().text_size(px(11.0)).text_color(t.faint).child(desc)),
+        );
+    }
 
     div()
         .w_full()
         .h(px(32.0))
         .px_5()
-        .bg(DARK.surface)
+        .bg(t.surface)
         .border_t_1()
-        .border_color(DARK.border)
+        .border_color(t.border)
         .flex()
         .items_center()
         .justify_between()
         .child(left)
-        .child(div().text_xs().text_color(DARK.faint).child(hints))
+        .child(right)
         .into_any_element()
 }
 

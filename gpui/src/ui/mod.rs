@@ -78,10 +78,11 @@ use crate::highlight::highlight_files;
 use crate::images::{ImageEntry, collect_detail_images, load_render_image};
 use crate::model::{PR, PrDetail, RequestedReviewer, ReviewRequest, StatusKind, status_kind};
 use crate::sort::{SortColumn, SortState, sort_prs};
+use crate::theme::{current_theme, set_theme_by_id};
 use crate::ui::diff_view::DiffLayout;
 use crate::ui::modals::{
     CommentModalState, ConfirmModalState, MergeModalState, PaletteAction, PaletteState,
-    PickerModalState, allowed_merge_methods, build_palette_items,
+    PickerModalState, ThemeModalState, allowed_merge_methods, build_palette_items,
 };
 use crate::ui::pr_view::{DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states};
 
@@ -137,6 +138,7 @@ pub struct SupApp {
     pub confirm_modal: Option<ConfirmModalState>,
     pub comment_modal: Option<CommentModalState>,
     pub picker_modal: Option<PickerModalState>,
+    pub theme_modal: Option<ThemeModalState>,
     pub drafts: HashMap<String, String>,
 
     // Stage e: per-PR disk/memory cache, hover prefetch, warm-up queue, coalesced saves
@@ -234,6 +236,7 @@ impl SupApp {
             confirm_modal: None,
             comment_modal: None,
             picker_modal: None,
+            theme_modal: None,
             drafts: HashMap::new(),
             pr_cache: HashMap::new(),
             hover_seq: 0,
@@ -282,6 +285,7 @@ impl SupApp {
                         app.open_picker_modal(pr, cx);
                     }
                 }
+                "theme" => app.open_theme_modal(cx),
                 _ => {}
             }
         }
@@ -2298,11 +2302,135 @@ impl SupApp {
             }
             PaletteAction::ToggleWrap => self.toggle_diff_wrap(cx),
             PaletteAction::OpenGallery => self.open_gallery(cx),
+            PaletteAction::OpenThemePicker => self.open_theme_modal(cx),
+            PaletteAction::SelectTheme(id) => self.apply_rex_theme(id, true, cx),
             PaletteAction::ToggleHelp => {
                 self.help_mode = !self.help_mode;
                 cx.notify();
             }
             PaletteAction::Quit => cx.quit(),
+        }
+    }
+
+    pub fn open_theme_modal(&mut self, cx: &mut Context<Self>) {
+        self.help_mode = false;
+        self.palette = None;
+        self.theme_modal = Some(ThemeModalState::new());
+        cx.notify();
+    }
+
+    pub fn apply_rex_theme(&mut self, id: &str, close_modal: bool, cx: &mut Context<Self>) {
+        let was_dark = current_theme().is_dark;
+        if let Some(next) = set_theme_by_id(id) {
+            if next.is_dark != was_dark {
+                // Re-highlight diffs when switching between Dark and Light Rex themes
+                self.patch_cache.clear();
+                for entry in self.pr_cache.values_mut() {
+                    entry.files = None;
+                }
+                if let Some(v) = self.detail.as_mut() {
+                    let key = v.pr.key();
+                    if self.demo_mode {
+                        if let Some(entry) = demo::demo_entry_map().get(&key) {
+                            let mut parsed = parse_unified_diff(&entry.patch);
+                            highlight_files(&mut parsed);
+                            let arc = Arc::new(parsed);
+                            self.patch_cache.insert(key, arc.clone());
+                            v.diff.files = arc;
+                            v.diff.rows.clear();
+                        }
+                    } else {
+                        self.ensure_patch_parsed(&key, cx);
+                    }
+                }
+            }
+            if close_modal {
+                self.theme_modal = None;
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn cancel_theme_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(tm) = self.theme_modal.take() {
+            self.apply_rex_theme(&tm.previous_id, false, cx);
+        }
+        cx.notify();
+    }
+
+    fn handle_theme_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        let key_char = event.keystroke.key_char.as_deref();
+
+        if key == "escape" {
+            self.cancel_theme_modal(cx);
+            return;
+        }
+        if key == "enter" {
+            let pick = self.theme_modal.as_ref().and_then(|tm| {
+                let list = tm.filtered();
+                list.get(tm.cursor.min(list.len().saturating_sub(1)))
+                    .map(|s| s.id)
+            });
+            if let Some(id) = pick {
+                self.apply_rex_theme(id, true, cx);
+            } else {
+                self.theme_modal = None;
+                cx.notify();
+            }
+            return;
+        }
+
+        let mut preview_id: Option<&'static str> = None;
+        if let Some(tm) = self.theme_modal.as_mut() {
+            let len = tm.filtered().len();
+            match key {
+                "up" => {
+                    tm.cursor = tm.cursor.saturating_sub(1);
+                }
+                "down" => {
+                    if len > 0 {
+                        tm.cursor = (tm.cursor + 1).min(len - 1);
+                    }
+                }
+                "k" if mods.control => {
+                    tm.cursor = tm.cursor.saturating_sub(1);
+                }
+                "j" if mods.control => {
+                    if len > 0 {
+                        tm.cursor = (tm.cursor + 1).min(len - 1);
+                    }
+                }
+                "backspace" => {
+                    tm.query.pop();
+                    tm.cursor = 0;
+                }
+                "u" if mods.control => {
+                    tm.query.clear();
+                    tm.cursor = 0;
+                }
+                _ => {
+                    if !mods.control
+                        && !mods.platform
+                        && let Some(ch) = key_char
+                        && !ch.chars().any(|c| c.is_control())
+                    {
+                        tm.query.push_str(ch);
+                        tm.cursor = 0;
+                    }
+                }
+            }
+            let list = tm.filtered();
+            if !list.is_empty() {
+                tm.cursor = tm.cursor.min(list.len() - 1);
+                preview_id = Some(list[tm.cursor].id);
+            }
+        }
+        if let Some(id) = preview_id {
+            self.apply_rex_theme(id, false, cx);
+        } else {
+            cx.notify();
         }
     }
 
@@ -2640,6 +2768,10 @@ impl SupApp {
             self.handle_picker_key(event, cx);
             return;
         }
+        if self.theme_modal.is_some() {
+            self.handle_theme_key(event, cx);
+            return;
+        }
 
         // Ctrl+K / Cmd+K opens Command Palette when not typing in a text prompt
         let text_prompt_active = self.filter_mode
@@ -2650,6 +2782,16 @@ impl SupApp {
                 .is_some_and(|s| s.typing);
         if (mods.control || mods.platform) && key == "k" && !text_prompt_active {
             self.open_palette(cx);
+            return;
+        }
+        if !text_prompt_active
+            && !mods.control
+            && !mods.platform
+            && !mods.alt
+            && key_char == Some("t")
+            && self.detail.as_ref().and_then(|v| v.gallery.as_ref()).is_none()
+        {
+            self.open_theme_modal(cx);
             return;
         }
 
@@ -2917,6 +3059,9 @@ impl Render for SupApp {
         }
         if let Some(pk) = self.picker_modal.clone() {
             root = root.child(modals::render_picker_modal(self, &pk, cx));
+        }
+        if self.theme_modal.is_some() {
+            root = root.child(modals::render_theme_modal(self, cx));
         }
 
         root

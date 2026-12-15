@@ -1,15 +1,16 @@
 //! Syntax highlighting for parsed diff files using `syntect`, run in parallel off the UI thread.
+//! Automatically adapts between dark and light syntax themes based on the active Rex theme.
 
 use std::path::Path;
 use std::sync::OnceLock;
 
 use gpui::Rgba;
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{FontStyle, Style, Theme, ThemeSet};
+use syntect::highlighting::{FontStyle, Style, Theme as SyntectTheme, ThemeSet};
 use syntect::parsing::SyntaxSet;
 
 use crate::diffparse::{DiffFile, DiffLineKind, HighlightSpan};
-use crate::theme::DARK;
+use crate::theme::{Theme, current_theme};
 
 const MAX_HIGHLIGHT_LINES: usize = 2500;
 const MAX_HIGHLIGHT_LINE_BYTES: usize = 1000;
@@ -19,27 +20,38 @@ fn syntax_set() -> &'static SyntaxSet {
     SS.get_or_init(SyntaxSet::load_defaults_newlines)
 }
 
-fn highlight_theme() -> &'static Theme {
-    static TH: OnceLock<Theme> = OnceLock::new();
-    TH.get_or_init(|| {
-        let ts = ThemeSet::load_defaults();
-        ts.themes
-            .get("base16-eighties.dark")
-            .or_else(|| ts.themes.get("base16-ocean.dark"))
-            .or_else(|| ts.themes.values().next())
-            .cloned()
-            .unwrap_or_default()
-    })
+fn highlight_theme(is_dark: bool) -> &'static SyntectTheme {
+    static DARK_TH: OnceLock<SyntectTheme> = OnceLock::new();
+    static LIGHT_TH: OnceLock<SyntectTheme> = OnceLock::new();
+    if is_dark {
+        DARK_TH.get_or_init(|| {
+            let ts = ThemeSet::load_defaults();
+            ts.themes
+                .get("base16-eighties.dark")
+                .or_else(|| ts.themes.get("base16-ocean.dark"))
+                .or_else(|| ts.themes.values().next())
+                .cloned()
+                .unwrap_or_default()
+        })
+    } else {
+        LIGHT_TH.get_or_init(|| {
+            let ts = ThemeSet::load_defaults();
+            ts.themes
+                .get("InspiredGitHub")
+                .or_else(|| ts.themes.get("base16-ocean.light"))
+                .or_else(|| ts.themes.values().next())
+                .cloned()
+                .unwrap_or_default()
+        })
+    }
 }
 
 fn syntax_for_path(path: &str) -> Option<&'static syntect::parsing::SyntaxReference> {
     let ss = syntax_set();
     let p = Path::new(path);
     if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
-        // Common extension aliases not always in default sublime set
         let mapped = match ext {
-            "tsx" | "jsx" => "js",
-            "ts" => "js",
+            "tsx" | "jsx" | "ts" => "js",
             "swift" => "rs",
             "kt" => "java",
             "toml" => "yaml",
@@ -60,11 +72,14 @@ fn syntax_for_path(path: &str) -> Option<&'static syntect::parsing::SyntaxRefere
     None
 }
 
-fn syntect_to_rgba(style: Style) -> Rgba {
+fn syntect_to_rgba(style: Style, ui_theme: Theme) -> Rgba {
     let c = style.foreground;
-    // Slightly warm near-white defaults toward Cinder Peak alabaster
-    if c.r > 210 && c.g > 210 && c.b > 210 {
-        return DARK.text;
+    if ui_theme.is_dark {
+        if c.r > 210 && c.g > 210 && c.b > 210 {
+            return ui_theme.text;
+        }
+    } else if c.r < 55 && c.g < 55 && c.b < 55 {
+        return ui_theme.text;
     }
     Rgba {
         r: c.r as f32 / 255.0,
@@ -75,7 +90,13 @@ fn syntect_to_rgba(style: Style) -> Rgba {
 }
 
 /// Highlights one `DiffFile` by running the syntax highlighter across old and new sides separately.
+#[allow(dead_code)]
 pub fn highlight_file(file: &mut DiffFile) {
+    let ui_theme = current_theme();
+    highlight_file_with_theme(file, ui_theme);
+}
+
+fn highlight_file_with_theme(file: &mut DiffFile, ui_theme: Theme) {
     if file.binary || file.line_count() > MAX_HIGHLIGHT_LINES {
         return;
     }
@@ -83,9 +104,8 @@ pub fn highlight_file(file: &mut DiffFile) {
         return;
     };
     let ss = syntax_set();
-    let theme = highlight_theme();
+    let theme = highlight_theme(ui_theme.is_dark);
 
-    // Old side (deletions + context, assigning to deletions)
     let mut old_hl = HighlightLines::new(syntax, theme);
     for h in &mut file.hunks {
         for l in &mut h.lines {
@@ -94,27 +114,26 @@ pub fn highlight_file(file: &mut DiffFile) {
                 if let Ok(ranges) = old_hl.highlight_line(&with_nl, ss)
                     && l.kind == DiffLineKind::Del
                 {
-                    l.spans = to_spans(&l.text, &ranges);
+                    l.spans = to_spans(&l.text, &ranges, ui_theme);
                 }
             }
         }
     }
 
-    // New side (additions + context, assigning to both)
     let mut new_hl = HighlightLines::new(syntax, theme);
     for h in &mut file.hunks {
         for l in &mut h.lines {
             if l.kind != DiffLineKind::Del && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
                 let with_nl = format!("{}\n", l.text);
                 if let Ok(ranges) = new_hl.highlight_line(&with_nl, ss) {
-                    l.spans = to_spans(&l.text, &ranges);
+                    l.spans = to_spans(&l.text, &ranges, ui_theme);
                 }
             }
         }
     }
 }
 
-fn to_spans(line_text: &str, ranges: &[(Style, &str)]) -> Vec<HighlightSpan> {
+fn to_spans(line_text: &str, ranges: &[(Style, &str)], ui_theme: Theme) -> Vec<HighlightSpan> {
     let mut out = Vec::with_capacity(ranges.len());
     let mut off = 0usize;
     let max_len = line_text.len();
@@ -128,7 +147,7 @@ fn to_spans(line_text: &str, ranges: &[(Style, &str)]) -> Vec<HighlightSpan> {
             out.push(HighlightSpan {
                 start: off,
                 end,
-                fg: syntect_to_rgba(*style),
+                fg: syntect_to_rgba(*style, ui_theme),
                 bold: style.font_style.contains(FontStyle::BOLD),
                 italic: style.font_style.contains(FontStyle::ITALIC),
             });
@@ -141,22 +160,22 @@ fn to_spans(line_text: &str, ranges: &[(Style, &str)]) -> Vec<HighlightSpan> {
     out
 }
 
-/// Highlights all files in parallel, biggest files first so one large file doesn't tail the batch.
+/// Highlights all files in parallel.
 pub fn highlight_files(files: &mut [DiffFile]) {
+    let ui_theme = current_theme();
     if files.len() <= 1 {
         for f in files {
-            highlight_file(f);
+            highlight_file_with_theme(f, ui_theme);
         }
         return;
     }
-    // Warm OnceLocks before spawning threads
     let _ = syntax_set();
-    let _ = highlight_theme();
+    let _ = highlight_theme(ui_theme.is_dark);
 
     std::thread::scope(|s| {
         for f in files.iter_mut() {
             if !f.binary {
-                s.spawn(move || highlight_file(f));
+                s.spawn(move || highlight_file_with_theme(f, ui_theme));
             }
         }
     });

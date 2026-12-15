@@ -1,20 +1,31 @@
-//! PR list view: Cinder Peak typography-first desktop UI with virtualized `uniform_list`.
+//! PR list view: refined typography-first desktop UI supporting all 34 Rex themes (Dark & Light)
+//! with virtualized `uniform_list`, official `sup` SVG logo, GPU spinning loader, and top-right filter.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    Window, div, prelude::*, px, uniform_list,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Styled, Window, div, prelude::*, px, uniform_list,
 };
 
+use crate::assets::{refresh_icon, search_icon, spinner_icon, sup_logo};
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
-use crate::theme::DARK;
+use crate::theme::{Theme, current_theme};
 use crate::ui::SupApp;
+
+const COL_STATUS: f32 = 84.0;
+const COL_REPO: f32 = 128.0;
+const COL_NUM: f32 = 48.0;
+const COL_AUTHOR: f32 = 96.0;
+const COL_REVIEWER: f32 = 96.0;
+const COL_BRANCH: f32 = 196.0;
+const COL_SIZE: f32 = 94.0;
 
 pub fn render_list_screen(
     app: &mut SupApp,
     window: &mut Window,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
+    let t = current_theme();
     let win_w = window.viewport_size().width.as_f32();
     let show_branch = win_w >= 1140.0;
     let show_reviewer = win_w >= 940.0;
@@ -24,11 +35,12 @@ pub fn render_list_screen(
         .size_full()
         .flex()
         .flex_col()
-        .bg(DARK.bg)
-        .text_color(DARK.text)
-        .child(render_top_bar(app, cx))
+        .bg(t.bg)
+        .text_color(t.text)
+        .child(render_top_bar(app, t, cx))
         .child(render_table_header(
             app,
+            t,
             show_author,
             show_reviewer,
             show_branch,
@@ -36,31 +48,26 @@ pub fn render_list_screen(
         ))
         .child(render_table_body(
             app,
+            t,
             show_author,
             show_reviewer,
             show_branch,
             cx,
         ))
-        .child(render_footer(app, cx))
+        .child(render_footer(app, t))
         .into_any_element()
 }
 
-fn keycap(label: &'static str) -> impl IntoElement {
+fn hairline(t: Theme) -> impl IntoElement {
     div()
-        .px_1()
-        .py_0p5()
-        .rounded_xs()
-        .bg(DARK.chip_bg)
-        .border_1()
-        .border_color(DARK.border)
-        .text_size(px(10.0))
-        .line_height(px(12.0))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(DARK.muted)
-        .child(label)
+        .w(px(1.0))
+        .h(px(14.0))
+        .mx_1()
+        .bg(t.border)
+        .flex_none()
 }
 
-fn render_top_bar(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
+fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement {
     let org_label = if app.demo_mode {
         "acme-corp".to_string()
     } else if app.mine_mode {
@@ -77,114 +84,258 @@ fn render_top_bar(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
     let my_rev_on = !app.current_user.is_empty()
         && app.filter.author_filter == format!("@{}", app.current_user);
 
-    let mut left = div()
+    // Refined borderless text control: no box or outline at rest; subtle hover wash.
+    let text_ctl = |id: &'static str, label: &'static str, shortcut: &'static str, active: bool| {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .h(px(26.0))
+            .px_2()
+            .rounded_sm()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .text_xs()
+            .font_weight(if active {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .text_color(if active { t.accent } else { t.muted })
+            .when(active, |s| s.bg(t.accent_bg))
+            .hover(move |s| s.bg(t.surface_alt).text_color(t.text_bright))
+            .child(label)
+            .when(!shortcut.is_empty(), |s| {
+                s.child(
+                    div()
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(if active { t.accent } else { t.faint })
+                        .child(shortcut),
+                )
+            })
+    };
+
+    // Left: official sup SVG logo, quiet org context, and refined text filter/action controls
+    let left = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_3()
-        .flex_1()
+        .gap_2()
         .min_w_0()
-        // Brand wordmark
+        .flex_1()
+        // Brand logo + org
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap_2p5()
                 .flex_none()
-                .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(DARK.accent))
+                .child(sup_logo(26.0, t.text_bright))
                 .child(
                     div()
-                        .text_size(px(15.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(DARK.text_bright)
-                        .child("sup"),
-                )
-                .child(
-                    div()
+                        .max_w(px(200.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_xs()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(DARK.muted)
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(t.muted)
                         .child(org_label),
                 )
                 .when(app.demo_mode, |s| {
                     s.child(
                         div()
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded_full()
-                            .bg(DARK.accent_bg)
                             .text_size(px(10.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(DARK.accent)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.accent)
                             .child("DEMO"),
                     )
                 }),
+        )
+        .child(hairline(t))
+        // Quiet text filter controls
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .flex_none()
+                .child(
+                    text_ctl("btn-my-prs", "My PRs", "a", my_prs_on).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.toggle_my_prs(cx);
+                        },
+                    )),
+                )
+                .child(
+                    text_ctl("btn-my-reviews", "Reviews", "r", my_rev_on).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.toggle_my_reviews(cx);
+                        },
+                    )),
+                )
+                .child(
+                    text_ctl(
+                        "btn-status",
+                        "Status",
+                        "s",
+                        app.filter.status_filter_index.is_some(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_status_filter(1, cx);
+                    })),
+                )
+                .child(
+                    text_ctl(
+                        "btn-repo",
+                        "Repo",
+                        "p",
+                        app.filter.repo_filter_index.is_some(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_repo_filter(1, cx);
+                    })),
+                ),
+        )
+        .child(hairline(t))
+        // Quiet text utility controls
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_0p5()
+                .flex_none()
+                .child(
+                    text_ctl("btn-palette", "Commands", "⌘K", app.palette.is_some()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.open_palette(cx);
+                        }),
+                    ),
+                )
+                .child(
+                    text_ctl("btn-theme", "Theme", "t", app.theme_modal.is_some()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.open_theme_modal(cx);
+                        }),
+                    ),
+                )
+                .child(
+                    div()
+                        .id("btn-refresh")
+                        .cursor_pointer()
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(move |s| s.bg(t.surface_alt))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.start_refresh(cx);
+                        }))
+                        .child(if app.refreshing {
+                            spinner_icon(13.0, t.amber).into_any_element()
+                        } else {
+                            refresh_icon(13.0, t.muted).into_any_element()
+                        }),
+                )
+                .child(
+                    div()
+                        .id("btn-help")
+                        .cursor_pointer()
+                        .h(px(26.0))
+                        .px_1p5()
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if app.help_mode { t.accent } else { t.faint })
+                        .hover(move |s| s.bg(t.surface_alt).text_color(t.text_bright))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.help_mode = !this.help_mode;
+                            cx.notify();
+                        }))
+                        .child("?"),
+                ),
         );
 
-    if app.filter_mode {
+    // Top Right: Filter bar
+    let right = if app.filter_mode {
         let query_text = if app.filter.filter_text.is_empty() {
             div()
                 .flex()
                 .items_center()
-                .child(div().w(px(2.0)).h(px(15.0)).rounded_xs().bg(DARK.accent))
+                .min_w_0()
+                .flex_1()
+                .child(div().w(px(1.5)).h(px(14.0)).rounded_xs().bg(t.accent))
                 .child(
                     div()
                         .ml_1p5()
-                        .text_size(px(13.0))
-                        .text_color(DARK.faint)
-                        .child("Filter by title, #repo, @reviewer, !author, or status…"),
+                        .text_xs()
+                        .text_color(t.faint)
+                        .child("title, #repo, @reviewer, !author…"),
                 )
         } else {
             div()
                 .flex()
                 .items_center()
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
                 .child(
                     div()
-                        .text_size(px(13.0))
-                        .text_color(DARK.text_bright)
+                        .text_xs()
+                        .text_color(t.text_bright)
                         .child(app.filter.filter_text.clone()),
                 )
                 .child(
                     div()
                         .ml_0p5()
-                        .w(px(2.0))
-                        .h(px(15.0))
+                        .w(px(1.5))
+                        .h(px(14.0))
                         .rounded_xs()
-                        .bg(DARK.accent),
+                        .bg(t.accent),
                 )
         };
 
-        left = left.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .flex_1()
-                .max_w(px(480.0))
-                .h(px(30.0))
-                .px_3()
-                .rounded_md()
-                .bg(DARK.bg)
-                .border_1()
-                .border_color(DARK.accent)
-                .gap_2()
-                .child(query_text)
-                .child(keycap("esc")),
-        );
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_none()
+            .w(px(280.0))
+            .h(px(28.0))
+            .px_2p5()
+            .rounded_md()
+            .bg(t.bg)
+            .border_1()
+            .border_color(t.accent)
+            .gap_2()
+            .child(search_icon(12.0, t.accent))
+            .child(query_text)
+            .child(div().text_size(px(10.0)).text_color(t.faint).child("esc"))
+            .into_any_element()
     } else if !active_filters.is_empty() {
-        let mut chips = div().flex().items_center().gap_1p5().flex_wrap();
+        let mut chips = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_1p5()
+            .flex_none();
         for label in active_filters {
             chips = chips.child(
                 div()
                     .px_2()
                     .py_0p5()
-                    .rounded_full()
-                    .bg(DARK.accent_bg)
-                    .border_1()
-                    .border_color(DARK.accent)
+                    .rounded_sm()
+                    .bg(t.accent_bg)
                     .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(DARK.text_bright)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.accent)
                     .child(label),
             );
         }
@@ -192,183 +343,67 @@ fn render_top_bar(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
             div()
                 .id("clear-filters")
                 .cursor_pointer()
-                .px_2()
+                .px_1p5()
                 .py_0p5()
-                .rounded_full()
+                .rounded_sm()
                 .text_xs()
-                .text_color(DARK.muted)
-                .hover(|s| s.text_color(DARK.text_bright).bg(DARK.surface_alt))
+                .text_color(t.muted)
+                .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.clear_all_filters(cx);
                 }))
                 .child("Clear"),
         );
-        left = left.child(chips);
+        chips.into_any_element()
     } else {
-        left = left.child(
-            div()
-                .id("open-filter-btn")
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_between()
-                .w(px(300.0))
-                .h(px(30.0))
-                .px_3()
-                .rounded_md()
-                .bg(DARK.bg)
-                .border_1()
-                .border_color(DARK.border)
-                .hover(|s| s.border_color(DARK.border_strong))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.filter_mode = true;
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(DARK.faint)
-                        .child("Filter pull requests…"),
-                )
-                .child(keycap("/")),
-        );
-    }
-
-    let filter_btn = |id: &'static str, label: &'static str, shortcut: &'static str, active: bool| {
-        let (bg, border, fg) = if active {
-            (DARK.accent_bg, DARK.accent, DARK.text_bright)
-        } else {
-            (DARK.surface_alt, DARK.border, DARK.text_secondary)
-        };
         div()
-            .id(id)
+            .id("open-filter-btn")
             .cursor_pointer()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w(px(240.0))
             .h(px(28.0))
             .px_2p5()
             .rounded_md()
-            .bg(bg)
+            .bg(t.bg)
             .border_1()
-            .border_color(border)
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .text_xs()
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(fg)
-            .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
-            .child(label)
+            .border_color(t.divider)
+            .hover(move |s| s.border_color(t.border_strong))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.filter_mode = true;
+                cx.notify();
+            }))
             .child(
                 div()
-                    .text_size(px(10.0))
-                    .text_color(if active { DARK.accent } else { DARK.faint })
-                    .child(shortcut),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(search_icon(12.0, t.faint))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(t.faint)
+                            .child("Filter pull requests…"),
+                    ),
             )
+            .child(div().text_size(px(10.5)).text_color(t.faint).child("/"))
+            .into_any_element()
     };
-
-    let right = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_1p5()
-        .flex_none()
-        .child(
-            filter_btn("btn-my-prs", "My PRs", "a", my_prs_on).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.toggle_my_prs(cx);
-                },
-            )),
-        )
-        .child(
-            filter_btn("btn-my-reviews", "Reviews", "r", my_rev_on).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.toggle_my_reviews(cx);
-                },
-            )),
-        )
-        .child(
-            filter_btn(
-                "btn-status",
-                "Status",
-                "s",
-                app.filter.status_filter_index.is_some(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.cycle_status_filter(1, cx);
-            })),
-        )
-        .child(
-            filter_btn(
-                "btn-repo",
-                "Repo",
-                "p",
-                app.filter.repo_filter_index.is_some(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.cycle_repo_filter(1, cx);
-            })),
-        )
-        .child(
-            filter_btn("btn-palette", "Commands", "⌘K", app.palette.is_some()).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.open_palette(cx);
-                }),
-            ),
-        )
-        .child(
-            filter_btn("btn-refresh", "Refresh", "R", app.refreshing).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.start_refresh(cx);
-                },
-            )),
-        )
-        .child(
-            div()
-                .id("btn-help")
-                .cursor_pointer()
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded_md()
-                .bg(if app.help_mode {
-                    DARK.accent_bg
-                } else {
-                    DARK.surface_alt
-                })
-                .border_1()
-                .border_color(if app.help_mode {
-                    DARK.accent
-                } else {
-                    DARK.border
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(if app.help_mode {
-                    DARK.accent
-                } else {
-                    DARK.muted
-                })
-                .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.help_mode = !this.help_mode;
-                    cx.notify();
-                }))
-                .child("?"),
-        );
 
     div()
         .w_full()
-        .h(px(50.0))
+        .h(px(48.0))
         .px_4()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
         .gap_3()
-        .bg(DARK.surface)
+        .bg(t.surface)
         .border_b_1()
-        .border_color(DARK.border)
+        .border_color(t.border)
         .child(left)
         .child(right)
         .into_any_element()
@@ -376,6 +411,7 @@ fn render_top_bar(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
 
 fn render_table_header(
     app: &SupApp,
+    t: Theme,
     show_author: bool,
     show_reviewer: bool,
     show_branch: bool,
@@ -392,10 +428,10 @@ fn render_table_header(
                 .cursor_pointer()
                 .flex()
                 .items_center()
-                .text_size(px(11.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(if active { DARK.accent } else { DARK.faint })
-                .hover(|s| s.text_color(DARK.text))
+                .text_size(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if active { t.accent } else { t.faint })
+                .hover(move |s| s.text_color(t.text))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pick_sort(col, cx);
                 }))
@@ -419,30 +455,36 @@ fn render_table_header(
         .flex_row()
         .items_center()
         .gap_3()
-        .bg(DARK.bg)
+        .bg(t.bg)
         .border_b_1()
-        .border_color(DARK.border)
-        .child(hdr_btn(SortColumn::Status, Some(106.0), false, cx))
-        .child(hdr_btn(SortColumn::Repo, Some(124.0), false, cx))
-        .child(hdr_btn(SortColumn::Number, Some(56.0), true, cx))
+        .border_color(t.border)
+        .child(hdr_btn(SortColumn::Status, Some(COL_STATUS), false, cx))
+        .child(hdr_btn(SortColumn::Repo, Some(COL_REPO), false, cx))
+        .child(hdr_btn(SortColumn::Number, Some(COL_NUM), true, cx))
         .child(hdr_btn(SortColumn::Title, None, false, cx));
 
     if show_author {
-        row = row.child(hdr_btn(SortColumn::Author, Some(84.0), false, cx));
+        row = row.child(hdr_btn(SortColumn::Author, Some(COL_AUTHOR), false, cx));
     }
     if show_reviewer {
-        row = row.child(hdr_btn(SortColumn::Reviewer, Some(88.0), false, cx));
+        row = row.child(hdr_btn(
+            SortColumn::Reviewer,
+            Some(COL_REVIEWER),
+            false,
+            cx,
+        ));
     }
     if show_branch {
-        row = row.child(hdr_btn(SortColumn::Branch, Some(176.0), false, cx));
+        row = row.child(hdr_btn(SortColumn::Branch, Some(COL_BRANCH), false, cx));
     }
-    row = row.child(hdr_btn(SortColumn::Size, Some(98.0), true, cx));
+    row = row.child(hdr_btn(SortColumn::Size, Some(COL_SIZE), true, cx));
 
     row.into_any_element()
 }
 
 fn render_table_body(
     app: &mut SupApp,
+    t: Theme,
     show_author: bool,
     show_reviewer: bool,
     show_branch: bool,
@@ -459,14 +501,14 @@ fn render_table_body(
             .child(
                 div()
                     .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(DARK.red)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.red)
                     .child(format!("Could not load pull requests: {err}")),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(DARK.muted)
+                    .text_color(t.muted)
                     .child("Press R to retry or q to quit."),
             )
             .into_any_element();
@@ -478,11 +520,13 @@ fn render_table_body(
             .flex()
             .items_center()
             .justify_center()
+            .gap_2p5()
+            .child(spinner_icon(16.0, t.accent))
             .child(
                 div()
                     .text_sm()
-                    .text_color(DARK.amber)
-                    .child("Loading pull requests…"),
+                    .text_color(t.muted)
+                    .child("Loading pull requests"),
             )
             .into_any_element();
     }
@@ -498,14 +542,14 @@ fn render_table_body(
             .child(
                 div()
                     .text_sm()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(DARK.text_secondary)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_secondary)
                     .child("No pull requests match the current filter"),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(DARK.muted)
+                    .text_color(t.muted)
                     .child("Press Esc to clear filters"),
             )
             .into_any_element();
@@ -523,6 +567,7 @@ fn render_table_body(
                 "pr-list",
                 count,
                 cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                    let t = current_theme();
                     let mut items = Vec::with_capacity(range.len());
                     for ix in range {
                         if let Some(pr) = this.filtered.get(ix) {
@@ -533,6 +578,7 @@ fn render_table_body(
                                 pr,
                                 kind,
                                 selected,
+                                t,
                                 show_author,
                                 show_reviewer,
                                 show_branch,
@@ -555,28 +601,29 @@ fn render_pr_row(
     pr: &PR,
     kind: StatusKind,
     selected: bool,
+    t: Theme,
     show_author: bool,
     show_reviewer: bool,
     show_branch: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
-    let (badge_fg, badge_bg, badge_border) = DARK.status_colors(kind);
+    let status_fg = t.status_color(kind);
     let reviewer = get_reviewer(pr).to_string();
     let is_draft = pr.is_draft;
 
     let title_color = if selected {
-        DARK.text_bright
+        t.text_bright
     } else if is_draft {
-        DARK.muted
+        t.muted
     } else {
-        DARK.text
+        t.text
     };
 
     let mut row = div()
         .id(ix)
         .relative()
         .w_full()
-        .h(px(38.0))
+        .h(px(36.0))
         .px_4()
         .flex()
         .flex_row()
@@ -584,8 +631,8 @@ fn render_pr_row(
         .gap_3()
         .cursor_pointer()
         .border_b_1()
-        .border_color(DARK.divider)
-        .bg(if selected { DARK.row_selected } else { DARK.bg })
+        .border_color(t.divider)
+        .bg(if selected { t.row_selected } else { t.bg })
         .when(selected, |s| {
             s.child(
                 div()
@@ -593,12 +640,12 @@ fn render_pr_row(
                     .left_0()
                     .top_1()
                     .bottom_1()
-                    .w(px(3.0))
+                    .w(px(2.5))
                     .rounded_r_sm()
-                    .bg(DARK.accent),
+                    .bg(t.accent),
             )
         })
-        .when(!selected, |s| s.hover(|h| h.bg(DARK.surface_hover)))
+        .when(!selected, |s| s.hover(move |h| h.bg(t.surface_hover)))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
             let was_selected = this.cursor == ix;
             this.select_row(ix, cx);
@@ -606,70 +653,48 @@ fn render_pr_row(
                 this.open_selected_pr(false, cx);
             }
         }))
-        // Clean rounded status pill with status dot — no brackets
+        // Clean typographic status label — no dot, no containing pill
         .child(
-            div().w(px(106.0)).flex_none().flex().items_center().child(
-                div()
-                    .px_2()
-                    .py_0p5()
-                    .rounded_full()
-                    .bg(badge_bg)
-                    .border_1()
-                    .border_color(badge_border)
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(badge_fg))
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .line_height(px(15.0))
-                            .font_weight(if selected {
-                                gpui::FontWeight::SEMIBOLD
-                            } else {
-                                gpui::FontWeight::MEDIUM
-                            })
-                            .text_color(badge_fg)
-                            .child(kind.label()),
-                    ),
-            ),
+            div()
+                .w(px(COL_STATUS))
+                .flex_none()
+                .text_size(px(12.0))
+                .font_weight(if selected {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(status_fg)
+                .child(kind.label()),
         )
         // Repository
         .child(
             div()
-                .w(px(124.0))
+                .w(px(COL_REPO))
                 .flex_none()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(px(12.5))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(if selected {
-                    DARK.text
-                } else {
-                    DARK.muted
-                })
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if selected { t.text } else { t.muted })
                 .child(pr.repository.name.clone()),
         )
         // PR number (directly left of title)
         .child(
             div()
-                .w(px(56.0))
+                .w(px(COL_NUM))
                 .flex_none()
                 .flex()
                 .justify_end()
                 .text_size(px(12.0))
                 .font_family("Menlo")
                 .font_weight(if selected {
-                    gpui::FontWeight::MEDIUM
+                    FontWeight::MEDIUM
                 } else {
-                    gpui::FontWeight::NORMAL
+                    FontWeight::NORMAL
                 })
-                .text_color(if selected {
-                    DARK.text_secondary
-                } else {
-                    DARK.faint
-                })
+                .text_color(if selected { t.text_secondary } else { t.faint })
                 .child(format!("#{}", pr.number)),
         )
         // Title (primary typographic anchor)
@@ -682,9 +707,9 @@ fn render_pr_row(
                 .text_ellipsis()
                 .text_size(px(13.5))
                 .font_weight(if selected {
-                    gpui::FontWeight::SEMIBOLD
+                    FontWeight::SEMIBOLD
                 } else {
-                    gpui::FontWeight::MEDIUM
+                    FontWeight::MEDIUM
                 })
                 .text_color(title_color)
                 .child(pr.title.clone()),
@@ -693,17 +718,13 @@ fn render_pr_row(
     if show_author {
         row = row.child(
             div()
-                .w(px(84.0))
+                .w(px(COL_AUTHOR))
                 .flex_none()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(px(12.0))
-                .text_color(if selected {
-                    DARK.text_secondary
-                } else {
-                    DARK.muted
-                })
+                .text_color(if selected { t.text_secondary } else { t.muted })
                 .child(pr.author_login().to_string()),
         );
     }
@@ -711,21 +732,19 @@ fn render_pr_row(
     if show_reviewer {
         row = row.child(
             div()
-                .w(px(88.0))
+                .w(px(COL_REVIEWER))
                 .flex_none()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(px(12.0))
-                .font_weight(if selected {
-                    gpui::FontWeight::MEDIUM
+                .font_weight(FontWeight::NORMAL)
+                .text_color(if reviewer.is_empty() {
+                    t.faint
+                } else if selected {
+                    t.text_secondary
                 } else {
-                    gpui::FontWeight::NORMAL
-                })
-                .text_color(if selected {
-                    DARK.amber_bright
-                } else {
-                    DARK.amber
+                    t.muted
                 })
                 .child(reviewer),
         );
@@ -734,83 +753,96 @@ fn render_pr_row(
     if show_branch {
         row = row.child(
             div()
-                .w(px(176.0))
+                .w(px(COL_BRANCH))
                 .flex_none()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(px(11.5))
                 .font_family("Menlo")
-                .text_color(if selected {
-                    DARK.list_branch_sel
+                .text_color(if is_draft {
+                    t.faint
+                } else if selected {
+                    t.text_secondary
                 } else {
-                    DARK.list_branch
+                    t.faint
                 })
                 .child(pr.head_ref_name.clone()),
         );
     }
 
-    // Diff +/- stats
-    let stats = if pr.partial {
+    // +/- stats (monospaced tabular)
+    let stats_el = if pr.partial {
         div()
-            .w(px(98.0))
+            .w(px(COL_SIZE))
             .flex_none()
             .flex()
             .justify_end()
             .text_xs()
-            .text_color(DARK.faint)
-            .child("Loading")
+            .font_family("Menlo")
+            .text_color(t.faint)
+            .child("—")
     } else {
         div()
-            .w(px(98.0))
+            .w(px(COL_SIZE))
             .flex_none()
             .flex()
             .flex_row()
+            .items_center()
             .justify_end()
-            .gap_2()
+            .gap_1p5()
             .text_size(px(11.5))
             .font_family("Menlo")
             .font_weight(if selected {
-                gpui::FontWeight::SEMIBOLD
+                FontWeight::SEMIBOLD
             } else {
-                gpui::FontWeight::NORMAL
+                FontWeight::NORMAL
             })
             .child(
                 div()
-                    .text_color(if selected {
-                        DARK.green_bright
+                    .text_color(if is_draft || pr.additions == 0 {
+                        t.faint
                     } else {
-                        DARK.green
+                        t.green_bright
                     })
                     .child(format!("+{}", pr.additions)),
             )
             .child(
                 div()
-                    .text_color(if selected { DARK.red_bright } else { DARK.red })
+                    .text_color(if is_draft || pr.deletions == 0 {
+                        t.faint
+                    } else {
+                        t.red_bright
+                    })
                     .child(format!("-{}", pr.deletions)),
             )
     };
+    row = row.child(stats_el);
 
-    row.child(stats).into_any_element()
+    row.into_any_element()
 }
 
-fn render_footer(app: &SupApp, _cx: &mut Context<SupApp>) -> AnyElement {
-    let count_text = if app.filtered.len() != app.prs.len() {
-        format!("{} of {} pull requests", app.filtered.len(), app.prs.len())
+fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
+    let total = app.prs.len();
+    let shown = app.filtered.len();
+    let count_text = if shown != total {
+        format!("{shown} of {total} pull requests")
+    } else if total == 1 {
+        "1 pull request".to_string()
     } else {
-        format!("{} pull requests", app.prs.len())
+        format!("{total} pull requests")
     };
 
     let mut left = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_3()
+        .gap_2p5()
         .child(
             div()
                 .text_xs()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(DARK.text_secondary)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_secondary)
                 .child(count_text),
         );
 
@@ -818,39 +850,28 @@ fn render_footer(app: &SupApp, _cx: &mut Context<SupApp>) -> AnyElement {
         let is_err = status.starts_with("Error");
         left = left.child(
             div()
-                .px_2()
-                .py_0p5()
-                .rounded_full()
-                .bg(if is_err { DARK.del_bg } else { DARK.add_bg })
                 .text_xs()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(if is_err {
-                    DARK.red_bright
-                } else {
-                    DARK.green_bright
-                })
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if is_err { t.red_bright } else { t.green_bright })
                 .child(status.clone()),
         );
     } else if app.refreshing {
-        left = left.child(
-            div()
-                .text_xs()
-                .text_color(DARK.amber)
-                .child("Refreshing…"),
-        );
+        // Crisp GPU-spinning loader symbol instead of "Refreshing..." text
+        left = left.child(spinner_icon(13.0, t.amber));
     } else if app.warm_in_flight > 0 && app.warm_total > 0 {
         left = left.child(
             div()
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(DARK.amber))
+                .child(spinner_icon(11.0, t.muted))
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(DARK.muted)
+                        .text_size(px(11.0))
+                        .font_family("Menlo")
+                        .text_color(t.faint)
                         .child(format!(
-                            "Warming cache {}/{}",
+                            "{}/{}",
                             app.warm_done.min(app.warm_total),
                             app.warm_total
                         )),
@@ -861,9 +882,9 @@ fn render_footer(app: &SupApp, _cx: &mut Context<SupApp>) -> AnyElement {
             div()
                 .flex()
                 .items_center()
-                .gap_1p5()
-                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(DARK.green))
-                .child(div().text_xs().text_color(DARK.muted).child(fresh)),
+                .gap_2()
+                .child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
+                .child(div().text_xs().text_color(t.faint).child(fresh)),
         );
     }
 
@@ -872,8 +893,14 @@ fn render_footer(app: &SupApp, _cx: &mut Context<SupApp>) -> AnyElement {
             .flex()
             .items_center()
             .gap_1()
-            .child(keycap(k))
-            .child(div().text_size(px(11.0)).text_color(DARK.faint).child(desc))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.muted)
+                    .child(k),
+            )
+            .child(div().text_size(px(11.0)).text_color(t.faint).child(desc))
     };
 
     let right = div()
@@ -882,7 +909,7 @@ fn render_footer(app: &SupApp, _cx: &mut Context<SupApp>) -> AnyElement {
         .items_center()
         .gap_3()
         .child(hint("⌘K", "Commands"))
-        .child(hint("/", "Filter"))
+        .child(hint("t", "Theme"))
         .child(hint("Space", "Preview"))
         .child(hint("m", "Merge"))
         .child(hint("Enter", "Open"))
@@ -890,21 +917,22 @@ fn render_footer(app: &SupApp, _cx: &mut Context<SupApp>) -> AnyElement {
 
     div()
         .w_full()
-        .h(px(34.0))
+        .h(px(32.0))
         .px_4()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
-        .bg(DARK.surface)
+        .bg(t.surface)
         .border_t_1()
-        .border_color(DARK.border)
+        .border_color(t.border)
         .child(left)
         .child(right)
         .into_any_element()
 }
 
 pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
+    let t = current_theme();
     let sections: [(&'static str, &'static [(&'static str, &'static str)]); 4] = [
         (
             "Navigation",
@@ -929,6 +957,8 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
         (
             "Actions",
             &[
+                ("⌘K", "Command palette"),
+                ("m", "Merge pull request"),
                 ("o / O", "Open in browser / open all"),
                 ("c", "Copy pull request link"),
                 ("R", "Refresh list"),
@@ -937,6 +967,8 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
         (
             "General",
             &[
+                ("t", "Switch Rex theme"),
+                ("Space", "Toggle split preview"),
                 ("?", "Toggle shortcuts"),
                 ("Esc", "Clear filter or quit"),
                 ("q / ⌘Q", "Quit"),
@@ -950,8 +982,8 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
             let mut sec = div().flex().flex_col().gap_1p5().child(
                 div()
                     .text_size(px(11.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(DARK.accent)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.accent)
                     .mb_0p5()
                     .child(*title),
             );
@@ -968,11 +1000,11 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
                                 .flex_none()
                                 .text_xs()
                                 .font_family("Menlo")
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(DARK.amber)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.amber)
                                 .child(*k),
                         )
-                        .child(div().text_xs().text_color(DARK.text_secondary).child(*desc)),
+                        .child(div().text_xs().text_color(t.text_secondary).child(*desc)),
                 );
             }
             col = col.child(sec);
@@ -984,7 +1016,7 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
         .id("help-backdrop")
         .absolute()
         .inset_0()
-        .bg(DARK.modal_backdrop())
+        .bg(t.modal_backdrop())
         .flex()
         .items_center()
         .justify_center()
@@ -998,9 +1030,9 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
                 .on_click(|_, _, _| {})
                 .p_6()
                 .rounded_xl()
-                .bg(DARK.surface)
+                .bg(t.surface)
                 .border_1()
-                .border_color(DARK.border_strong)
+                .border_color(t.border_strong)
                 .flex()
                 .flex_col()
                 .gap_5()
@@ -1012,14 +1044,14 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
                         .child(
                             div()
                                 .text_base()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(DARK.text_bright)
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(t.text_bright)
                                 .child("Keyboard Shortcuts"),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.muted)
+                                .text_color(t.muted)
                                 .child("Esc to close"),
                         ),
                 )

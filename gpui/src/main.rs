@@ -1,3 +1,4 @@
+mod assets;
 mod cache;
 mod demo;
 mod diffparse;
@@ -133,7 +134,9 @@ fn main() {
         initial_modal,
     };
 
-    application().run(move |cx: &mut App| {
+    application()
+        .with_assets(assets::SupAssets)
+        .run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

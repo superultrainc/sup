@@ -11,7 +11,7 @@ use gpui::{
 use crate::github::ReviewerCandidate;
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::sort::SortColumn;
-use crate::theme::DARK;
+use crate::theme::{REX_THEMES, RexThemeSpec, current_theme, hex};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
 
@@ -495,8 +495,46 @@ pub enum PaletteAction {
     CycleDiffLayout,
     ToggleWrap,
     OpenGallery,
+    OpenThemePicker,
+    SelectTheme(&'static str),
     ToggleHelp,
     Quit,
+}
+
+#[derive(Clone, Debug)]
+pub struct ThemeModalState {
+    pub query: String,
+    pub cursor: usize,
+    pub previous_id: String,
+}
+
+impl ThemeModalState {
+    pub fn new() -> Self {
+        let cur = current_theme();
+        let idx = REX_THEMES
+            .iter()
+            .position(|s| s.id == cur.id)
+            .unwrap_or(0);
+        Self {
+            query: String::new(),
+            cursor: idx,
+            previous_id: cur.id.to_string(),
+        }
+    }
+
+    pub fn filtered(&self) -> Vec<&'static RexThemeSpec> {
+        let q = self.query.trim().to_lowercase();
+        if q.is_empty() {
+            return REX_THEMES.iter().collect();
+        }
+        REX_THEMES
+            .iter()
+            .filter(|s| {
+                let mode = if s.is_dark { "dark" } else { "light" };
+                s.name.to_lowercase().contains(&q) || s.id.contains(&q) || mode.contains(&q)
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -694,6 +732,26 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
     }
 
     actions.push(PaletteItem {
+        section: "Appearance",
+        label: format!("Switch theme… ({})", current_theme().name),
+        shortcut: "t",
+        action: PaletteAction::OpenThemePicker,
+    });
+    if !q.is_empty() {
+        for spec in REX_THEMES {
+            actions.push(PaletteItem {
+                section: if spec.is_dark {
+                    "Themes · Dark"
+                } else {
+                    "Themes · Light"
+                },
+                label: format!("Theme: {}", spec.name),
+                shortcut: "",
+                action: PaletteAction::SelectTheme(spec.id),
+            });
+        }
+    }
+    actions.push(PaletteItem {
         section: "General",
         label: "Refresh".into(),
         shortcut: "R",
@@ -792,7 +850,7 @@ pub fn render_palette_modal(
                 .flex()
                 .justify_center()
                 .text_sm()
-                .text_color(DARK.muted)
+                .text_color(current_theme().muted)
                 .child(format!("No commands match \"{}\"", palette.query)),
         );
     } else {
@@ -807,7 +865,7 @@ pub fn render_palette_modal(
                         .pb_1()
                         .text_size(px(10.5))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(DARK.faint)
+                        .text_color(current_theme().faint)
                         .child(it.section.to_uppercase()),
                 );
             }
@@ -824,9 +882,9 @@ pub fn render_palette_modal(
                     .items_center()
                     .justify_between()
                     .bg(if selected {
-                        DARK.row_selected
+                        current_theme().row_selected
                     } else {
-                        DARK.surface
+                        current_theme().surface
                     })
                     .when(selected, |s| {
                         s.child(
@@ -837,10 +895,10 @@ pub fn render_palette_modal(
                                 .bottom_0p5()
                                 .w(px(3.0))
                                 .rounded_r_sm()
-                                .bg(DARK.accent),
+                                .bg(current_theme().accent),
                         )
                     })
-                    .when(!selected, |s| s.hover(|h| h.bg(DARK.surface_hover)))
+                    .when(!selected, |s| s.hover(|h| h.bg(current_theme().surface_hover)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.palette = None;
                         this.run_palette_action(action.clone(), cx);
@@ -854,9 +912,9 @@ pub fn render_palette_modal(
                                 gpui::FontWeight::NORMAL
                             })
                             .text_color(if selected {
-                                DARK.text_bright
+                                current_theme().text_bright
                             } else {
-                                DARK.text
+                                current_theme().text
                             })
                             .child(it.label.clone()),
                     )
@@ -866,12 +924,12 @@ pub fn render_palette_modal(
                                 .px_1p5()
                                 .py_0p5()
                                 .rounded_xs()
-                                .bg(DARK.chip_bg)
+                                .bg(current_theme().chip_bg)
                                 .border_1()
-                                .border_color(DARK.border)
+                                .border_color(current_theme().border)
                                 .text_size(px(10.5))
                                 .font_family("Menlo")
-                                .text_color(DARK.muted)
+                                .text_color(current_theme().muted)
                                 .child(it.shortcut),
                         )
                     }),
@@ -883,7 +941,7 @@ pub fn render_palette_modal(
         .id("palette-backdrop")
         .absolute()
         .inset_0()
-        .bg(DARK.modal_backdrop())
+        .bg(current_theme().modal_backdrop())
         .flex()
         .justify_center()
         .items_start()
@@ -898,9 +956,9 @@ pub fn render_palette_modal(
                 .on_click(|_, _, _| {})
                 .w(px(580.0))
                 .rounded_xl()
-                .bg(DARK.surface)
+                .bg(current_theme().surface)
                 .border_1()
-                .border_color(DARK.border_strong)
+                .border_color(current_theme().border_strong)
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -908,13 +966,13 @@ pub fn render_palette_modal(
                     div()
                         .px_4()
                         .py_3()
-                        .bg(DARK.bg)
+                        .bg(current_theme().bg)
                         .border_b_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(DARK.accent))
+                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(current_theme().accent))
                         .child(
                             div()
                                 .flex_1()
@@ -924,9 +982,9 @@ pub fn render_palette_modal(
                                     div()
                                         .text_size(px(14.0))
                                         .text_color(if palette.query.is_empty() {
-                                            DARK.faint
+                                            current_theme().faint
                                         } else {
-                                            DARK.text_bright
+                                            current_theme().text_bright
                                         })
                                         .child(if palette.query.is_empty() {
                                             "Search commands, repositories, or sort…".to_string()
@@ -934,12 +992,12 @@ pub fn render_palette_modal(
                                             palette.query.clone()
                                         }),
                                 )
-                                .child(div().ml_0p5().w(px(2.0)).h(px(16.0)).bg(DARK.accent)),
+                                .child(div().ml_0p5().w(px(2.0)).h(px(16.0)).bg(current_theme().accent)),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.faint)
+                                .text_color(current_theme().faint)
                                 .child(format!("{} commands", items.len())),
                         ),
                 )
@@ -948,13 +1006,13 @@ pub fn render_palette_modal(
                     div()
                         .px_4()
                         .py_2()
-                        .bg(DARK.surface_alt)
+                        .bg(current_theme().surface_alt)
                         .border_t_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .flex()
                         .justify_between()
                         .text_xs()
-                        .text_color(DARK.faint)
+                        .text_color(current_theme().faint)
                         .child("↑↓ Select · Enter Run")
                         .child("Esc Close"),
                 ),
@@ -972,9 +1030,9 @@ pub fn render_merge_modal(
         .map(merge_state)
         .unwrap_or((0, "Loading pull request status…"));
     let accent = match state_ok {
-        1 => DARK.green,
-        -1 => DARK.red,
-        _ => DARK.amber,
+        1 => current_theme().green,
+        -1 => current_theme().red,
+        _ => current_theme().amber,
     };
     let methods = detail.map(allowed_merge_methods).unwrap_or_default();
     let selected_method = md.selected_method(detail);
@@ -995,14 +1053,14 @@ pub fn render_merge_modal(
             .px_3()
             .py_2p5()
             .rounded_md()
-            .bg(DARK.bg)
+            .bg(current_theme().bg)
             .border_1()
-            .border_color(DARK.border)
+            .border_color(current_theme().border)
             .flex()
             .items_center()
             .gap_2p5()
             .child(div().w(px(8.0)).h(px(8.0)).rounded_full().flex_none().bg(accent))
-            .child(div().text_xs().text_color(DARK.text).child(state_text)),
+            .child(div().text_xs().text_color(current_theme().text).child(state_text)),
     );
 
     if let Some(d) = detail
@@ -1011,7 +1069,7 @@ pub fn render_merge_modal(
         body = body.child(
             div()
                 .text_xs()
-                .text_color(DARK.green_bright)
+                .text_color(current_theme().green_bright)
                 .child(format!(
                     "Auto-merge is already enabled ({})",
                     am.merge_method.to_lowercase()
@@ -1032,9 +1090,9 @@ pub fn render_merge_modal(
                     .px_3()
                     .py_2()
                     .rounded_md()
-                    .bg(if is_sel { DARK.row_selected } else { DARK.bg })
+                    .bg(if is_sel { current_theme().row_selected } else { current_theme().bg })
                     .border_1()
-                    .border_color(if is_sel { DARK.accent } else { DARK.border })
+                    .border_color(if is_sel { current_theme().accent } else { current_theme().border })
                     .flex()
                     .items_center()
                     .gap_2p5()
@@ -1050,12 +1108,12 @@ pub fn render_merge_modal(
                             .h(px(14.0))
                             .rounded_full()
                             .border_1()
-                            .border_color(if is_sel { DARK.accent } else { DARK.border_strong })
+                            .border_color(if is_sel { current_theme().accent } else { current_theme().border_strong })
                             .flex()
                             .items_center()
                             .justify_center()
                             .when(is_sel, |s| {
-                                s.child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(DARK.accent))
+                                s.child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(current_theme().accent))
                             }),
                     )
                     .child(
@@ -1066,7 +1124,7 @@ pub fn render_merge_modal(
                             } else {
                                 gpui::FontWeight::NORMAL
                             })
-                            .text_color(if is_sel { DARK.text_bright } else { DARK.text })
+                            .text_color(if is_sel { current_theme().text_bright } else { current_theme().text })
                             .child(mm.label),
                     ),
             );
@@ -1093,24 +1151,24 @@ pub fn render_merge_modal(
                             .w(px(15.0))
                             .h(px(15.0))
                             .rounded_xs()
-                            .bg(if checked { DARK.add_bg } else { DARK.bg })
+                            .bg(if checked { current_theme().add_bg } else { current_theme().bg })
                             .border_1()
                             .border_color(if checked {
-                                DARK.green
+                                current_theme().green
                             } else {
-                                DARK.border_strong
+                                current_theme().border_strong
                             })
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_size(px(10.0))
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(DARK.green_bright)
+                            .text_color(current_theme().green_bright)
                             .child(if checked { "✓" } else { "" }),
                     )
-                    .child(div().text_xs().text_color(DARK.text).child(label)),
+                    .child(div().text_xs().text_color(current_theme().text).child(label)),
             )
-            .child(div().text_xs().font_family("Menlo").text_color(DARK.faint).child(shortcut))
+            .child(div().text_xs().font_family("Menlo").text_color(current_theme().faint).child(shortcut))
     };
 
     let mut opts = div()
@@ -1178,7 +1236,7 @@ pub fn render_merge_modal(
             .items_center()
             .justify_between()
             .gap_3()
-            .child(div().text_xs().text_color(DARK.red_bright).child(reason))
+            .child(div().text_xs().text_color(current_theme().red_bright).child(reason))
             .child(
                 div()
                     .id("merge-cancel-blocked")
@@ -1186,11 +1244,11 @@ pub fn render_merge_modal(
                     .px_3()
                     .py_1p5()
                     .rounded_md()
-                    .bg(DARK.surface_alt)
+                    .bg(current_theme().surface_alt)
                     .border_1()
-                    .border_color(DARK.border)
+                    .border_color(current_theme().border)
                     .text_xs()
-                    .text_color(DARK.text_secondary)
+                    .text_color(current_theme().text_secondary)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.merge_modal = None;
                         cx.notify();
@@ -1205,7 +1263,7 @@ pub fn render_merge_modal(
             .child(
                 div()
                     .text_xs()
-                    .text_color(DARK.faint)
+                    .text_color(current_theme().faint)
                     .child("↑↓ method · Enter / y confirm"),
             )
             .child(
@@ -1220,11 +1278,11 @@ pub fn render_merge_modal(
                             .px_3()
                             .py_1p5()
                             .rounded_md()
-                            .bg(DARK.surface_alt)
+                            .bg(current_theme().surface_alt)
                             .border_1()
-                            .border_color(DARK.border)
+                            .border_color(current_theme().border)
                             .text_xs()
-                            .text_color(DARK.text_secondary)
+                            .text_color(current_theme().text_secondary)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.merge_modal = None;
                                 cx.notify();
@@ -1238,11 +1296,11 @@ pub fn render_merge_modal(
                             .px_3p5()
                             .py_1p5()
                             .rounded_md()
-                            .bg(DARK.green)
+                            .bg(current_theme().green)
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(DARK.bg)
-                            .hover(|s| s.bg(DARK.green_bright))
+                            .text_color(current_theme().bg)
+                            .hover(|s| s.bg(current_theme().green_bright))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.confirm_merge(cx);
                             }))
@@ -1255,7 +1313,7 @@ pub fn render_merge_modal(
         .id("merge-backdrop")
         .absolute()
         .inset_0()
-        .bg(DARK.modal_backdrop())
+        .bg(current_theme().modal_backdrop())
         .flex()
         .items_center()
         .justify_center()
@@ -1269,9 +1327,9 @@ pub fn render_merge_modal(
                 .on_click(|_, _, _| {})
                 .w(px(520.0))
                 .rounded_xl()
-                .bg(DARK.surface)
+                .bg(current_theme().surface)
                 .border_1()
-                .border_color(DARK.border_strong)
+                .border_color(current_theme().border_strong)
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -1279,9 +1337,9 @@ pub fn render_merge_modal(
                     div()
                         .px_5()
                         .py_4()
-                        .bg(DARK.surface_alt)
+                        .bg(current_theme().surface_alt)
                         .border_b_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -1289,13 +1347,13 @@ pub fn render_merge_modal(
                             div()
                                 .text_base()
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(current_theme().text_bright)
                                 .child(format!("Merge PR #{}", md.pr.number)),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.muted)
+                                .text_color(current_theme().muted)
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
@@ -1307,9 +1365,9 @@ pub fn render_merge_modal(
                     div()
                         .px_5()
                         .py_3()
-                        .bg(DARK.surface_alt)
+                        .bg(current_theme().surface_alt)
                         .border_t_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .child(footer),
                 ),
         )
@@ -1321,16 +1379,16 @@ pub fn render_confirm_modal(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let accent = match cm.action.as_str() {
-        "approve" => DARK.green,
-        "close" => DARK.red,
-        _ => DARK.amber,
+        "approve" => current_theme().green,
+        "close" => current_theme().red,
+        _ => current_theme().amber,
     };
 
     div()
         .id("confirm-backdrop")
         .absolute()
         .inset_0()
-        .bg(DARK.modal_backdrop())
+        .bg(current_theme().modal_backdrop())
         .flex()
         .items_center()
         .justify_center()
@@ -1344,9 +1402,9 @@ pub fn render_confirm_modal(
                 .on_click(|_, _, _| {})
                 .w(px(460.0))
                 .rounded_xl()
-                .bg(DARK.surface)
+                .bg(current_theme().surface)
                 .border_1()
-                .border_color(DARK.border_strong)
+                .border_color(current_theme().border_strong)
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -1361,19 +1419,19 @@ pub fn render_confirm_modal(
                             div()
                                 .text_base()
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(current_theme().text_bright)
                                 .child(cm.title()),
                         )
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(DARK.text)
+                                .text_color(current_theme().text)
                                 .child(cm.pr.title.clone()),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.muted)
+                                .text_color(current_theme().muted)
                                 .child(format!("{} · {}", cm.pr.slug(), cm.pr.author_login())),
                         ),
                 )
@@ -1381,13 +1439,13 @@ pub fn render_confirm_modal(
                     div()
                         .px_5()
                         .py_3()
-                        .bg(DARK.surface_alt)
+                        .bg(current_theme().surface_alt)
                         .border_t_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(div().text_xs().text_color(DARK.faint).child("y / Enter confirm · Esc cancel"))
+                        .child(div().text_xs().text_color(current_theme().faint).child("y / Enter confirm · Esc cancel"))
                         .child(
                             div()
                                 .flex()
@@ -1400,11 +1458,11 @@ pub fn render_confirm_modal(
                                         .px_3()
                                         .py_1p5()
                                         .rounded_md()
-                                        .bg(DARK.surface)
+                                        .bg(current_theme().surface)
                                         .border_1()
-                                        .border_color(DARK.border)
+                                        .border_color(current_theme().border)
                                         .text_xs()
-                                        .text_color(DARK.text_secondary)
+                                        .text_color(current_theme().text_secondary)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.confirm_modal = None;
                                             cx.notify();
@@ -1421,7 +1479,7 @@ pub fn render_confirm_modal(
                                         .bg(accent)
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(DARK.bg)
+                                        .text_color(current_theme().bg)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.execute_confirm(cx);
                                         }))
@@ -1438,7 +1496,7 @@ pub fn render_comment_modal(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let is_rc = cd.action == "request-changes";
-    let accent = if is_rc { DARK.red } else { DARK.amber };
+    let accent = if is_rc { current_theme().red } else { current_theme().amber };
     let title = if is_rc {
         format!("Request changes on PR #{}", cd.pr.number)
     } else {
@@ -1451,9 +1509,9 @@ pub fn render_comment_modal(
         let mut mcol = div()
             .mt_2()
             .rounded_md()
-            .bg(DARK.bg)
+            .bg(current_theme().bg)
             .border_1()
-            .border_color(DARK.border)
+            .border_color(current_theme().border)
             .overflow_hidden();
         for (i, c) in cd.matches.iter().enumerate() {
             let sel = i == cd.pick;
@@ -1463,7 +1521,7 @@ pub fn render_comment_modal(
                     .cursor_pointer()
                     .px_3()
                     .py_1p5()
-                    .bg(if sel { DARK.row_selected } else { DARK.bg })
+                    .bg(if sel { current_theme().row_selected } else { current_theme().bg })
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1478,11 +1536,11 @@ pub fn render_comment_modal(
                         div()
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(if sel { DARK.accent } else { DARK.text_bright })
+                            .text_color(if sel { current_theme().accent } else { current_theme().text_bright })
                             .child(format!("@{}", c.id)),
                     )
                     .when(!c.name.is_empty(), |s| {
-                        s.child(div().text_xs().text_color(DARK.muted).child(c.name.clone()))
+                        s.child(div().text_xs().text_color(current_theme().muted).child(c.name.clone()))
                     }),
             );
         }
@@ -1493,7 +1551,7 @@ pub fn render_comment_modal(
         .id("comment-backdrop")
         .absolute()
         .inset_0()
-        .bg(DARK.modal_backdrop())
+        .bg(current_theme().modal_backdrop())
         .flex()
         .items_center()
         .justify_center()
@@ -1506,9 +1564,9 @@ pub fn render_comment_modal(
                 .on_click(|_, _, _| {})
                 .w(px(580.0))
                 .rounded_xl()
-                .bg(DARK.surface)
+                .bg(current_theme().surface)
                 .border_1()
-                .border_color(DARK.border_strong)
+                .border_color(current_theme().border_strong)
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -1517,9 +1575,9 @@ pub fn render_comment_modal(
                     div()
                         .px_5()
                         .py_3p5()
-                        .bg(DARK.surface_alt)
+                        .bg(current_theme().surface_alt)
                         .border_b_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .flex()
                         .flex_col()
                         .gap_0p5()
@@ -1527,13 +1585,13 @@ pub fn render_comment_modal(
                             div()
                                 .text_base()
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(current_theme().text_bright)
                                 .child(title),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.muted)
+                                .text_color(current_theme().muted)
                                 .child(cd.pr.title.clone()),
                         ),
                 )
@@ -1548,15 +1606,15 @@ pub fn render_comment_modal(
                                 .max_h(px(260.0))
                                 .p_3()
                                 .rounded_md()
-                                .bg(DARK.bg)
+                                .bg(current_theme().bg)
                                 .border_1()
-                                .border_color(DARK.border_strong)
+                                .border_color(current_theme().border_strong)
                                 .text_size(px(13.0))
                                 .line_height(px(20.0))
                                 .text_color(if cd.body.is_empty() {
-                                    DARK.faint
+                                    current_theme().faint
                                 } else {
-                                    DARK.text_bright
+                                    current_theme().text_bright
                                 })
                                 .child(if cd.body.is_empty() {
                                     "Write a comment… type @ to mention someone".to_string()
@@ -1570,16 +1628,16 @@ pub fn render_comment_modal(
                     div()
                         .px_5()
                         .py_3()
-                        .bg(DARK.surface_alt)
+                        .bg(current_theme().surface_alt)
                         .border_t_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .flex()
                         .items_center()
                         .justify_between()
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(DARK.faint)
+                                .text_color(current_theme().faint)
                                 .child("Ctrl+S / ⌘Enter send · Esc save draft"),
                         )
                         .child(
@@ -1594,11 +1652,11 @@ pub fn render_comment_modal(
                                         .px_3()
                                         .py_1p5()
                                         .rounded_md()
-                                        .bg(DARK.surface)
+                                        .bg(current_theme().surface)
                                         .border_1()
-                                        .border_color(DARK.border)
+                                        .border_color(current_theme().border)
                                         .text_xs()
-                                        .text_color(DARK.text_secondary)
+                                        .text_color(current_theme().text_secondary)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.dismiss_comment_saving_draft(cx);
                                         }))
@@ -1614,7 +1672,7 @@ pub fn render_comment_modal(
                                         .bg(accent)
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(DARK.bg)
+                                        .text_color(current_theme().bg)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.submit_comment_modal(cx);
                                         }))
@@ -1652,7 +1710,7 @@ pub fn render_picker_modal(
                 .px_4()
                 .py_6()
                 .text_sm()
-                .text_color(DARK.amber)
+                .text_color(current_theme().amber)
                 .child("Loading people…"),
         );
     } else if vis.is_empty() {
@@ -1661,7 +1719,7 @@ pub fn render_picker_modal(
                 .px_4()
                 .py_6()
                 .text_sm()
-                .text_color(DARK.muted)
+                .text_color(current_theme().muted)
                 .child("No matches."),
         );
     } else {
@@ -1670,9 +1728,9 @@ pub fn render_picker_modal(
             let checked = p.selected.contains(&c.id);
             let cid = c.id.clone();
             let rev_tag = latest.get(&c.id).map(|s| match s.as_str() {
-                "APPROVED" => ("Approved", DARK.green_bright),
-                "CHANGES_REQUESTED" => ("Changes", DARK.red_bright),
-                _ => ("Commented", DARK.cyan),
+                "APPROVED" => ("Approved", current_theme().green_bright),
+                "CHANGES_REQUESTED" => ("Changes", current_theme().red_bright),
+                _ => ("Commented", current_theme().cyan),
             });
             list_col = list_col.child(
                 div()
@@ -1682,9 +1740,9 @@ pub fn render_picker_modal(
                     .h(px(34.0))
                     .px_4()
                     .bg(if is_cur {
-                        DARK.row_selected
+                        current_theme().row_selected
                     } else {
-                        DARK.surface
+                        current_theme().surface
                     })
                     .when(is_cur, |s| {
                         s.child(
@@ -1694,7 +1752,7 @@ pub fn render_picker_modal(
                                 .top_0p5()
                                 .bottom_0p5()
                                 .w(px(3.0))
-                                .bg(DARK.accent),
+                                .bg(current_theme().accent),
                         )
                     })
                     .flex()
@@ -1719,19 +1777,19 @@ pub fn render_picker_modal(
                                     .w(px(15.0))
                                     .h(px(15.0))
                                     .rounded_xs()
-                                    .bg(if checked { DARK.add_bg } else { DARK.bg })
+                                    .bg(if checked { current_theme().add_bg } else { current_theme().bg })
                                     .border_1()
                                     .border_color(if checked {
-                                        DARK.green
+                                        current_theme().green
                                     } else {
-                                        DARK.border_strong
+                                        current_theme().border_strong
                                     })
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .text_size(px(10.0))
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(DARK.green_bright)
+                                    .text_color(current_theme().green_bright)
                                     .child(if checked { "✓" } else { "" }),
                             )
                             .child(
@@ -1743,14 +1801,14 @@ pub fn render_picker_modal(
                                         gpui::FontWeight::NORMAL
                                     })
                                     .text_color(if is_cur {
-                                        DARK.text_bright
+                                        current_theme().text_bright
                                     } else {
-                                        DARK.text
+                                        current_theme().text
                                     })
                                     .child(c.id.clone()),
                             )
                             .when(!c.name.is_empty(), |s| {
-                                s.child(div().text_xs().text_color(DARK.muted).child(c.name.clone()))
+                                s.child(div().text_xs().text_color(current_theme().muted).child(c.name.clone()))
                             }),
                     )
                     .child(
@@ -1762,10 +1820,10 @@ pub fn render_picker_modal(
                                 s.child(div().text_xs().text_color(col).child(lbl))
                             })
                             .when(c.suggested, |s| {
-                                s.child(div().text_xs().text_color(DARK.amber).child("Suggested"))
+                                s.child(div().text_xs().text_color(current_theme().amber).child("Suggested"))
                             })
                             .when(c.team, |s| {
-                                s.child(div().text_xs().text_color(DARK.purple).child("Team"))
+                                s.child(div().text_xs().text_color(current_theme().purple).child("Team"))
                             }),
                     ),
             );
@@ -1777,7 +1835,7 @@ pub fn render_picker_modal(
         .id("picker-backdrop")
         .absolute()
         .inset_0()
-        .bg(DARK.modal_backdrop())
+        .bg(current_theme().modal_backdrop())
         .flex()
         .items_center()
         .justify_center()
@@ -1791,9 +1849,9 @@ pub fn render_picker_modal(
                 .on_click(|_, _, _| {})
                 .w(px(540.0))
                 .rounded_xl()
-                .bg(DARK.surface)
+                .bg(current_theme().surface)
                 .border_1()
-                .border_color(DARK.border_strong)
+                .border_color(current_theme().border_strong)
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -1801,9 +1859,9 @@ pub fn render_picker_modal(
                     div()
                         .px_4()
                         .py_3()
-                        .bg(DARK.surface_alt)
+                        .bg(current_theme().surface_alt)
                         .border_b_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .flex()
                         .items_center()
                         .justify_between()
@@ -1811,25 +1869,25 @@ pub fn render_picker_modal(
                             div()
                                 .text_base()
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(DARK.text_bright)
+                                .text_color(current_theme().text_bright)
                                 .child("Request reviewers"),
                         )
                         .when(p.stale, |s| {
-                            s.child(div().text_xs().text_color(DARK.muted).child("Updating…"))
+                            s.child(div().text_xs().text_color(current_theme().muted).child("Updating…"))
                         }),
                 )
                 .child(
                     div()
                         .px_4()
                         .py_2p5()
-                        .bg(DARK.bg)
+                        .bg(current_theme().bg)
                         .border_b_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .text_size(px(13.0))
                         .text_color(if p.query.is_empty() {
-                            DARK.faint
+                            current_theme().faint
                         } else {
-                            DARK.text_bright
+                            current_theme().text_bright
                         })
                         .child(if p.query.is_empty() {
                             "Filter people or teams…".to_string()
@@ -1842,9 +1900,9 @@ pub fn render_picker_modal(
                     div()
                         .px_4()
                         .py_3()
-                        .bg(DARK.surface_alt)
+                        .bg(current_theme().surface_alt)
                         .border_t_1()
-                        .border_color(DARK.border)
+                        .border_color(current_theme().border)
                         .flex()
                         .items_center()
                         .justify_between()
@@ -1857,21 +1915,21 @@ pub fn render_picker_modal(
                                 .when(!add.is_empty(), |s| {
                                     s.child(
                                         div()
-                                            .text_color(DARK.green_bright)
+                                            .text_color(current_theme().green_bright)
                                             .child(format!("+ {}", add.join(", "))),
                                     )
                                 })
                                 .when(!remove.is_empty(), |s| {
                                     s.child(
                                         div()
-                                            .text_color(DARK.red_bright)
+                                            .text_color(current_theme().red_bright)
                                             .child(format!("− {}", remove.join(", "))),
                                     )
                                 })
                                 .when(add.is_empty() && remove.is_empty(), |s| {
                                     s.child(
                                         div()
-                                            .text_color(DARK.faint)
+                                            .text_color(current_theme().faint)
                                             .child("Space toggle · Enter save"),
                                     )
                                 }),
@@ -1883,15 +1941,215 @@ pub fn render_picker_modal(
                                 .px_3p5()
                                 .py_1p5()
                                 .rounded_md()
-                                .bg(DARK.green)
+                                .bg(current_theme().green)
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(DARK.bg)
+                                .text_color(current_theme().bg)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.save_picker_modal(cx);
                                 }))
                                 .child("Save"),
                         ),
+                ),
+        )
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------------------
+// Rex Theme Picker Modal (all 34 Dark + Light themes with live preview swatches)
+// ---------------------------------------------------------------------------
+
+pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
+    let Some(tm) = &app.theme_modal else {
+        return div().into_any_element();
+    };
+    let t = current_theme();
+    let list = tm.filtered();
+    let cur_cursor = tm.cursor.min(list.len().saturating_sub(1));
+
+    let max_vis = 14usize;
+    let start = if cur_cursor >= max_vis {
+        cur_cursor + 1 - max_vis
+    } else {
+        0
+    };
+    let end = (start + max_vis).min(list.len());
+
+    let mut rows_col = div().flex().flex_col().py_1().min_h(px(320.0));
+    let mut last_dark: Option<bool> = None;
+
+    if list.is_empty() {
+        rows_col = rows_col.child(
+            div()
+                .px_4()
+                .py_6()
+                .text_xs()
+                .text_color(t.muted)
+                .child("No matching Rex themes"),
+        );
+    } else {
+        for (i, spec) in list.iter().enumerate().skip(start).take(end - start) {
+            if last_dark != Some(spec.is_dark) {
+                last_dark = Some(spec.is_dark);
+                let heading = if spec.is_dark {
+                    "DARK MODE (21)"
+                } else {
+                    "LIGHT MODE (13)"
+                };
+                rows_col = rows_col.child(
+                    div()
+                        .px_4()
+                        .pt_2()
+                        .pb_1()
+                        .text_size(px(10.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.faint)
+                        .child(heading),
+                );
+            }
+            let selected = i == cur_cursor;
+            let is_active = spec.id == t.id;
+            let theme_id = spec.id;
+
+            let mut swatch = div()
+                .px_1p5()
+                .py_1()
+                .rounded_sm()
+                .bg(hex(spec.bg))
+                .border_1()
+                .border_color(if selected { hex(spec.accent) } else { t.border })
+                .flex()
+                .items_center()
+                .gap_1();
+            for dot in spec.swatch_dots() {
+                swatch = swatch.child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot));
+            }
+
+            rows_col = rows_col.child(
+                div()
+                    .id(SharedString::from(format!("theme-row-{i}")))
+                    .cursor_pointer()
+                    .px_4()
+                    .h(px(32.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .bg(if selected { t.row_selected } else { t.surface })
+                    .hover(move |s| s.bg(t.surface_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.apply_rex_theme(theme_id, true, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(if selected || is_active {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::MEDIUM
+                                    })
+                                    .text_color(if selected {
+                                        t.text_bright
+                                    } else {
+                                        t.text
+                                    })
+                                    .child(spec.name),
+                            )
+                            .when(is_active, |s| {
+                                s.child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(t.accent)
+                                        .child("Active"),
+                                )
+                            }),
+                    )
+                    .child(swatch),
+            );
+        }
+    }
+
+    div()
+        .id("theme-modal-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(t.modal_backdrop())
+        .flex()
+        .items_start()
+        .justify_center()
+        .pt(px(84.0))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.cancel_theme_modal(cx);
+        }))
+        .child(
+            div()
+                .id("theme-modal-card")
+                .on_click(|_, _, _| {})
+                .w(px(460.0))
+                .rounded_xl()
+                .bg(t.surface)
+                .border_1()
+                .border_color(t.border_strong)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .px_4()
+                        .h(px(42.0))
+                        .border_b_1()
+                        .border_color(t.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(if tm.query.is_empty() {
+                                            t.faint
+                                        } else {
+                                            t.text_bright
+                                        })
+                                        .child(if tm.query.is_empty() {
+                                            "Filter Rex themes (dark, light, name)…".to_string()
+                                        } else {
+                                            tm.query.clone()
+                                        }),
+                                )
+                                .child(div().w(px(1.5)).h(px(15.0)).rounded_xs().bg(t.accent)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(t.faint)
+                                .child(format!("{}/34", list.len())),
+                        ),
+                )
+                .child(rows_col)
+                .child(
+                    div()
+                        .px_4()
+                        .h(px(32.0))
+                        .bg(t.surface_alt)
+                        .border_t_1()
+                        .border_color(t.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(11.0))
+                        .text_color(t.faint)
+                        .child("↑/↓ live preview · Enter apply · Esc revert")
+                        .child(div().text_color(t.muted).child(t.name)),
                 ),
         )
         .into_any_element()

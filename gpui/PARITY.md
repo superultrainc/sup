@@ -21,8 +21,8 @@ Status legend: **done**, **todo**, **dropped** (with reason).
 
 | TUI Feature | GPUI Equivalent | Status | Notes |
 |---|---|---|---|
-| Tabular PR list (`STATUS`, `REPO`, `#`, `TITLE`, `AUTHOR`, `REVIEWER`, `BRANCH`, `+/-`) | Virtualized `uniform_list` table with Cinder Peak palette & responsive column hiding; `#` placed directly left of `TITLE` | done | Stage a |
-| Status badges (`Draft`, `Approved`, `Denied`, `Commented`, `Review`, `Open`, `Loading`, `Merging`) | Rounded dot-pill badges without TUI square brackets, matching TUI semantics & rank | done | Stage a |
+| Tabular PR list (`STATUS`, `REPO`, `#`, `TITLE`, `AUTHOR`, `REVIEWER`, `BRANCH`, `+/-`) | Virtualized `uniform_list` table with all 34 Rex themes (21 Dark + 13 Light, default Cinder Peak), official `sup` SVG logo, top-right filter bar, borderless text controls, GPU spinning loader, and `#` directly left of `TITLE` | done | Stage a |
+| Status badges (`Draft`, `Approved`, `Denied`, `Commented`, `Review`, `Open`, `Loading`, `Merging`) | Pure colored typographic status labels without brackets, dots, or pills, matching TUI semantics & rank | done | Stage a |
 | Sort by any column (natural + reverse toggle, header `↓`/`↑` marker) | Clickable column headers + `SortState` (drafts-last default) + command palette sort entries | done | Stage a/d |
 | Composable filtering: `/`, `#repo`, `@reviewer`, `!author`, status name, free text | Inline filter bar (`/`), AND-composed filter logic ported 1:1 from `main.go` (`filter.rs`) | done | Stage a |
 | Quick filter keys: `s`/`S` status cycle, `p`/`P` repo cycle, `a` my PRs, `r` my reviews, `Esc` clear | Same keybindings + clickable toolbar filter buttons & chips | done | Stage a |

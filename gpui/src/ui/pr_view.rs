@@ -1,0 +1,3056 @@
+//! PR detail view: header, tabs (Conversation, Files changed, Commits, Checks),
+//! inline images, image lightbox gallery, right sidebar, merge readiness card, and split preview.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, Local, Utc};
+use gpui::{
+    AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, ScrollHandle, SharedString, Styled, StyledText, UnderlineStyle,
+    Window, div, img, prelude::*, px,
+};
+
+use crate::diffparse::DiffFile;
+use crate::images::{ImageEntry, clean_body, collect_detail_images};
+use crate::markdown::{InlineSpan, MdBlock, parse_inline, parse_markdown};
+use crate::model::{
+    CheckContext, PR, PrCommit, PrDetail, ReviewThread, StatusKind, get_requested_reviewer_names,
+    login,
+};
+use crate::theme::{DARK, label_colors};
+use crate::ui::SupApp;
+use crate::ui::diff_view::{DiffViewState, render_diff_tab};
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PrTab {
+    Conversation = 0,
+    Files = 1,
+    Commits = 2,
+    Checks = 3,
+}
+
+impl PrTab {
+    pub const ALL: [PrTab; 4] = [
+        PrTab::Conversation,
+        PrTab::Files,
+        PrTab::Commits,
+        PrTab::Checks,
+    ];
+
+    pub fn next(self) -> Self {
+        match self {
+            PrTab::Conversation => PrTab::Files,
+            PrTab::Files => PrTab::Commits,
+            PrTab::Commits => PrTab::Checks,
+            PrTab::Checks => PrTab::Conversation,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            PrTab::Conversation => PrTab::Checks,
+            PrTab::Files => PrTab::Conversation,
+            PrTab::Commits => PrTab::Files,
+            PrTab::Checks => PrTab::Commits,
+        }
+    }
+
+    pub fn from_digit(d: char) -> Option<Self> {
+        match d {
+            '1' => Some(PrTab::Conversation),
+            '2' => Some(PrTab::Files),
+            '3' => Some(PrTab::Commits),
+            '4' => Some(PrTab::Checks),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PrTab::Conversation => "Conversation",
+            PrTab::Files => "Files changed",
+            PrTab::Commits => "Commits",
+            PrTab::Checks => "Checks",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DetailSearch {
+    pub typing: bool,
+    pub query: String,
+    pub match_index: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct GalleryState {
+    pub images: Vec<(String, String)>, // (key, alt)
+    pub index: usize,
+}
+
+pub struct PrDetailViewState {
+    pub pr: PR,
+    pub detail: Option<PrDetail>,
+    pub loading: bool,
+    pub err: Option<String>,
+    pub tab: PrTab,
+    pub diff: DiffViewState,
+    pub conv_scroll: ScrollHandle,
+    pub commits_scroll: ScrollHandle,
+    pub checks_scroll: ScrollHandle,
+    pub search: Option<DetailSearch>,
+    pub gallery: Option<GalleryState>,
+}
+
+impl PrDetailViewState {
+    pub fn new(
+        pr: PR,
+        detail: Option<PrDetail>,
+        loading: bool,
+        files: Option<std::sync::Arc<Vec<DiffFile>>>,
+        diff_loading: bool,
+        tab: PrTab,
+    ) -> Self {
+        let mut diff = DiffViewState::new(files, diff_loading);
+        if !diff.files.is_empty() {
+            diff.rebuild_rows(detail.as_ref(), true);
+        }
+        Self {
+            pr,
+            detail,
+            loading,
+            err: None,
+            tab,
+            diff,
+            conv_scroll: ScrollHandle::new(),
+            commits_scroll: ScrollHandle::new(),
+            checks_scroll: ScrollHandle::new(),
+            search: None,
+            gallery: None,
+        }
+    }
+
+    pub fn active_scroll(&self) -> &ScrollHandle {
+        match self.tab {
+            PrTab::Conversation | PrTab::Files => &self.conv_scroll,
+            PrTab::Commits => &self.commits_scroll,
+            PrTab::Checks => &self.checks_scroll,
+        }
+    }
+
+    pub fn scroll_by(&self, dy: f32) {
+        let handle = self.active_scroll();
+        let cur = handle.offset();
+        let next_y = (cur.y.as_f32() - dy).min(0.0);
+        handle.set_offset(gpui::point(cur.x, px(next_y)));
+    }
+
+    pub fn scroll_top(&self) {
+        self.active_scroll()
+            .set_offset(gpui::point(px(0.0), px(0.0)));
+    }
+
+    pub fn scroll_bottom(&self) {
+        let handle = self.active_scroll();
+        let max_y = handle.max_offset().y.as_f32();
+        handle.set_offset(gpui::point(px(0.0), px(-max_y)));
+    }
+}
+
+pub fn rel_time(t: Option<DateTime<Utc>>) -> String {
+    let Some(t) = t else {
+        return String::new();
+    };
+    let d = Utc::now().signed_duration_since(t);
+    if d.num_seconds() < 60 {
+        "just now".to_string()
+    } else if d.num_minutes() < 60 {
+        format!("{}m ago", d.num_minutes())
+    } else if d.num_hours() < 24 {
+        format!("{}h ago", d.num_hours())
+    } else if d.num_days() < 30 {
+        format!("{}d ago", d.num_days())
+    } else {
+        t.with_timezone(&Local).format("%b %-d, %Y").to_string()
+    }
+}
+
+pub fn render_pr_view(
+    app: &mut SupApp,
+    window: &mut Window,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let Some(view) = app.detail.as_ref() else {
+        return div().into_any_element();
+    };
+
+    let pr = view.pr.clone();
+    let detail = view.detail.clone();
+    let loading = view.loading;
+    let err = view.err.clone();
+    let tab = view.tab;
+    let search = view.search.clone();
+    let win_w = window.viewport_size().width.as_f32();
+    let show_sidebar = win_w >= 1020.0;
+
+    let body = match tab {
+        PrTab::Conversation => render_conversation_tab(
+            app,
+            &pr,
+            detail.as_ref(),
+            loading,
+            err.as_deref(),
+            show_sidebar,
+            false,
+            cx,
+        ),
+        PrTab::Files => render_diff_tab(app, window, cx),
+        PrTab::Commits => render_commits_tab(app, detail.as_ref(), loading, err.as_deref()),
+        PrTab::Checks => render_checks_tab(app, detail.as_ref(), loading, err.as_deref()),
+    };
+
+    let mut page = div()
+        .size_full()
+        .relative()
+        .flex()
+        .flex_col()
+        .bg(DARK.bg)
+        .text_color(DARK.text)
+        .child(render_pr_header(&pr, detail.as_ref(), loading, cx))
+        .child(render_tab_bar(
+            &pr,
+            detail.as_ref(),
+            tab,
+            search.as_ref(),
+            cx,
+        ))
+        .child(body)
+        .child(render_pr_footer(app, tab, search.as_ref()));
+
+    if let Some(gallery) = app.detail.as_ref().and_then(|v| v.gallery.clone()) {
+        page = page.child(render_gallery_modal(app, &gallery, cx));
+    }
+
+    page.into_any_element()
+}
+
+/// Renders the split preview pane (compact PR list on left + Conversation tab on right).
+pub fn render_split_preview(
+    app: &mut SupApp,
+    window: &mut Window,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let win_w = window.viewport_size().width.as_f32();
+    let left_w = (win_w * 0.37).clamp(360.0, 490.0);
+
+    let count = app.filtered.len();
+    let scroll_handle = app.list_scroll_handle.clone();
+
+    let compact_list = div()
+        .w(px(left_w))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .border_r_1()
+        .border_color(DARK.border)
+        .bg(DARK.bg)
+        .child(
+            div()
+                .h(px(42.0))
+                .px_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .bg(DARK.surface)
+                .border_b_1()
+                .border_color(DARK.border)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(DARK.accent))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(DARK.text_bright)
+                                .child("sup"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(DARK.muted)
+                                .child(format!("{} PRs", count)),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("close-preview-btn")
+                        .cursor_pointer()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_md()
+                        .bg(DARK.surface_alt)
+                        .border_1()
+                        .border_color(DARK.border)
+                        .text_xs()
+                        .text_color(DARK.muted)
+                        .hover(|s| s.text_color(DARK.text_bright))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.preview_on = false;
+                            cx.notify();
+                        }))
+                        .child("Close preview"),
+                ),
+        )
+        .child(
+            div().flex_1().w_full().overflow_hidden().child(
+                gpui::uniform_list(
+                    "pr-compact-list",
+                    count,
+                    cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                        let mut items = Vec::with_capacity(range.len());
+                        for ix in range {
+                            if let Some(pr) = this.filtered.get(ix) {
+                                let selected = this.cursor == ix;
+                                let kind = this.row_kind(pr);
+                                items.push(render_compact_row(ix, pr, kind, selected, cx));
+                            }
+                        }
+                        items
+                    }),
+                )
+                .track_scroll(&scroll_handle)
+                .size_full(),
+            ),
+        );
+
+    let preview_pane = if let Some(pr) = app.current_pr() {
+        let key = pr.key();
+        let detail = app.detail_cache.get(&key).cloned();
+        let loading = detail.is_none();
+        div()
+            .id("preview-pane")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(DARK.bg)
+            .child(
+                div()
+                    .px_5()
+                    .py_3()
+                    .bg(DARK.surface)
+                    .border_b_1()
+                    .border_color(DARK.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(DARK.muted)
+                                            .child(format!("{} #{}", pr.slug(), pr.number)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(DARK.text_bright)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(pr.title.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("open-full-pr")
+                            .cursor_pointer()
+                            .flex_none()
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .bg(DARK.accent_bg)
+                            .border_1()
+                            .border_color(DARK.accent)
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(DARK.text_bright)
+                            .hover(|s| s.bg(DARK.accent))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_selected_pr(false, cx);
+                            }))
+                            .child("Open full view"),
+                    ),
+            )
+            .child(render_conversation_tab(
+                app,
+                &pr,
+                detail.as_ref(),
+                loading,
+                None,
+                false,
+                true,
+                cx,
+            ))
+            .into_any_element()
+    } else {
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(DARK.muted)
+            .child("Select a pull request to preview")
+            .into_any_element()
+    };
+
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(DARK.bg)
+        .text_color(DARK.text)
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_row()
+                .child(compact_list)
+                .child(preview_pane),
+        )
+        .child(
+            div()
+                .h(px(32.0))
+                .px_4()
+                .bg(DARK.surface)
+                .border_t_1()
+                .border_color(DARK.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(DARK.muted)
+                        .child(format!("{} pull requests · Preview", app.filtered.len())),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(DARK.faint)
+                        .child("Space close preview · Ctrl+D/U scroll preview · Enter open full PR"),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_compact_row(
+    ix: usize,
+    pr: &PR,
+    kind: StatusKind,
+    selected: bool,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let (dot_fg, _, _) = DARK.status_colors(kind);
+    div()
+        .id(("compact", ix))
+        .relative()
+        .w_full()
+        .h(px(46.0))
+        .px_3()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap_0p5()
+        .cursor_pointer()
+        .border_b_1()
+        .border_color(DARK.divider)
+        .bg(if selected { DARK.row_selected } else { DARK.bg })
+        .when(selected, |s| {
+            s.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_1()
+                    .bottom_1()
+                    .w(px(3.0))
+                    .rounded_r_sm()
+                    .bg(DARK.accent),
+            )
+        })
+        .when(!selected, |s| s.hover(|h| h.bg(DARK.surface_hover)))
+        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
+            let was_selected = this.cursor == ix;
+            this.select_row(ix, cx);
+            if was_selected || event.click_count() >= 2 {
+                this.open_selected_pr(false, cx);
+            }
+        }))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(7.0)).h(px(7.0)).rounded_full().flex_none().bg(dot_fg))
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(13.0))
+                        .font_weight(if selected {
+                            gpui::FontWeight::SEMIBOLD
+                        } else {
+                            gpui::FontWeight::MEDIUM
+                        })
+                        .text_color(if selected {
+                            DARK.text_bright
+                        } else {
+                            DARK.text
+                        })
+                        .child(pr.title.clone()),
+                ),
+        )
+        .child(
+            div()
+                .pl(px(15.0))
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(11.0))
+                .text_color(DARK.muted)
+                .child(format!("{} #{}", pr.repository.name, pr.number))
+                .child(div().text_color(DARK.faint).child("·"))
+                .child(pr.author_login().to_string())
+                .child(div().text_color(DARK.faint).child("·"))
+                .child(div().text_color(dot_fg).child(kind.label())),
+        )
+        .into_any_element()
+}
+
+fn render_pr_header(
+    pr: &PR,
+    detail: Option<&PrDetail>,
+    loading: bool,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let title = detail
+        .map(|d| d.title.as_str())
+        .filter(|t| !t.is_empty())
+        .unwrap_or(&pr.title)
+        .to_string();
+    let author = detail
+        .and_then(|d| d.author.as_ref())
+        .map(|a| a.login.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| pr.author_login())
+        .to_string();
+    let head = detail
+        .map(|d| d.head_ref_name.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&pr.head_ref_name)
+        .to_string();
+    let base = detail
+        .map(|d| d.base_ref_name.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("main")
+        .to_string();
+    let adds = detail.map(|d| d.additions).unwrap_or(pr.additions);
+    let dels = detail.map(|d| d.deletions).unwrap_or(pr.deletions);
+    let files_count = detail
+        .map(|d| d.changed_files.max(d.files.nodes.len() as i64))
+        .unwrap_or(0);
+    let commit_count = detail
+        .map(|d| d.commits.total_count.max(d.all_commits.nodes.len() as i64))
+        .unwrap_or(0);
+
+    let (state_label, state_fg, state_bg, state_border) = match detail.map(|d| (d.state.as_str(), d.is_draft)) {
+        Some(("MERGED", _)) => ("Merged", DARK.purple, gpui::rgb(0x231e30), gpui::rgb(0x3a3250)),
+        Some(("CLOSED", _)) => ("Closed", DARK.red_bright, DARK.del_bg, gpui::rgb(0x4b2623)),
+        Some((_, true)) | None if pr.is_draft => {
+            ("Draft", DARK.muted, DARK.surface_alt, DARK.border_strong)
+        }
+        _ => ("Open", DARK.green_bright, DARK.add_bg, gpui::rgb(0x313b27)),
+    };
+
+    let top_row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .min_w_0()
+                .child(
+                    div()
+                        .id("pr-back-btn")
+                        .cursor_pointer()
+                        .flex_none()
+                        .h(px(26.0))
+                        .px_2p5()
+                        .rounded_md()
+                        .bg(DARK.surface_alt)
+                        .border_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(DARK.text_secondary)
+                        .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_detail(cx);
+                        }))
+                        .child("← Back"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(DARK.muted)
+                        .child(pr.slug()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family("Menlo")
+                        .text_color(DARK.faint)
+                        .child(format!("#{}", pr.number)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .flex_none()
+                .when(loading, |s| {
+                    s.child(
+                        div()
+                            .text_xs()
+                            .text_color(DARK.amber)
+                            .mr_1()
+                            .child("Updating…"),
+                    )
+                })
+                .child(
+                    div()
+                        .id("pr-copy-btn")
+                        .cursor_pointer()
+                        .h(px(26.0))
+                        .px_2p5()
+                        .rounded_md()
+                        .bg(DARK.surface_alt)
+                        .border_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .text_color(DARK.text_secondary)
+                        .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.copy_current_pr_link(cx);
+                        }))
+                        .child("Copy link"),
+                )
+                .child(
+                    div()
+                        .id("pr-open-browser-btn")
+                        .cursor_pointer()
+                        .h(px(26.0))
+                        .px_2p5()
+                        .rounded_md()
+                        .bg(DARK.surface_alt)
+                        .border_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .text_color(DARK.text_secondary)
+                        .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(p) = this.current_pr() {
+                                this.open_in_browser(&p);
+                                this.action_status = Some(format!("Opened PR #{} in browser", p.number));
+                                cx.notify();
+                            }
+                        }))
+                        .child("GitHub ↗"),
+                )
+                .child(
+                    div()
+                        .id("pr-reload-btn")
+                        .cursor_pointer()
+                        .h(px(26.0))
+                        .px_2p5()
+                        .rounded_md()
+                        .bg(DARK.surface_alt)
+                        .border_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .text_color(DARK.text_secondary)
+                        .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.reload_detail(cx);
+                        }))
+                        .child("Reload"),
+                ),
+        );
+
+    let meta_row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_wrap()
+        .gap_2()
+        .child(
+            div()
+                .px_2p5()
+                .py_0p5()
+                .rounded_full()
+                .bg(state_bg)
+                .border_1()
+                .border_color(state_border)
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(state_fg))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(state_fg)
+                        .child(state_label),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(DARK.text)
+                .child(author),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(DARK.muted)
+                .child(if commit_count > 0 {
+                    format!(
+                        "wants to merge {} {} into",
+                        commit_count,
+                        if commit_count == 1 { "commit" } else { "commits" }
+                    )
+                } else {
+                    "wants to merge into".to_string()
+                }),
+        )
+        .child(branch_chip(&base))
+        .child(div().text_xs().text_color(DARK.muted).child("from"))
+        .child(branch_chip(&head))
+        .child(div().text_xs().text_color(DARK.faint).child("·"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_xs()
+                .font_family("Menlo")
+                .child(div().text_color(DARK.green_bright).child(format!("+{adds}")))
+                .child(div().text_color(DARK.red_bright).child(format!("-{dels}"))),
+        )
+        .when(files_count > 0, |s| {
+            s.child(
+                div()
+                    .text_xs()
+                    .text_color(DARK.muted)
+                    .child(format!(
+                        "across {} {}",
+                        files_count,
+                        if files_count == 1 { "file" } else { "files" }
+                    )),
+            )
+        });
+
+    div()
+        .w_full()
+        .px_5()
+        .pt_3()
+        .pb_3()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .bg(DARK.surface)
+        .child(top_row)
+        .child(
+            div()
+                .text_size(px(19.0))
+                .line_height(px(25.0))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(DARK.text_bright)
+                .child(title),
+        )
+        .child(meta_row)
+        .into_any_element()
+}
+
+fn branch_chip(name: &str) -> impl IntoElement {
+    div()
+        .px_2()
+        .py_0p5()
+        .rounded_md()
+        .bg(DARK.branch_bg)
+        .text_size(px(11.5))
+        .font_family("Menlo")
+        .text_color(DARK.branch_fg)
+        .child(name.to_string())
+}
+
+fn render_tab_bar(
+    _pr: &PR,
+    detail: Option<&PrDetail>,
+    active_tab: PrTab,
+    search: Option<&DetailSearch>,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let conv_count = detail.map(|d| d.comments.nodes.len() + d.review_threads.nodes.len());
+    let files_count = detail.map(|d| d.changed_files.max(d.files.nodes.len() as i64) as usize);
+    let commits_count = detail.map(|d| d.all_commits.nodes.len());
+    let checks_count = detail.map(|d| d.checks().len());
+    let checks_fail = detail.is_some_and(|d| {
+        d.checks()
+            .iter()
+            .any(|c| check_state(&c.result()) < 0)
+    });
+
+    let mut tabs = div().flex().flex_row().items_center().gap_1();
+    for (idx, t) in PrTab::ALL.into_iter().enumerate() {
+        let is_active = t == active_tab;
+        let count = match t {
+            PrTab::Conversation => conv_count,
+            PrTab::Files => files_count,
+            PrTab::Commits => commits_count,
+            PrTab::Checks => checks_count,
+        };
+        let mut btn = div()
+            .id(SharedString::from(format!("tab-{}", t.label())))
+            .cursor_pointer()
+            .relative()
+            .h(px(38.0))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(px(13.0))
+            .font_weight(if is_active {
+                gpui::FontWeight::SEMIBOLD
+            } else {
+                gpui::FontWeight::MEDIUM
+            })
+            .text_color(if is_active {
+                DARK.text_bright
+            } else {
+                DARK.muted
+            })
+            .hover(|s| s.text_color(DARK.text_bright))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_detail_tab(t, cx);
+            }))
+            .child(t.label());
+
+        if let Some(c) = count {
+            btn = btn.child(
+                div()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(if t == PrTab::Checks && checks_fail {
+                        DARK.del_bg
+                    } else if is_active {
+                        DARK.accent_bg
+                    } else {
+                        DARK.chip_bg
+                    })
+                    .text_size(px(10.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(if t == PrTab::Checks && checks_fail {
+                        DARK.red_bright
+                    } else if is_active {
+                        DARK.accent
+                    } else {
+                        DARK.muted
+                    })
+                    .child(c.to_string()),
+            );
+        } else {
+            btn = btn.child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(DARK.faint)
+                    .child(format!("{}", idx + 1)),
+            );
+        }
+
+        if is_active {
+            btn = btn.child(
+                div()
+                    .absolute()
+                    .left_2()
+                    .right_2()
+                    .bottom_0()
+                    .h(px(2.0))
+                    .rounded_t_sm()
+                    .bg(DARK.accent),
+            );
+        }
+
+        tabs = tabs.child(btn);
+    }
+
+    let mut bar = div()
+        .w_full()
+        .h(px(38.0))
+        .px_5()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .bg(DARK.surface)
+        .border_b_1()
+        .border_color(DARK.border)
+        .child(tabs);
+
+    if let Some(s) = search {
+        bar = bar.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2p5()
+                .py_1()
+                .rounded_md()
+                .bg(DARK.bg)
+                .border_1()
+                .border_color(if s.typing { DARK.accent } else { DARK.border_strong })
+                .child(div().text_xs().text_color(DARK.accent).child("/"))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(DARK.text_bright)
+                        .child(if s.query.is_empty() {
+                            "Search tab…".to_string()
+                        } else {
+                            s.query.clone()
+                        }),
+                )
+                .when(s.typing, |d| {
+                    d.child(div().w(px(2.0)).h(px(12.0)).bg(DARK.accent))
+                }),
+        );
+    }
+
+    bar.into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_conversation_tab(
+    app: &SupApp,
+    pr: &PR,
+    detail: Option<&PrDetail>,
+    loading: bool,
+    err: Option<&str>,
+    show_sidebar: bool,
+    is_preview: bool,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    if let Some(e) = err
+        && detail.is_none()
+    {
+        return div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(DARK.red_bright)
+            .child(format!("Failed to load pull request: {e}"))
+            .into_any_element();
+    }
+
+    let Some(d) = detail else {
+        return div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(DARK.amber)
+            .child(if loading {
+                "Loading conversation…"
+            } else {
+                "No details loaded"
+            })
+            .into_any_element();
+    };
+
+    let search_q = app
+        .detail
+        .as_ref()
+        .and_then(|v| v.search.as_ref())
+        .map(|s| s.query.to_lowercase())
+        .filter(|q| !q.is_empty());
+
+    let mut timeline = div().flex().flex_col().gap_0().w_full();
+
+    if !show_sidebar {
+        timeline = timeline.child(render_compact_sidebar(pr, d)).child(div().h(px(14.0)));
+    }
+
+    // 1. Opening description card
+    let author_login = login(&d.author);
+    timeline = timeline.child(render_comment_card(
+        app,
+        author_login,
+        d.created_at,
+        &d.body,
+        true,
+        true,
+        search_q.as_deref(),
+        cx,
+    ));
+
+    // 2. Build chronological timeline items
+    enum Item<'a> {
+        Comment {
+            at: Option<DateTime<Utc>>,
+            author: &'a str,
+            body: &'a str,
+        },
+        Review {
+            at: Option<DateTime<Utc>>,
+            author: &'a str,
+            state: &'a str,
+            body: &'a str,
+        },
+        Thread {
+            at: Option<DateTime<Utc>>,
+            thread: &'a ReviewThread,
+        },
+        Commit {
+            at: Option<DateTime<Utc>>,
+            commit: &'a PrCommit,
+        },
+    }
+
+    impl<'a> Item<'a> {
+        fn at(&self) -> Option<DateTime<Utc>> {
+            match self {
+                Item::Comment { at, .. }
+                | Item::Review { at, .. }
+                | Item::Thread { at, .. }
+                | Item::Commit { at, .. } => *at,
+            }
+        }
+    }
+
+    let mut items: Vec<Item<'_>> = Vec::new();
+    for c in &d.comments.nodes {
+        items.push(Item::Comment {
+            at: c.created_at,
+            author: login(&c.author),
+            body: &c.body,
+        });
+    }
+    for r in &d.reviews.nodes {
+        let cleaned = clean_body(&r.body);
+        if r.state == "PENDING" || (r.state == "COMMENTED" && cleaned.is_empty()) {
+            continue;
+        }
+        items.push(Item::Review {
+            at: r.submitted_at,
+            author: login(&r.author),
+            state: &r.state,
+            body: &r.body,
+        });
+    }
+    for t in &d.review_threads.nodes {
+        if let Some(first) = t.comments.nodes.first() {
+            items.push(Item::Thread {
+                at: first.created_at,
+                thread: t,
+            });
+        }
+    }
+    for c in &d.all_commits.nodes {
+        items.push(Item::Commit {
+            at: c.commit.committed_date,
+            commit: c,
+        });
+    }
+    items.sort_by_key(|it| it.at());
+
+    let connector = || {
+        div()
+            .pl(px(22.0))
+            .h(px(16.0))
+            .child(div().w(px(2.0)).h_full().bg(DARK.border))
+    };
+
+    let mut i = 0;
+    while i < items.len() {
+        timeline = timeline.child(connector());
+        match &items[i] {
+            Item::Comment { at, author, body } => {
+                timeline = timeline.child(render_comment_card(
+                    app,
+                    author,
+                    *at,
+                    body,
+                    *author == author_login,
+                    false,
+                    search_q.as_deref(),
+                    cx,
+                ));
+                i += 1;
+            }
+            Item::Review {
+                at,
+                author,
+                state,
+                body,
+            } => {
+                timeline = timeline.child(render_review_item(
+                    app,
+                    author,
+                    *at,
+                    state,
+                    body,
+                    search_q.as_deref(),
+                    cx,
+                ));
+                i += 1;
+            }
+            Item::Thread { thread, .. } => {
+                timeline = timeline.child(render_thread_item(
+                    app,
+                    thread,
+                    search_q.as_deref(),
+                    cx,
+                ));
+                i += 1;
+            }
+            Item::Commit { .. } => {
+                let mut group = Vec::new();
+                while i < items.len() {
+                    if let Item::Commit { commit, .. } = &items[i] {
+                        group.push(*commit);
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                timeline = timeline.child(render_commit_group(&group));
+            }
+        }
+    }
+
+    // 3. Merge readiness box
+    timeline = timeline
+        .child(connector())
+        .child(render_merge_box(d))
+        .child(div().h(px(32.0)));
+
+    let scroll_handle = if is_preview {
+        app.preview_scroll.clone()
+    } else {
+        app.detail
+            .as_ref()
+            .map(|v| v.conv_scroll.clone())
+            .unwrap_or_default()
+    };
+
+    let main_col = div()
+        .id(if is_preview {
+            "preview-conv-scroll"
+        } else {
+            "pr-conv-scroll"
+        })
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_y_scroll()
+        .track_scroll(&scroll_handle)
+        .px_6()
+        .py_5()
+        .child(div().w_full().max_w(px(860.0)).child(timeline));
+
+    if show_sidebar {
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_row()
+            .child(main_col)
+            .child(render_right_sidebar(pr, d))
+            .into_any_element()
+    } else {
+        main_col.into_any_element()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_comment_card(
+    app: &SupApp,
+    author: &str,
+    at: Option<DateTime<Utc>>,
+    body: &str,
+    is_author: bool,
+    is_description: bool,
+    search_q: Option<&str>,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let header_bg = if is_author {
+        DARK.author_band
+    } else {
+        DARK.surface
+    };
+    let highlighted = search_q.is_some_and(|q| {
+        body.to_lowercase().contains(q) || author.to_lowercase().contains(q)
+    });
+
+    let blocks = parse_markdown(body);
+    let body_el = if blocks.is_empty() && is_description {
+        div()
+            .text_sm()
+            .italic()
+            .text_color(DARK.faint)
+            .child("No description provided.")
+            .into_any_element()
+    } else {
+        render_markdown_blocks(app, &blocks, cx)
+    };
+
+    div()
+        .w_full()
+        .rounded_lg()
+        .bg(DARK.surface)
+        .border_1()
+        .border_color(if highlighted { DARK.accent } else { DARK.border })
+        .overflow_hidden()
+        .child(
+            div()
+                .px_4()
+                .py_2p5()
+                .bg(header_bg)
+                .border_b_1()
+                .border_color(DARK.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(DARK.text_bright)
+                                .child(author.to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(DARK.muted)
+                                .child(format!("commented {}", rel_time(at))),
+                        ),
+                )
+                .when(is_author, |s| {
+                    s.child(
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(DARK.surface_alt)
+                            .border_1()
+                            .border_color(DARK.border_strong)
+                            .text_size(px(10.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(DARK.text_secondary)
+                            .child("Author"),
+                    )
+                }),
+        )
+        .child(div().px_4().py_3p5().child(body_el))
+        .into_any_element()
+}
+
+fn render_review_item(
+    app: &SupApp,
+    author: &str,
+    at: Option<DateTime<Utc>>,
+    state: &str,
+    body: &str,
+    search_q: Option<&str>,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let (verb, accent) = match state {
+        "APPROVED" => ("approved these changes", DARK.green_bright),
+        "CHANGES_REQUESTED" => ("requested changes", DARK.red_bright),
+        "DISMISSED" => ("had a review dismissed", DARK.muted),
+        _ => ("reviewed", DARK.cyan),
+    };
+
+    let cleaned = clean_body(body);
+    if cleaned.is_empty() {
+        return div()
+            .px_4()
+            .py_1p5()
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(accent))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(DARK.text_bright)
+                    .child(author.to_string()),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(DARK.muted)
+                    .child(format!("{verb} · {}", rel_time(at))),
+            )
+            .into_any_element();
+    }
+
+    let highlighted = search_q.is_some_and(|q| body.to_lowercase().contains(q));
+    let blocks = parse_markdown(body);
+    div()
+        .w_full()
+        .relative()
+        .rounded_lg()
+        .bg(DARK.surface)
+        .border_1()
+        .border_color(if highlighted { DARK.accent } else { DARK.border })
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(3.0))
+                .bg(accent),
+        )
+        .child(
+            div()
+                .pl_5()
+                .pr_4()
+                .py_2p5()
+                .bg(DARK.surface_alt)
+                .border_b_1()
+                .border_color(DARK.border)
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(accent))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(DARK.text_bright)
+                        .child(author.to_string()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(DARK.muted)
+                        .child(format!("{verb} {}", rel_time(at))),
+                ),
+        )
+        .child(
+            div()
+                .pl_5()
+                .pr_4()
+                .py_3()
+                .child(render_markdown_blocks(app, &blocks, cx)),
+        )
+        .into_any_element()
+}
+
+fn thread_loc(t: &ReviewThread) -> String {
+    if let Some(l) = t.line {
+        format!("{}:{l}", t.path)
+    } else if let Some(l) = t.original_line {
+        format!("{}:{l}", t.path)
+    } else {
+        t.path.clone()
+    }
+}
+
+fn render_thread_item(
+    app: &SupApp,
+    t: &ReviewThread,
+    search_q: Option<&str>,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let loc = thread_loc(t);
+    if t.is_resolved {
+        let n = t.comments.nodes.len();
+        return div()
+            .px_4()
+            .py_2()
+            .rounded_md()
+            .bg(DARK.surface)
+            .border_1()
+            .border_color(DARK.divider)
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(DARK.green))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(DARK.muted)
+                            .child("Resolved conversation on"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_family("Menlo")
+                            .text_color(DARK.cyan)
+                            .child(loc),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(DARK.faint)
+                    .child(format!("{n} {}", if n == 1 { "comment" } else { "comments" })),
+            )
+            .into_any_element();
+    }
+
+    let highlighted = search_q.is_some_and(|q| {
+        loc.to_lowercase().contains(q)
+            || t.comments
+                .nodes
+                .iter()
+                .any(|c| c.body.to_lowercase().contains(q))
+    });
+
+    let mut card = div()
+        .w_full()
+        .relative()
+        .rounded_lg()
+        .bg(DARK.surface)
+        .border_1()
+        .border_color(if highlighted {
+            DARK.accent
+        } else {
+            DARK.border_strong
+        })
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(3.0))
+                .bg(DARK.amber),
+        )
+        .child(
+            div()
+                .pl_5()
+                .pr_4()
+                .py_2()
+                .bg(DARK.surface_alt)
+                .border_b_1()
+                .border_color(DARK.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family("Menlo")
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(DARK.branch_fg)
+                        .child(loc),
+                )
+                .when(t.is_outdated, |s| {
+                    s.child(
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(DARK.chip_bg)
+                            .text_size(px(10.5))
+                            .text_color(DARK.muted)
+                            .child("Outdated"),
+                    )
+                }),
+        );
+
+    // Code diff hunk preview (last 4 lines)
+    if let Some(first) = t.comments.nodes.first()
+        && !first.diff_hunk.is_empty()
+    {
+        let hunk_lines: Vec<&str> = first
+            .diff_hunk
+            .lines()
+            .filter(|l| !l.starts_with("@@"))
+            .collect();
+        let tail = if hunk_lines.len() > 4 {
+            &hunk_lines[hunk_lines.len() - 4..]
+        } else {
+            &hunk_lines[..]
+        };
+        let mut snippet = div()
+            .w_full()
+            .bg(DARK.bg)
+            .border_b_1()
+            .border_color(DARK.border)
+            .py_1();
+        for l in tail {
+            let (bg, fg) = if l.starts_with('+') {
+                (DARK.add_bg, DARK.add_num)
+            } else if l.starts_with('-') {
+                (DARK.del_bg, DARK.del_num)
+            } else {
+                (DARK.bg, DARK.text_secondary)
+            };
+            snippet = snippet.child(
+                div()
+                    .w_full()
+                    .pl_5()
+                    .pr_4()
+                    .py_0p5()
+                    .bg(bg)
+                    .text_size(px(11.5))
+                    .font_family("Menlo")
+                    .text_color(fg)
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(l.replace('\t', "    ")),
+            );
+        }
+        card = card.child(snippet);
+    }
+
+    for (idx, c) in t.comments.nodes.iter().enumerate() {
+        let blocks = parse_markdown(&c.body);
+        card = card.child(
+            div()
+                .pl_5()
+                .pr_4()
+                .py_3()
+                .when(idx > 0, |s| s.border_t_1().border_color(DARK.divider))
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(DARK.text_bright)
+                                .child(login(&c.author).to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(DARK.muted)
+                                .child(rel_time(c.created_at)),
+                        ),
+                )
+                .child(render_markdown_blocks(app, &blocks, cx)),
+        );
+    }
+
+    card.into_any_element()
+}
+
+fn render_commit_group(commits: &[&PrCommit]) -> AnyElement {
+    let Some(first) = commits.first() else {
+        return div().into_any_element();
+    };
+    let author = first.author_name().to_string();
+    let n = commits.len();
+    let mut box_el = div()
+        .px_4()
+        .py_2()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(7.0))
+                        .h(px(7.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(DARK.muted),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(DARK.text)
+                        .child(author),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(DARK.muted)
+                        .child(format!(
+                            "added {} {} · {}",
+                            n,
+                            if n == 1 { "commit" } else { "commits" },
+                            rel_time(first.commit.committed_date)
+                        )),
+                ),
+        );
+
+    for (i, c) in commits.iter().enumerate() {
+        if i == 5 {
+            box_el = box_el.child(
+                div()
+                    .pl_4()
+                    .text_xs()
+                    .text_color(DARK.faint)
+                    .child(format!("… {} more in Commits", n - 5)),
+            );
+            break;
+        }
+        box_el = box_el.child(
+            div()
+                .pl_4()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .child(
+                    div()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_sm()
+                        .bg(DARK.chip_bg)
+                        .text_size(px(11.0))
+                        .font_family("Menlo")
+                        .text_color(DARK.muted)
+                        .child(c.commit.abbreviated_oid.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_xs()
+                        .text_color(DARK.text_secondary)
+                        .child(c.commit.message_headline.clone()),
+                ),
+        );
+    }
+
+    box_el.into_any_element()
+}
+
+fn render_merge_box(d: &PrDetail) -> AnyElement {
+    struct StatusRow {
+        ok: i8, // 1 good, 0 caution, -1 bad
+        title: String,
+        sub: String,
+        merged: bool,
+    }
+    let mut rows = Vec::new();
+    match d.state.as_str() {
+        "MERGED" => rows.push(StatusRow {
+            ok: 1,
+            title: "Pull request successfully merged and closed".into(),
+            sub: String::new(),
+            merged: true,
+        }),
+        "CLOSED" => rows.push(StatusRow {
+            ok: -1,
+            title: "Closed with unmerged commits".into(),
+            sub: String::new(),
+            merged: false,
+        }),
+        _ => {
+            if d.is_draft {
+                rows.push(StatusRow {
+                    ok: 0,
+                    title: "This pull request is still a draft".into(),
+                    sub: "Mark it ready to notify reviewers and allow merging".into(),
+                    merged: false,
+                });
+            }
+            let (latest, order) = latest_review_states(d);
+            let mut approvers = Vec::new();
+            let mut blockers = Vec::new();
+            for l in &order {
+                match latest.get(l).map(String::as_str) {
+                    Some("APPROVED") => approvers.push(l.as_str()),
+                    Some("CHANGES_REQUESTED") => blockers.push(l.as_str()),
+                    _ => {}
+                }
+            }
+            let dec = d.review_decision.as_deref().unwrap_or("");
+            if dec == "CHANGES_REQUESTED" || !blockers.is_empty() {
+                rows.push(StatusRow {
+                    ok: -1,
+                    title: "Changes requested".into(),
+                    sub: format!(
+                        "{} requesting changes by {}",
+                        plural(blockers.len(), "review"),
+                        blockers.join(", ")
+                    ),
+                    merged: false,
+                });
+            } else if dec == "APPROVED" || (dec.is_empty() && !approvers.is_empty()) {
+                rows.push(StatusRow {
+                    ok: 1,
+                    title: "Changes approved".into(),
+                    sub: format!(
+                        "{} by {}",
+                        plural(approvers.len(), "approving review"),
+                        approvers.join(", ")
+                    ),
+                    merged: false,
+                });
+            } else if dec == "REVIEW_REQUIRED" {
+                rows.push(StatusRow {
+                    ok: 0,
+                    title: "Review required".into(),
+                    sub: "At least 1 approving review is required to merge".into(),
+                    merged: false,
+                });
+            } else {
+                rows.push(StatusRow {
+                    ok: 0,
+                    title: "No reviews yet".into(),
+                    sub: String::new(),
+                    merged: false,
+                });
+            }
+
+            let checks = d.checks();
+            if !checks.is_empty() {
+                let (passed, failed, pending) = count_checks(&checks);
+                if failed > 0 {
+                    rows.push(StatusRow {
+                        ok: -1,
+                        title: "Some checks were not successful".into(),
+                        sub: format!("{failed} failing, {passed} successful, {pending} pending"),
+                        merged: false,
+                    });
+                } else if pending > 0 {
+                    rows.push(StatusRow {
+                        ok: 0,
+                        title: "Some checks haven't completed yet".into(),
+                        sub: format!("{pending} pending, {passed} successful"),
+                        merged: false,
+                    });
+                } else {
+                    rows.push(StatusRow {
+                        ok: 1,
+                        title: "All checks have passed".into(),
+                        sub: plural(passed, "successful check"),
+                        merged: false,
+                    });
+                }
+            }
+
+            match d.mergeable.as_str() {
+                "MERGEABLE" => rows.push(StatusRow {
+                    ok: 1,
+                    title: "This branch has no conflicts with the base branch".into(),
+                    sub: String::new(),
+                    merged: false,
+                }),
+                "CONFLICTING" => rows.push(StatusRow {
+                    ok: -1,
+                    title: "This branch has conflicts that must be resolved".into(),
+                    sub: String::new(),
+                    merged: false,
+                }),
+                _ => rows.push(StatusRow {
+                    ok: 0,
+                    title: "Checking for ability to merge…".into(),
+                    sub: String::new(),
+                    merged: false,
+                }),
+            }
+        }
+    }
+
+    let overall_color = if rows.iter().any(|r| r.ok < 0) {
+        DARK.red
+    } else if rows.iter().any(|r| r.ok == 0) {
+        DARK.amber
+    } else if rows.iter().any(|r| r.merged) {
+        DARK.purple
+    } else {
+        DARK.green
+    };
+
+    let mut card = div()
+        .w_full()
+        .relative()
+        .rounded_lg()
+        .bg(DARK.surface)
+        .border_1()
+        .border_color(DARK.border_strong)
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(3.0))
+                .bg(overall_color),
+        );
+
+    for (i, r) in rows.into_iter().enumerate() {
+        let dot = if r.merged {
+            DARK.purple
+        } else if r.ok > 0 {
+            DARK.green_bright
+        } else if r.ok < 0 {
+            DARK.red_bright
+        } else {
+            DARK.amber
+        };
+        card = card.child(
+            div()
+                .pl_5()
+                .pr_4()
+                .py_3()
+                .when(i > 0, |s| s.border_t_1().border_color(DARK.divider))
+                .flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    div()
+                        .mt(px(5.0))
+                        .w(px(8.0))
+                        .h(px(8.0))
+                        .rounded_full()
+                        .flex_none()
+                        .bg(dot),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(DARK.text_bright)
+                                .child(r.title),
+                        )
+                        .when(!r.sub.is_empty(), |s| {
+                            s.child(div().text_xs().text_color(DARK.muted).child(r.sub))
+                        }),
+                ),
+        );
+    }
+
+    card.into_any_element()
+}
+
+fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
+    let (latest, order) = latest_review_states(d);
+    let requested = requested_reviewers(pr, d);
+
+    let mut rev_sec = div().flex().flex_col().gap_2().child(
+        div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(DARK.muted)
+                    .child("REVIEWERS"),
+            )
+            .child(div().text_size(px(10.5)).text_color(DARK.faint).child("r")),
+    );
+
+    let mut any_rev = false;
+    for login_name in &order {
+        let state = latest.get(login_name).map(String::as_str).unwrap_or("");
+        let (dot, label) = match state {
+            "APPROVED" => (DARK.green_bright, "Approved"),
+            "CHANGES_REQUESTED" => (DARK.red_bright, "Changes"),
+            _ => (DARK.cyan, "Commented"),
+        };
+        rev_sec = rev_sec.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(DARK.text)
+                        .child(login_name.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot))
+                        .child(div().text_size(px(11.0)).text_color(dot).child(label)),
+                ),
+        );
+        any_rev = true;
+    }
+    for name in &requested {
+        if latest.contains_key(name) {
+            continue;
+        }
+        rev_sec = rev_sec.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(DARK.text)
+                        .child(name.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(DARK.amber))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(DARK.amber)
+                                .child("Pending"),
+                        ),
+                ),
+        );
+        any_rev = true;
+    }
+    if !any_rev {
+        rev_sec = rev_sec.child(div().text_xs().text_color(DARK.faint).child("No reviewers"));
+    }
+
+    let mut assign_sec = div().flex().flex_col().gap_1p5().child(
+        div()
+            .text_size(px(11.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(DARK.muted)
+            .child("ASSIGNEES"),
+    );
+    if d.assignees.nodes.is_empty() {
+        assign_sec = assign_sec.child(
+            div()
+                .text_xs()
+                .text_color(DARK.faint)
+                .child("No one assigned"),
+        );
+    } else {
+        for a in &d.assignees.nodes {
+            assign_sec = assign_sec.child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(DARK.text)
+                    .child(a.login.clone()),
+            );
+        }
+    }
+
+    let mut label_sec = div().flex().flex_col().gap_2().child(
+        div()
+            .text_size(px(11.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(DARK.muted)
+            .child("LABELS"),
+    );
+    if d.labels.nodes.is_empty() {
+        label_sec = label_sec.child(div().text_xs().text_color(DARK.faint).child("None yet"));
+    } else {
+        let mut wrap = div().flex().flex_row().flex_wrap().gap_1p5();
+        for l in &d.labels.nodes {
+            let (bg, fg) = label_colors(&l.color);
+            wrap = wrap.child(
+                div()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(bg)
+                    .text_size(px(11.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(fg)
+                    .child(l.name.clone()),
+            );
+        }
+        label_sec = label_sec.child(wrap);
+    }
+
+    div()
+        .w(px(264.0))
+        .flex_none()
+        .h_full()
+        .border_l_1()
+        .border_color(DARK.border)
+        .bg(DARK.surface)
+        .px_4()
+        .py_5()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .child(rev_sec)
+        .child(div().h(px(1.0)).w_full().bg(DARK.divider))
+        .child(assign_sec)
+        .child(div().h(px(1.0)).w_full().bg(DARK.divider))
+        .child(label_sec)
+        .into_any_element()
+}
+
+fn render_compact_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
+    let (latest, order) = latest_review_states(d);
+    let mut row = div().flex().flex_row().flex_wrap().items_center().gap_2();
+
+    for login_name in &order {
+        let dot = match latest.get(login_name).map(String::as_str) {
+            Some("APPROVED") => DARK.green_bright,
+            Some("CHANGES_REQUESTED") => DARK.red_bright,
+            _ => DARK.cyan,
+        };
+        row = row.child(
+            div()
+                .px_2()
+                .py_0p5()
+                .rounded_full()
+                .bg(DARK.surface_alt)
+                .border_1()
+                .border_color(DARK.border)
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot))
+                .child(div().text_xs().text_color(DARK.text).child(login_name.clone())),
+        );
+    }
+    for name in requested_reviewers(pr, d) {
+        if !latest.contains_key(&name) {
+            row = row.child(
+                div()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(DARK.surface_alt)
+                    .border_1()
+                    .border_color(DARK.border)
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(DARK.amber))
+                    .child(div().text_xs().text_color(DARK.text).child(name)),
+            );
+        }
+    }
+    for l in &d.labels.nodes {
+        let (bg, fg) = label_colors(&l.color);
+        row = row.child(
+            div()
+                .px_2()
+                .py_0p5()
+                .rounded_full()
+                .bg(bg)
+                .text_size(px(11.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(fg)
+                .child(l.name.clone()),
+        );
+    }
+    row.into_any_element()
+}
+
+fn render_markdown_blocks(
+    app: &SupApp,
+    blocks: &[MdBlock],
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let mut col = div().flex().flex_col().gap_2p5().w_full();
+
+    for (bi, block) in blocks.iter().enumerate() {
+        match block {
+            MdBlock::Heading { level, text } => {
+                let (sz, pt) = match level {
+                    1 => (17.0, 4.0),
+                    2 => (15.0, 4.0),
+                    3 => (13.5, 2.0),
+                    _ => (13.0, 2.0),
+                };
+                col = col.child(
+                    div()
+                        .pt(px(pt))
+                        .text_size(px(sz))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(DARK.text_bright)
+                        .child(text.clone()),
+                );
+            }
+            MdBlock::Paragraph(text) => {
+                col = col.child(render_inline_text(text));
+            }
+            MdBlock::Bullet { text, checked } => {
+                let marker = match checked {
+                    Some(true) => div()
+                        .mt(px(3.0))
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .rounded_xs()
+                        .bg(DARK.add_bg)
+                        .border_1()
+                        .border_color(DARK.green)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(10.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(DARK.green_bright)
+                        .child("✓")
+                        .into_any_element(),
+                    Some(false) => div()
+                        .mt(px(3.0))
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .rounded_xs()
+                        .bg(DARK.bg)
+                        .border_1()
+                        .border_color(DARK.border_strong)
+                        .into_any_element(),
+                    None => div()
+                        .mt(px(7.0))
+                        .w(px(5.0))
+                        .h(px(5.0))
+                        .rounded_full()
+                        .bg(DARK.muted)
+                        .into_any_element(),
+                };
+                col = col.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .gap_2p5()
+                        .pl_1()
+                        .child(marker)
+                        .child(div().flex_1().min_w_0().child(render_inline_text(text))),
+                );
+            }
+            MdBlock::Numbered { marker, text } => {
+                col = col.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .gap_2()
+                        .pl_1()
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(DARK.muted)
+                                .child(marker.clone()),
+                        )
+                        .child(div().flex_1().min_w_0().child(render_inline_text(text))),
+                );
+            }
+            MdBlock::Quote(text) => {
+                col = col.child(
+                    div()
+                        .pl_3()
+                        .py_1()
+                        .border_l_2()
+                        .border_color(DARK.border_strong)
+                        .text_size(px(13.0))
+                        .text_color(DARK.muted)
+                        .child(text.clone()),
+                );
+            }
+            MdBlock::CodeBlock { lang, code } => {
+                col = col.child(
+                    div()
+                        .w_full()
+                        .rounded_md()
+                        .bg(DARK.bg)
+                        .border_1()
+                        .border_color(DARK.border)
+                        .overflow_hidden()
+                        .when(!lang.is_empty(), |s| {
+                            s.child(
+                                div()
+                                    .px_3()
+                                    .py_1()
+                                    .bg(DARK.surface_alt)
+                                    .border_b_1()
+                                    .border_color(DARK.divider)
+                                    .text_size(px(10.5))
+                                    .font_family("Menlo")
+                                    .text_color(DARK.muted)
+                                    .child(lang.clone()),
+                            )
+                        })
+                        .child(
+                            div()
+                                .px_3()
+                                .py_2p5()
+                                .text_size(px(12.0))
+                                .line_height(px(18.0))
+                                .font_family("Menlo")
+                                .text_color(DARK.text)
+                                .child(code.clone()),
+                        ),
+                );
+            }
+            MdBlock::Image { url, alt, width } => {
+                col = col.child(render_inline_image(app, bi, url, alt, *width, cx));
+            }
+            MdBlock::Rule => {
+                col = col.child(div().my_1().h(px(1.0)).w_full().bg(DARK.border));
+            }
+        }
+    }
+
+    col.into_any_element()
+}
+
+fn render_inline_text(text: &str) -> AnyElement {
+    let spans = parse_inline(text);
+    let mut full = String::new();
+    let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+
+    for span in spans {
+        match span {
+            InlineSpan::Text(s) => full.push_str(&s),
+            InlineSpan::Code(c) => {
+                let start = full.len();
+                full.push(' ');
+                full.push_str(&c);
+                full.push(' ');
+                let end = full.len();
+                highlights.push((
+                    start..end,
+                    HighlightStyle {
+                        color: Some(DARK.text_bright.into()),
+                        background_color: Some(DARK.chip_bg.into()),
+                        font_weight: Some(FontWeight::MEDIUM),
+                        ..Default::default()
+                    },
+                ));
+            }
+            InlineSpan::Bold(b) => {
+                let start = full.len();
+                full.push_str(&b);
+                let end = full.len();
+                highlights.push((
+                    start..end,
+                    HighlightStyle {
+                        color: Some(DARK.text_bright.into()),
+                        font_weight: Some(FontWeight::BOLD),
+                        ..Default::default()
+                    },
+                ));
+            }
+            InlineSpan::Italic(it) => {
+                let start = full.len();
+                full.push_str(&it);
+                let end = full.len();
+                highlights.push((
+                    start..end,
+                    HighlightStyle {
+                        font_style: Some(FontStyle::Italic),
+                        ..Default::default()
+                    },
+                ));
+            }
+            InlineSpan::Link { label, .. } => {
+                let start = full.len();
+                full.push_str(&label);
+                let end = full.len();
+                highlights.push((
+                    start..end,
+                    HighlightStyle {
+                        color: Some(DARK.accent.into()),
+                        underline: Some(UnderlineStyle {
+                            thickness: px(1.0),
+                            color: Some(DARK.accent.into()),
+                            wavy: false,
+                        }),
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+    }
+
+    let styled = if highlights.is_empty() {
+        StyledText::new(full)
+    } else {
+        StyledText::new(full).with_highlights(highlights)
+    };
+
+    div()
+        .text_size(px(13.5))
+        .line_height(px(21.0))
+        .text_color(DARK.text)
+        .child(styled)
+        .into_any_element()
+}
+
+fn render_inline_image(
+    app: &SupApp,
+    idx: usize,
+    url: &str,
+    alt: &str,
+    css_width: Option<u32>,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let url_owned = url.to_string();
+    match app.image_cache.get(url) {
+        Some(ImageEntry::Ready(loaded)) => {
+            let max_w = css_width.map(|w| w.min(680) as f32).unwrap_or(680.0);
+            let max_h = 420.0_f32;
+            let nat_w = loaded.width as f32;
+            let nat_h = loaded.height as f32;
+            let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
+            let disp_w = (nat_w * scale).max(60.0);
+            let disp_h = (nat_h * scale).max(40.0);
+
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .my_1()
+                .child(
+                    div()
+                        .id(("inline-img", idx))
+                        .cursor_pointer()
+                        .w(px(disp_w))
+                        .h(px(disp_h))
+                        .rounded_md()
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(DARK.border_strong)
+                        .hover(|s| s.border_color(DARK.accent))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_gallery_at(&url_owned, cx);
+                        }))
+                        .child(
+                            img(loaded.render.clone())
+                                .w(px(disp_w))
+                                .h(px(disp_h))
+                                .object_fit(ObjectFit::Contain),
+                        ),
+                )
+                .when(!alt.is_empty(), |s| {
+                    s.child(div().text_xs().text_color(DARK.muted).child(alt.to_string()))
+                })
+                .into_any_element()
+        }
+        Some(ImageEntry::Failed(err)) => div()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(DARK.bg)
+            .border_1()
+            .border_color(DARK.border)
+            .text_xs()
+            .text_color(DARK.muted)
+            .child(format!(
+                "Image unavailable ({err}){}",
+                if alt.is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {alt}")
+                }
+            ))
+            .into_any_element(),
+        Some(ImageEntry::Loading) | None => div()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(DARK.bg)
+            .border_1()
+            .border_color(DARK.border)
+            .text_xs()
+            .text_color(DARK.amber)
+            .child(if alt.is_empty() {
+                "Loading image…".to_string()
+            } else {
+                format!("Loading image: {alt}…")
+            })
+            .into_any_element(),
+    }
+}
+
+fn render_commits_tab(
+    app: &SupApp,
+    detail: Option<&PrDetail>,
+    loading: bool,
+    err: Option<&str>,
+) -> AnyElement {
+    if let Some(e) = err
+        && detail.is_none()
+    {
+        return div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(DARK.red_bright)
+            .child(format!("Error: {e}"))
+            .into_any_element();
+    }
+    let Some(d) = detail else {
+        return div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(DARK.amber)
+            .child(if loading {
+                "Loading commits…"
+            } else {
+                "No commits loaded."
+            })
+            .into_any_element();
+    };
+    if d.all_commits.nodes.is_empty() {
+        return div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(DARK.muted)
+            .child("No commits loaded. Press R to reload.")
+            .into_any_element();
+    }
+
+    let scroll_handle = app
+        .detail
+        .as_ref()
+        .map(|v| v.commits_scroll.clone())
+        .unwrap_or_default();
+
+    let mut content = div().w_full().max_w(px(880.0)).flex().flex_col().gap_5();
+    let commits = &d.all_commits.nodes;
+    let mut i = 0;
+    while i < commits.len() {
+        let day = commits[i]
+            .commit
+            .committed_date
+            .map(|t| t.with_timezone(&Local).format("%b %-d, %Y").to_string())
+            .unwrap_or_else(|| "Unknown date".to_string());
+        let mut j = i + 1;
+        while j < commits.len() {
+            let next_day = commits[j]
+                .commit
+                .committed_date
+                .map(|t| t.with_timezone(&Local).format("%b %-d, %Y").to_string())
+                .unwrap_or_else(|| "Unknown date".to_string());
+            if next_day != day {
+                break;
+            }
+            j += 1;
+        }
+
+        let mut day_card = div()
+            .rounded_lg()
+            .bg(DARK.surface)
+            .border_1()
+            .border_color(DARK.border)
+            .overflow_hidden();
+        for (k, c) in commits[i..j].iter().enumerate() {
+            let check_dot = c.commit.status_check_rollup.as_ref().map(|r| {
+                let col = match check_state(&r.state) {
+                    1 => DARK.green_bright,
+                    -1 => DARK.red_bright,
+                    _ => DARK.amber,
+                };
+                div().w(px(7.0)).h(px(7.0)).rounded_full().bg(col)
+            });
+            day_card = day_card.child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .when(k > 0, |s| s.border_t_1().border_color(DARK.divider))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(DARK.text_bright)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(c.commit.message_headline.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_xs()
+                                    .text_color(DARK.muted)
+                                    .child(
+                                        div()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(DARK.text_secondary)
+                                            .child(c.author_name().to_string()),
+                                    )
+                                    .child(format!(
+                                        "committed {}",
+                                        rel_time(c.commit.committed_date)
+                                    ))
+                                    .children(check_dot),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(DARK.chip_bg)
+                            .border_1()
+                            .border_color(DARK.border)
+                            .text_xs()
+                            .font_family("Menlo")
+                            .text_color(DARK.text_secondary)
+                            .child(c.commit.abbreviated_oid.clone()),
+                    ),
+            );
+        }
+
+        content = content.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(DARK.muted)
+                        .child(format!("Commits on {day}")),
+                )
+                .child(day_card),
+        );
+        i = j;
+    }
+
+    div()
+        .id("pr-commits-scroll")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scroll()
+        .track_scroll(&scroll_handle)
+        .px_6()
+        .py_5()
+        .child(content)
+        .into_any_element()
+}
+
+fn render_checks_tab(
+    app: &SupApp,
+    detail: Option<&PrDetail>,
+    loading: bool,
+    err: Option<&str>,
+) -> AnyElement {
+    if let Some(e) = err
+        && detail.is_none()
+    {
+        return div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(DARK.red_bright)
+            .child(format!("Error: {e}"))
+            .into_any_element();
+    }
+    let Some(d) = detail else {
+        return div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(DARK.amber)
+            .child(if loading {
+                "Loading checks…"
+            } else {
+                "No checks loaded."
+            })
+            .into_any_element();
+    };
+
+    let mut checks = d.checks();
+    if checks.is_empty() {
+        return div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(DARK.muted)
+            .child("No checks reported on the latest commit.")
+            .into_any_element();
+    }
+
+    checks.sort_by_key(|c| match check_state(&c.result()) {
+        -1 => 0,
+        0 => 1,
+        _ => 2,
+    });
+    let (passed, failed, pending) = count_checks(&checks);
+    let (title, summary_color) = if failed > 0 {
+        ("Some checks were not successful", DARK.red_bright)
+    } else if pending > 0 {
+        ("Some checks haven't completed yet", DARK.amber)
+    } else {
+        ("All checks have passed", DARK.green_bright)
+    };
+    let mut parts = Vec::new();
+    if failed > 0 {
+        parts.push(format!("{failed} failing"));
+    }
+    if pending > 0 {
+        parts.push(format!("{pending} pending"));
+    }
+    if passed > 0 {
+        parts.push(format!("{passed} successful"));
+    }
+
+    let scroll_handle = app
+        .detail
+        .as_ref()
+        .map(|v| v.checks_scroll.clone())
+        .unwrap_or_default();
+
+    let mut card = div()
+        .w_full()
+        .max_w(px(880.0))
+        .rounded_lg()
+        .bg(DARK.surface)
+        .border_1()
+        .border_color(DARK.border)
+        .overflow_hidden()
+        .child(
+            div()
+                .px_4()
+                .py_3()
+                .bg(DARK.surface_alt)
+                .border_b_1()
+                .border_color(DARK.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2p5()
+                        .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(summary_color))
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(DARK.text_bright)
+                                .child(title),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(DARK.muted)
+                        .child(parts.join(", ")),
+                ),
+        );
+
+    for (i, c) in checks.iter().enumerate() {
+        let res = c.result();
+        let dot = match check_state(&res) {
+            1 => DARK.green_bright,
+            -1 => DARK.red_bright,
+            _ => DARK.amber,
+        };
+        card = card.child(
+            div()
+                .px_4()
+                .py_2p5()
+                .when(i > 0, |s| s.border_t_1().border_color(DARK.divider))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2p5()
+                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(DARK.text)
+                                .child(c.display_name()),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(dot)
+                        .child(check_result_label(&res)),
+                ),
+        );
+    }
+
+    div()
+        .id("pr-checks-scroll")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scroll()
+        .track_scroll(&scroll_handle)
+        .px_6()
+        .py_5()
+        .child(card)
+        .into_any_element()
+}
+
+fn render_gallery_modal(
+    app: &SupApp,
+    gallery: &GalleryState,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let total = gallery.images.len();
+    let (key, alt) = gallery
+        .images
+        .get(gallery.index)
+        .cloned()
+        .unwrap_or_default();
+
+    let content = match app.image_cache.get(&key) {
+        Some(ImageEntry::Ready(loaded)) => {
+            let max_w = 1040.0_f32;
+            let max_h = 640.0_f32;
+            let scale = (max_w / loaded.width as f32)
+                .min(max_h / loaded.height as f32)
+                .min(1.0);
+            let w = (loaded.width as f32 * scale).max(120.0);
+            let h = (loaded.height as f32 * scale).max(80.0);
+            img(loaded.render.clone())
+                .w(px(w))
+                .h(px(h))
+                .object_fit(ObjectFit::Contain)
+                .into_any_element()
+        }
+        Some(ImageEntry::Failed(e)) => div()
+            .p_6()
+            .text_sm()
+            .text_color(DARK.red_bright)
+            .child(format!("Could not load image: {e}"))
+            .into_any_element(),
+        _ => div()
+            .p_6()
+            .text_sm()
+            .text_color(DARK.amber)
+            .child("Loading full-resolution image…")
+            .into_any_element(),
+    };
+
+    div()
+        .id("gallery-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(DARK.modal_backdrop())
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(|this, _, _, cx| {
+            if let Some(v) = this.detail.as_mut() {
+                v.gallery = None;
+                cx.notify();
+            }
+        }))
+        .child(
+            div()
+                .id("gallery-card")
+                .on_click(|_, _, _| {})
+                .p_4()
+                .rounded_xl()
+                .bg(DARK.surface)
+                .border_1()
+                .border_color(DARK.border_strong)
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_4()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(DARK.text_bright)
+                                .child(if alt.is_empty() {
+                                    "Image Preview".to_string()
+                                } else {
+                                    alt
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_xs()
+                                .text_color(DARK.muted)
+                                .when(total > 1, |s| {
+                                    s.child(format!("{} / {}", gallery.index + 1, total))
+                                })
+                                .child("Esc to close"),
+                        ),
+                )
+                .child(
+                    div()
+                        .rounded_md()
+                        .overflow_hidden()
+                        .bg(DARK.bg)
+                        .p_2()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(content),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_pr_footer(
+    app: &SupApp,
+    tab: PrTab,
+    search: Option<&DetailSearch>,
+) -> AnyElement {
+    let left = if let Some(status) = &app.action_status {
+        let is_err = status.starts_with("Error");
+        div()
+            .px_2()
+            .py_0p5()
+            .rounded_full()
+            .bg(if is_err { DARK.del_bg } else { DARK.add_bg })
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(if is_err {
+                DARK.red_bright
+            } else {
+                DARK.green_bright
+            })
+            .child(status.clone())
+    } else if let Some(s) = search {
+        div()
+            .text_xs()
+            .text_color(DARK.accent)
+            .child(format!("Searching: \"{}\"", s.query))
+    } else {
+        div()
+            .text_xs()
+            .text_color(DARK.muted)
+            .child(tab.label())
+    };
+
+    let has_images = app
+        .detail
+        .as_ref()
+        .and_then(|v| v.detail.as_ref())
+        .is_some_and(|d| !collect_detail_images(d).is_empty());
+
+    let hints = if tab == PrTab::Files {
+        "s layout · w wrap · x fold · [ ] file · n/N thread · Tab tabs · Esc back"
+    } else if has_images {
+        "Tab / 1–4 tabs · j/k scroll · i images · / search · o GitHub · R reload · Esc back"
+    } else {
+        "Tab / 1–4 tabs · j/k scroll · / search · o GitHub · R reload · Esc back"
+    };
+
+    div()
+        .w_full()
+        .h(px(32.0))
+        .px_5()
+        .bg(DARK.surface)
+        .border_t_1()
+        .border_color(DARK.border)
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(left)
+        .child(div().text_xs().text_color(DARK.faint).child(hints))
+        .into_any_element()
+}
+
+pub fn check_state(result: &str) -> i8 {
+    match result {
+        "SUCCESS" | "NEUTRAL" | "SKIPPED" => 1,
+        "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => {
+            -1
+        }
+        _ => 0,
+    }
+}
+
+pub fn count_checks(checks: &[CheckContext]) -> (usize, usize, usize) {
+    let (mut passed, mut failed, mut pending) = (0, 0, 0);
+    for c in checks {
+        match check_state(&c.result()) {
+            1 => passed += 1,
+            -1 => failed += 1,
+            _ => pending += 1,
+        }
+    }
+    (passed, failed, pending)
+}
+
+fn check_result_label(result: &str) -> String {
+    match result {
+        "SUCCESS" => "Successful".into(),
+        "SKIPPED" => "Skipped".into(),
+        "NEUTRAL" => "Neutral".into(),
+        "FAILURE" | "ERROR" => "Failing".into(),
+        "CANCELLED" => "Cancelled".into(),
+        "TIMED_OUT" => "Timed out".into(),
+        "IN_PROGRESS" => "In progress".into(),
+        "QUEUED" | "PENDING" | "EXPECTED" | "WAITING" | "REQUESTED" => "Queued".into(),
+        other => other.to_lowercase(),
+    }
+}
+
+pub fn latest_review_states(d: &PrDetail) -> (HashMap<String, String>, Vec<String>) {
+    let mut latest: HashMap<String, String> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    let author = login(&d.author);
+    for r in &d.reviews.nodes {
+        let reviewer = login(&r.author);
+        if reviewer.is_empty() || reviewer == author || r.state == "PENDING" {
+            continue;
+        }
+        if !latest.contains_key(reviewer) {
+            order.push(reviewer.to_string());
+        }
+        let prev = latest.get(reviewer).map(String::as_str).unwrap_or("");
+        if r.state != "COMMENTED" || prev.is_empty() || prev == "COMMENTED" {
+            latest.insert(reviewer.to_string(), r.state.clone());
+        }
+    }
+    (latest, order)
+}
+
+fn requested_reviewers(pr: &PR, d: &PrDetail) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut seen = HashSet::new();
+    for rr in &d.review_requests.nodes {
+        let name = rr.name();
+        if !name.is_empty() && seen.insert(name.to_string()) {
+            names.push(name.to_string());
+        }
+    }
+    if names.is_empty() {
+        for n in get_requested_reviewer_names(pr).split_whitespace() {
+            if seen.insert(n.to_string()) {
+                names.push(n.to_string());
+            }
+        }
+    }
+    names
+}
+
+fn plural(n: usize, noun: &str) -> String {
+    if n == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{n} {noun}s")
+    }
+}

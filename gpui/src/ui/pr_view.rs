@@ -396,12 +396,12 @@ pub fn render_preview_pane(
                             div()
                                 .id("close-preview-btn")
                                 .cursor_pointer()
-                                .size(px(26.0))
-                                .rounded_md()
+                                .size(px(28.0))
+                                .rounded_full()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .hover(move |s| s.bg(t.surface_alt))
+                                .hover(move |s| s.bg(t.surface_hover))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.preview_on = false;
                                     cx.notify();
@@ -664,6 +664,7 @@ fn render_pr_header(
                 .h_full()
                 .pl_3p5()
                 .pr_2()
+                .rounded_l_full()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -689,6 +690,7 @@ fn render_pr_header(
                 .cursor_pointer()
                 .w(px(28.0))
                 .h_full()
+                .rounded_r_full()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -726,13 +728,13 @@ fn render_pr_header(
                     div()
                         .id("pr-back-btn")
                         .cursor_pointer()
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .rounded_sm()
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_full()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .hover(move |s| s.bg(t.surface_alt))
+                        .hover(move |s| s.bg(t.surface_hover))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_detail(cx);
                         }))
@@ -770,13 +772,13 @@ fn render_pr_header(
                     div()
                         .id("pr-open-browser-btn")
                         .cursor_pointer()
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .rounded_sm()
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_full()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .hover(move |s| s.bg(t.surface_alt))
+                        .hover(move |s| s.bg(t.surface_hover))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(p) = this.current_pr() {
                                 this.open_in_browser(&p);

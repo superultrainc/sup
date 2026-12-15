@@ -643,6 +643,10 @@ pub struct Theme {
     pub badge_bg: Rgba,
     pub chip_bg: Rgba,
     pub keycap_bg: Rgba,
+
+    pub modal_surface: Rgba,
+    pub modal_surface_alt: Rgba,
+    pub glass_rim: Rgba,
 }
 
 impl Theme {
@@ -731,6 +735,9 @@ impl Theme {
                 badge_bg: mix(bg, fg, 0.08),
                 chip_bg: mix(bg, fg, 0.095),
                 keycap_bg: mix(bg, fg, 0.095),
+                modal_surface: surface,
+                modal_surface_alt: surface_alt,
+                glass_rim: with_alpha(white, 0.12),
             }
         } else {
             let black = hex(0x000000);
@@ -744,9 +751,9 @@ impl Theme {
 
             let text_bright = mix(fg, black, 0.25);
             let text = fg;
-            let text_secondary = mix(fg, bg, 0.14);
-            let muted = mix(fg, bg, 0.28);
-            let faint = mix(fg, bg, 0.36);
+            let text_secondary = mix(fg, bg, 0.10);
+            let muted = mix(fg, bg, 0.18);
+            let faint = mix(fg, bg, 0.28);
 
             let accent_bg = mix(bg, accent, 0.12);
             let green_bright = mix(green, black, 0.10);
@@ -805,6 +812,9 @@ impl Theme {
                 badge_bg: mix(bg, fg, 0.065),
                 chip_bg: mix(bg, fg, 0.075),
                 keycap_bg: mix(bg, fg, 0.075),
+                modal_surface: surface,
+                modal_surface_alt: surface_alt,
+                glass_rim: with_alpha(hex(0xffffff), 0.65),
             }
         }
     }
@@ -824,19 +834,20 @@ impl Theme {
     }
 
     pub fn modal_backdrop(&self) -> Rgba {
+        let is_glass = current_material().is_glass();
         if self.is_dark {
             Rgba {
-                r: 0.04,
-                g: 0.03,
+                r: 0.02,
+                g: 0.02,
                 b: 0.03,
-                a: 0.72,
+                a: if is_glass { 0.40 } else { 0.56 },
             }
         } else {
             Rgba {
-                r: 0.08,
-                g: 0.08,
+                r: 0.06,
+                g: 0.07,
                 b: 0.10,
-                a: 0.32,
+                a: if is_glass { 0.18 } else { 0.26 },
             }
         }
     }
@@ -884,9 +895,10 @@ fn active_theme_lock() -> &'static RwLock<Theme> {
     ACTIVE.get_or_init(|| RwLock::new(load_saved_theme()))
 }
 
-/// Returns the currently active Rex theme (cheap `Copy` read).
+/// Returns the currently active Rex theme, calibrated for the active macOS window material.
 pub fn current_theme() -> Theme {
-    *active_theme_lock().read().unwrap()
+    let base = *active_theme_lock().read().unwrap();
+    base.calibrated_for_material(current_material())
 }
 
 /// Switches the active Rex theme and persists the choice to `~/.cache/sup/theme`.
@@ -897,58 +909,91 @@ pub fn set_theme_by_id(id: &str) -> Option<Theme> {
     if std::env::var_os("SUP_THEME").is_none() {
         let _ = fs::write(theme_pref_path(), spec.id);
     }
-    Some(t)
+    Some(t.calibrated_for_material(current_material()))
 }
 
 // ---------------------------------------------------------------------------
-// macOS Window Material (Rex-style glass + theme tint layering)
+// macOS Window Material (Rex-style Liquid Glass + Sequoia Frosted Glass)
 // ---------------------------------------------------------------------------
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum MaterialKind {
+    /// macOS 26/27 `NSGlassEffectView` (Regular Liquid Glass) with theme tint
+    LiquidGlass,
+    /// macOS 26/27 `NSGlassEffectView` (Clear Liquid Glass) with lighter theme tint
+    LiquidGlassClear,
+    /// Un-neutered macOS `NSVisualEffectView` (Sequoia frosted vibrancy + theme blend)
+    FrostedGlass,
+    /// Fully opaque solid Rex theme
+    Opaque,
+}
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct WindowMaterialSpec {
     pub id: &'static str,
     pub name: &'static str,
-    pub blurred: bool,
-    pub dark_alpha: f32,
-    pub light_alpha: f32,
+    pub kind: MaterialKind,
+    /// Alpha of the Rex theme color wash drawn on top of the native macOS material.
+    pub dark_wash_alpha: f32,
+    pub light_wash_alpha: f32,
+    /// Alpha of the `NSGlassEffectView.tintColor` blended natively inside Apple's Liquid Glass.
+    pub glass_tint_alpha: f32,
+}
+
+impl WindowMaterialSpec {
+    pub fn is_glass(&self) -> bool {
+        self.kind != MaterialKind::Opaque
+    }
 }
 
 pub const WINDOW_MATERIALS: [WindowMaterialSpec; 4] = [
     WindowMaterialSpec {
-        id: "glass",
-        name: "Glass",
-        blurred: true,
-        dark_alpha: 0.78,
-        light_alpha: 0.82,
+        id: "liquid-glass",
+        name: "Liquid Glass",
+        kind: MaterialKind::LiquidGlass,
+        // Rex-calibrated glass shell: dark 60% lets subtle theme-tinted ambiance breathe through
+        // while deeper 82% inset panes clearly separate; light 52% keeps shell luminous (#E6EAEF)
+        // beneath crisp #F6F7FA panes.
+        dark_wash_alpha: 0.60,
+        light_wash_alpha: 0.52,
+        glass_tint_alpha: 0.50,
     },
     WindowMaterialSpec {
-        id: "clear-glass",
-        name: "Clear Glass",
-        blurred: true,
-        dark_alpha: 0.64,
-        light_alpha: 0.70,
+        id: "liquid-glass-clear",
+        name: "Liquid Glass · Clear",
+        kind: MaterialKind::LiquidGlassClear,
+        dark_wash_alpha: 0.46,
+        light_wash_alpha: 0.34,
+        glass_tint_alpha: 0.32,
     },
     WindowMaterialSpec {
-        id: "subtle-glass",
-        name: "Subtle Glass",
-        blurred: true,
-        dark_alpha: 0.90,
-        light_alpha: 0.92,
+        id: "frosted-glass",
+        name: "Frosted Glass",
+        kind: MaterialKind::FrostedGlass,
+        dark_wash_alpha: 0.72,
+        light_wash_alpha: 0.54,
+        glass_tint_alpha: 0.0,
     },
     WindowMaterialSpec {
         id: "opaque",
         name: "Opaque",
-        blurred: false,
-        dark_alpha: 1.0,
-        light_alpha: 1.0,
+        kind: MaterialKind::Opaque,
+        dark_wash_alpha: 1.0,
+        light_wash_alpha: 1.0,
+        glass_tint_alpha: 0.0,
     },
 ];
 
 pub fn find_material_spec(id: &str) -> Option<&'static WindowMaterialSpec> {
     let q = id.trim().to_lowercase();
-    WINDOW_MATERIALS
-        .iter()
-        .find(|m| m.id == q || m.name.to_lowercase() == q)
+    match q.as_str() {
+        "glass" => Some(&WINDOW_MATERIALS[0]),
+        "clear-glass" | "clear" => Some(&WINDOW_MATERIALS[1]),
+        "subtle-glass" | "frosted" => Some(&WINDOW_MATERIALS[2]),
+        _ => WINDOW_MATERIALS
+            .iter()
+            .find(|m| m.id == q || m.name.to_lowercase() == q),
+    }
 }
 
 fn material_pref_path() -> std::path::PathBuf {
@@ -956,20 +1001,20 @@ fn material_pref_path() -> std::path::PathBuf {
 }
 
 fn load_saved_material() -> &'static WindowMaterialSpec {
-    if std::env::var_os("SUP_SCREENSHOT").is_some() {
-        return &WINDOW_MATERIALS[3]; // Opaque for headless screenshot captures
-    }
     if let Ok(env_id) = std::env::var("SUP_MATERIAL")
         && let Some(spec) = find_material_spec(&env_id)
     {
         return spec;
+    }
+    if std::env::var_os("SUP_SCREENSHOT").is_some() {
+        return &WINDOW_MATERIALS[3]; // Opaque for headless offscreen screenshot captures unless SUP_MATERIAL set
     }
     if let Ok(saved) = fs::read_to_string(material_pref_path())
         && let Some(spec) = find_material_spec(&saved)
     {
         return spec;
     }
-    &WINDOW_MATERIALS[0] // Default: Glass (Rex usesPaneGlass + blendTheme)
+    &WINDOW_MATERIALS[0] // Default: Liquid Glass (Rex blendTheme + usesPaneGlass)
 }
 
 fn active_material_lock() -> &'static RwLock<&'static WindowMaterialSpec> {
@@ -998,65 +1043,373 @@ pub const TRANSPARENT: Rgba = Rgba {
 };
 
 impl Theme {
-    /// Single translucent theme wash layered over macOS's behind-window blur material.
+    /// Adapts opaque surface & border tokens to luminous translucent glass surfaces
+    /// and etched hairlines whenever a macOS glass material is active (matching Rex).
+    pub fn calibrated_for_material(mut self, m: &WindowMaterialSpec) -> Self {
+        if !m.is_glass() {
+            return self;
+        }
+        let white = hex(0xffffff);
+        let black = hex(0x000000);
+        if self.is_dark {
+            // 0.985 opacity eliminates any underlying list glyph ghosting through Command Palette rows
+            // while preserving cool neutral glass hue & crisp specular rim
+            self.modal_surface = with_alpha(mix(self.bg, white, 0.06), 0.985);
+            self.modal_surface_alt = with_alpha(white, 0.035);
+            self.surface = with_alpha(white, 0.035);
+            self.surface_alt = with_alpha(white, 0.14);
+            self.surface_hover = with_alpha(white, 0.055);
+            self.row_selected = with_alpha(mix(white, self.accent, 0.05), 0.105);
+            self.border = with_alpha(white, 0.10);
+            self.border_strong = with_alpha(white, 0.17);
+            self.divider = with_alpha(white, 0.065);
+            self.chip_bg = with_alpha(white, 0.08);
+            self.badge_bg = with_alpha(white, 0.08);
+            self.keycap_bg = with_alpha(white, 0.09);
+            self.accent_bg = with_alpha(self.accent, 0.20);
+            self.amber_bg = with_alpha(self.amber, 0.17);
+            self.purple_bg = with_alpha(self.purple, 0.17);
+            self.branch_bg = with_alpha(self.blue, 0.17);
+            self.add_bg = with_alpha(self.green, 0.12);
+            self.add_emph = with_alpha(self.green, 0.27);
+            self.del_bg = with_alpha(self.red, 0.11);
+            self.del_emph = with_alpha(self.red, 0.26);
+            self.hunk_bg = with_alpha(self.blue, 0.11);
+            self.sep_bg = with_alpha(white, 0.045);
+            self.empty_bg = with_alpha(black, 0.12);
+            self.thread_bg = with_alpha(mix(self.bg, white, 0.05), 0.62);
+            self.glass_rim = with_alpha(white, 0.18);
+        } else {
+            self.modal_surface = with_alpha(mix(self.bg, white, 0.90), 0.985);
+            self.modal_surface_alt = with_alpha(black, 0.025);
+            self.surface = with_alpha(black, 0.025);
+            self.surface_alt = with_alpha(white, 0.90);
+            self.surface_hover = with_alpha(black, 0.04);
+            self.row_selected = with_alpha(white, 0.99);
+            self.border = with_alpha(black, 0.08);
+            self.border_strong = with_alpha(black, 0.14);
+            self.divider = with_alpha(black, 0.055);
+            self.chip_bg = with_alpha(black, 0.055);
+            self.badge_bg = with_alpha(black, 0.055);
+            self.keycap_bg = with_alpha(black, 0.06);
+            self.accent_bg = with_alpha(self.accent, 0.13);
+            self.amber_bg = with_alpha(self.amber, 0.13);
+            self.purple_bg = with_alpha(self.purple, 0.13);
+            self.branch_bg = with_alpha(self.blue, 0.12);
+            self.add_bg = with_alpha(self.green, 0.10);
+            self.add_emph = with_alpha(self.green, 0.22);
+            self.del_bg = with_alpha(self.red, 0.09);
+            self.del_emph = with_alpha(self.red, 0.21);
+            self.hunk_bg = with_alpha(self.blue, 0.09);
+            self.sep_bg = with_alpha(black, 0.04);
+            self.empty_bg = with_alpha(black, 0.03);
+            self.thread_bg = with_alpha(white, 0.78);
+            self.glass_rim = with_alpha(white, 0.90);
+        }
+        self
+    }
+
+    /// Single translucent theme wash layered over macOS's native glass material (outer window shell).
     pub fn window_bg(&self) -> Rgba {
         let m = current_material();
-        let a = if self.is_dark {
-            m.dark_alpha
+        if !m.is_glass() {
+            return self.bg;
+        }
+        if self.is_dark {
+            with_alpha(mix(self.bg, hex(0xffffff), 0.035), m.dark_wash_alpha)
         } else {
-            m.light_alpha
-        };
-        with_alpha(self.bg, a)
-    }
-
-    /// Subtle frosted surface for top-bar segmented controls & inputs over glass.
-    pub fn chrome_surface(&self) -> Rgba {
-        let m = current_material();
-        if !m.blurred {
-            return self.surface;
+            // Translucent cool frosted shell (~#E3E8EE) so bright near-white inset panes float unmistakably
+            with_alpha(mix(self.bg, hex(0xeff2f6), 0.75), m.light_wash_alpha)
         }
-        with_alpha(self.surface, if self.is_dark { 0.56 } else { 0.62 })
     }
 
-    /// Translucent selected-row tint so glass breathes gently behind the active row.
-    pub fn row_selected_bg(&self) -> Rgba {
+    /// Floating inset content pane background (Rex's "Glass panes blend the theme background colors"):
+    /// creates unmistakable floating depth over the outer glass shell in both Dark and Light.
+    pub fn pane_bg(&self) -> Rgba {
         let m = current_material();
-        if !m.blurred {
-            return self.row_selected;
-        }
-        with_alpha(self.row_selected, if self.is_dark { 0.64 } else { 0.68 })
-    }
-
-    /// Soft hover tint over glass.
-    pub fn row_hover_bg(&self) -> Rgba {
-        let m = current_material();
-        if !m.blurred {
-            return self.surface_hover;
-        }
-        with_alpha(self.surface_hover, if self.is_dark { 0.45 } else { 0.50 })
-    }
-
-    /// Subtle translucent strip for the bottom status bar.
-    pub fn footer_bg(&self) -> Rgba {
-        let m = current_material();
-        if !m.blurred {
-            return self.surface;
-        }
-        with_alpha(self.surface, if self.is_dark { 0.52 } else { 0.58 })
-    }
-
-    /// Slightly denser glass backdrop for code diffs so syntax colors stay razor sharp.
-    pub fn diff_bg(&self) -> Rgba {
-        let m = current_material();
-        if !m.blurred {
+        if !m.is_glass() {
             return self.bg;
         }
         let base = if self.is_dark {
-            m.dark_alpha
+            self.bg
         } else {
-            m.light_alpha
+            // Crisp bright near-white frosted pane (~#F6F7FA) floating cleanly above the #E3E8EE shell,
+            // while pure #FFFFFF selected rows lift cleanly off the pane.
+            mix(self.bg, hex(0xf6f7fa), 0.85)
         };
-        with_alpha(self.bg, (base + 0.10).min(0.94))
+        let a = match m.kind {
+            MaterialKind::LiquidGlassClear => {
+                if self.is_dark { 0.68 } else { 0.84 }
+            }
+            MaterialKind::FrostedGlass => {
+                if self.is_dark { 0.84 } else { 0.94 }
+            }
+            _ => {
+                if self.is_dark { 0.82 } else { 0.92 }
+            }
+        };
+        with_alpha(base, a)
+    }
+
+    /// Crisp 1px rim border around floating glass content panes.
+    pub fn pane_border(&self) -> Rgba {
+        let m = current_material();
+        if !m.is_glass() {
+            return self.border;
+        }
+        if self.is_dark {
+            with_alpha(hex(0xffffff), 0.13)
+        } else {
+            with_alpha(hex(0x000000), 0.075)
+        }
+    }
+
+    /// Directional specular top catch-light + soft grounding shadow under floating glass panes.
+    pub fn pane_shadow(&self) -> Vec<gpui::BoxShadow> {
+        let m = current_material();
+        if !m.is_glass() {
+            return Vec::new();
+        }
+        if self.is_dark {
+            vec![
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 1.0, 0.22),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                    blur_radius: gpui::px(0.0),
+                    spread_radius: gpui::px(0.0),
+                    inset: true,
+                },
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 0.0, 0.36),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(3.0)),
+                    blur_radius: gpui::px(12.0),
+                    spread_radius: gpui::px(0.0),
+                    inset: false,
+                },
+            ]
+        } else {
+            vec![
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 1.0, 0.95),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                    blur_radius: gpui::px(0.0),
+                    spread_radius: gpui::px(0.0),
+                    inset: true,
+                },
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 0.0, 0.07),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
+                    blur_radius: gpui::px(8.0),
+                    spread_radius: gpui::px(0.0),
+                    inset: false,
+                },
+            ]
+        }
+    }
+
+    /// Recessed glass well for capsule segmented controls & search pill sitting in the outer glass shell.
+    pub fn chrome_surface(&self) -> Rgba {
+        let m = current_material();
+        if !m.is_glass() {
+            return self.surface;
+        }
+        if self.is_dark {
+            with_alpha(hex(0xffffff), 0.065)
+        } else {
+            with_alpha(hex(0x000000), 0.05)
+        }
+    }
+
+    /// Raised active segment fill inside capsule glass pickers (`All / Mine / Reviews`, `Split / Unified`).
+    pub fn pill_active_bg(&self) -> Rgba {
+        let m = current_material();
+        if !m.is_glass() {
+            return self.surface_alt;
+        }
+        if self.is_dark {
+            with_alpha(hex(0xffffff), 0.16)
+        } else {
+            with_alpha(hex(0xffffff), 0.96)
+        }
+    }
+
+    /// Shared raised glass surface for utility buttons (`Open`, neutral `Squash and merge`, etc.).
+    pub fn control_bg(&self) -> Rgba {
+        let m = current_material();
+        if !m.is_glass() {
+            return self.surface_alt;
+        }
+        if self.is_dark {
+            with_alpha(hex(0xffffff), 0.10)
+        } else {
+            with_alpha(hex(0xffffff), 0.86)
+        }
+    }
+
+    /// Rex-style directional gradient fill for lifted selected rows (brighter top -> softer bottom).
+    pub fn row_selected_fill(&self) -> gpui::Background {
+        let m = current_material();
+        if !m.is_glass() {
+            return self.row_selected.into();
+        }
+        if self.is_dark {
+            let top = with_alpha(mix(hex(0xffffff), self.accent, 0.04), 0.125);
+            let bot = with_alpha(mix(hex(0xffffff), self.accent, 0.04), 0.072);
+            gpui::linear_gradient(
+                180.0,
+                gpui::linear_color_stop(top, 0.0),
+                gpui::linear_color_stop(bot, 1.0),
+            )
+        } else {
+            let top = with_alpha(hex(0xffffff), 1.0);
+            let bot = with_alpha(hex(0xf8f9fb), 0.92);
+            gpui::linear_gradient(
+                180.0,
+                gpui::linear_color_stop(top, 0.0),
+                gpui::linear_color_stop(bot, 1.0),
+            )
+        }
+    }
+
+    /// Whisper-soft hairline border on the active selected row (top catch-light + shadow provide the lift).
+    pub fn row_selected_border(&self) -> Rgba {
+        if self.is_dark {
+            with_alpha(hex(0xffffff), 0.06)
+        } else {
+            with_alpha(hex(0x000000), 0.06)
+        }
+    }
+
+    /// Directional top catch-light + gentle lift shadow on the active selected row card.
+    pub fn row_selected_shadow(&self) -> Vec<gpui::BoxShadow> {
+        let m = current_material();
+        if !m.is_glass() {
+            return Vec::new();
+        }
+        if self.is_dark {
+            vec![
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 1.0, 0.22),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                    blur_radius: gpui::px(0.0),
+                    spread_radius: gpui::px(0.0),
+                    inset: true,
+                },
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 0.0, 0.30),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
+                    blur_radius: gpui::px(6.0),
+                    spread_radius: gpui::px(0.0),
+                    inset: false,
+                },
+            ]
+        } else {
+            vec![
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 1.0, 1.0),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                    blur_radius: gpui::px(0.0),
+                    spread_radius: gpui::px(0.0),
+                    inset: true,
+                },
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 0.0, 0.09),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
+                    blur_radius: gpui::px(4.5),
+                    spread_radius: gpui::px(0.0),
+                    inset: false,
+                },
+            ]
+        }
+    }
+
+    /// Subtle lift shadow for active segmented pill (All/Mine/Reviews, Split/Unified).
+    pub fn pill_shadow(&self) -> Vec<gpui::BoxShadow> {
+        let m = current_material();
+        if !m.is_glass() {
+            return Vec::new();
+        }
+        if self.is_dark {
+            vec![
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 1.0, 0.18),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                    blur_radius: gpui::px(0.0),
+                    spread_radius: gpui::px(0.0),
+                    inset: true,
+                },
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 0.0, 0.20),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                    blur_radius: gpui::px(2.5),
+                    spread_radius: gpui::px(0.0),
+                    inset: false,
+                },
+            ]
+        } else {
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.08),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                blur_radius: gpui::px(2.5),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
+        }
+    }
+
+    /// Short-throw modal elevation (Superwhisper macOS reference) + top glass catch-light.
+    pub fn modal_shadow(&self) -> Vec<gpui::BoxShadow> {
+        let (a_main, a_tight, a_rim) = if self.is_dark {
+            (0.50, 0.36, 0.22)
+        } else {
+            (0.22, 0.12, 0.95)
+        };
+        vec![
+            gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 1.0, a_rim),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                blur_radius: gpui::px(0.0),
+                spread_radius: gpui::px(0.0),
+                inset: true,
+            },
+            gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, a_main),
+                offset: gpui::point(gpui::px(0.0), gpui::px(16.0)),
+                blur_radius: gpui::px(40.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            },
+            gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, a_tight),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                blur_radius: gpui::px(2.5),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            },
+        ]
+    }
+
+    /// Soft glass hover wash.
+    pub fn row_hover_bg(&self) -> Rgba {
+        self.surface_hover
+    }
+
+    /// Footer sits directly in the airy glass shell with zero seam.
+    pub fn footer_bg(&self) -> Rgba {
+        let m = current_material();
+        if !m.is_glass() {
+            return self.surface;
+        }
+        TRANSPARENT
+    }
+
+    /// Diff canvas sits directly inside the floating glass pane (no redundant double wash).
+    pub fn diff_bg(&self) -> Rgba {
+        let m = current_material();
+        if !m.is_glass() {
+            return self.bg;
+        }
+        TRANSPARENT
     }
 }
 

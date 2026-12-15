@@ -2385,6 +2385,7 @@ impl SupApp {
                     }
                 }
             }
+            crate::macos_app::sync_native_window_materials();
             if close_modal {
                 self.theme_modal = None;
             }

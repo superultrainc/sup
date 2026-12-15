@@ -42,6 +42,7 @@ pub fn render_list_screen(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let t = current_theme();
+    let is_glass = crate::theme::current_material().is_glass();
     let win_w = window.viewport_size().width.as_f32();
     let preview_w = (win_w * 0.45).clamp(440.0, 640.0);
     let list_w = if app.preview_on {
@@ -60,6 +61,14 @@ pub fn render_list_screen(
         .h_full()
         .flex()
         .flex_col()
+        .when(is_glass, |s| {
+            s.rounded(px(14.0))
+                .bg(t.pane_bg())
+                .border_1()
+                .border_color(t.pane_border())
+                .shadow(t.pane_shadow())
+                .overflow_hidden()
+        })
         .child(render_table_header(
             app,
             t,
@@ -85,6 +94,7 @@ pub fn render_list_screen(
         .w_full()
         .flex()
         .flex_row()
+        .when(is_glass, |s| s.px_2p5().gap_2p5())
         .child(table_pane);
 
     if app.preview_on {
@@ -93,8 +103,15 @@ pub fn render_list_screen(
                 .w(px(preview_w))
                 .flex_none()
                 .h_full()
-                .border_l_1()
-                .border_color(t.border)
+                .when(is_glass, |s| {
+                    s.rounded(px(14.0))
+                        .bg(t.pane_bg())
+                        .border_1()
+                        .border_color(t.pane_border())
+                        .shadow(t.pane_shadow())
+                        .overflow_hidden()
+                })
+                .when(!is_glass, |s| s.border_l_1().border_color(t.border))
                 .child(crate::ui::pr_view::render_preview_pane(app, cx)),
         );
     }
@@ -119,18 +136,18 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         && app.filter.author_filter == format!("@{}", app.current_user);
     let all_on = !my_prs_on && !my_rev_on && !app.filter.is_active();
 
-    // Segmented scope item inside a crisp recessed control container
+    // Segmented scope capsule inside a sleek macOS Tahoe glass well
     let scope_btn = |id: &'static str, label: &'static str, active: bool| {
         div()
             .id(id)
             .cursor_pointer()
             .h(px(24.0))
-            .px_3()
-            .rounded_md()
+            .px_3p5()
+            .rounded_full()
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(12.0))
+            .text_size(px(12.5))
             .line_height(px(14.0))
             .font_weight(if active {
                 FontWeight::SEMIBOLD
@@ -138,12 +155,18 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 FontWeight::MEDIUM
             })
             .text_color(if active { t.text_bright } else { t.muted })
-            .when(active, |s| s.bg(t.surface_alt))
+            .when(active, |s| {
+                s.bg(t.pill_active_bg())
+                    .border_1()
+                    .border_color(t.glass_rim)
+                    .shadow(t.pill_shadow())
+            })
             .hover(move |s| s.text_color(t.text_bright))
             .child(label)
     };
 
-    // Left: official sup SVG logo + segmented scope container (no vertical pipe)
+    let is_glass = crate::theme::current_material().is_glass();
+    // Left: official sup SVG logo + frameless capsule glass scope picker (no vertical pipe)
     let left = div()
         .flex()
         .flex_row()
@@ -155,10 +178,9 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .child(
             div()
                 .p(px(3.0))
-                .rounded_lg()
+                .rounded_full()
                 .bg(t.chrome_surface())
-                .border_1()
-                .border_color(t.border)
+                .when(!is_glass, |s| s.border_1().border_color(t.border))
                 .flex()
                 .items_center()
                 .gap(px(2.0))
@@ -278,14 +300,14 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .flex()
             .items_center()
             .justify_between()
-            .w(px(228.0))
+            .w(px(236.0))
             .h(px(30.0))
-            .px_2p5()
-            .rounded_lg()
+            .pl_3p5()
+            .pr_2()
+            .rounded_full()
             .bg(t.chrome_surface())
-            .border_1()
-            .border_color(t.border)
-            .hover(move |s| s.border_color(t.border_strong))
+            .when(!is_glass, |s| s.border_1().border_color(t.border))
+            .hover(move |s| s.bg(t.surface_hover))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.filter_mode = true;
                 cx.notify();
@@ -295,23 +317,23 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(search_icon(12.0, t.faint))
-                    .child(div().text_xs().text_color(t.faint).child("Search")),
+                    .child(search_icon(12.0, t.muted))
+                    .child(div().text_xs().text_color(t.muted).child("Search")),
             )
             .child(
                 div()
-                    .h(px(18.0))
-                    .min_w(px(18.0))
+                    .h(px(20.0))
+                    .min_w(px(20.0))
                     .px_1p5()
                     .rounded_sm()
                     .bg(t.keycap_bg)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(10.5))
+                    .text_size(px(11.0))
                     .line_height(px(12.0))
-                    .font_family("Menlo")
-                    .text_color(t.muted)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_secondary)
                     .child("/"),
             )
             .into_any_element()
@@ -327,19 +349,19 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .when(app.refreshing, |s| s.child(spinner_icon(13.0, t.amber)))
         .child(filter_el);
 
+    let is_glass = crate::theme::current_material().is_glass();
     div()
         .w_full()
         .h(px(50.0))
         .pl(px(84.0))
-        .pr_6()
+        .pr(if is_glass { px(12.0) } else { px(24.0) })
         .window_control_area(WindowControlArea::Drag)
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
         .gap_4()
-        .border_b_1()
-        .border_color(t.border)
+        .when(!is_glass, |s| s.border_b_1().border_color(t.border))
         .child(left)
         .child(right)
         .into_any_element()
@@ -380,8 +402,8 @@ fn render_table_header(
                 el = el.justify_end();
             }
 
-            // Always place the sort chevron 5pt AFTER its label inside one tight group;
-            // right-align the whole group for numeric columns so icons never detach.
+            // Place chevron cleanly after left-aligned labels, or before right-aligned labels
+            // so right-aligned numeric headers ("#", "+/−") align flush with their column values.
             let icon = if active {
                 div()
                     .w(px(10.0))
@@ -399,11 +421,15 @@ fn render_table_header(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .opacity(0.65)
-                    .group_hover(grp, |s| s.opacity(1.0))
+                    .opacity(0.0)
+                    .group_hover(grp, |s| s.opacity(0.85))
                     .child(sort_arrows_icon(10.0, t.muted))
             };
-            el = el.gap(px(5.0)).child(label).child(icon);
+            if align_right {
+                el = el.gap(px(5.0)).child(icon).child(label);
+            } else {
+                el = el.gap(px(5.0)).child(label).child(icon);
+            }
 
             if let Some(w) = width {
                 el = el.w(px(w)).flex_none();
@@ -413,7 +439,7 @@ fn render_table_header(
             el
         };
 
-    // Single unified right-aligned "+/−" header with trailing sort chevron
+    // Single unified right-aligned "+/−" header with leading sort chevron so "+/−" sits flush over column values
     let size_active = sort.by == SortColumn::Size;
     let size_hdr = div()
         .id("hdr-size")
@@ -433,7 +459,6 @@ fn render_table_header(
         .on_click(cx.listener(|this, _, _, cx| {
             this.pick_sort(SortColumn::Size, cx);
         }))
-        .child("+/−")
         .when(size_active, |s| {
             s.child(
                 div()
@@ -455,22 +480,24 @@ fn render_table_header(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .opacity(0.65)
-                    .group_hover("hdr-grp-size", |g| g.opacity(1.0))
+                    .opacity(0.0)
+                    .group_hover("hdr-grp-size", |g| g.opacity(0.85))
                     .child(sort_arrows_icon(10.0, t.muted)),
             )
-        });
+        })
+        .child("+/−");
 
+    let is_glass = crate::theme::current_material().is_glass();
     let mut row = div()
         .w_full()
-        .h(px(32.0))
-        .px_6()
+        .h(px(34.0))
+        .px(if is_glass { px(27.0) } else { px(24.0) })
         .flex()
         .flex_row()
         .items_center()
         .gap_5()
         .border_b_1()
-        .border_color(t.border)
+        .border_color(if is_glass { t.divider } else { t.border })
         .child(hdr_btn(SortColumn::Status, Some(COL_STATUS), false, cx))
         .child(hdr_btn(SortColumn::Repo, Some(COL_REPO), false, cx))
         .child(hdr_btn(SortColumn::Number, Some(COL_NUM), true, cx))
@@ -574,9 +601,11 @@ fn render_table_body(
     let count = app.filtered.len();
     let scroll_handle = app.list_scroll_handle.clone();
 
+    let is_glass = crate::theme::current_material().is_glass();
     div()
         .flex_1()
         .w_full()
+        .when(is_glass, |s| s.py_1())
         .overflow_hidden()
         .child(
             uniform_list(
@@ -640,23 +669,36 @@ fn render_pr_row(
         t.text
     };
 
+    let is_glass = crate::theme::current_material().is_glass();
     let mut row = div()
         .id(ix)
         .relative()
-        .w_full()
-        .h(px(38.0))
-        .px_6()
+        .size_full()
+        // Keep identical 1px border on EVERY glass row (transparent when unselected) so
+        // row text never shifts horizontally by 1px on selection, and 16px inner padding
+        // gives truncated titles generous breathing room in split preview.
+        .when(is_glass, |s| {
+            s.px_4()
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(if selected {
+                    t.row_selected_border()
+                } else {
+                    TRANSPARENT
+                })
+        })
+        .when(!is_glass, |s| {
+            s.px_6().border_b_1().border_color(t.divider)
+        })
         .flex()
         .flex_row()
         .items_center()
         .gap_5()
         .cursor_pointer()
-        .border_b_1()
-        .border_color(t.divider)
-        .bg(if selected {
-            t.row_selected_bg()
-        } else {
-            TRANSPARENT
+        .when(selected, |s| s.bg(t.row_selected_fill()))
+        .when(!selected, |s| s.bg(TRANSPARENT))
+        .when(selected && is_glass, |s| {
+            s.shadow(t.row_selected_shadow())
         })
         .when(!selected && pointer_active, |s| {
             s.hover(move |h| h.bg(t.row_hover_bg()))
@@ -843,7 +885,12 @@ fn render_pr_row(
         row = row.child(stats_el);
     }
 
-    row.into_any_element()
+    div()
+        .w_full()
+        .h(px(38.0))
+        .when(is_glass, |s| s.px(px(10.0)).py(px(1.5)))
+        .child(row)
+        .into_any_element()
 }
 
 fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
@@ -874,23 +921,23 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
         .gap_2()
         .child(
             div()
-                .text_xs()
+                .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(t.muted)
+                .text_color(t.text_secondary)
                 .child(count_text),
         );
 
     if !org_label.is_empty() {
         left = left
-            .child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
+            .child(div().text_size(px(12.0)).text_color(t.faint).child("·"))
             .child(
                 div()
                     .max_w(px(280.0))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_xs()
-                    .text_color(t.faint)
+                    .text_size(px(12.0))
+                    .text_color(t.muted)
                     .child(org_label),
             );
     }
@@ -901,8 +948,8 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
         format!("Sorted by {}", app.sort.by.name())
     };
     left = left
-        .child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
-        .child(div().text_xs().text_color(t.faint).child(sort_desc));
+        .child(div().text_size(px(12.0)).text_color(t.faint).child("·"))
+        .child(div().text_size(px(12.0)).text_color(t.muted).child(sort_desc));
 
     if let Some(status) = &app.action_status {
         let is_err = status.starts_with("Error");
@@ -946,25 +993,25 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
             .gap_1p5()
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .line_height(px(14.0))
-                    .text_color(t.faint)
+                    .text_color(t.muted)
                     .child(desc),
             )
             .child(
                 div()
-                    .h(px(18.0))
-                    .min_w(px(18.0))
+                    .h(px(20.0))
+                    .min_w(px(20.0))
                     .px_1p5()
                     .rounded_sm()
                     .bg(t.keycap_bg)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(10.5))
+                    .text_size(px(11.0))
                     .line_height(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.muted)
+                    .text_color(t.text_secondary)
                     .child(k),
             )
     };
@@ -985,17 +1032,17 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
         ))
         .child(hint("Shortcuts", "?"));
 
+    let is_glass = crate::theme::current_material().is_glass();
     div()
         .w_full()
         .h(px(32.0))
-        .px_6()
+        .px(if is_glass { px(16.0) } else { px(24.0) })
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
         .bg(t.footer_bg())
-        .border_t_1()
-        .border_color(t.border)
+        .when(!is_glass, |s| s.border_t_1().border_color(t.border))
         .child(left)
         .child(right)
         .into_any_element()
@@ -1099,9 +1146,11 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
                 .id("help-card")
                 .on_click(|_, _, _| {})
                 .p_6()
-                .bg(t.surface)
+                .rounded_xl()
+                .bg(t.modal_surface)
                 .border_1()
                 .border_color(t.border_strong)
+                .shadow(t.modal_shadow())
                 .flex()
                 .flex_col()
                 .gap_5()

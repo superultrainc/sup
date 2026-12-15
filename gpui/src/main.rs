@@ -194,6 +194,11 @@ fn main() {
             let Ok(handle) = task.await else {
                 return;
             };
+            if interactive {
+                let _ = cx.update(|_| {
+                    macos_app::sync_native_window_materials();
+                });
+            }
             #[cfg(feature = "screenshot")]
             if let Some(out_path) = screenshot_path {
                 let wait_ms = std::env::var("SUP_SCREENSHOT_WAIT_MS")

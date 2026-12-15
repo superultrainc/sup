@@ -14,7 +14,7 @@ use gpui::{
 use crate::assets::{check_icon, comment_icon};
 use crate::diffparse::{DiffFile, DiffLine, DiffLineKind};
 use crate::model::{PrDetail, ReviewThread, login};
-use crate::theme::current_theme;
+use crate::theme::{TRANSPARENT, current_theme};
 use crate::ui::SupApp;
 use crate::ui::pr_view::rel_time;
 
@@ -44,7 +44,7 @@ impl DiffLayout {
     }
 }
 
-const FILE_TREE_W: f32 = 216.0;
+const FILE_TREE_W: f32 = 244.0;
 
 #[derive(Clone)]
 pub enum DiffRow {
@@ -329,6 +329,9 @@ impl DiffViewState {
             }
         }
 
+        if !rows.is_empty() {
+            rows.push(DiffRow::Spacer);
+        }
         self.rows = rows;
         self.file_marks = file_marks;
         self.thread_marks = thread_marks;
@@ -488,12 +491,15 @@ pub fn render_diff_tab(
     )
     .size_full();
 
+    let is_glass = crate::theme::current_material().is_glass();
+    let t = current_theme();
     // Edge-to-edge flush diff canvas (zero outer padding; runs straight to tree & window edges)
     let main_diff = div()
         .flex_1()
         .min_w_0()
         .h_full()
-        .bg(current_theme().diff_bg())
+        .when(is_glass, |s| s.rounded_br(px(13.0)))
+        .bg(t.diff_bg())
         .child(list_el);
 
     let body = if show_tree {
@@ -535,19 +541,24 @@ fn render_diff_toolbar(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let t = current_theme();
-    // Match the All/Mine/Reviews segmented picker design from the main list
+    // Match the capsule glass All/Mine/Reviews segmented picker design from the main list
     let seg_btn = |id: &'static str, label: &'static str, active: bool| {
         div()
             .id(id)
             .cursor_pointer()
-            .h(px(22.0))
-            .px_3()
-            .rounded_md()
-            .when(active, |s| s.bg(t.surface_alt))
+            .h(px(24.0))
+            .px_3p5()
+            .rounded_full()
+            .when(active, |s| {
+                s.bg(t.pill_active_bg())
+                    .border_1()
+                    .border_color(t.glass_rim)
+                    .shadow(t.pill_shadow())
+            })
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(12.0))
+            .text_size(px(12.5))
             .line_height(px(14.0))
             .font_weight(if active {
                 gpui::FontWeight::SEMIBOLD
@@ -564,7 +575,7 @@ fn render_diff_toolbar(
 
     div()
         .w_full()
-        .h(px(38.0))
+        .h(px(40.0))
         .px_6()
         .border_b_1()
         .border_color(current_theme().border)
@@ -593,10 +604,11 @@ fn render_diff_toolbar(
                 .child(
                     div()
                         .p(px(3.0))
-                        .rounded_lg()
-                        .bg(t.surface)
-                        .border_1()
-                        .border_color(t.border)
+                        .rounded_full()
+                        .bg(t.chrome_surface())
+                        .when(!crate::theme::current_material().is_glass(), |s| {
+                            s.border_1().border_color(t.border)
+                        })
                         .flex()
                         .items_center()
                         .gap(px(2.0))
@@ -662,6 +674,8 @@ fn render_file_tree(
         }
     }
 
+    let t = current_theme();
+    let is_glass = crate::theme::current_material().is_glass();
     let mut list_col = div().flex().flex_col().gap_0p5().w_full();
     let mut prev_dir = String::new();
 
@@ -682,13 +696,13 @@ fn render_file_tree(
         if !dir.is_empty() && dir != prev_dir {
             list_col = list_col.child(
                 div()
-                    .pl_6()
+                    .pl(if is_glass { px(16.0) } else { px(24.0) })
                     .pr_3()
                     .pt_2()
                     .pb_0p5()
                     .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(current_theme().faint)
+                    .text_color(t.faint)
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
@@ -707,18 +721,28 @@ fn render_file_tree(
                 .relative()
                 .cursor_pointer()
                 .h(px(30.0))
-                .pl_6()
-                .pr_3()
+                .when(is_glass, |s| {
+                    s.mx_2()
+                        .px_2()
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(if selected {
+                            t.row_selected_border()
+                        } else {
+                            TRANSPARENT
+                        })
+                })
+                .when(!is_glass, |s| s.pl_6().pr_3())
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .bg(if selected {
-                    current_theme().row_selected
-                } else {
-                    current_theme().surface
+                .when(selected, |s| s.bg(t.row_selected_fill()))
+                .when(!selected, |s| s.bg(TRANSPARENT))
+                .when(selected && is_glass, |s| {
+                    s.shadow(t.row_selected_shadow())
                 })
-                .when(!selected, |s| s.hover(|h| h.bg(current_theme().surface_hover)))
+                .when(!selected, |s| s.hover(move |h| h.bg(t.row_hover_bg())))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(v) = this.detail.as_ref() {
                         v.diff.jump_to_file(i);
@@ -805,18 +829,19 @@ fn render_file_tree(
         .flex_none()
         .h_full()
         .overflow_y_scroll()
-        .bg(current_theme().chrome_surface())
+        .when(is_glass, |s| s.rounded_bl(px(12.0)))
+        .bg(if is_glass { TRANSPARENT } else { t.surface })
         .border_r_1()
-        .border_color(current_theme().border)
-        .py_2()
+        .border_color(t.border)
+        .py_2p5()
         .child(
             div()
-                .pl_6()
+                .pl(if is_glass { px(16.0) } else { px(24.0) })
                 .pr_3()
                 .pb_2()
-                .text_size(px(11.0))
+                .text_size(px(10.5))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(current_theme().muted)
+                .text_color(t.muted)
                 .child("FILES"),
         )
         .child(list_col)
@@ -1115,8 +1140,8 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
     let mut el = div()
         .flex_1()
         .min_w_0()
-        .text_size(px(12.0))
-        .line_height(px(19.0))
+        .text_size(px(13.0))
+        .line_height(px(21.0))
         .font_family("Menlo")
         .text_color(current_theme().text);
 
@@ -1377,13 +1402,13 @@ fn render_inline_diff_thread(
     let mut inner = div()
         .w_full()
         .px_4()
-        .py_2p5()
+        .py_3()
         .bg(th.surface)
         .border_y_1()
-        .border_color(th.border_strong)
+        .border_color(th.border)
         .flex()
         .flex_col()
-        .gap_2();
+        .gap_2p5();
 
     for (idx, c) in t.comments.nodes.iter().enumerate() {
         inner = inner.child(
@@ -1465,25 +1490,25 @@ fn render_inline_diff_thread(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .h(px(28.0))
-                    .px_2p5()
-                    .bg(th.bg)
+                    .h(px(30.0))
+                    .px_3()
+                    .bg(th.chrome_surface())
                     .border_1()
-                    .border_color(th.border_strong)
+                    .border_color(th.border)
                     .flex()
                     .items_center()
                     .justify_between()
                     .child(div().text_xs().text_color(th.muted).child("Reply…"))
-                    .child(div().text_size(px(10.5)).text_color(th.faint).child("⌘↵")),
+                    .child(div().text_size(px(11.0)).text_color(th.faint).child("⌘↵")),
             )
             .child(
                 div()
-                    .w(px(72.0))
-                    .h(px(28.0))
+                    .w(px(78.0))
+                    .h(px(30.0))
                     .flex_none()
-                    .bg(th.surface_alt)
+                    .bg(th.control_bg())
                     .border_1()
-                    .border_color(th.border_strong)
+                    .border_color(th.border)
                     .flex()
                     .items_center()
                     .justify_center()

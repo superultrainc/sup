@@ -11,32 +11,12 @@ use gpui::{
 use crate::github::ReviewerCandidate;
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::sort::SortColumn;
-use crate::theme::{REX_THEMES, RexThemeSpec, current_theme, hex};
+use crate::theme::{REX_THEMES, RexThemeSpec, TRANSPARENT, current_theme, hex};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
 
 fn modal_shadow() -> Vec<gpui::BoxShadow> {
-    let is_dark = current_theme().is_dark;
-    // Matches Superwhisper macOS modal elevation:
-    // WarningModalView / PaywallModalView (.shadow(color: .black.opacity(0.25), radius: 20, y: 10))
-    // + PanelStyle tight contact shadow (.shadow(color: .black.opacity(0.4), radius: 1)).
-    let (a_main, a_tight) = if is_dark { (0.48, 0.36) } else { (0.25, 0.14) };
-    vec![
-        gpui::BoxShadow {
-            color: gpui::hsla(0.0, 0.0, 0.0, a_main),
-            offset: gpui::point(px(0.0), px(10.0)),
-            blur_radius: px(20.0),
-            spread_radius: px(0.0),
-            inset: false,
-        },
-        gpui::BoxShadow {
-            color: gpui::hsla(0.0, 0.0, 0.0, a_tight),
-            offset: gpui::point(px(0.0), px(1.0)),
-            blur_radius: px(2.0),
-            spread_radius: px(0.0),
-            inset: false,
-        },
-    ]
+    current_theme().modal_shadow()
 }
 
 // ---------------------------------------------------------------------------
@@ -593,13 +573,13 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             actions.push(PaletteItem {
                 section: "Actions",
                 label: "Open pull request".into(),
-                shortcut: "Enter",
+                shortcut: "↩",
                 action: PaletteAction::OpenPr,
             });
             actions.push(PaletteItem {
                 section: "Actions",
                 label: "Open diff (Files changed)".into(),
-                shortcut: "d",
+                shortcut: "D",
                 action: PaletteAction::OpenDiff,
             });
         }
@@ -612,63 +592,63 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
         actions.push(PaletteItem {
             section: "Actions",
             label: "Merge pull request".into(),
-            shortcut: "m",
+            shortcut: "M",
             action: PaletteAction::MergePr,
         });
         actions.push(PaletteItem {
             section: "Actions",
             label: "Approve pull request".into(),
-            shortcut: "A",
+            shortcut: "⇧A",
             action: PaletteAction::ApprovePr,
         });
         actions.push(PaletteItem {
             section: "Actions",
             label: "Request changes".into(),
-            shortcut: "D",
+            shortcut: "⇧D",
             action: PaletteAction::RequestChanges,
         });
         actions.push(PaletteItem {
             section: "Actions",
             label: "Comment on pull request".into(),
-            shortcut: "M",
+            shortcut: "⇧M",
             action: PaletteAction::CommentPr,
         });
         if in_detail {
             actions.push(PaletteItem {
                 section: "Actions",
                 label: "Edit reviewers".into(),
-                shortcut: "r",
+                shortcut: "R",
                 action: PaletteAction::EditReviewers,
             });
             actions.push(PaletteItem {
                 section: "Actions",
                 label: "View images full size".into(),
-                shortcut: "i",
+                shortcut: "I",
                 action: PaletteAction::OpenGallery,
             });
         }
         actions.push(PaletteItem {
             section: "Actions",
             label: draft_label.into(),
-            shortcut: "W",
+            shortcut: "⇧W",
             action: PaletteAction::ToggleDraft,
         });
         actions.push(PaletteItem {
             section: "Actions",
             label: "Close pull request".into(),
-            shortcut: "X",
+            shortcut: "⇧X",
             action: PaletteAction::ClosePr,
         });
         actions.push(PaletteItem {
             section: "Actions",
             label: "Open in browser".into(),
-            shortcut: "o",
+            shortcut: "O",
             action: PaletteAction::OpenInBrowser,
         });
         actions.push(PaletteItem {
             section: "Actions",
             label: "Copy PR link".into(),
-            shortcut: "c",
+            shortcut: "C",
             action: PaletteAction::CopyLink,
         });
     }
@@ -714,7 +694,7 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
         actions.push(PaletteItem {
             section: "Actions",
             label: "Open all filtered PRs in browser".into(),
-            shortcut: "O",
+            shortcut: "⇧O",
             action: PaletteAction::OpenAllInBrowser,
         });
         actions.push(PaletteItem {
@@ -923,22 +903,22 @@ pub fn render_palette_modal(
                     &it.action,
                     PaletteAction::SelectMaterial(id) if *id == crate::theme::current_material().id
                 );
+            let t = current_theme();
             list_col = list_col.child(
                 div()
                     .id(("pal-item", idx))
                     .relative()
                     .cursor_pointer()
                     .h(px(34.0))
-                    .px_4()
+                    .mx(px(10.0))
+                    .px_3()
+                    .rounded(px(9.0))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .bg(if selected {
-                        current_theme().row_selected
-                    } else {
-                        current_theme().surface
-                    })
-                    .when(!selected, |s| s.hover(|h| h.bg(current_theme().surface_hover)))
+                    .when(selected, |s| s.bg(t.row_selected_fill()))
+                    .when(!selected, |s| s.bg(TRANSPARENT))
+                    .when(!selected, |s| s.hover(move |h| h.bg(t.row_hover_bg())))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.palette = None;
                         this.run_palette_action(action.clone(), cx);
@@ -964,9 +944,9 @@ pub fn render_palette_modal(
                                         gpui::FontWeight::NORMAL
                                     })
                                     .text_color(if selected {
-                                        current_theme().text_bright
+                                        t.text_bright
                                     } else {
-                                        current_theme().text
+                                        t.text
                                     })
                                     .child(it.label.clone()),
                             ),
@@ -976,22 +956,25 @@ pub fn render_palette_modal(
                             div()
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(current_theme().accent)
+                                .text_color(t.accent)
                                 .child("Active"),
                         )
                     })
                     .when(!it.shortcut.is_empty(), |s| {
                         s.child(
                             div()
+                                .h(px(21.0))
+                                .min_w(px(24.0))
                                 .px_1p5()
-                                .py_0p5()
-                                .rounded_xs()
-                                .bg(current_theme().chip_bg)
-                                .border_1()
-                                .border_color(current_theme().border)
-                                .text_size(px(10.5))
-                                .font_family("Menlo")
-                                .text_color(current_theme().muted)
+                                .rounded_sm()
+                                .bg(t.keycap_bg)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(11.0))
+                                .line_height(px(12.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
                                 .child(it.shortcut),
                         )
                     }),
@@ -1017,8 +1000,8 @@ pub fn render_palette_modal(
                 .id("palette-card")
                 .on_click(|_, _, _| {})
                 .w(px(580.0))
-                .rounded_xl()
-                .bg(current_theme().surface)
+                .rounded(px(16.0))
+                .bg(current_theme().modal_surface)
                 .border_1()
                 .border_color(current_theme().border_strong)
                 .shadow(modal_shadow())
@@ -1027,10 +1010,11 @@ pub fn render_palette_modal(
                 .flex_col()
                 .child(
                     div()
-                        .px_4()
+                        .pl_5()
+                        .pr_4()
                         .py_3()
-                        .rounded_t(px(11.0))
-                        .bg(current_theme().bg)
+                        .rounded_t(px(15.0))
+                        .bg(current_theme().modal_surface_alt)
                         .border_b_1()
                         .border_color(current_theme().border)
                         .flex()
@@ -1043,11 +1027,11 @@ pub fn render_palette_modal(
                                 .items_center()
                                 .child(
                                     div()
-                                        .mr(px(1.5))
-                                        .w(px(1.5))
+                                        .mr_1p5()
+                                        .w(px(2.0))
                                         .h(px(16.0))
-                                        .rounded_xs()
-                                        .bg(current_theme().accent),
+                                        .rounded_full()
+                                        .bg(current_theme().blue),
                                 )
                                 .child(
                                     div()
@@ -1068,11 +1052,11 @@ pub fn render_palette_modal(
                                 )
                                 .child(
                                     div()
-                                        .ml(px(1.5))
-                                        .w(px(1.5))
+                                        .ml_1()
+                                        .w(px(2.0))
                                         .h(px(16.0))
-                                        .rounded_xs()
-                                        .bg(current_theme().accent),
+                                        .rounded_full()
+                                        .bg(current_theme().blue),
                                 )
                         })
                         .child(
@@ -1083,21 +1067,57 @@ pub fn render_palette_modal(
                         ),
                 )
                 .child(list_col)
-                .child(
+                .child({
+                    let t = current_theme();
+                    let fhint = |desc: &'static str, k: &'static str| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .line_height(px(14.0))
+                                    .text_color(t.muted)
+                                    .child(desc),
+                            )
+                            .child(
+                                div()
+                                    .h(px(18.0))
+                                    .min_w(px(18.0))
+                                    .px_1p5()
+                                    .rounded_sm()
+                                    .bg(t.keycap_bg)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(10.5))
+                                    .line_height(px(12.0))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(t.text_secondary)
+                                    .child(k),
+                            )
+                    };
                     div()
                         .px_4()
                         .py_2()
-                        .rounded_b(px(11.0))
-                        .bg(current_theme().surface_alt)
+                        .rounded_b(px(15.0))
+                        .bg(t.modal_surface_alt)
                         .border_t_1()
-                        .border_color(current_theme().border)
+                        .border_color(t.border)
                         .flex()
+                        .items_center()
                         .justify_between()
-                        .text_xs()
-                        .text_color(current_theme().faint)
-                        .child("↑↓ Select · Enter Run")
-                        .child("Esc Close"),
-                ),
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_4()
+                                .child(fhint("Select", "↑↓"))
+                                .child(fhint("Run", "↩")),
+                        )
+                        .child(fhint("Close", "Esc"))
+                }),
         )
         .into_any_element()
 }
@@ -1409,7 +1429,7 @@ pub fn render_merge_modal(
                 .on_click(|_, _, _| {})
                 .w(px(520.0))
                 .rounded_xl()
-                .bg(current_theme().surface)
+                .bg(current_theme().modal_surface)
                 .border_1()
                 .border_color(current_theme().border_strong)
                 .shadow(modal_shadow())
@@ -1487,7 +1507,7 @@ pub fn render_confirm_modal(
                 .on_click(|_, _, _| {})
                 .w(px(460.0))
                 .rounded_xl()
-                .bg(current_theme().surface)
+                .bg(current_theme().modal_surface)
                 .border_1()
                 .border_color(current_theme().border_strong)
                 .shadow(modal_shadow())
@@ -1650,7 +1670,7 @@ pub fn render_comment_modal(
                 .on_click(|_, _, _| {})
                 .w(px(580.0))
                 .rounded_xl()
-                .bg(current_theme().surface)
+                .bg(current_theme().modal_surface)
                 .border_1()
                 .border_color(current_theme().border_strong)
                 .shadow(modal_shadow())
@@ -1926,7 +1946,7 @@ pub fn render_picker_modal(
                 .on_click(|_, _, _| {})
                 .w(px(540.0))
                 .rounded_xl()
-                .bg(current_theme().surface)
+                .bg(current_theme().modal_surface)
                 .border_1()
                 .border_color(current_theme().border_strong)
                 .shadow(modal_shadow())
@@ -2172,7 +2192,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                 .on_click(|_, _, _| {})
                 .w(px(460.0))
                 .rounded_xl()
-                .bg(t.surface)
+                .bg(t.modal_surface)
                 .border_1()
                 .border_color(t.border_strong)
                 .shadow(modal_shadow())
@@ -2238,7 +2258,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                         .px_4()
                         .h(px(32.0))
                         .rounded_b(px(11.0))
-                        .bg(t.surface_alt)
+                        .bg(t.modal_surface_alt)
                         .border_t_1()
                         .border_color(t.border)
                         .flex()

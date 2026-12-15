@@ -308,6 +308,13 @@ fn render_top_bar(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
             })),
         )
         .child(
+            filter_btn("btn-palette", "Commands", "⌘K", app.palette.is_some()).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.open_palette(cx);
+                }),
+            ),
+        )
+        .child(
             filter_btn("btn-refresh", "Refresh", "R", app.refreshing).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.start_refresh(cx);
@@ -416,8 +423,8 @@ fn render_table_header(
         .border_b_1()
         .border_color(DARK.border)
         .child(hdr_btn(SortColumn::Status, Some(106.0), false, cx))
-        .child(hdr_btn(SortColumn::Number, Some(56.0), true, cx))
         .child(hdr_btn(SortColumn::Repo, Some(124.0), false, cx))
+        .child(hdr_btn(SortColumn::Number, Some(56.0), true, cx))
         .child(hdr_btn(SortColumn::Title, None, false, cx));
 
     if show_author {
@@ -627,7 +634,24 @@ fn render_pr_row(
                     ),
             ),
         )
-        // PR number
+        // Repository
+        .child(
+            div()
+                .w(px(124.0))
+                .flex_none()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(12.5))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if selected {
+                    DARK.text
+                } else {
+                    DARK.muted
+                })
+                .child(pr.repository.name.clone()),
+        )
+        // PR number (directly left of title)
         .child(
             div()
                 .w(px(56.0))
@@ -647,23 +671,6 @@ fn render_pr_row(
                     DARK.faint
                 })
                 .child(format!("#{}", pr.number)),
-        )
-        // Repository
-        .child(
-            div()
-                .w(px(124.0))
-                .flex_none()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_size(px(12.5))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(if selected {
-                    DARK.text
-                } else {
-                    DARK.muted
-                })
-                .child(pr.repository.name.clone()),
         )
         // Title (primary typographic anchor)
         .child(
@@ -831,6 +838,24 @@ fn render_footer(app: &SupApp, _cx: &mut Context<SupApp>) -> AnyElement {
                 .text_color(DARK.amber)
                 .child("Refreshing…"),
         );
+    } else if app.warm_in_flight > 0 && app.warm_total > 0 {
+        left = left.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(DARK.amber))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(DARK.muted)
+                        .child(format!(
+                            "Warming cache {}/{}",
+                            app.warm_done.min(app.warm_total),
+                            app.warm_total
+                        )),
+                ),
+        );
     } else if let Some(fresh) = app.freshness_text() {
         left = left.child(
             div()
@@ -856,10 +881,10 @@ fn render_footer(app: &SupApp, _cx: &mut Context<SupApp>) -> AnyElement {
         .flex_row()
         .items_center()
         .gap_3()
-        .child(hint("j/k", "Move"))
+        .child(hint("⌘K", "Commands"))
         .child(hint("/", "Filter"))
-        .child(hint("s", "Status"))
-        .child(hint("p", "Repo"))
+        .child(hint("Space", "Preview"))
+        .child(hint("m", "Merge"))
         .child(hint("Enter", "Open"))
         .child(hint("?", "Shortcuts"));
 

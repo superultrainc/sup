@@ -15,15 +15,15 @@ Status legend: **done**, **todo**, **dropped** (with reason).
 | Open PR from CLI arg (`42`, `owner/repo#42`, `repo 42`, URL) | Ported `openarg` parser (`openarg.rs`) + opens directly into PR view | done | Stage a/b |
 | `sup --zsh-completion` / `--complete` | Ported `completions()` logic in `openarg.rs` + CLI flags | done | Stage a |
 | `sup update` / daily update check | Dropped | dropped | Desktop app updates are handled separately from Go binary self-update |
-| `SUP_SELECTION_FILE` shell auto-cd wrapper | Kept for CLI checkout invocation + desktop status pill with checked-out path | todo | Stage d |
+| `SUP_SELECTION_FILE` shell auto-cd wrapper | Kept for CLI checkout invocation + desktop status pill with checked-out path (`github.rs`, `ui/mod.rs`) | done | Stage d |
 
 ## PR List (Stage a)
 
 | TUI Feature | GPUI Equivalent | Status | Notes |
 |---|---|---|---|
-| Tabular PR list (`STATUS`, `#`, `REPO`, `TITLE`, `AUTHOR`, `REVIEWER`, `BRANCH`, `+/-`) | Virtualized `uniform_list` table with Cinder Peak palette & responsive column hiding | done | Stage a |
+| Tabular PR list (`STATUS`, `REPO`, `#`, `TITLE`, `AUTHOR`, `REVIEWER`, `BRANCH`, `+/-`) | Virtualized `uniform_list` table with Cinder Peak palette & responsive column hiding; `#` placed directly left of `TITLE` | done | Stage a |
 | Status badges (`Draft`, `Approved`, `Denied`, `Commented`, `Review`, `Open`, `Loading`, `Merging`) | Rounded dot-pill badges without TUI square brackets, matching TUI semantics & rank | done | Stage a |
-| Sort by any column (natural + reverse toggle, header `↓`/`↑` marker) | Clickable column headers + `SortState` (drafts-last default); palette entries in Stage d | done | Stage a |
+| Sort by any column (natural + reverse toggle, header `↓`/`↑` marker) | Clickable column headers + `SortState` (drafts-last default) + command palette sort entries | done | Stage a/d |
 | Composable filtering: `/`, `#repo`, `@reviewer`, `!author`, status name, free text | Inline filter bar (`/`), AND-composed filter logic ported 1:1 from `main.go` (`filter.rs`) | done | Stage a |
 | Quick filter keys: `s`/`S` status cycle, `p`/`P` repo cycle, `a` my PRs, `r` my reviews, `Esc` clear | Same keybindings + clickable toolbar filter buttons & chips | done | Stage a |
 | Keyboard navigation: `j`/`k`/`↓`/`↑`, `g`/`G`, `Enter`/`v`, `d` | Same keybindings with auto-scroll into view | done | Stage a |
@@ -65,21 +65,21 @@ Status legend: **done**, **todo**, **dropped** (with reason).
 
 | TUI Feature | GPUI Equivalent | Status | Notes |
 |---|---|---|---|
-| Command palette (`ctrl+k` / `cmd+k`, substring filter, sections, sort & repo jump commands) | GPUI modal command palette (`ctrl+k` and `cmd+k`) | todo | Stage d |
-| Checkout PR (palette-only, find local clone via `SUP_DEV_DIR`/default dirs, worktree detection, `gh pr checkout`) | Async checkout command with status pill (and `SUP_SELECTION_FILE` support) | todo | Stage d |
-| Merge PR modal (`m`: allowed methods respecting repo + branch protection/rulesets, delete branch `b`, auto-merge `a`, admin bypass `!`, REST merge + `merge-async` polling + `gh pr merge` merge-queue fallback) | Full GPUI merge modal with keyboard & click controls + background merge tracking | todo | Stage d |
+| Command palette (`ctrl+k` / `cmd+k`, substring filter, sections, sort & repo jump commands) | GPUI modal command palette (`ctrl+k` and `cmd+k`) in `ui/modals.rs` | done | Stage d |
+| Checkout PR (palette-only, find local clone via `SUP_DEV_DIR`/default dirs, worktree detection, `gh pr checkout`) | Async checkout command with status pill & `SUP_SELECTION_FILE` support (`github.rs`, `ui/mod.rs`) | done | Stage d |
+| Merge PR modal (`m`: allowed methods respecting repo + branch protection/rulesets, delete branch `b`, auto-merge `a`, admin bypass `!`, REST merge + `merge-async` polling + `gh pr merge` merge-queue fallback) | Full GPUI merge modal with keyboard & click controls + background merge tracking (`ui/modals.rs`, `github.rs`) | done | Stage d |
 | Open in browser (`o` current PR, `O` all filtered PRs) & Copy link (`c`) | Native `open -g` + GPUI clipboard (`cx.write_to_clipboard`) | done | Stage a/b |
-| Review actions: Approve (`A` + confirm), Request changes (`D` modal), Comment (`M` modal) with `@` mention completion & draft persistence | GPUI confirm modal + multiline comment editor modal with `@` completion | todo | Stage d |
-| Draft/Ready toggle (`W` + confirm) and Close PR (`X` + confirm) | GPUI confirm modal + GraphQL/REST mutations | todo | Stage d |
-| Reviewer picker modal (`r` in PR view, cached people per org, multi-select `space`, optimistic update) | GPUI reviewer picker modal with search, checkboxes & optimistic updates | todo | Stage d |
+| Review actions: Approve (`A` + confirm), Request changes (`D` modal), Comment (`M` modal) with `@` mention completion & draft persistence | GPUI confirm modal + multiline comment editor modal with `@` completion & per-PR drafts (`ui/modals.rs`) | done | Stage d |
+| Draft/Ready toggle (`W` + confirm) and Close PR (`X` + confirm) | GPUI confirm modal + GraphQL/REST mutations (`ui/modals.rs`, `github.rs`) | done | Stage d |
+| Reviewer picker modal (`r` in PR view, cached people per org, multi-select `space`, optimistic update) | GPUI reviewer picker modal with search, checkboxes & optimistic updates (`ui/modals.rs`, `cache.rs`) | done | Stage d |
 
 ## Cache, Refresh & Warm-up (Stage e)
 
 | TUI Feature | GPUI Equivalent | Status | Notes |
 |---|---|---|---|
-| Shared disk cache (`~/.cache/sup/prs.json`, `meta.json`, `prs/<key>.json`, `people/<owner>.json`, `img/<sha1>`) | `prs.json`, `meta.json`, `img/<sha1>` done; `prs/<key>.json` & `people/<owner>.json` in Stage e | todo | Stage e |
-| Two-step refresh: parallel shard discovery (desc+asc) → partial rows → aliased batch fetch of changed/new PRs → prune closed | Implemented in `ui/mod.rs` + `github.rs`; coalesced saves & timers in Stage e | todo | Stage e |
-| Coalesced list cache saves (`500ms` debounce) | Debounced background disk save | todo | Stage e |
-| Auto-refresh (every 2m) + focus refresh (after 30s) + freshness footer | GPUI timers + window activation observer | todo | Stage e |
-| Hover prefetch (`150ms` cursor rest) + background warm-up (6 concurrent, nearest cursor first, raw patch only until opened) | Background warm queue & hover debounce in `cache.rs` | todo | Stage e |
-| Disk cache pruning (14 days max age for PRs and images) | Background startup prune task | todo | Stage e |
+| Shared disk cache (`~/.cache/sup/prs.json`, `meta.json`, `prs/<key>.json`, `people/<owner>.json`, `img/<sha1>`) | Shared schema & paths matching Go TUI (`cache.rs`, `images.rs`) | done | Stage e |
+| Two-step refresh: parallel shard discovery (desc+asc) → partial rows → aliased batch fetch of changed/new PRs → prune closed | Implemented in `ui/mod.rs` + `github.rs` using dedicated blocking I/O threads | done | Stage a/e |
+| Coalesced list cache saves (`500ms` debounce) | Debounced background atomic write (`mark_prs_dirty`, `save_cached_prs`) | done | Stage e |
+| Auto-refresh (every 2m) + focus refresh (after 30s) + freshness footer | GPUI periodic timers (`2m` refresh, `30s` clock tick) + window activation focus refresh | done | Stage e |
+| Hover prefetch (`150ms` cursor rest) + background warm-up (6 concurrent, nearest cursor first, raw patch only until opened) | `schedule_hover_prefetch` + `enqueue_warm` / `pump_warm` + `build_warm_queue` (`cache.rs`, `ui/mod.rs`) | done | Stage e |
+| Disk cache pruning (14 days max age for PRs and images) | Background startup `prune_disk_caches()` task (`cache.rs`) | done | Stage e |

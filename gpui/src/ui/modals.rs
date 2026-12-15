@@ -1,0 +1,1964 @@
+//! Stage d modals & actions: Command Palette (ctrl+k / cmd+k), Merge Modal (m),
+//! Confirm Modal (A/W/X), Comment/Request-Changes Modal (M/D with @-completion), and Reviewer Picker (r).
+
+use std::collections::{HashMap, HashSet};
+
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
+    div, prelude::*, px,
+};
+
+use crate::github::ReviewerCandidate;
+use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
+use crate::sort::SortColumn;
+use crate::theme::DARK;
+use crate::ui::SupApp;
+use crate::ui::pr_view::{PrTab, latest_review_states};
+
+// ---------------------------------------------------------------------------
+// Merge logic (ported 1:1 from merge.go)
+// ---------------------------------------------------------------------------
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct MergeMethod {
+    pub id: &'static str,
+    pub label: &'static str,
+}
+
+pub const ALL_MERGE_METHODS: [MergeMethod; 3] = [
+    MergeMethod {
+        id: "SQUASH",
+        label: "Squash and merge",
+    },
+    MergeMethod {
+        id: "MERGE",
+        label: "Create a merge commit",
+    },
+    MergeMethod {
+        id: "REBASE",
+        label: "Rebase and merge",
+    },
+];
+
+pub fn branch_allows(d: &PrDetail, method_id: &str) -> bool {
+    let Some(b) = d.base_ref.as_ref() else {
+        return true;
+    };
+    if method_id == "MERGE"
+        && b.branch_protection_rule
+            .as_ref()
+            .is_some_and(|r| r.requires_linear_history)
+    {
+        return false;
+    }
+    for r in &b.rules.nodes {
+        if r.kind == "REQUIRED_LINEAR_HISTORY" && method_id == "MERGE" {
+            return false;
+        }
+        if r.kind == "PULL_REQUEST"
+            && let Some(params) = &r.parameters
+            && !params.allowed_merge_methods.is_empty()
+            && !params.allowed_merge_methods.iter().any(|m| m == method_id)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn allowed_merge_methods(d: &PrDetail) -> Vec<MergeMethod> {
+    let mut out = Vec::new();
+    for m in ALL_MERGE_METHODS {
+        let repo_ok = match m.id {
+            "SQUASH" => d.repository.squash_merge_allowed,
+            "MERGE" => d.repository.merge_commit_allowed,
+            "REBASE" => d.repository.rebase_merge_allowed,
+            _ => false,
+        };
+        if repo_ok && branch_allows(d, m.id) {
+            out.push(m);
+        }
+    }
+    out
+}
+
+pub fn merge_state(d: &PrDetail) -> (i8, &'static str) {
+    match d.merge_state_status.as_str() {
+        "CLEAN" => (1, "This branch has no conflicts and all requirements are met"),
+        "HAS_HOOKS" => (1, "Ready to merge (pre-receive hooks will run)"),
+        "UNSTABLE" => (0, "Some checks are failing or pending, but merging is allowed"),
+        "BEHIND" => (0, "This branch is out of date with the base branch"),
+        "BLOCKED" => (-1, "Merging is blocked: required reviews or checks aren't satisfied"),
+        "DIRTY" => (-1, "This branch has conflicts that must be resolved"),
+        "DRAFT" => (-1, "This pull request is still a draft"),
+        _ => (0, "Checking whether this branch can be merged…"),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MergeModalState {
+    pub pr: PR,
+    pub method: String,
+    pub delete_branch: bool,
+    pub auto: bool,
+    pub admin: bool,
+}
+
+impl MergeModalState {
+    pub fn new(pr: PR, detail: Option<&PrDetail>) -> Self {
+        let mut s = Self {
+            pr,
+            method: String::new(),
+            delete_branch: true,
+            auto: false,
+            admin: false,
+        };
+        if let Some(d) = detail {
+            s.method = d.repository.viewer_default_merge_method.clone();
+            s.auto = d.merge_state_status == "BLOCKED" && !d.viewer_can_merge_as_admin;
+        }
+        s
+    }
+
+    pub fn selected_method(&self, detail: Option<&PrDetail>) -> Option<MergeMethod> {
+        let d = detail?;
+        let methods = allowed_merge_methods(d);
+        let want = if self.method.is_empty() {
+            d.repository.viewer_default_merge_method.as_str()
+        } else {
+            self.method.as_str()
+        };
+        methods
+            .iter()
+            .copied()
+            .find(|m| m.id == want)
+            .or_else(|| methods.first().copied())
+    }
+
+    pub fn block_reason(&self, detail: Option<&PrDetail>) -> Option<String> {
+        let Some(d) = detail else {
+            return Some("Loading pull request…".to_string());
+        };
+        if d.state != "OPEN" {
+            return Some(format!("This pull request is {}", d.state.to_lowercase()));
+        }
+        if d.is_draft {
+            return Some("Draft: press W to mark it ready for review first".to_string());
+        }
+        if self.selected_method(Some(d)).is_none() {
+            return Some("This repository doesn't allow any merge method you can use".to_string());
+        }
+        match d.merge_state_status.as_str() {
+            "DIRTY" => Some("Resolve conflicts before merging".to_string()),
+            "BLOCKED" if !self.auto && !self.admin => {
+                Some("Blocked: enable auto-merge (a) or bypass as admin (!)".to_string())
+            }
+            _ => None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Confirm Modal (Approve, Draft/Ready, Close)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct ConfirmModalState {
+    pub action: String, // "approve", "draft", "ready", "close"
+    pub pr: PR,
+}
+
+impl ConfirmModalState {
+    pub fn title(&self) -> String {
+        match self.action.as_str() {
+            "approve" => format!("Approve PR #{}?", self.pr.number),
+            "draft" => format!("Convert PR #{} to draft?", self.pr.number),
+            "ready" => format!("Mark PR #{} ready for review?", self.pr.number),
+            "close" => format!("Close PR #{}?", self.pr.number),
+            _ => format!("Confirm action on PR #{}?", self.pr.number),
+        }
+    }
+
+    pub fn button_label(&self) -> &'static str {
+        match self.action.as_str() {
+            "approve" => "Approve",
+            "draft" => "Convert to draft",
+            "ready" => "Mark ready",
+            "close" => "Close pull request",
+            _ => "Confirm",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Comment / Request Changes Modal (with @-mention completion)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct CommentModalState {
+    pub action: String, // "comment" or "request-changes"
+    pub pr: PR,
+    pub body: String,
+    pub people: Vec<ReviewerCandidate>,
+    pub matches: Vec<ReviewerCandidate>,
+    pub pick: usize,
+}
+
+impl CommentModalState {
+    pub fn new(action: String, pr: PR, draft: String) -> Self {
+        Self {
+            action,
+            pr,
+            body: draft,
+            people: Vec::new(),
+            matches: Vec::new(),
+            pick: 0,
+        }
+    }
+
+    pub fn set_people(&mut self, cands: Vec<ReviewerCandidate>, d: Option<&PrDetail>, current_user: &str) {
+        let mut seen = HashSet::new();
+        if !current_user.is_empty() {
+            seen.insert(current_user.to_string());
+        }
+        let mut out = Vec::new();
+        let mut add = |id: String, team: bool| {
+            if !id.is_empty() && seen.insert(id.clone()) {
+                out.push(ReviewerCandidate {
+                    id,
+                    name: String::new(),
+                    team,
+                    suggested: false,
+                });
+            }
+        };
+        add(self.pr.author_login().to_string(), false);
+        if let Some(d) = d {
+            for c in &d.comments.nodes {
+                add(login(&c.author).to_string(), false);
+            }
+            for r in &d.reviews.nodes {
+                add(login(&r.author).to_string(), false);
+            }
+            for t in &d.review_threads.nodes {
+                for c in &t.comments.nodes {
+                    add(login(&c.author).to_string(), false);
+                }
+            }
+        }
+        let names: HashMap<&str, &str> = cands.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+        for p in &mut out {
+            if let Some(n) = names.get(p.id.as_str()) {
+                p.name = (*n).to_string();
+            }
+        }
+        for c in cands {
+            if !c.id.is_empty() && seen.insert(c.id.clone()) {
+                out.push(c);
+            }
+        }
+        self.people = out;
+        self.refresh_mentions();
+    }
+
+    pub fn mention_query(&self) -> Option<(&str, usize)> {
+        let bytes = self.body.as_bytes();
+        let mut i = bytes.len();
+        while i > 0 && is_login_byte(bytes[i - 1]) {
+            i -= 1;
+        }
+        if i == 0 || bytes[i - 1] != b'@' {
+            return None;
+        }
+        if i >= 2 {
+            let prev = bytes[i - 2] as char;
+            if !prev.is_whitespace() && !matches!(prev, '(' | '[' | '{' | '"' | '\'') {
+                return None;
+            }
+        }
+        Some((&self.body[i..], i))
+    }
+
+    pub fn refresh_mentions(&mut self) {
+        self.matches.clear();
+        self.pick = 0;
+        let Some((q, _)) = self.mention_query() else {
+            return;
+        };
+        let ql = q.to_lowercase();
+        let mut prefix = Vec::new();
+        let mut rest = Vec::new();
+        for c in &self.people {
+            let id_l = c.id.to_lowercase();
+            if id_l.starts_with(&ql) {
+                prefix.push(c.clone());
+            } else if id_l.contains(&ql) || c.name.to_lowercase().contains(&ql) {
+                rest.push(c.clone());
+            }
+        }
+        prefix.extend(rest);
+        prefix.truncate(5);
+        self.matches = prefix;
+    }
+
+    pub fn accept_mention(&mut self) {
+        let Some((_, start)) = self.mention_query() else {
+            return;
+        };
+        let Some(chosen) = self.matches.get(self.pick).cloned() else {
+            return;
+        };
+        self.body.truncate(start);
+        self.body.push_str(&chosen.id);
+        self.body.push(' ');
+        self.matches.clear();
+        self.pick = 0;
+    }
+}
+
+fn is_login_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'/' | b'_')
+}
+
+// ---------------------------------------------------------------------------
+// Reviewer Picker Modal (r in PR view)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct PickerModalState {
+    pub pr: PR,
+    pub loading: bool,
+    pub stale: bool,
+    pub err: Option<String>,
+    pub cands: Vec<ReviewerCandidate>,
+    pub query: String,
+    pub cursor: usize,
+    pub selected: HashSet<String>,
+    pub initial: HashSet<String>,
+}
+
+impl PickerModalState {
+    pub fn new(pr: PR, detail: Option<&PrDetail>, cached: Vec<ReviewerCandidate>) -> Self {
+        let mut initial = HashSet::new();
+        if let Some(d) = detail {
+            for rr in &d.review_requests.nodes {
+                if let Some(r) = &rr.requested_reviewer {
+                    if !r.login.is_empty() {
+                        initial.insert(r.login.clone());
+                    } else if !r.slug.is_empty() {
+                        initial.insert(format!("{}/{}", pr.repository.owner.login, r.slug));
+                    }
+                }
+            }
+        } else {
+            for n in get_requested_reviewer_names(&pr).split_whitespace() {
+                initial.insert(n.to_string());
+            }
+        }
+        let selected = initial.clone();
+        let mut st = Self {
+            pr: pr.clone(),
+            loading: cached.is_empty(),
+            stale: !cached.is_empty(),
+            err: None,
+            cands: Vec::new(),
+            query: String::new(),
+            cursor: 0,
+            selected,
+            initial,
+        };
+        if !cached.is_empty() {
+            let (latest, _) = detail.map(latest_review_states).unwrap_or_default();
+            st.set_candidates(cached, pr.author_login(), &latest);
+            st.stale = true;
+        }
+        st
+    }
+
+    pub fn set_candidates(
+        &mut self,
+        cands: Vec<ReviewerCandidate>,
+        author: &str,
+        reviewed: &HashMap<String, String>,
+    ) {
+        let mut seen = HashSet::new();
+        let mut filtered: Vec<ReviewerCandidate> = Vec::new();
+        for c in cands {
+            if c.id != author && seen.insert(c.id.clone()) {
+                filtered.push(c);
+            }
+        }
+        for id in &self.initial {
+            if seen.insert(id.clone()) {
+                filtered.push(ReviewerCandidate {
+                    id: id.clone(),
+                    name: String::new(),
+                    team: id.contains('/'),
+                    suggested: false,
+                });
+            }
+        }
+        let initial = &self.initial;
+        filtered.sort_by(|a, b| {
+            let rank = |c: &ReviewerCandidate| -> u8 {
+                if initial.contains(&c.id) {
+                    0
+                } else if c.suggested {
+                    1
+                } else if reviewed.contains_key(&c.id) {
+                    2
+                } else if c.team {
+                    4
+                } else {
+                    3
+                }
+            };
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| a.id.to_lowercase().cmp(&b.id.to_lowercase()))
+        });
+        self.cands = filtered;
+        self.loading = false;
+        self.stale = false;
+        self.clamp_cursor();
+    }
+
+    pub fn visible(&self) -> Vec<ReviewerCandidate> {
+        let q = self.query.trim().to_lowercase();
+        if q.is_empty() {
+            return self.cands.clone();
+        }
+        self.cands
+            .iter()
+            .filter(|c| c.id.to_lowercase().contains(&q) || c.name.to_lowercase().contains(&q))
+            .cloned()
+            .collect()
+    }
+
+    pub fn clamp_cursor(&mut self) {
+        let len = self.visible().len();
+        if len == 0 {
+            self.cursor = 0;
+        } else if self.cursor >= len {
+            self.cursor = len - 1;
+        }
+    }
+
+    pub fn changes(&self) -> (Vec<String>, Vec<String>) {
+        let mut add: Vec<String> = self
+            .selected
+            .iter()
+            .filter(|id| !self.initial.contains(*id))
+            .cloned()
+            .collect();
+        let mut remove: Vec<String> = self
+            .initial
+            .iter()
+            .filter(|id| !self.selected.contains(*id))
+            .cloned()
+            .collect();
+        add.sort();
+        remove.sort();
+        (add, remove)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Command Palette (ctrl+k / cmd+k)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub enum PaletteAction {
+    OpenPr,
+    OpenDiff,
+    CheckoutPr,
+    MergePr,
+    ApprovePr,
+    RequestChanges,
+    CommentPr,
+    ToggleDraft,
+    ClosePr,
+    EditReviewers,
+    OpenInBrowser,
+    OpenAllInBrowser,
+    CopyLink,
+    Refresh,
+    TogglePreview,
+    CycleStatus,
+    CycleRepo,
+    ToggleMyPrs,
+    ToggleMyReviews,
+    ClearFilters,
+    SortBy(SortColumn),
+    JumpRepo(Option<usize>),
+    SwitchTab(PrTab),
+    CycleDiffLayout,
+    ToggleWrap,
+    OpenGallery,
+    ToggleHelp,
+    Quit,
+}
+
+#[derive(Clone, Debug)]
+pub struct PaletteItem {
+    pub section: &'static str,
+    pub label: String,
+    pub shortcut: &'static str,
+    pub action: PaletteAction,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PaletteState {
+    pub query: String,
+    pub cursor: usize,
+}
+
+pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
+    let q = query.trim().to_lowercase();
+    let in_detail = app.detail.is_some();
+    let cur_pr = app.current_pr();
+    let draft_label = if cur_pr.as_ref().is_some_and(|p| p.is_draft) {
+        "Mark ready for review"
+    } else {
+        "Convert to draft"
+    };
+
+    let mut actions = Vec::new();
+    if cur_pr.is_some() {
+        if !in_detail {
+            actions.push(PaletteItem {
+                section: "Actions",
+                label: "Open pull request".into(),
+                shortcut: "Enter",
+                action: PaletteAction::OpenPr,
+            });
+            actions.push(PaletteItem {
+                section: "Actions",
+                label: "Open diff (Files changed)".into(),
+                shortcut: "d",
+                action: PaletteAction::OpenDiff,
+            });
+        }
+        actions.push(PaletteItem {
+            section: "Actions",
+            label: "Checkout PR locally".into(),
+            shortcut: "",
+            action: PaletteAction::CheckoutPr,
+        });
+        actions.push(PaletteItem {
+            section: "Actions",
+            label: "Merge pull request".into(),
+            shortcut: "m",
+            action: PaletteAction::MergePr,
+        });
+        actions.push(PaletteItem {
+            section: "Actions",
+            label: "Approve pull request".into(),
+            shortcut: "A",
+            action: PaletteAction::ApprovePr,
+        });
+        actions.push(PaletteItem {
+            section: "Actions",
+            label: "Request changes".into(),
+            shortcut: "D",
+            action: PaletteAction::RequestChanges,
+        });
+        actions.push(PaletteItem {
+            section: "Actions",
+            label: "Comment on pull request".into(),
+            shortcut: "M",
+            action: PaletteAction::CommentPr,
+        });
+        if in_detail {
+            actions.push(PaletteItem {
+                section: "Actions",
+                label: "Edit reviewers".into(),
+                shortcut: "r",
+                action: PaletteAction::EditReviewers,
+            });
+            actions.push(PaletteItem {
+                section: "Actions",
+                label: "View images full size".into(),
+                shortcut: "i",
+                action: PaletteAction::OpenGallery,
+            });
+        }
+        actions.push(PaletteItem {
+            section: "Actions",
+            label: draft_label.into(),
+            shortcut: "W",
+            action: PaletteAction::ToggleDraft,
+        });
+        actions.push(PaletteItem {
+            section: "Actions",
+            label: "Close pull request".into(),
+            shortcut: "X",
+            action: PaletteAction::ClosePr,
+        });
+        actions.push(PaletteItem {
+            section: "Actions",
+            label: "Open in browser".into(),
+            shortcut: "o",
+            action: PaletteAction::OpenInBrowser,
+        });
+        actions.push(PaletteItem {
+            section: "Actions",
+            label: "Copy PR link".into(),
+            shortcut: "c",
+            action: PaletteAction::CopyLink,
+        });
+    }
+
+    if in_detail {
+        actions.push(PaletteItem {
+            section: "View",
+            label: "Switch to Conversation tab".into(),
+            shortcut: "1",
+            action: PaletteAction::SwitchTab(PrTab::Conversation),
+        });
+        actions.push(PaletteItem {
+            section: "View",
+            label: "Switch to Files changed tab".into(),
+            shortcut: "2",
+            action: PaletteAction::SwitchTab(PrTab::Files),
+        });
+        actions.push(PaletteItem {
+            section: "View",
+            label: "Switch to Commits tab".into(),
+            shortcut: "3",
+            action: PaletteAction::SwitchTab(PrTab::Commits),
+        });
+        actions.push(PaletteItem {
+            section: "View",
+            label: "Switch to Checks tab".into(),
+            shortcut: "4",
+            action: PaletteAction::SwitchTab(PrTab::Checks),
+        });
+        actions.push(PaletteItem {
+            section: "View",
+            label: "Cycle diff layout (auto / split / unified)".into(),
+            shortcut: "s",
+            action: PaletteAction::CycleDiffLayout,
+        });
+        actions.push(PaletteItem {
+            section: "View",
+            label: "Toggle line wrap".into(),
+            shortcut: "w",
+            action: PaletteAction::ToggleWrap,
+        });
+    } else {
+        actions.push(PaletteItem {
+            section: "Actions",
+            label: "Open all filtered PRs in browser".into(),
+            shortcut: "O",
+            action: PaletteAction::OpenAllInBrowser,
+        });
+        actions.push(PaletteItem {
+            section: "Filter",
+            label: "Toggle preview pane".into(),
+            shortcut: "Space",
+            action: PaletteAction::TogglePreview,
+        });
+        actions.push(PaletteItem {
+            section: "Filter",
+            label: "My pull requests".into(),
+            shortcut: "a",
+            action: PaletteAction::ToggleMyPrs,
+        });
+        actions.push(PaletteItem {
+            section: "Filter",
+            label: "My review requests".into(),
+            shortcut: "r",
+            action: PaletteAction::ToggleMyReviews,
+        });
+        actions.push(PaletteItem {
+            section: "Filter",
+            label: "Cycle status filter".into(),
+            shortcut: "s",
+            action: PaletteAction::CycleStatus,
+        });
+        actions.push(PaletteItem {
+            section: "Filter",
+            label: "Cycle repository filter".into(),
+            shortcut: "p",
+            action: PaletteAction::CycleRepo,
+        });
+        if app.filter.is_active() {
+            actions.push(PaletteItem {
+                section: "Filter",
+                label: "Clear all filters".into(),
+                shortcut: "Esc",
+                action: PaletteAction::ClearFilters,
+            });
+        }
+    }
+
+    actions.push(PaletteItem {
+        section: "General",
+        label: "Refresh".into(),
+        shortcut: "R",
+        action: PaletteAction::Refresh,
+    });
+    actions.push(PaletteItem {
+        section: "General",
+        label: "Keyboard shortcuts".into(),
+        shortcut: "?",
+        action: PaletteAction::ToggleHelp,
+    });
+    actions.push(PaletteItem {
+        section: "General",
+        label: "Quit sup".into(),
+        shortcut: "⌘Q",
+        action: PaletteAction::Quit,
+    });
+
+    let mut repos = Vec::new();
+    let mut sorts = Vec::new();
+    if !in_detail {
+        for (i, r) in app.filter.repos.iter().enumerate() {
+            repos.push(PaletteItem {
+                section: "Repositories",
+                label: r.clone(),
+                shortcut: "",
+                action: PaletteAction::JumpRepo(Some(i)),
+            });
+        }
+        if app.filter.repo_filter_index.is_some() {
+            repos.push(PaletteItem {
+                section: "Repositories",
+                label: "All repositories".into(),
+                shortcut: "",
+                action: PaletteAction::JumpRepo(None),
+            });
+        }
+        for col in SortColumn::ALL {
+            let mut label = format!("Sort by {}", col.name());
+            if app.sort.by == col {
+                label.push_str(" (reverse)");
+            }
+            sorts.push(PaletteItem {
+                section: "Sort",
+                label,
+                shortcut: "",
+                action: PaletteAction::SortBy(col),
+            });
+        }
+    }
+
+    let matches_q = |it: &PaletteItem| {
+        q.is_empty()
+            || format!("{} {}", it.label, it.section)
+                .to_lowercase()
+                .contains(&q)
+    };
+
+    let mut out = Vec::new();
+    if !q.is_empty() {
+        out.extend(repos.into_iter().filter(&matches_q));
+        out.extend(actions.into_iter().filter(&matches_q));
+        out.extend(sorts.into_iter().filter(&matches_q));
+    } else {
+        out.extend(actions.into_iter().filter(&matches_q));
+        out.extend(sorts.into_iter().filter(&matches_q));
+        out.extend(repos.into_iter().filter(&matches_q));
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Renderers (Cinder Peak native typography)
+// ---------------------------------------------------------------------------
+
+pub fn render_palette_modal(
+    app: &SupApp,
+    palette: &PaletteState,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let items = build_palette_items(app, &palette.query);
+    let max_shown = 12usize;
+    let start = if palette.cursor >= max_shown {
+        palette.cursor - max_shown + 1
+    } else {
+        0
+    };
+    let end = (start + max_shown).min(items.len());
+
+    let mut list_col = div().flex().flex_col().w_full().py_1();
+    if items.is_empty() {
+        list_col = list_col.child(
+            div()
+                .px_4()
+                .py_6()
+                .flex()
+                .justify_center()
+                .text_sm()
+                .text_color(DARK.muted)
+                .child(format!("No commands match \"{}\"", palette.query)),
+        );
+    } else {
+        let mut last_section: Option<&str> = None;
+        for (idx, it) in items.iter().enumerate().take(end).skip(start) {
+            if last_section != Some(it.section) {
+                last_section = Some(it.section);
+                list_col = list_col.child(
+                    div()
+                        .px_4()
+                        .pt_2()
+                        .pb_1()
+                        .text_size(px(10.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(DARK.faint)
+                        .child(it.section.to_uppercase()),
+                );
+            }
+            let selected = idx == palette.cursor;
+            let action = it.action.clone();
+            list_col = list_col.child(
+                div()
+                    .id(("pal-item", idx))
+                    .relative()
+                    .cursor_pointer()
+                    .h(px(34.0))
+                    .px_4()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .bg(if selected {
+                        DARK.row_selected
+                    } else {
+                        DARK.surface
+                    })
+                    .when(selected, |s| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0p5()
+                                .bottom_0p5()
+                                .w(px(3.0))
+                                .rounded_r_sm()
+                                .bg(DARK.accent),
+                        )
+                    })
+                    .when(!selected, |s| s.hover(|h| h.bg(DARK.surface_hover)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.palette = None;
+                        this.run_palette_action(action.clone(), cx);
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(if selected {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            })
+                            .text_color(if selected {
+                                DARK.text_bright
+                            } else {
+                                DARK.text
+                            })
+                            .child(it.label.clone()),
+                    )
+                    .when(!it.shortcut.is_empty(), |s| {
+                        s.child(
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_xs()
+                                .bg(DARK.chip_bg)
+                                .border_1()
+                                .border_color(DARK.border)
+                                .text_size(px(10.5))
+                                .font_family("Menlo")
+                                .text_color(DARK.muted)
+                                .child(it.shortcut),
+                        )
+                    }),
+            );
+        }
+    }
+
+    div()
+        .id("palette-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(DARK.modal_backdrop())
+        .flex()
+        .justify_center()
+        .items_start()
+        .pt(px(88.0))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.palette = None;
+            cx.notify();
+        }))
+        .child(
+            div()
+                .id("palette-card")
+                .on_click(|_, _, _| {})
+                .w(px(580.0))
+                .rounded_xl()
+                .bg(DARK.surface)
+                .border_1()
+                .border_color(DARK.border_strong)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .px_4()
+                        .py_3()
+                        .bg(DARK.bg)
+                        .border_b_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(DARK.accent))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_size(px(14.0))
+                                        .text_color(if palette.query.is_empty() {
+                                            DARK.faint
+                                        } else {
+                                            DARK.text_bright
+                                        })
+                                        .child(if palette.query.is_empty() {
+                                            "Search commands, repositories, or sort…".to_string()
+                                        } else {
+                                            palette.query.clone()
+                                        }),
+                                )
+                                .child(div().ml_0p5().w(px(2.0)).h(px(16.0)).bg(DARK.accent)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(DARK.faint)
+                                .child(format!("{} commands", items.len())),
+                        ),
+                )
+                .child(list_col)
+                .child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .bg(DARK.surface_alt)
+                        .border_t_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .justify_between()
+                        .text_xs()
+                        .text_color(DARK.faint)
+                        .child("↑↓ Select · Enter Run")
+                        .child("Esc Close"),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn render_merge_modal(
+    app: &SupApp,
+    md: &MergeModalState,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let detail = app.detail_cache.get(&md.pr.key());
+    let (state_ok, state_text) = detail
+        .map(merge_state)
+        .unwrap_or((0, "Loading pull request status…"));
+    let accent = match state_ok {
+        1 => DARK.green,
+        -1 => DARK.red,
+        _ => DARK.amber,
+    };
+    let methods = detail.map(allowed_merge_methods).unwrap_or_default();
+    let selected_method = md.selected_method(detail);
+    let block_reason = md.block_reason(detail);
+    let can_admin = detail
+        .is_some_and(|d| d.viewer_can_merge_as_admin && d.merge_state_status == "BLOCKED");
+    let branch_name = detail
+        .map(|d| d.head_ref_name.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&md.pr.head_ref_name)
+        .to_string();
+
+    let mut body = div().flex().flex_col().gap_4().p_5();
+
+    // Status row
+    body = body.child(
+        div()
+            .px_3()
+            .py_2p5()
+            .rounded_md()
+            .bg(DARK.bg)
+            .border_1()
+            .border_color(DARK.border)
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .child(div().w(px(8.0)).h(px(8.0)).rounded_full().flex_none().bg(accent))
+            .child(div().text_xs().text_color(DARK.text).child(state_text)),
+    );
+
+    if let Some(d) = detail
+        && let Some(am) = &d.auto_merge_request
+    {
+        body = body.child(
+            div()
+                .text_xs()
+                .text_color(DARK.green_bright)
+                .child(format!(
+                    "Auto-merge is already enabled ({})",
+                    am.merge_method.to_lowercase()
+                )),
+        );
+    }
+
+    // Method radio group
+    if !methods.is_empty() {
+        let mut mcol = div().flex().flex_col().gap_1p5();
+        for mm in methods {
+            let is_sel = selected_method.is_some_and(|s| s.id == mm.id);
+            let id = mm.id;
+            mcol = mcol.child(
+                div()
+                    .id(SharedString::from(format!("merge-method-{id}")))
+                    .cursor_pointer()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(if is_sel { DARK.row_selected } else { DARK.bg })
+                    .border_1()
+                    .border_color(if is_sel { DARK.accent } else { DARK.border })
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(m) = this.merge_modal.as_mut() {
+                            m.method = id.to_string();
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if is_sel { DARK.accent } else { DARK.border_strong })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(is_sel, |s| {
+                                s.child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(DARK.accent))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(if is_sel {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            })
+                            .text_color(if is_sel { DARK.text_bright } else { DARK.text })
+                            .child(mm.label),
+                    ),
+            );
+        }
+        body = body.child(mcol);
+    }
+
+    // Checkboxes
+    let checkbox = |id: &'static str, checked: bool, label: String, shortcut: &'static str| {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_between()
+            .py_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .rounded_xs()
+                            .bg(if checked { DARK.add_bg } else { DARK.bg })
+                            .border_1()
+                            .border_color(if checked {
+                                DARK.green
+                            } else {
+                                DARK.border_strong
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.0))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(DARK.green_bright)
+                            .child(if checked { "✓" } else { "" }),
+                    )
+                    .child(div().text_xs().text_color(DARK.text).child(label)),
+            )
+            .child(div().text_xs().font_family("Menlo").text_color(DARK.faint).child(shortcut))
+    };
+
+    let mut opts = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            checkbox(
+                "merge-opt-branch",
+                md.delete_branch,
+                format!("Delete branch {branch_name} after merge"),
+                "b",
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(m) = this.merge_modal.as_mut() {
+                    m.delete_branch = !m.delete_branch;
+                    cx.notify();
+                }
+            })),
+        )
+        .child(
+            checkbox("merge-opt-auto", md.auto, "Enable auto-merge".into(), "a").on_click(
+                cx.listener(|this, _, _, cx| {
+                    if let Some(m) = this.merge_modal.as_mut() {
+                        m.auto = !m.auto;
+                        if m.auto {
+                            m.admin = false;
+                        }
+                        cx.notify();
+                    }
+                }),
+            ),
+        );
+
+    if can_admin {
+        opts = opts.child(
+            checkbox(
+                "merge-opt-admin",
+                md.admin,
+                "Bypass rules and merge as admin".into(),
+                "!",
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(m) = this.merge_modal.as_mut() {
+                    m.admin = !m.admin;
+                    if m.admin {
+                        m.auto = false;
+                    }
+                    cx.notify();
+                }
+            })),
+        );
+    }
+    body = body.child(opts);
+
+    let confirm_label = if md.auto {
+        "Enable auto-merge"
+    } else {
+        "Merge pull request"
+    };
+
+    let footer = if let Some(reason) = block_reason {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(div().text_xs().text_color(DARK.red_bright).child(reason))
+            .child(
+                div()
+                    .id("merge-cancel-blocked")
+                    .cursor_pointer()
+                    .px_3()
+                    .py_1p5()
+                    .rounded_md()
+                    .bg(DARK.surface_alt)
+                    .border_1()
+                    .border_color(DARK.border)
+                    .text_xs()
+                    .text_color(DARK.text_secondary)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.merge_modal = None;
+                        cx.notify();
+                    }))
+                    .child("Close"),
+            )
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(DARK.faint)
+                    .child("↑↓ method · Enter / y confirm"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("merge-cancel")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_1p5()
+                            .rounded_md()
+                            .bg(DARK.surface_alt)
+                            .border_1()
+                            .border_color(DARK.border)
+                            .text_xs()
+                            .text_color(DARK.text_secondary)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.merge_modal = None;
+                                cx.notify();
+                            }))
+                            .child("Cancel"),
+                    )
+                    .child(
+                        div()
+                            .id("merge-confirm")
+                            .cursor_pointer()
+                            .px_3p5()
+                            .py_1p5()
+                            .rounded_md()
+                            .bg(DARK.green)
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(DARK.bg)
+                            .hover(|s| s.bg(DARK.green_bright))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_merge(cx);
+                            }))
+                            .child(confirm_label),
+                    ),
+            )
+    };
+
+    div()
+        .id("merge-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(DARK.modal_backdrop())
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.merge_modal = None;
+            cx.notify();
+        }))
+        .child(
+            div()
+                .id("merge-card")
+                .on_click(|_, _, _| {})
+                .w(px(520.0))
+                .rounded_xl()
+                .bg(DARK.surface)
+                .border_1()
+                .border_color(DARK.border_strong)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .px_5()
+                        .py_4()
+                        .bg(DARK.surface_alt)
+                        .border_b_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(DARK.text_bright)
+                                .child(format!("Merge PR #{}", md.pr.number)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(DARK.muted)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(format!("{} · {}", md.pr.title, md.pr.slug())),
+                        ),
+                )
+                .child(body)
+                .child(
+                    div()
+                        .px_5()
+                        .py_3()
+                        .bg(DARK.surface_alt)
+                        .border_t_1()
+                        .border_color(DARK.border)
+                        .child(footer),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn render_confirm_modal(
+    cm: &ConfirmModalState,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let accent = match cm.action.as_str() {
+        "approve" => DARK.green,
+        "close" => DARK.red,
+        _ => DARK.amber,
+    };
+
+    div()
+        .id("confirm-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(DARK.modal_backdrop())
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.confirm_modal = None;
+            cx.notify();
+        }))
+        .child(
+            div()
+                .id("confirm-card")
+                .on_click(|_, _, _| {})
+                .w(px(460.0))
+                .rounded_xl()
+                .bg(DARK.surface)
+                .border_1()
+                .border_color(DARK.border_strong)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(div().h(px(3.0)).w_full().bg(accent))
+                .child(
+                    div()
+                        .p_5()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(DARK.text_bright)
+                                .child(cm.title()),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(DARK.text)
+                                .child(cm.pr.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(DARK.muted)
+                                .child(format!("{} · {}", cm.pr.slug(), cm.pr.author_login())),
+                        ),
+                )
+                .child(
+                    div()
+                        .px_5()
+                        .py_3()
+                        .bg(DARK.surface_alt)
+                        .border_t_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_xs().text_color(DARK.faint).child("y / Enter confirm · Esc cancel"))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("confirm-cancel")
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .bg(DARK.surface)
+                                        .border_1()
+                                        .border_color(DARK.border)
+                                        .text_xs()
+                                        .text_color(DARK.text_secondary)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_modal = None;
+                                            cx.notify();
+                                        }))
+                                        .child("Cancel"),
+                                )
+                                .child(
+                                    div()
+                                        .id("confirm-ok")
+                                        .cursor_pointer()
+                                        .px_3p5()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .bg(accent)
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(DARK.bg)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.execute_confirm(cx);
+                                        }))
+                                        .child(cm.button_label()),
+                                ),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn render_comment_modal(
+    cd: &CommentModalState,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let is_rc = cd.action == "request-changes";
+    let accent = if is_rc { DARK.red } else { DARK.amber };
+    let title = if is_rc {
+        format!("Request changes on PR #{}", cd.pr.number)
+    } else {
+        format!("Comment on PR #{}", cd.pr.number)
+    };
+    let submit_label = if is_rc { "Request changes" } else { "Post comment" };
+
+    let mut mentions_el = div();
+    if !cd.matches.is_empty() {
+        let mut mcol = div()
+            .mt_2()
+            .rounded_md()
+            .bg(DARK.bg)
+            .border_1()
+            .border_color(DARK.border)
+            .overflow_hidden();
+        for (i, c) in cd.matches.iter().enumerate() {
+            let sel = i == cd.pick;
+            mcol = mcol.child(
+                div()
+                    .id(("mention", i))
+                    .cursor_pointer()
+                    .px_3()
+                    .py_1p5()
+                    .bg(if sel { DARK.row_selected } else { DARK.bg })
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(m) = this.comment_modal.as_mut() {
+                            m.pick = i;
+                            m.accept_mention();
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if sel { DARK.accent } else { DARK.text_bright })
+                            .child(format!("@{}", c.id)),
+                    )
+                    .when(!c.name.is_empty(), |s| {
+                        s.child(div().text_xs().text_color(DARK.muted).child(c.name.clone()))
+                    }),
+            );
+        }
+        mentions_el = mcol;
+    }
+
+    div()
+        .id("comment-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(DARK.modal_backdrop())
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.dismiss_comment_saving_draft(cx);
+        }))
+        .child(
+            div()
+                .id("comment-card")
+                .on_click(|_, _, _| {})
+                .w(px(580.0))
+                .rounded_xl()
+                .bg(DARK.surface)
+                .border_1()
+                .border_color(DARK.border_strong)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(div().h(px(3.0)).w_full().bg(accent))
+                .child(
+                    div()
+                        .px_5()
+                        .py_3p5()
+                        .bg(DARK.surface_alt)
+                        .border_b_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(DARK.text_bright)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(DARK.muted)
+                                .child(cd.pr.title.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .p_5()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .min_h(px(140.0))
+                                .max_h(px(260.0))
+                                .p_3()
+                                .rounded_md()
+                                .bg(DARK.bg)
+                                .border_1()
+                                .border_color(DARK.border_strong)
+                                .text_size(px(13.0))
+                                .line_height(px(20.0))
+                                .text_color(if cd.body.is_empty() {
+                                    DARK.faint
+                                } else {
+                                    DARK.text_bright
+                                })
+                                .child(if cd.body.is_empty() {
+                                    "Write a comment… type @ to mention someone".to_string()
+                                } else {
+                                    format!("{}▏", cd.body)
+                                }),
+                        )
+                        .child(mentions_el),
+                )
+                .child(
+                    div()
+                        .px_5()
+                        .py_3()
+                        .bg(DARK.surface_alt)
+                        .border_t_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(DARK.faint)
+                                .child("Ctrl+S / ⌘Enter send · Esc save draft"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("comment-cancel")
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .bg(DARK.surface)
+                                        .border_1()
+                                        .border_color(DARK.border)
+                                        .text_xs()
+                                        .text_color(DARK.text_secondary)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.dismiss_comment_saving_draft(cx);
+                                        }))
+                                        .child("Close"),
+                                )
+                                .child(
+                                    div()
+                                        .id("comment-send")
+                                        .cursor_pointer()
+                                        .px_3p5()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .bg(accent)
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(DARK.bg)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.submit_comment_modal(cx);
+                                        }))
+                                        .child(submit_label),
+                                ),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn render_picker_modal(
+    app: &SupApp,
+    p: &PickerModalState,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let vis = p.visible();
+    let max_rows = 10usize;
+    let start = if p.cursor >= max_rows {
+        p.cursor - max_rows + 1
+    } else {
+        0
+    };
+    let end = (start + max_rows).min(vis.len());
+    let (latest, _) = app
+        .detail_cache
+        .get(&p.pr.key())
+        .map(latest_review_states)
+        .unwrap_or_default();
+
+    let mut list_col = div().flex().flex_col().min_h(px(220.0)).py_1();
+    if p.loading {
+        list_col = list_col.child(
+            div()
+                .px_4()
+                .py_6()
+                .text_sm()
+                .text_color(DARK.amber)
+                .child("Loading people…"),
+        );
+    } else if vis.is_empty() {
+        list_col = list_col.child(
+            div()
+                .px_4()
+                .py_6()
+                .text_sm()
+                .text_color(DARK.muted)
+                .child("No matches."),
+        );
+    } else {
+        for (idx, c) in vis.iter().enumerate().take(end).skip(start) {
+            let is_cur = idx == p.cursor;
+            let checked = p.selected.contains(&c.id);
+            let cid = c.id.clone();
+            let rev_tag = latest.get(&c.id).map(|s| match s.as_str() {
+                "APPROVED" => ("Approved", DARK.green_bright),
+                "CHANGES_REQUESTED" => ("Changes", DARK.red_bright),
+                _ => ("Commented", DARK.cyan),
+            });
+            list_col = list_col.child(
+                div()
+                    .id(("pick-row", idx))
+                    .relative()
+                    .cursor_pointer()
+                    .h(px(34.0))
+                    .px_4()
+                    .bg(if is_cur {
+                        DARK.row_selected
+                    } else {
+                        DARK.surface
+                    })
+                    .when(is_cur, |s| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0p5()
+                                .bottom_0p5()
+                                .w(px(3.0))
+                                .bg(DARK.accent),
+                        )
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(pk) = this.picker_modal.as_mut() {
+                            pk.cursor = idx;
+                            if !pk.selected.remove(&cid) {
+                                pk.selected.insert(cid.clone());
+                            }
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .w(px(15.0))
+                                    .h(px(15.0))
+                                    .rounded_xs()
+                                    .bg(if checked { DARK.add_bg } else { DARK.bg })
+                                    .border_1()
+                                    .border_color(if checked {
+                                        DARK.green
+                                    } else {
+                                        DARK.border_strong
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(10.0))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(DARK.green_bright)
+                                    .child(if checked { "✓" } else { "" }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(if is_cur {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if is_cur {
+                                        DARK.text_bright
+                                    } else {
+                                        DARK.text
+                                    })
+                                    .child(c.id.clone()),
+                            )
+                            .when(!c.name.is_empty(), |s| {
+                                s.child(div().text_xs().text_color(DARK.muted).child(c.name.clone()))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when_some(rev_tag, |s, (lbl, col)| {
+                                s.child(div().text_xs().text_color(col).child(lbl))
+                            })
+                            .when(c.suggested, |s| {
+                                s.child(div().text_xs().text_color(DARK.amber).child("Suggested"))
+                            })
+                            .when(c.team, |s| {
+                                s.child(div().text_xs().text_color(DARK.purple).child("Team"))
+                            }),
+                    ),
+            );
+        }
+    }
+
+    let (add, remove) = p.changes();
+    div()
+        .id("picker-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(DARK.modal_backdrop())
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.picker_modal = None;
+            cx.notify();
+        }))
+        .child(
+            div()
+                .id("picker-card")
+                .on_click(|_, _, _| {})
+                .w(px(540.0))
+                .rounded_xl()
+                .bg(DARK.surface)
+                .border_1()
+                .border_color(DARK.border_strong)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .px_4()
+                        .py_3()
+                        .bg(DARK.surface_alt)
+                        .border_b_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(DARK.text_bright)
+                                .child("Request reviewers"),
+                        )
+                        .when(p.stale, |s| {
+                            s.child(div().text_xs().text_color(DARK.muted).child("Updating…"))
+                        }),
+                )
+                .child(
+                    div()
+                        .px_4()
+                        .py_2p5()
+                        .bg(DARK.bg)
+                        .border_b_1()
+                        .border_color(DARK.border)
+                        .text_size(px(13.0))
+                        .text_color(if p.query.is_empty() {
+                            DARK.faint
+                        } else {
+                            DARK.text_bright
+                        })
+                        .child(if p.query.is_empty() {
+                            "Filter people or teams…".to_string()
+                        } else {
+                            format!("{}▏", p.query)
+                        }),
+                )
+                .child(list_col)
+                .child(
+                    div()
+                        .px_4()
+                        .py_3()
+                        .bg(DARK.surface_alt)
+                        .border_t_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_xs()
+                                .when(!add.is_empty(), |s| {
+                                    s.child(
+                                        div()
+                                            .text_color(DARK.green_bright)
+                                            .child(format!("+ {}", add.join(", "))),
+                                    )
+                                })
+                                .when(!remove.is_empty(), |s| {
+                                    s.child(
+                                        div()
+                                            .text_color(DARK.red_bright)
+                                            .child(format!("− {}", remove.join(", "))),
+                                    )
+                                })
+                                .when(add.is_empty() && remove.is_empty(), |s| {
+                                    s.child(
+                                        div()
+                                            .text_color(DARK.faint)
+                                            .child("Space toggle · Enter save"),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("picker-save")
+                                .cursor_pointer()
+                                .px_3p5()
+                                .py_1p5()
+                                .rounded_md()
+                                .bg(DARK.green)
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(DARK.bg)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.save_picker_modal(cx);
+                                }))
+                                .child("Save"),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{BaseRef, Nodes, ProtectionRule, RepoMergeSettings, Rule, RuleParams};
+
+    fn detail_with(
+        merge: bool,
+        squash: bool,
+        rebase: bool,
+        linear: bool,
+        ruleset_methods: Vec<&str>,
+    ) -> PrDetail {
+        let mut rules = Vec::new();
+        if !ruleset_methods.is_empty() {
+            rules.push(Rule {
+                kind: "PULL_REQUEST".into(),
+                parameters: Some(RuleParams {
+                    allowed_merge_methods: ruleset_methods.into_iter().map(String::from).collect(),
+                }),
+            });
+        }
+        PrDetail {
+            state: "OPEN".into(),
+            merge_state_status: "CLEAN".into(),
+            repository: RepoMergeSettings {
+                merge_commit_allowed: merge,
+                squash_merge_allowed: squash,
+                rebase_merge_allowed: rebase,
+                viewer_default_merge_method: "SQUASH".into(),
+            },
+            base_ref: Some(BaseRef {
+                rules: Nodes { nodes: rules },
+                branch_protection_rule: Some(ProtectionRule {
+                    requires_linear_history: linear,
+                }),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_allowed_merge_methods_respects_linear_history_and_rulesets() {
+        let d = detail_with(true, true, true, true, vec![]);
+        let ids: Vec<&str> = allowed_merge_methods(&d).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, vec!["SQUASH", "REBASE"]);
+
+        let d2 = detail_with(true, true, true, false, vec!["SQUASH"]);
+        let ids2: Vec<&str> = allowed_merge_methods(&d2).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids2, vec!["SQUASH"]);
+    }
+
+    #[test]
+    fn test_merge_block_reasons() {
+        let mut d = detail_with(true, true, false, false, vec![]);
+        d.merge_state_status = "BLOCKED".into();
+        let mut md = MergeModalState::new(PR::default(), Some(&d));
+        md.auto = false;
+        assert!(md.block_reason(Some(&d)).is_some());
+        md.auto = true;
+        assert!(md.block_reason(Some(&d)).is_none());
+
+        d.merge_state_status = "DIRTY".into();
+        assert!(md.block_reason(Some(&d)).is_some());
+    }
+}

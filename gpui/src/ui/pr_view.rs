@@ -79,6 +79,7 @@ impl PrTab {
 pub struct DetailSearch {
     pub typing: bool,
     pub query: String,
+    #[allow(dead_code)]
     pub match_index: usize,
 }
 
@@ -661,6 +662,49 @@ fn render_pr_header(
                             .child("Updating…"),
                     )
                 })
+                .child(
+                    div()
+                        .id("pr-merge-btn")
+                        .cursor_pointer()
+                        .h(px(26.0))
+                        .px_2p5()
+                        .rounded_md()
+                        .bg(DARK.add_bg)
+                        .border_1()
+                        .border_color(DARK.green)
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(DARK.green_bright)
+                        .hover(|s| s.bg(DARK.green).text_color(DARK.bg))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(p) = this.current_pr() {
+                                this.open_merge_modal(p, cx);
+                            }
+                        }))
+                        .child("Merge"),
+                )
+                .child(
+                    div()
+                        .id("pr-palette-btn")
+                        .cursor_pointer()
+                        .h(px(26.0))
+                        .px_2p5()
+                        .rounded_md()
+                        .bg(DARK.surface_alt)
+                        .border_1()
+                        .border_color(DARK.border)
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .text_color(DARK.text_secondary)
+                        .hover(|s| s.text_color(DARK.text_bright).border_color(DARK.border_strong))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_palette(cx);
+                        }))
+                        .child("⌘K"),
+                )
                 .child(
                     div()
                         .id("pr-copy-btn")

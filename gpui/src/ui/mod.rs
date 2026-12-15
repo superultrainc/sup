@@ -2,30 +2,88 @@
 
 pub mod diff_view;
 pub mod list_view;
+pub mod modals;
 pub mod pr_view;
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::{Duration, Instant};
 
+struct BlockingState<T> {
+    result: Option<T>,
+    waker: Option<Waker>,
+}
+
+struct BlockingFuture<T> {
+    state: Arc<Mutex<BlockingState<T>>>,
+}
+
+impl<T> Future for BlockingFuture<T> {
+    type Output = T;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<T> {
+        let mut st = self.state.lock().unwrap();
+        if let Some(res) = st.result.take() {
+            Poll::Ready(res)
+        } else {
+            st.waker = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+}
+
+/// Runs blocking I/O or heavy CPU work on a dedicated OS thread so GPUI's background executor is never starved.
+fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> BlockingFuture<T> {
+    let state = Arc::new(Mutex::new(BlockingState {
+        result: None,
+        waker: None,
+    }));
+    let state_bg = state.clone();
+    std::thread::spawn(move || {
+        let val = f();
+        let waker = {
+            let mut st = state_bg.lock().unwrap();
+            st.result = Some(val);
+            st.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    });
+    BlockingFuture { state }
+}
+
+use chrono::Utc;
 use gpui::{
     App, ClipboardItem, Context, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Render, ScrollHandle, ScrollStrategy, Styled,
     UniformListScrollHandle, Window, div,
 };
 
-use crate::cache::{load_cached_meta, load_cached_prs, save_cached_meta, save_cached_prs};
+use crate::cache::{
+    AUTO_REFRESH_EVERY, FOCUS_REFRESH_AFTER, HOVER_DELAY, PrCacheEntry, WARM_CONCURRENCY,
+    build_warm_queue, detail_fingerprint, load_cached_meta, load_cached_people, load_cached_prs,
+    prune_disk_caches, read_pr_disk_cache, save_cached_meta, save_cached_people, save_cached_prs,
+    save_pr_disk_cache,
+};
 use crate::demo;
 use crate::diffparse::{DiffFile, parse_unified_diff};
 use crate::filter::FilterState;
-use crate::github::{self, MetaCache, PR_REFRESH_BATCH, PrStub};
+use crate::github::{self, MetaCache, PR_REFRESH_BATCH, PrStub, ReviewerCandidate};
 use crate::highlight::highlight_files;
 use crate::images::{ImageEntry, collect_detail_images, load_render_image};
-use crate::model::{PR, PrDetail, StatusKind, status_kind};
+use crate::model::{PR, PrDetail, RequestedReviewer, ReviewRequest, StatusKind, status_kind};
 use crate::sort::{SortColumn, SortState, sort_prs};
 use crate::ui::diff_view::DiffLayout;
-use crate::ui::pr_view::{DetailSearch, GalleryState, PrDetailViewState, PrTab};
+use crate::ui::modals::{
+    CommentModalState, ConfirmModalState, MergeModalState, PaletteAction, PaletteState,
+    PickerModalState, allowed_merge_methods, build_palette_items,
+};
+use crate::ui::pr_view::{DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states};
 
 #[derive(Clone, Debug)]
 pub struct LaunchConfig {
@@ -37,6 +95,7 @@ pub struct LaunchConfig {
     pub initial_open_pr_number: Option<i64>,
     pub initial_tab: PrTab,
     pub initial_preview: bool,
+    pub initial_modal: Option<String>,
 }
 
 pub struct SupApp {
@@ -71,6 +130,25 @@ pub struct SupApp {
     pub image_cache: HashMap<String, ImageEntry>,
     pub preview_on: bool,
     pub preview_scroll: ScrollHandle,
+
+    // Stage d: modals & unsent comment drafts
+    pub palette: Option<PaletteState>,
+    pub merge_modal: Option<MergeModalState>,
+    pub confirm_modal: Option<ConfirmModalState>,
+    pub comment_modal: Option<CommentModalState>,
+    pub picker_modal: Option<PickerModalState>,
+    pub drafts: HashMap<String, String>,
+
+    // Stage e: per-PR disk/memory cache, hover prefetch, warm-up queue, coalesced saves
+    pub pr_cache: HashMap<String, PrCacheEntry>,
+    pub hover_seq: u64,
+    pub warm_queue: Vec<PR>,
+    pub warm_in_flight: usize,
+    pub warm_total: usize,
+    pub warm_done: usize,
+    pub prs_dirty: bool,
+    pub prs_save_scheduled: bool,
+    pub was_window_active: bool,
 }
 
 impl SupApp {
@@ -151,6 +229,21 @@ impl SupApp {
             image_cache: HashMap::new(),
             preview_on: cfg.initial_preview,
             preview_scroll: ScrollHandle::new(),
+            palette: None,
+            merge_modal: None,
+            confirm_modal: None,
+            comment_modal: None,
+            picker_modal: None,
+            drafts: HashMap::new(),
+            pr_cache: HashMap::new(),
+            hover_seq: 0,
+            warm_queue: Vec::new(),
+            warm_in_flight: 0,
+            warm_total: 0,
+            warm_done: 0,
+            prs_dirty: false,
+            prs_save_scheduled: false,
+            was_window_active: true,
         };
 
         if let Some(pr) = cfg.start_pr {
@@ -171,8 +264,52 @@ impl SupApp {
             app.ensure_preview_loaded(cx);
         }
 
+        if let Some(m) = cfg.initial_modal.as_deref() {
+            match m {
+                "palette" => app.open_palette(cx),
+                "merge" => {
+                    if let Some(pr) = app.current_pr() {
+                        app.open_merge_modal(pr, cx);
+                    }
+                }
+                "comment" => {
+                    if let Some(pr) = app.current_pr() {
+                        app.open_comment_modal("comment", pr, cx);
+                    }
+                }
+                "picker" => {
+                    if let Some(pr) = app.current_pr() {
+                        app.open_picker_modal(pr, cx);
+                    }
+                }
+                _ => {}
+            }
+        }
+
         if !app.demo_mode {
+            // Prune 14-day-old disk cache files in background
+            cx.background_executor()
+                .spawn(async move {
+                    prune_disk_caches();
+                })
+                .detach();
+            // Start periodic clock tick (30s) so freshness timestamps stay accurate
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(30))
+                        .await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
             app.start_refresh(cx);
+            app.schedule_hover_prefetch(cx);
+            if !app.prs.is_empty() {
+                app.enqueue_warm(cx);
+            }
         }
 
         app
@@ -231,6 +368,7 @@ impl SupApp {
                     .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
                 self.ensure_preview_loaded(cx);
             }
+            self.schedule_hover_prefetch(cx);
             cx.notify();
         }
     }
@@ -315,8 +453,37 @@ impl SupApp {
                 }
             }
         } else {
-            loading = true;
-            diff_loading = files.is_none();
+            let in_memory = self.pr_cache.contains_key(&key);
+            if !in_memory {
+                // Synchronous fast path: load cached detail/patch from ~/.cache/sup/prs/
+                if let Some(disk) = read_pr_disk_cache(&key) {
+                    let entry = self.pr_cache.entry(key.clone()).or_default();
+                    if let Some(d) = disk.detail {
+                        entry.detail = Some(d.clone());
+                        entry.detail_raw = disk.raw;
+                        entry.detail_fp = disk.fp;
+                        entry.detail_at = disk.detail_at;
+                        self.detail_cache.insert(key.clone(), d.clone());
+                        detail = Some(d);
+                    }
+                    if !disk.head.is_empty() || !disk.patch.is_empty() {
+                        entry.patch = disk.patch;
+                        entry.head = disk.head;
+                        entry.has_patch = true;
+                    }
+                }
+            }
+            let entry = self.pr_cache.entry(key.clone()).or_default();
+            if detail.is_none() {
+                detail = entry.detail.clone();
+            }
+            if files.is_none() {
+                files = entry.files.clone();
+            }
+            let need_detail = !entry.detail_fresh(&pr);
+            let need_patch = !entry.patch_fresh(&pr);
+            loading = entry.detail_pending || need_detail;
+            diff_loading = entry.patch_pending || need_patch || files.is_none();
         }
 
         if let Some(d) = &detail {
@@ -336,10 +503,305 @@ impl SupApp {
         cx.notify();
 
         if !self.demo_mode {
-            self.fetch_detail_async(pr.clone(), cx);
-            if diff_loading {
-                self.fetch_patch_async(pr, cx);
+            self.ensure_patch_parsed(&key, cx);
+            self.fetch_missing_for_pr(pr, true, cx);
+        }
+    }
+
+    pub fn mark_prs_dirty(&mut self, cx: &mut Context<Self>) {
+        if self.demo_mode {
+            return;
+        }
+        self.prs_dirty = true;
+        if self.prs_save_scheduled {
+            return;
+        }
+        self.prs_save_scheduled = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |app, _cx| {
+                app.prs_save_scheduled = false;
+                if app.prs_dirty {
+                    app.prs_dirty = false;
+                    let snapshot = app.prs.clone();
+                    std::thread::spawn(move || save_cached_prs(&snapshot));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Prefetches the hovered PR once the cursor rests for `HOVER_DELAY` (150ms).
+    pub fn schedule_hover_prefetch(&mut self, cx: &mut Context<Self>) {
+        if self.demo_mode || self.detail.is_some() {
+            return;
+        }
+        let Some(pr) = self.filtered.get(self.cursor).cloned() else {
+            return;
+        };
+        self.hover_seq += 1;
+        let seq = self.hover_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOVER_DELAY).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.hover_seq != seq || app.detail.is_some() {
+                    return;
+                }
+                let key = pr.key();
+                if !app.pr_cache.contains_key(&key)
+                    && let Some(disk) = read_pr_disk_cache(&key)
+                {
+                    let mut loaded_detail = None;
+                    {
+                        let entry = app.pr_cache.entry(key.clone()).or_default();
+                        if let Some(d) = disk.detail {
+                            entry.detail = Some(d.clone());
+                            entry.detail_raw = disk.raw;
+                            entry.detail_fp = disk.fp;
+                            entry.detail_at = disk.detail_at;
+                            app.detail_cache.insert(key.clone(), d.clone());
+                            loaded_detail = Some(d);
+                        }
+                        if !disk.head.is_empty() {
+                            entry.patch = disk.patch;
+                            entry.head = disk.head;
+                            entry.has_patch = true;
+                        }
+                    }
+                    if app.preview_on
+                        && let Some(d) = loaded_detail
+                    {
+                        app.queue_images(&d, false, cx);
+                    }
+                    cx.notify();
+                }
+                let want_img = app.preview_on;
+                app.ensure_patch_parsed(&key, cx);
+                app.fetch_missing_for_pr(pr, want_img, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Parses and highlights a raw cached patch off the UI thread.
+    pub fn ensure_patch_parsed(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(entry) = self.pr_cache.get_mut(key) else {
+            return;
+        };
+        if entry.files.is_some() || !entry.has_patch || entry.parsing {
+            return;
+        }
+        entry.parsing = true;
+        let patch = entry.patch.clone();
+        let key_owned = key.to_string();
+        cx.spawn(async move |this, cx| {
+            let patch_for_bg = patch.clone();
+            let arc = run_blocking(move || {
+                let mut parsed = parse_unified_diff(&patch_for_bg);
+                highlight_files(&mut parsed);
+                Arc::new(parsed)
+            })
+            .await;
+            let _ = this.update(cx, |app, cx| {
+                let entry = app.pr_cache.entry(key_owned.clone()).or_default();
+                entry.parsing = false;
+                if entry.patch != patch {
+                    app.ensure_patch_parsed(&key_owned, cx);
+                    return;
+                }
+                entry.files = Some(arc.clone());
+                app.patch_cache.insert(key_owned.clone(), arc.clone());
+                if let Some(v) = app.detail.as_mut()
+                    && v.pr.key() == key_owned
+                {
+                    v.diff.files = arc;
+                    v.diff.loading = entry.patch_pending;
+                    v.diff.rows.clear();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn fetch_missing_for_pr(&mut self, pr: PR, want_images: bool, cx: &mut Context<Self>) {
+        let key = pr.key();
+        let entry = self.pr_cache.entry(key).or_default();
+        let need_detail = !entry.detail_pending && !entry.detail_fresh(&pr);
+        let need_patch = !entry.patch_pending && !entry.patch_fresh(&pr);
+        if need_detail {
+            entry.detail_pending = true;
+        }
+        if need_patch {
+            entry.patch_pending = true;
+        }
+        if need_detail {
+            self.fetch_detail_with_opts(pr.clone(), want_images, cx);
+        }
+        if need_patch {
+            self.fetch_patch_async(pr, cx);
+        }
+    }
+
+    /// Queues every listed PR for background warm-up, nearest cursor first (up to `WARM_CONCURRENCY` in flight).
+    pub fn enqueue_warm(&mut self, cx: &mut Context<Self>) {
+        if self.demo_mode || self.prs.is_empty() {
+            return;
+        }
+        self.warm_queue = build_warm_queue(&self.prs, &self.filtered, self.cursor);
+        self.warm_total = self.warm_queue.len();
+        self.warm_done = 0;
+        self.pump_warm(cx);
+    }
+
+    pub fn pump_warm(&mut self, cx: &mut Context<Self>) {
+        while self.warm_in_flight < WARM_CONCURRENCY && !self.warm_queue.is_empty() {
+            let pr = self.warm_queue.remove(0);
+            let key = pr.key();
+            let in_memory = self.pr_cache.contains_key(&key);
+            let (mut detail_updated, mut head) = (None, String::new());
+            if let Some(e) = self.pr_cache.get(&key) {
+                if e.detail_pending || e.patch_pending {
+                    self.warm_done += 1;
+                    continue;
+                }
+                detail_updated = e.detail.as_ref().and_then(|d| d.updated_at);
+                if e.has_patch {
+                    head = e.head.clone();
+                }
+                let need_d = detail_updated.is_none() || detail_updated != pr.updated_at;
+                let need_p = head.is_empty() || head != pr.head_ref_oid;
+                if !need_d && !need_p {
+                    self.warm_done += 1;
+                    continue;
+                }
             }
+
+            let entry = self.pr_cache.entry(key.clone()).or_default();
+            entry.detail_pending = true;
+            entry.patch_pending = true;
+            self.warm_in_flight += 1;
+
+            let pr_bg = pr.clone();
+            let key_bg = key.clone();
+            cx.spawn(async move |this, cx| {
+                let res = run_blocking(move || {
+                    let disk = if !in_memory {
+                        read_pr_disk_cache(&key_bg)
+                    } else {
+                        None
+                    };
+                    if let Some(ref d) = disk {
+                        if let Some(ref det) = d.detail {
+                            detail_updated = det.updated_at;
+                        }
+                        if !d.head.is_empty() {
+                            head = d.head.clone();
+                        }
+                    }
+                    let need_d = detail_updated.is_none() || detail_updated != pr_bg.updated_at;
+                    let need_p = head.is_empty() || head != pr_bg.head_ref_oid;
+
+                    let (fetched_detail, fetched_patch) = std::thread::scope(|s| {
+                        let hd = need_d.then(|| s.spawn(|| github::fetch_pr_detail(&pr_bg)));
+                        let hp = need_p.then(|| s.spawn(|| github::fetch_pr_patch(&pr_bg)));
+                        (
+                            hd.map(|h| h.join().unwrap()),
+                            hp.map(|h| h.join().unwrap()),
+                        )
+                    });
+                    (disk, fetched_detail, fetched_patch)
+                })
+                .await;
+
+                let (disk, fetched_detail, fetched_patch) = res;
+                let _ = this.update(cx, |app, cx| {
+                    app.warm_in_flight = app.warm_in_flight.saturating_sub(1);
+                    app.warm_done += 1;
+                    let is_open = app.detail.as_ref().is_some_and(|v| v.pr.key() == key);
+                    let mut should_save_disk = false;
+
+                    let mut open_fetched_detail = None;
+                    {
+                        let entry = app.pr_cache.entry(key.clone()).or_default();
+                        entry.detail_pending = false;
+                        entry.patch_pending = false;
+
+                        if let Some(d) = disk {
+                            if entry.detail.is_none()
+                                && let Some(det) = d.detail
+                            {
+                                entry.detail = Some(det.clone());
+                                entry.detail_raw = d.raw;
+                                entry.detail_fp = d.fp;
+                                entry.detail_at = d.detail_at;
+                                app.detail_cache.insert(key.clone(), det);
+                            }
+                            if !entry.has_patch && !d.head.is_empty() {
+                                entry.patch = d.patch;
+                                entry.head = d.head;
+                                entry.has_patch = true;
+                            }
+                        }
+                        if let Some(Ok((det, raw))) = fetched_detail {
+                            let fp = detail_fingerprint(&raw);
+                            if fp != entry.detail_fp {
+                                should_save_disk = true;
+                            }
+                            entry.detail = Some(det.clone());
+                            entry.detail_raw = raw;
+                            entry.detail_fp = fp;
+                            entry.detail_at = Some(Utc::now());
+                            entry.detail_fetched_instant = Some(Instant::now());
+                            app.detail_cache.insert(key.clone(), det.clone());
+                            if is_open {
+                                open_fetched_detail = Some(det);
+                            }
+                        }
+                        if let Some(Ok(patch)) = fetched_patch {
+                            if !entry.has_patch || entry.patch != patch {
+                                entry.patch = patch;
+                                entry.files = None;
+                                should_save_disk = true;
+                            }
+                            entry.head = pr.head_ref_oid.clone();
+                            entry.has_patch = true;
+                        }
+                        if should_save_disk {
+                            let raw_c = entry.detail_raw.clone();
+                            let at_c = entry.detail_at;
+                            let patch_c = entry.patch.clone();
+                            let head_c = entry.head.clone();
+                            let key_c = key.clone();
+                            std::thread::spawn(move || {
+                                save_pr_disk_cache(&key_c, &raw_c, at_c, &patch_c, &head_c);
+                            });
+                        }
+                    }
+                    if let Some(det) = open_fetched_detail {
+                        app.queue_images(&det, true, cx);
+                    }
+
+                    if is_open {
+                        let cached_det = app.detail_cache.get(&key).cloned();
+                        if let Some(v) = app.detail.as_mut()
+                            && v.pr.key() == key
+                        {
+                            if let Some(det) = cached_det {
+                                v.detail = Some(det);
+                                v.loading = false;
+                            }
+                        }
+                        app.ensure_patch_parsed(&key, cx);
+                    }
+
+                    app.pump_warm(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
         }
     }
 
@@ -375,19 +837,43 @@ impl SupApp {
 
     fn fetch_patch_async(&mut self, pr: PR, cx: &mut Context<Self>) {
         let key = pr.key();
+        let head_oid = pr.head_ref_oid.clone();
         cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let patch = github::fetch_pr_patch(&pr)?;
-                    let mut parsed = parse_unified_diff(&patch);
-                    highlight_files(&mut parsed);
-                    Ok::<Arc<Vec<DiffFile>>, anyhow::Error>(Arc::new(parsed))
-                })
-                .await;
+            let res = run_blocking(move || {
+                let patch = github::fetch_pr_patch(&pr)?;
+                let mut parsed = parse_unified_diff(&patch);
+                highlight_files(&mut parsed);
+                Ok::<(String, Arc<Vec<DiffFile>>), anyhow::Error>((patch, Arc::new(parsed)))
+            })
+            .await;
             let _ = this.update(cx, |app, cx| match res {
-                Ok(arc) => {
+                Ok((patch, arc)) => {
                     app.patch_cache.insert(key.clone(), arc.clone());
+                    let entry = app.pr_cache.entry(key.clone()).or_default();
+                    entry.patch_pending = false;
+                    let changed = !entry.has_patch || entry.patch != patch;
+                    entry.patch = patch;
+                    entry.head = if !head_oid.is_empty() {
+                        head_oid
+                    } else {
+                        entry
+                            .detail
+                            .as_ref()
+                            .map(|d| d.head_ref_oid.clone())
+                            .unwrap_or_default()
+                    };
+                    entry.has_patch = true;
+                    entry.files = Some(arc.clone());
+                    if changed && !app.demo_mode {
+                        let raw_c = entry.detail_raw.clone();
+                        let at_c = entry.detail_at;
+                        let patch_c = entry.patch.clone();
+                        let head_c = entry.head.clone();
+                        let key_c = key.clone();
+                        std::thread::spawn(move || {
+                            save_pr_disk_cache(&key_c, &raw_c, at_c, &patch_c, &head_c);
+                        });
+                    }
                     if let Some(v) = app.detail.as_mut()
                         && v.pr.key() == key
                     {
@@ -399,6 +885,9 @@ impl SupApp {
                     cx.notify();
                 }
                 Err(e) => {
+                    if let Some(entry) = app.pr_cache.get_mut(&key) {
+                        entry.patch_pending = false;
+                    }
                     if let Some(v) = app.detail.as_mut()
                         && v.pr.key() == key
                     {
@@ -467,27 +956,54 @@ impl SupApp {
     }
 
     fn fetch_detail_async(&mut self, pr: PR, cx: &mut Context<Self>) {
+        self.fetch_detail_with_opts(pr, true, cx);
+    }
+
+    fn fetch_detail_with_opts(&mut self, pr: PR, want_images: bool, cx: &mut Context<Self>) {
         let key = pr.key();
         cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { github::fetch_pr_detail(&pr) })
-                .await;
+            let res = run_blocking(move || github::fetch_pr_detail(&pr)).await;
             let _ = this.update(cx, |app, cx| match res {
-                Ok((detail, _raw)) => {
+                Ok((detail, raw)) => {
+                    let fp = detail_fingerprint(&raw);
+                    let entry = app.pr_cache.entry(key.clone()).or_default();
+                    entry.detail_pending = false;
+                    let changed = fp != entry.detail_fp;
+                    entry.detail = Some(detail.clone());
+                    entry.detail_raw = raw;
+                    entry.detail_fp = fp;
+                    entry.detail_at = Some(Utc::now());
+                    entry.detail_fetched_instant = Some(Instant::now());
+                    if changed && !app.demo_mode {
+                        let raw_c = entry.detail_raw.clone();
+                        let at_c = entry.detail_at;
+                        let patch_c = entry.patch.clone();
+                        let head_c = entry.head.clone();
+                        let key_c = key.clone();
+                        std::thread::spawn(move || {
+                            save_pr_disk_cache(&key_c, &raw_c, at_c, &patch_c, &head_c);
+                        });
+                    }
                     app.detail_cache.insert(key.clone(), detail.clone());
-                    app.queue_images(&detail, true, cx);
+                    if want_images {
+                        app.queue_images(&detail, true, cx);
+                    }
                     if let Some(v) = app.detail.as_mut()
                         && v.pr.key() == key
                     {
-                        v.detail = Some(detail);
+                        if changed || v.detail.is_none() {
+                            v.detail = Some(detail);
+                            v.diff.rows.clear();
+                        }
                         v.loading = false;
                         v.err = None;
-                        v.diff.rows.clear();
                     }
                     cx.notify();
                 }
                 Err(e) => {
+                    if let Some(entry) = app.pr_cache.get_mut(&key) {
+                        entry.detail_pending = false;
+                    }
                     if let Some(v) = app.detail.as_mut()
                         && v.pr.key() == key
                     {
@@ -599,13 +1115,11 @@ impl SupApp {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let viewer_res = cx
-                .background_executor()
-                .spawn(async move {
-                    github::load_gh_token()?;
-                    github::fetch_viewer()
-                })
-                .await;
+            let viewer_res = run_blocking(move || {
+                github::load_gh_token()?;
+                github::fetch_viewer()
+            })
+            .await;
 
             let (user, orgs) = match viewer_res {
                 Ok((login, fetched_orgs)) => {
@@ -666,32 +1180,30 @@ impl SupApp {
                 return;
             }
 
-            let discover_res = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut all_stubs: Vec<PrStub> = Vec::new();
-                    let mut failed = false;
-                    let mut first_err: Option<String> = None;
-                    std::thread::scope(|s| {
-                        let handles: Vec<_> = shards
-                            .iter()
-                            .map(|q| s.spawn(move || github::discover_shard(q)))
-                            .collect();
-                        for h in handles {
-                            match h.join().unwrap() {
-                                Ok(stubs) => all_stubs.extend(stubs),
-                                Err(e) => {
-                                    failed = true;
-                                    if first_err.is_none() {
-                                        first_err = Some(e.to_string());
-                                    }
+            let discover_res = run_blocking(move || {
+                let mut all_stubs: Vec<PrStub> = Vec::new();
+                let mut failed = false;
+                let mut first_err: Option<String> = None;
+                std::thread::scope(|s| {
+                    let handles: Vec<_> = shards
+                        .iter()
+                        .map(|q| s.spawn(move || github::discover_shard(q)))
+                        .collect();
+                    for h in handles {
+                        match h.join().unwrap() {
+                            Ok(stubs) => all_stubs.extend(stubs),
+                            Err(e) => {
+                                failed = true;
+                                if first_err.is_none() {
+                                    first_err = Some(e.to_string());
                                 }
                             }
                         }
-                    });
-                    (all_stubs, failed, first_err)
-                })
-                .await;
+                    }
+                });
+                (all_stubs, failed, first_err)
+            })
+            .await;
 
             let (stubs, discover_failed, first_err) = discover_res;
             let mut need_fetch: Vec<PR> = Vec::new();
@@ -773,6 +1285,7 @@ impl SupApp {
                         app.filter.sync_repo_list(&app.prs);
                         app.apply_filter(true);
                         app.loading = false;
+                        app.mark_prs_dirty(cx);
                         cx.notify();
                     });
                 }
@@ -786,8 +1299,19 @@ impl SupApp {
                 app.loading = false;
                 if !discover_failed {
                     app.last_refresh = Some(Instant::now());
-                    save_cached_prs(&app.prs);
+                    app.mark_prs_dirty(cx);
+                    app.enqueue_warm(cx);
                 }
+                // Schedule auto-refresh in 2 minutes if no newer refresh started
+                cx.spawn(async move |this2, cx| {
+                    cx.background_executor().timer(AUTO_REFRESH_EVERY).await;
+                    let _ = this2.update(cx, |a, cx| {
+                        if a.refresh_id == rid && !a.refreshing {
+                            a.start_refresh(cx);
+                        }
+                    });
+                })
+                .detach();
                 cx.notify();
             });
         })
@@ -1108,6 +1632,42 @@ impl SupApp {
                 }
             }
             Some("R") => self.reload_detail(cx),
+            Some("m") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_merge_modal(pr, cx);
+                }
+            }
+            Some("r") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_picker_modal(pr, cx);
+                }
+            }
+            Some("A") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_confirm_modal("approve", pr, cx);
+                }
+            }
+            Some("D") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_comment_modal("request-changes", pr, cx);
+                }
+            }
+            Some("M") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_comment_modal("comment", pr, cx);
+                }
+            }
+            Some("W") => {
+                if let Some(pr) = self.current_pr() {
+                    let act = if pr.is_draft { "ready" } else { "draft" };
+                    self.open_confirm_modal(act, pr, cx);
+                }
+            }
+            Some("X") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_confirm_modal("close", pr, cx);
+                }
+            }
             Some("o") => {
                 if let Some(pr) = self.current_pr() {
                     self.open_in_browser(&pr);
@@ -1124,6 +1684,927 @@ impl SupApp {
         }
     }
 
+    pub fn open_palette(&mut self, cx: &mut Context<Self>) {
+        self.help_mode = false;
+        self.palette = Some(PaletteState::default());
+        cx.notify();
+    }
+
+    pub fn open_merge_modal(&mut self, pr: PR, cx: &mut Context<Self>) {
+        let key = pr.key();
+        if self.merging.contains_key(&key) {
+            self.action_status = Some(format!("#{} is already merging", pr.number));
+            cx.notify();
+            return;
+        }
+        if self.demo_mode && !self.detail_cache.contains_key(&key)
+            && let Some(entry) = demo::demo_entry_map().get(&key)
+        {
+            self.detail_cache.insert(key.clone(), entry.detail.clone());
+        }
+        let detail = self.detail_cache.get(&key);
+        self.merge_modal = Some(MergeModalState::new(pr.clone(), detail));
+        self.action_status = None;
+        cx.notify();
+        if !self.demo_mode && !self.detail_cache.contains_key(&key) {
+            self.fetch_detail_async(pr, cx);
+        }
+    }
+
+    pub fn confirm_merge(&mut self, cx: &mut Context<Self>) {
+        let Some(md) = self.merge_modal.clone() else {
+            return;
+        };
+        let detail = self.detail_cache.get(&md.pr.key()).cloned();
+        if md.block_reason(detail.as_ref()).is_some() {
+            return;
+        }
+        let Some(method) = md.selected_method(detail.as_ref()) else {
+            return;
+        };
+        let Some(detail) = detail else {
+            return;
+        };
+        self.merge_modal = None;
+        let pr = md.pr.clone();
+        let key = pr.key();
+        self.merging.insert(key.clone(), pr.number);
+        self.action_status = Some(format!("Merging #{}…", pr.number));
+        cx.notify();
+
+        if self.demo_mode {
+            self.merging.remove(&key);
+            if md.auto {
+                for p in &mut self.prs {
+                    if p.same(&pr) {
+                        p.auto_merge_request = Some(serde_json::json!({}));
+                    }
+                }
+                self.action_status = Some(format!(
+                    "Auto-merge enabled for #{} ({})",
+                    pr.number,
+                    method.label.to_lowercase()
+                ));
+            } else {
+                self.prs.retain(|p| !p.same(&pr));
+                self.filter.sync_repo_list(&self.prs);
+                self.action_status = Some(format!(
+                    "Merged #{} ({})",
+                    pr.number,
+                    method.label.to_lowercase()
+                ));
+            }
+            self.apply_filter(true);
+            cx.notify();
+            return;
+        }
+
+        let delete_branch = md.delete_branch;
+        let auto = md.auto;
+        let admin = md.admin;
+        let method_id = method.id;
+        let method_label = method.label;
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    github::merge_pr(&pr, &detail, method_id, delete_branch, auto, admin)
+                        .map(|o| (pr, o))
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.merging.remove(&key);
+                match res {
+                    Ok((pr, outcome)) => {
+                        if auto || outcome.queued {
+                            for p in &mut app.prs {
+                                if p.same(&pr) {
+                                    if outcome.queued {
+                                        p.is_in_merge_queue = true;
+                                    } else {
+                                        p.auto_merge_request = Some(serde_json::json!({}));
+                                    }
+                                }
+                            }
+                            app.action_status = Some(if outcome.queued {
+                                format!("Added #{} to the merge queue", pr.number)
+                            } else {
+                                format!(
+                                    "Auto-merge enabled for #{} ({})",
+                                    pr.number,
+                                    method_label.to_lowercase()
+                                )
+                            });
+                        } else {
+                            app.prs.retain(|p| !p.same(&pr));
+                            app.filter.sync_repo_list(&app.prs);
+                            app.action_status = Some(format!(
+                                "Merged #{} ({})",
+                                pr.number,
+                                method_label.to_lowercase()
+                            ));
+                            if let Some(branch) = outcome.delete_ref {
+                                let pr_del = pr.clone();
+                                cx.spawn(async move |this2, cx| {
+                                    let del_res = cx
+                                        .background_executor()
+                                        .spawn(async move { github::delete_branch(&pr_del, &branch) })
+                                        .await;
+                                    if let Err(e) = del_res {
+                                        let _ = this2.update(cx, |a, cx| {
+                                            a.action_status = Some(format!("Error: {e}"));
+                                            cx.notify();
+                                        });
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        app.apply_filter(true);
+                        save_cached_prs(&app.prs);
+                    }
+                    Err(e) => {
+                        app.action_status = Some(format!("Error: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_confirm_modal(&mut self, action: &str, pr: PR, cx: &mut Context<Self>) {
+        self.confirm_modal = Some(ConfirmModalState {
+            action: action.to_string(),
+            pr,
+        });
+        cx.notify();
+    }
+
+    pub fn execute_confirm(&mut self, cx: &mut Context<Self>) {
+        let Some(cm) = self.confirm_modal.take() else {
+            return;
+        };
+        let pr = cm.pr.clone();
+        let action = cm.action.clone();
+        if self.demo_mode {
+            match action.as_str() {
+                "approve" => {
+                    for p in &mut self.prs {
+                        if p.same(&pr) {
+                            p.review_decision = Some("APPROVED".into());
+                        }
+                    }
+                    self.action_status = Some(format!("Approved PR #{}", pr.number));
+                }
+                "draft" | "ready" => {
+                    let is_draft = action == "draft";
+                    for p in &mut self.prs {
+                        if p.same(&pr) {
+                            p.is_draft = is_draft;
+                        }
+                    }
+                    sort_prs(&mut self.prs, self.sort);
+                    self.action_status = Some(if is_draft {
+                        format!("Converted #{} to draft", pr.number)
+                    } else {
+                        format!("Marked #{} ready for review", pr.number)
+                    });
+                }
+                "close" => {
+                    self.prs.retain(|p| !p.same(&pr));
+                    self.filter.sync_repo_list(&self.prs);
+                    self.action_status = Some(format!("Closed #{}", pr.number));
+                }
+                _ => {}
+            }
+            self.apply_filter(true);
+            cx.notify();
+            return;
+        }
+
+        self.action_status = Some(format!("Running {action} on #{}…", pr.number));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let pr_bg = pr.clone();
+            let act_bg = action.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    match act_bg.as_str() {
+                        "approve" => github::submit_review("approve", &pr_bg, ""),
+                        "close" => github::close_pr(&pr_bg),
+                        "draft" => github::set_draft(&pr_bg, true),
+                        "ready" => github::set_draft(&pr_bg, false),
+                        _ => Ok(()),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| match res {
+                Ok(()) => {
+                    match action.as_str() {
+                        "approve" => {
+                            for p in &mut app.prs {
+                                if p.same(&pr) {
+                                    p.review_decision = Some("APPROVED".into());
+                                }
+                            }
+                            app.action_status = Some(format!("Approved PR #{}", pr.number));
+                        }
+                        "draft" | "ready" => {
+                            let is_draft = action == "draft";
+                            for p in &mut app.prs {
+                                if p.same(&pr) {
+                                    p.is_draft = is_draft;
+                                }
+                            }
+                            sort_prs(&mut app.prs, app.sort);
+                            app.action_status = Some(if is_draft {
+                                format!("Converted #{} to draft", pr.number)
+                            } else {
+                                format!("Marked #{} ready for review", pr.number)
+                            });
+                        }
+                        "close" => {
+                            app.prs.retain(|p| !p.same(&pr));
+                            app.filter.sync_repo_list(&app.prs);
+                            app.action_status = Some(format!("Closed #{}", pr.number));
+                        }
+                        _ => {}
+                    }
+                    app.apply_filter(true);
+                    save_cached_prs(&app.prs);
+                    if app.detail.as_ref().is_some_and(|v| v.pr.same(&pr)) {
+                        app.fetch_detail_async(pr, cx);
+                    }
+                    cx.notify();
+                }
+                Err(e) => {
+                    app.action_status = Some(format!("Error: {e}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_comment_modal(&mut self, action: &str, pr: PR, cx: &mut Context<Self>) {
+        let draft_key = format!("{action} {}", pr.key());
+        let draft = self.drafts.get(&draft_key).cloned().unwrap_or_default();
+        let mut cm = CommentModalState::new(action.to_string(), pr.clone(), draft);
+        let people = if self.demo_mode {
+            demo_candidates()
+        } else {
+            load_cached_people(&pr.repository.owner.login)
+        };
+        let detail = self.detail_cache.get(&pr.key());
+        cm.set_people(people.clone(), detail, &self.current_user);
+        self.comment_modal = Some(cm);
+        self.action_status = None;
+        cx.notify();
+
+        if !self.demo_mode && people.is_empty() {
+            let owner = pr.repository.owner.login.clone();
+            let key = pr.key();
+            cx.spawn(async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { github::fetch_reviewer_candidates(&pr) })
+                    .await;
+                if let Ok(cands) = res {
+                    save_cached_people(&owner, &cands);
+                    let _ = this.update(cx, |app, cx| {
+                        let d = app.detail_cache.get(&key).cloned();
+                        let user = app.current_user.clone();
+                        if let Some(m) = app.comment_modal.as_mut()
+                            && m.pr.key() == key
+                        {
+                            m.set_people(cands, d.as_ref(), &user);
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+
+    pub fn dismiss_comment_saving_draft(&mut self, cx: &mut Context<Self>) {
+        if let Some(cm) = self.comment_modal.take() {
+            let k = format!("{} {}", cm.action, cm.pr.key());
+            if cm.body.is_empty() {
+                self.drafts.remove(&k);
+            } else {
+                self.drafts.insert(k, cm.body);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn submit_comment_modal(&mut self, cx: &mut Context<Self>) {
+        let Some(cm) = self.comment_modal.as_ref() else {
+            return;
+        };
+        let body = cm.body.trim().to_string();
+        if body.is_empty() {
+            return;
+        }
+        let cm = self.comment_modal.take().unwrap();
+        let draft_key = format!("{} {}", cm.action, cm.pr.key());
+        self.drafts.remove(&draft_key);
+        let pr = cm.pr;
+        let action = cm.action;
+        let done_msg = if action == "request-changes" {
+            format!("Requested changes on PR #{}", pr.number)
+        } else {
+            format!("Commented on PR #{}", pr.number)
+        };
+        if self.demo_mode {
+            self.action_status = Some(done_msg);
+            cx.notify();
+            return;
+        }
+        self.action_status = Some(done_msg);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let pr_bg = pr.clone();
+            let act_bg = action.clone();
+            let body_bg = body.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move { github::submit_review(&act_bg, &pr_bg, &body_bg) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if let Err(e) = res {
+                    app.action_status = Some(format!("Error: {e}"));
+                } else if app.detail.as_ref().is_some_and(|v| v.pr.same(&pr)) {
+                    app.fetch_detail_async(pr, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_picker_modal(&mut self, pr: PR, cx: &mut Context<Self>) {
+        let cached = if self.demo_mode {
+            demo_candidates()
+        } else {
+            load_cached_people(&pr.repository.owner.login)
+        };
+        let detail = self.detail_cache.get(&pr.key());
+        let mut pk = PickerModalState::new(pr.clone(), detail, cached);
+        if self.demo_mode {
+            pk.stale = false;
+            pk.loading = false;
+        }
+        self.picker_modal = Some(pk);
+        cx.notify();
+
+        if !self.demo_mode {
+            let owner = pr.repository.owner.login.clone();
+            let key = pr.key();
+            cx.spawn(async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { github::fetch_reviewer_candidates(&pr) })
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    let (latest, _) = app
+                        .detail_cache
+                        .get(&key)
+                        .map(latest_review_states)
+                        .unwrap_or_default();
+                    if let Some(pk) = app.picker_modal.as_mut()
+                        && pk.pr.key() == key
+                    {
+                        match res {
+                            Ok(cands) => {
+                                save_cached_people(&owner, &cands);
+                                let author = pk.pr.author_login().to_string();
+                                pk.set_candidates(cands, &author, &latest);
+                            }
+                            Err(e) => {
+                                pk.loading = false;
+                                pk.stale = false;
+                                pk.err = Some(e.to_string());
+                            }
+                        }
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    pub fn save_picker_modal(&mut self, cx: &mut Context<Self>) {
+        let Some(mut pk) = self.picker_modal.take() else {
+            return;
+        };
+        let (mut add, mut remove) = pk.changes();
+        if add.is_empty() && remove.is_empty() {
+            let vis = pk.visible();
+            if let Some(c) = vis.get(pk.cursor) {
+                pk.selected.insert(c.id.clone());
+                (add, remove) = pk.changes();
+            }
+        }
+        if add.is_empty() && remove.is_empty() {
+            cx.notify();
+            return;
+        }
+        let pr = pk.pr;
+        let mut parts = Vec::new();
+        if !add.is_empty() {
+            parts.push(format!("requested {}", add.join(", ")));
+        }
+        if !remove.is_empty() {
+            parts.push(format!("removed {}", remove.join(", ")));
+        }
+        self.action_status = Some(format!("Reviewers: {}", parts.join("; ")));
+
+        // Optimistic update on detail_cache & open PR
+        if let Some(d) = self.detail_cache.get_mut(&pr.key()) {
+            apply_reviewer_change_to_detail(d, &add, &remove);
+            if let Some(v) = self.detail.as_mut()
+                && v.pr.same(&pr)
+            {
+                v.detail = Some(d.clone());
+            }
+        }
+        cx.notify();
+
+        if self.demo_mode {
+            return;
+        }
+
+        cx.spawn(async move |this, cx| {
+            let pr_bg = pr.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move { github::save_reviewers(&pr_bg, &add, &remove) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if let Err(e) = res {
+                    app.action_status = Some(format!("Error: {e}"));
+                }
+                if app.detail.as_ref().is_some_and(|v| v.pr.same(&pr)) {
+                    app.fetch_detail_async(pr, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn checkout_current_pr(&mut self, cx: &mut Context<Self>) {
+        let Some(pr) = self.current_pr() else {
+            return;
+        };
+        if self.demo_mode {
+            self.action_status = Some(format!(
+                "Checked out #{} ({}) in ~/Development/{}",
+                pr.number, pr.head_ref_name, pr.repository.name
+            ));
+            cx.notify();
+            return;
+        }
+        self.action_status = Some(format!("Checking out #{}…", pr.number));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let pr_bg = pr.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let dir = github::checkout_pr(&pr_bg)?;
+                    github::write_selection_if_env(&dir);
+                    Ok::<_, anyhow::Error>(dir)
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                match res {
+                    Ok(dir) => {
+                        app.action_status = Some(format!(
+                            "Checked out #{} at {}",
+                            pr.number,
+                            dir.display()
+                        ));
+                    }
+                    Err(e) => {
+                        app.action_status = Some(format!("Error: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_palette_action(&mut self, action: PaletteAction, cx: &mut Context<Self>) {
+        match action {
+            PaletteAction::OpenPr => self.open_selected_pr(false, cx),
+            PaletteAction::OpenDiff => {
+                if self.detail.is_some() {
+                    self.set_detail_tab(PrTab::Files, cx);
+                } else {
+                    self.open_selected_pr(true, cx);
+                }
+            }
+            PaletteAction::CheckoutPr => self.checkout_current_pr(cx),
+            PaletteAction::MergePr => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_merge_modal(pr, cx);
+                }
+            }
+            PaletteAction::ApprovePr => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_confirm_modal("approve", pr, cx);
+                }
+            }
+            PaletteAction::RequestChanges => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_comment_modal("request-changes", pr, cx);
+                }
+            }
+            PaletteAction::CommentPr => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_comment_modal("comment", pr, cx);
+                }
+            }
+            PaletteAction::ToggleDraft => {
+                if let Some(pr) = self.current_pr() {
+                    let act = if pr.is_draft { "ready" } else { "draft" };
+                    self.open_confirm_modal(act, pr, cx);
+                }
+            }
+            PaletteAction::ClosePr => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_confirm_modal("close", pr, cx);
+                }
+            }
+            PaletteAction::EditReviewers => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_picker_modal(pr, cx);
+                }
+            }
+            PaletteAction::OpenInBrowser => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_in_browser(&pr);
+                    self.action_status = Some(format!("Opened PR #{} in browser", pr.number));
+                    cx.notify();
+                }
+            }
+            PaletteAction::OpenAllInBrowser => {
+                let prs = self.filtered.clone();
+                let n = prs.len();
+                for pr in &prs {
+                    self.open_in_browser(pr);
+                }
+                self.action_status = Some(format!("Opened {n} PRs in browser"));
+                cx.notify();
+            }
+            PaletteAction::CopyLink => self.copy_current_pr_link(cx),
+            PaletteAction::Refresh => {
+                if self.detail.is_some() {
+                    self.reload_detail(cx);
+                } else {
+                    self.start_refresh(cx);
+                }
+            }
+            PaletteAction::TogglePreview => {
+                self.preview_on = !self.preview_on;
+                if self.preview_on {
+                    self.ensure_preview_loaded(cx);
+                }
+                cx.notify();
+            }
+            PaletteAction::CycleStatus => self.cycle_status_filter(1, cx),
+            PaletteAction::CycleRepo => self.cycle_repo_filter(1, cx),
+            PaletteAction::ToggleMyPrs => self.toggle_my_prs(cx),
+            PaletteAction::ToggleMyReviews => self.toggle_my_reviews(cx),
+            PaletteAction::ClearFilters => self.clear_all_filters(cx),
+            PaletteAction::SortBy(col) => self.pick_sort(col, cx),
+            PaletteAction::JumpRepo(idx) => {
+                self.filter.repo_filter_index = idx;
+                self.apply_filter(false);
+                cx.notify();
+            }
+            PaletteAction::SwitchTab(t) => self.set_detail_tab(t, cx),
+            PaletteAction::CycleDiffLayout => {
+                if let Some(cur) = self.detail.as_ref().map(|v| v.diff.layout) {
+                    self.set_diff_layout(cur.cycle(), cx);
+                }
+            }
+            PaletteAction::ToggleWrap => self.toggle_diff_wrap(cx),
+            PaletteAction::OpenGallery => self.open_gallery(cx),
+            PaletteAction::ToggleHelp => {
+                self.help_mode = !self.help_mode;
+                cx.notify();
+            }
+            PaletteAction::Quit => cx.quit(),
+        }
+    }
+
+    fn handle_palette_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        let key_char = event.keystroke.key_char.as_deref();
+        let items = build_palette_items(
+            self,
+            self.palette.as_ref().map(|p| p.query.as_str()).unwrap_or(""),
+        );
+
+        if key == "escape" || ((mods.control || mods.platform) && key == "k") {
+            self.palette = None;
+            cx.notify();
+            return;
+        }
+        if key == "enter" {
+            let cursor = self.palette.as_ref().map(|p| p.cursor).unwrap_or(0);
+            self.palette = None;
+            if let Some(it) = items.get(cursor) {
+                self.run_palette_action(it.action.clone(), cx);
+            } else {
+                cx.notify();
+            }
+            return;
+        }
+        let Some(p) = self.palette.as_mut() else {
+            return;
+        };
+        match key {
+            "up" => p.cursor = p.cursor.saturating_sub(1),
+            "p" if mods.control => p.cursor = p.cursor.saturating_sub(1),
+            "down" => {
+                if !items.is_empty() {
+                    p.cursor = (p.cursor + 1).min(items.len() - 1);
+                }
+            }
+            "n" | "j" if mods.control => {
+                if !items.is_empty() {
+                    p.cursor = (p.cursor + 1).min(items.len() - 1);
+                }
+            }
+            "backspace" => {
+                if mods.platform {
+                    p.query.clear();
+                } else {
+                    p.query.pop();
+                }
+                p.cursor = 0;
+            }
+            "u" if mods.control => {
+                p.query.clear();
+                p.cursor = 0;
+            }
+            _ => {
+                if !mods.control
+                    && !mods.platform
+                    && let Some(ch) = key_char
+                    && !ch.chars().any(|c| c.is_control())
+                {
+                    p.query.push_str(ch);
+                    p.cursor = 0;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn handle_merge_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let key_char = event.keystroke.key_char.as_deref();
+        let pr_key = self
+            .merge_modal
+            .as_ref()
+            .map(|m| m.pr.key())
+            .unwrap_or_default();
+        let detail = self.detail_cache.get(&pr_key).cloned();
+        let methods = detail
+            .as_ref()
+            .map(allowed_merge_methods)
+            .unwrap_or_default();
+
+        match key {
+            "escape" => {
+                self.merge_modal = None;
+                cx.notify();
+                return;
+            }
+            "enter" => {
+                self.confirm_merge(cx);
+                return;
+            }
+            "up" | "down" => {
+                if let Some(m) = self.merge_modal.as_mut()
+                    && !methods.is_empty()
+                {
+                    let cur = m
+                        .selected_method(detail.as_ref())
+                        .and_then(|sel| methods.iter().position(|mm| mm.id == sel.id))
+                        .unwrap_or(0);
+                    let next = if key == "up" {
+                        cur.saturating_sub(1)
+                    } else {
+                        (cur + 1).min(methods.len() - 1)
+                    };
+                    m.method = methods[next].id.to_string();
+                }
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+
+        match key_char {
+            Some("q") | Some("n") => self.merge_modal = None,
+            Some("y") => {
+                self.confirm_merge(cx);
+                return;
+            }
+            Some("k") | Some("j") => {
+                if let Some(m) = self.merge_modal.as_mut()
+                    && !methods.is_empty()
+                {
+                    let cur = m
+                        .selected_method(detail.as_ref())
+                        .and_then(|sel| methods.iter().position(|mm| mm.id == sel.id))
+                        .unwrap_or(0);
+                    let next = if key_char == Some("k") {
+                        cur.saturating_sub(1)
+                    } else {
+                        (cur + 1).min(methods.len() - 1)
+                    };
+                    m.method = methods[next].id.to_string();
+                }
+            }
+            Some("b") => {
+                if let Some(m) = self.merge_modal.as_mut() {
+                    m.delete_branch = !m.delete_branch;
+                }
+            }
+            Some("a") => {
+                if let Some(m) = self.merge_modal.as_mut() {
+                    m.auto = !m.auto;
+                    if m.auto {
+                        m.admin = false;
+                    }
+                }
+            }
+            Some("!") => {
+                if detail.as_ref().is_some_and(|d| d.viewer_can_merge_as_admin)
+                    && let Some(m) = self.merge_modal.as_mut()
+                {
+                    m.admin = !m.admin;
+                    if m.admin {
+                        m.auto = false;
+                    }
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn handle_confirm_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let key_char = event.keystroke.key_char.as_deref();
+        if key == "enter" || matches!(key_char, Some("y") | Some("Y")) {
+            self.execute_confirm(cx);
+        } else if key == "escape" || matches!(key_char, Some("n") | Some("N") | Some("q")) {
+            self.confirm_modal = None;
+            cx.notify();
+        }
+    }
+
+    fn handle_comment_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        let key_char = event.keystroke.key_char.as_deref();
+
+        if (mods.control && key == "s")
+            || ((mods.platform || mods.alt) && key == "enter")
+        {
+            self.submit_comment_modal(cx);
+            return;
+        }
+
+        if let Some(cm) = self.comment_modal.as_mut()
+            && !cm.matches.is_empty()
+        {
+            match key {
+                "tab" | "enter" => {
+                    cm.accept_mention();
+                    cx.notify();
+                    return;
+                }
+                "up" => {
+                    cm.pick = cm.pick.saturating_sub(1);
+                    cx.notify();
+                    return;
+                }
+                "down" => {
+                    cm.pick = (cm.pick + 1).min(cm.matches.len() - 1);
+                    cx.notify();
+                    return;
+                }
+                "escape" => {
+                    cm.matches.clear();
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if key == "escape" {
+            self.dismiss_comment_saving_draft(cx);
+            return;
+        }
+        let Some(cm) = self.comment_modal.as_mut() else {
+            return;
+        };
+        match key {
+            "enter" => cm.body.push('\n'),
+            "backspace" => {
+                cm.body.pop();
+            }
+            "u" if mods.control => cm.body.clear(),
+            _ => {
+                if !mods.control
+                    && !mods.platform
+                    && let Some(ch) = key_char
+                    && !ch.chars().any(|c| c.is_control())
+                {
+                    cm.body.push_str(ch);
+                }
+            }
+        }
+        cm.refresh_mentions();
+        cx.notify();
+    }
+
+    fn handle_picker_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        let key_char = event.keystroke.key_char.as_deref();
+
+        if key == "escape" {
+            self.picker_modal = None;
+            cx.notify();
+            return;
+        }
+        if key == "enter" {
+            self.save_picker_modal(cx);
+            return;
+        }
+        let Some(pk) = self.picker_modal.as_mut() else {
+            return;
+        };
+        let vis = pk.visible();
+        match key {
+            "up" => pk.cursor = pk.cursor.saturating_sub(1),
+            "p" if mods.control => pk.cursor = pk.cursor.saturating_sub(1),
+            "down" => {
+                if !vis.is_empty() {
+                    pk.cursor = (pk.cursor + 1).min(vis.len() - 1);
+                }
+            }
+            "n" | "j" if mods.control => {
+                if !vis.is_empty() {
+                    pk.cursor = (pk.cursor + 1).min(vis.len() - 1);
+                }
+            }
+            "space" | "tab" => {
+                if let Some(c) = vis.get(pk.cursor)
+                    && !pk.selected.remove(&c.id)
+                {
+                    pk.selected.insert(c.id.clone());
+                }
+            }
+            "backspace" => {
+                pk.query.pop();
+                pk.cursor = 0;
+            }
+            "u" if mods.control => {
+                pk.query.clear();
+                pk.cursor = 0;
+            }
+            _ => {
+                if !mods.control
+                    && !mods.platform
+                    && let Some(ch) = key_char
+                    && !ch.chars().any(|c| c.is_control())
+                {
+                    pk.query.push_str(ch);
+                    pk.cursor = 0;
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -1136,6 +2617,39 @@ impl SupApp {
 
         if (mods.control && key == "c") || (mods.platform && key == "q") {
             cx.quit();
+            return;
+        }
+
+        if self.palette.is_some() {
+            self.handle_palette_key(event, cx);
+            return;
+        }
+        if self.merge_modal.is_some() {
+            self.handle_merge_key(event, cx);
+            return;
+        }
+        if self.confirm_modal.is_some() {
+            self.handle_confirm_key(event, cx);
+            return;
+        }
+        if self.comment_modal.is_some() {
+            self.handle_comment_key(event, cx);
+            return;
+        }
+        if self.picker_modal.is_some() {
+            self.handle_picker_key(event, cx);
+            return;
+        }
+
+        // Ctrl+K / Cmd+K opens Command Palette when not typing in a text prompt
+        let text_prompt_active = self.filter_mode
+            || self
+                .detail
+                .as_ref()
+                .and_then(|v| v.search.as_ref())
+                .is_some_and(|s| s.typing);
+        if (mods.control || mods.platform) && key == "k" && !text_prompt_active {
+            self.open_palette(cx);
             return;
         }
 
@@ -1291,6 +2805,37 @@ impl SupApp {
             Some("R") => self.start_refresh(cx),
             Some("v") => self.open_selected_pr(false, cx),
             Some("d") => self.open_selected_pr(true, cx),
+            Some("m") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_merge_modal(pr, cx);
+                }
+            }
+            Some("A") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_confirm_modal("approve", pr, cx);
+                }
+            }
+            Some("D") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_comment_modal("request-changes", pr, cx);
+                }
+            }
+            Some("M") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_comment_modal("comment", pr, cx);
+                }
+            }
+            Some("W") => {
+                if let Some(pr) = self.current_pr() {
+                    let act = if pr.is_draft { "ready" } else { "draft" };
+                    self.open_confirm_modal(act, pr, cx);
+                }
+            }
+            Some("X") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_confirm_modal("close", pr, cx);
+                }
+            }
             Some("o") => {
                 if let Some(pr) = self.current_pr() {
                     self.open_in_browser(&pr);
@@ -1325,6 +2870,20 @@ impl Render for SupApp {
             window.focus(&self.focus_handle, cx);
         }
 
+        // Focus refresh: if the window regained activation after > 30s, quietly refresh
+        let active_now = window.is_window_active();
+        if active_now
+            && !self.was_window_active
+            && !self.demo_mode
+            && !self.refreshing
+            && self
+                .last_refresh
+                .is_some_and(|t| t.elapsed() > FOCUS_REFRESH_AFTER)
+        {
+            self.start_refresh(cx);
+        }
+        self.was_window_active = active_now;
+
         let main_view = if self.detail.is_some() {
             pr_view::render_pr_view(self, window, cx)
         } else if self.preview_on {
@@ -1344,7 +2903,91 @@ impl Render for SupApp {
         if self.help_mode {
             root = root.child(list_view::render_help_overlay(cx));
         }
+        if let Some(p) = self.palette.clone() {
+            root = root.child(modals::render_palette_modal(self, &p, cx));
+        }
+        if let Some(m) = self.merge_modal.clone() {
+            root = root.child(modals::render_merge_modal(self, &m, cx));
+        }
+        if let Some(c) = self.confirm_modal.clone() {
+            root = root.child(modals::render_confirm_modal(&c, cx));
+        }
+        if let Some(cm) = self.comment_modal.clone() {
+            root = root.child(modals::render_comment_modal(&cm, cx));
+        }
+        if let Some(pk) = self.picker_modal.clone() {
+            root = root.child(modals::render_picker_modal(self, &pk, cx));
+        }
 
         root
+    }
+}
+
+fn demo_candidates() -> Vec<ReviewerCandidate> {
+    vec![
+        ReviewerCandidate {
+            id: "mike".into(),
+            name: "Mike Chen".into(),
+            team: false,
+            suggested: true,
+        },
+        ReviewerCandidate {
+            id: "alex".into(),
+            name: "Alex Rivera".into(),
+            team: false,
+            suggested: false,
+        },
+        ReviewerCandidate {
+            id: "jordan".into(),
+            name: "Jordan Lee".into(),
+            team: false,
+            suggested: false,
+        },
+        ReviewerCandidate {
+            id: "taylor".into(),
+            name: "Taylor Kim".into(),
+            team: false,
+            suggested: false,
+        },
+        ReviewerCandidate {
+            id: "acme-corp/backend".into(),
+            name: "Backend".into(),
+            team: true,
+            suggested: false,
+        },
+    ]
+}
+
+fn apply_reviewer_change_to_detail(d: &mut PrDetail, add: &[String], remove: &[String]) {
+    let mut drop_set: HashSet<String> = HashSet::new();
+    for id in remove {
+        drop_set.insert(id.clone());
+        if let Some((_, slug)) = id.split_once('/') {
+            drop_set.insert(slug.to_string());
+        }
+    }
+    d.review_requests.nodes.retain(|n| {
+        let Some(r) = &n.requested_reviewer else {
+            return true;
+        };
+        !drop_set.contains(&r.login) && (r.slug.is_empty() || !drop_set.contains(&r.slug))
+    });
+    for id in add {
+        let rr = if let Some((_, slug)) = id.split_once('/') {
+            RequestedReviewer {
+                login: String::new(),
+                name: slug.to_string(),
+                slug: slug.to_string(),
+            }
+        } else {
+            RequestedReviewer {
+                login: id.clone(),
+                name: String::new(),
+                slug: String::new(),
+            }
+        };
+        d.review_requests.nodes.push(ReviewRequest {
+            requested_reviewer: Some(rr),
+        });
     }
 }

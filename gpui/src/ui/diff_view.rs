@@ -33,6 +33,7 @@ impl DiffLayout {
         }
     }
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             DiffLayout::Auto => "Auto",

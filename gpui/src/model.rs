@@ -615,6 +615,7 @@ impl PrDetail {
             .map(|r| r.contexts.nodes.clone())
             .unwrap_or_default()
     }
+    #[allow(dead_code)]
     pub fn rollup_state(&self) -> String {
         self.commits
             .nodes

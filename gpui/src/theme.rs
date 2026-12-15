@@ -14,6 +14,7 @@ pub const fn hex(v: u32) -> Rgba {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub bg: Rgba,

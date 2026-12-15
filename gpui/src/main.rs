@@ -12,6 +12,7 @@ mod sort;
 mod theme;
 mod ui;
 
+#[cfg(feature = "screenshot")]
 use std::time::Duration;
 
 use gpui::{
@@ -113,6 +114,9 @@ fn main() {
         .map(|s| parse_tab_env(&s))
         .unwrap_or(PrTab::Conversation);
     let initial_preview = std::env::var("SUP_PREVIEW").ok().as_deref() == Some("1");
+    let initial_modal = std::env::var("SUP_OPEN_MODAL")
+        .ok()
+        .filter(|s| !s.is_empty());
     let screenshot_path = std::env::var("SUP_SCREENSHOT")
         .ok()
         .filter(|s| !s.is_empty());
@@ -126,6 +130,7 @@ fn main() {
         initial_open_pr_number,
         initial_tab,
         initial_preview,
+        initial_modal,
     };
 
     application().run(move |cx: &mut App| {
@@ -154,11 +159,18 @@ fn main() {
                 cx.background_executor()
                     .timer(Duration::from_millis(wait_ms))
                     .await;
-                let _ = handle.update(cx, |_view, window, _cx| window.refresh());
+                let any_handle: gpui::AnyWindowHandle = handle.into();
+                let _ = any_handle.update(cx, |_root, window, cx| {
+                    window.refresh();
+                    let _ = window.draw(cx);
+                });
                 cx.background_executor()
-                    .timer(Duration::from_millis(120))
+                    .timer(Duration::from_millis(80))
                     .await;
-                let res = handle.update(cx, |_view, window, _cx| window.render_to_image());
+                let res = any_handle.update(cx, |_root, window, cx| {
+                    let _ = window.draw(cx);
+                    window.render_to_image()
+                });
                 match res {
                     Ok(Ok(img)) => {
                         if let Err(e) = img.save(&out_path) {
@@ -171,7 +183,7 @@ fn main() {
                 let _ = cx.update(|cx| cx.quit());
             }
             #[cfg(not(feature = "screenshot"))]
-            let _ = (&handle, screenshot_path);
+            let _ = (&handle, screenshot_path, cx);
         })
         .detach();
     });

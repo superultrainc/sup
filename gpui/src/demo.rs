@@ -20,6 +20,7 @@ pub struct DemoEntry {
 #[derive(Clone, Debug, Deserialize)]
 pub struct DemoData {
     #[serde(default)]
+    #[allow(dead_code)]
     pub now: String,
     pub prs: Vec<DemoEntry>,
 }

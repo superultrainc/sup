@@ -11,7 +11,8 @@ use syntect::parsing::SyntaxSet;
 use crate::diffparse::{DiffFile, DiffLineKind, HighlightSpan};
 use crate::theme::DARK;
 
-const MAX_HIGHLIGHT_LINES: usize = 5000;
+const MAX_HIGHLIGHT_LINES: usize = 2500;
+const MAX_HIGHLIGHT_LINE_BYTES: usize = 1000;
 
 fn syntax_set() -> &'static SyntaxSet {
     static SS: OnceLock<SyntaxSet> = OnceLock::new();
@@ -88,7 +89,7 @@ pub fn highlight_file(file: &mut DiffFile) {
     let mut old_hl = HighlightLines::new(syntax, theme);
     for h in &mut file.hunks {
         for l in &mut h.lines {
-            if l.kind != DiffLineKind::Add {
+            if l.kind != DiffLineKind::Add && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
                 let with_nl = format!("{}\n", l.text);
                 if let Ok(ranges) = old_hl.highlight_line(&with_nl, ss)
                     && l.kind == DiffLineKind::Del
@@ -103,7 +104,7 @@ pub fn highlight_file(file: &mut DiffFile) {
     let mut new_hl = HighlightLines::new(syntax, theme);
     for h in &mut file.hunks {
         for l in &mut h.lines {
-            if l.kind != DiffLineKind::Del {
+            if l.kind != DiffLineKind::Del && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
                 let with_nl = format!("{}\n", l.text);
                 if let Ok(ranges) = new_hl.highlight_line(&with_nl, ss) {
                     l.spans = to_spans(&l.text, &ranges);

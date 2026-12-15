@@ -1,0 +1,228 @@
+//! Native macOS application menu bar, Dock menu, standard About panel,
+//! Hide / Hide Others / Show All, Window management, and Dock reopen lifecycle.
+
+use gpui::{
+    App, Bounds, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, TitlebarOptions,
+    WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
+};
+
+use crate::ui::{LaunchConfig, SupApp};
+
+actions!(
+    sup,
+    [
+        About,
+        Hide,
+        HideOthers,
+        ShowAll,
+        Quit,
+        NewWindow,
+        CloseWindow,
+        MinimizeWindow,
+        ZoomWindow,
+        ToggleFullScreen,
+        BringAllToFront,
+        RefreshPrs,
+        OpenCommandPalette,
+        OpenThemePicker,
+        FocusSearch,
+        TogglePreview,
+        FilterAll,
+        FilterMine,
+        FilterReviews,
+        ToggleShortcuts,
+        Undo,
+        Redo,
+        Cut,
+        Copy,
+        Paste,
+        SelectAll,
+    ]
+);
+
+pub fn main_window_options(interactive: bool, cx: &mut App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        focus: interactive,
+        titlebar: Some(TitlebarOptions {
+            title: None,
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(16.0), px(19.0))),
+        }),
+        ..Default::default()
+    }
+}
+
+pub fn open_main_window(cfg: LaunchConfig, interactive: bool, cx: &mut App) {
+    let options = main_window_options(interactive, cx);
+    if interactive {
+        cx.activate(true);
+    }
+    let _ = cx.open_window(options, move |_, cx| cx.new(|cx| SupApp::new(cfg, cx)));
+}
+
+#[cfg(target_os = "macos")]
+pub fn show_standard_about_panel() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    app.orderFrontStandardAboutPanel(None);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn show_standard_about_panel() {}
+
+#[cfg(target_os = "macos")]
+pub fn arrange_windows_in_front() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    app.arrangeInFront(None);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn arrange_windows_in_front() {}
+
+/// Called by macOS when clicking the Dock icon or re-launching Sup.app while already running.
+pub fn handle_reopen(default_cfg: LaunchConfig, cx: &mut App) {
+    cx.activate(true);
+    if let Some(win) = cx.windows().first().copied() {
+        let _ = win.update(cx, |_, window, _| window.activate_window());
+    } else {
+        open_main_window(default_cfg, true, cx);
+    }
+}
+
+/// Registers native macOS menus, keybindings, Dock menu, and app-level lifecycle actions.
+pub fn setup_native_app(default_cfg: LaunchConfig, cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("cmd-alt-h", HideOthers, None),
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-n", NewWindow, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-m", MinimizeWindow, None),
+        KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+        KeyBinding::new("cmd-r", RefreshPrs, None),
+        KeyBinding::new("cmd-k", OpenCommandPalette, None),
+        KeyBinding::new("cmd-,", OpenThemePicker, None),
+        KeyBinding::new("cmd-f", FocusSearch, None),
+        KeyBinding::new("cmd-z", Undo, None),
+        KeyBinding::new("cmd-shift-z", Redo, None),
+        KeyBinding::new("cmd-x", Cut, None),
+        KeyBinding::new("cmd-c", Copy, None),
+        KeyBinding::new("cmd-v", Paste, None),
+        KeyBinding::new("cmd-a", SelectAll, None),
+    ]);
+
+    cx.on_action(|_: &About, cx| {
+        cx.activate(true);
+        show_standard_about_panel();
+    });
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &BringAllToFront, cx| {
+        cx.activate(true);
+        arrange_windows_in_front();
+        if let Some(win) = cx.windows().first().copied() {
+            let _ = win.update(cx, |_, window, _| window.activate_window());
+        }
+    });
+
+    let reopen_cfg = default_cfg;
+    cx.on_action(move |_: &NewWindow, cx| {
+        open_main_window(reopen_cfg.clone(), true, cx);
+    });
+
+    cx.set_menus(vec![
+        Menu {
+            name: "Sup".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("About Sup", About),
+                MenuItem::separator(),
+                MenuItem::action("Switch Theme…", OpenThemePicker),
+                MenuItem::action("Command Palette…", OpenCommandPalette),
+                MenuItem::separator(),
+                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action("Hide Sup", Hide),
+                MenuItem::action("Hide Others", HideOthers),
+                MenuItem::action("Show All", ShowAll),
+                MenuItem::separator(),
+                MenuItem::action("Quit Sup", Quit),
+            ],
+        },
+        Menu {
+            name: "File".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("New Window", NewWindow),
+                MenuItem::action("Refresh Pull Requests", RefreshPrs),
+                MenuItem::separator(),
+                MenuItem::action("Close Window", CloseWindow),
+            ],
+        },
+        Menu {
+            name: "Edit".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::os_action("Undo", Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", Paste, OsAction::Paste),
+                MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action("Find…", FocusSearch),
+            ],
+        },
+        Menu {
+            name: "View".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("Command Palette…", OpenCommandPalette),
+                MenuItem::action("Toggle Preview Pane", TogglePreview),
+                MenuItem::action("Switch Theme…", OpenThemePicker),
+                MenuItem::separator(),
+                MenuItem::action("All Pull Requests", FilterAll),
+                MenuItem::action("My Pull Requests", FilterMine),
+                MenuItem::action("Review Requests", FilterReviews),
+                MenuItem::separator(),
+                MenuItem::action("Toggle Full Screen", ToggleFullScreen),
+            ],
+        },
+        Menu {
+            name: "Window".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("Minimize", MinimizeWindow),
+                MenuItem::action("Zoom", ZoomWindow),
+                MenuItem::separator(),
+                MenuItem::action("Bring All to Front", BringAllToFront),
+            ],
+        },
+        Menu {
+            name: "Help".into(),
+            disabled: false,
+            items: vec![MenuItem::action("Keyboard Shortcuts", ToggleShortcuts)],
+        },
+    ]);
+
+    cx.set_dock_menu(vec![
+        MenuItem::action("New Window", NewWindow),
+        MenuItem::action("Refresh Pull Requests", RefreshPrs),
+    ]);
+}

@@ -7,6 +7,7 @@ mod filter;
 mod github;
 mod highlight;
 mod images;
+mod macos_app;
 mod markdown;
 mod model;
 mod openarg;
@@ -17,9 +18,7 @@ mod ui;
 #[cfg(feature = "screenshot")]
 use std::time::Duration;
 
-use gpui::{
-    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size,
-};
+use gpui::{App, prelude::*};
 use gpui_platform::application;
 
 use crate::cache::{load_cached_meta, load_cached_prs};
@@ -174,27 +173,22 @@ fn main() {
         initial_modal,
     };
 
-    application()
-        .with_assets(assets::SupAssets)
-        .run(move |cx: &mut App| {
-        let interactive = screenshot_path.is_none();
-        let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            focus: interactive,
-            titlebar: Some(TitlebarOptions {
-                title: None,
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(16.0), px(19.0))),
-            }),
-            ..Default::default()
-        };
-
+    let interactive = screenshot_path.is_none();
+    let app = application().with_assets(assets::SupAssets);
+    if interactive {
+        let reopen_cfg = cfg.clone();
+        app.on_reopen(move |cx| {
+            macos_app::handle_reopen(reopen_cfg.clone(), cx);
+        });
+    }
+    app.run(move |cx: &mut App| {
         if interactive {
             app_icon::init_app_icon();
+            macos_app::setup_native_app(cfg.clone(), cx);
             cx.activate(true);
         }
 
+        let options = macos_app::main_window_options(interactive, cx);
         let task = cx.open_window(options, move |_, cx| cx.new(|cx| SupApp::new(cfg, cx)));
         cx.spawn(async move |cx| {
             let Ok(handle) = task.await else {

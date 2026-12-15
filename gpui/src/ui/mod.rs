@@ -2771,8 +2771,16 @@ impl SupApp {
         let mods = event.keystroke.modifiers;
         let key_char = event.keystroke.key_char.as_deref();
 
-        if (mods.control && key == "c") || (mods.platform && key == "q") {
+        if mods.control && key == "c" {
             cx.quit();
+            return;
+        }
+        // Let macOS Command shortcuts (Cmd+H, Opt+Cmd+H, Cmd+Q, Cmd+W, Cmd+M, Cmd+N,
+        // Cmd+K, Cmd+,, Cmd+R, Cmd+F, Cmd+C/V/X/A/Z, Ctrl+Cmd+F) flow to GPUI's menu & action keymap.
+        if mods.platform {
+            if key == "enter" && self.comment_modal.is_some() {
+                self.submit_comment_modal(cx);
+            }
             return;
         }
 
@@ -3067,6 +3075,120 @@ impl Render for SupApp {
             .size_full()
             .relative()
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|_, _: &crate::macos_app::CloseWindow, window, _| {
+                window.remove_window();
+            }))
+            .on_action(cx.listener(|_, _: &crate::macos_app::MinimizeWindow, window, _| {
+                window.minimize_window();
+            }))
+            .on_action(cx.listener(|_, _: &crate::macos_app::ZoomWindow, window, _| {
+                window.zoom_window();
+            }))
+            .on_action(cx.listener(|_, _: &crate::macos_app::ToggleFullScreen, window, _| {
+                window.toggle_fullscreen();
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::RefreshPrs, _, cx| {
+                if this.detail.is_some() {
+                    this.reload_detail(cx);
+                } else {
+                    this.start_refresh(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::OpenCommandPalette, _, cx| {
+                if this.palette.is_some() {
+                    this.palette = None;
+                    cx.notify();
+                } else {
+                    this.open_palette(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::OpenThemePicker, _, cx| {
+                if this.theme_modal.is_some() {
+                    this.cancel_theme_modal(cx);
+                } else {
+                    this.open_theme_modal(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::FocusSearch, _, cx| {
+                if let Some(v) = this.detail.as_mut() {
+                    let existing = v.search.as_ref().map(|s| s.query.clone()).unwrap_or_default();
+                    v.search = Some(DetailSearch {
+                        query: existing,
+                        typing: true,
+                        match_index: 0,
+                    });
+                    cx.notify();
+                } else {
+                    this.filter_mode = true;
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::TogglePreview, _, cx| {
+                if this.detail.is_none() {
+                    this.preview_on = !this.preview_on;
+                    if this.preview_on {
+                        this.ensure_preview_loaded(cx);
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::FilterAll, _, cx| {
+                if this.detail.is_none() {
+                    this.filter.author_filter.clear();
+                    this.apply_filter(true);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::FilterMine, _, cx| {
+                if this.detail.is_none() {
+                    this.toggle_my_prs(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::FilterReviews, _, cx| {
+                if this.detail.is_none() {
+                    this.toggle_my_reviews(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::ToggleShortcuts, _, cx| {
+                this.help_mode = !this.help_mode;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::Copy, _, cx| {
+                this.copy_current_pr_link(cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::Paste, _, cx| {
+                let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+                    return;
+                };
+                if let Some(p) = this.palette.as_mut() {
+                    p.query.push_str(text.trim());
+                    p.cursor = 0;
+                    cx.notify();
+                } else if let Some(tm) = this.theme_modal.as_mut() {
+                    tm.query.push_str(text.trim());
+                    tm.cursor = 0;
+                    cx.notify();
+                } else if let Some(pk) = this.picker_modal.as_mut() {
+                    pk.query.push_str(text.trim());
+                    pk.cursor = 0;
+                    cx.notify();
+                } else if let Some(cm) = this.comment_modal.as_mut() {
+                    cm.body.push_str(&text);
+                    cm.refresh_mentions();
+                    cx.notify();
+                } else if let Some(v) = this.detail.as_mut() {
+                    if let Some(s) = v.search.as_mut()
+                        && s.typing
+                    {
+                        s.query.push_str(text.trim());
+                        cx.notify();
+                    }
+                } else if this.filter_mode {
+                    this.filter.filter_text.push_str(text.trim());
+                    this.apply_filter(false);
+                    cx.notify();
+                }
+            }))
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_move(cx.listener(|this, _, _, cx| {
                 if !this.pointer_active {

@@ -393,7 +393,9 @@ impl SupApp {
     pub fn pick_sort(&mut self, col: SortColumn, cx: &mut Context<Self>) {
         self.sort.pick(col);
         sort_prs(&mut self.prs, self.sort);
-        self.apply_filter(true);
+        self.apply_filter(false);
+        self.list_scroll_handle
+            .scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
 

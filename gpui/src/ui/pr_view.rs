@@ -293,15 +293,15 @@ pub fn render_split_preview(
                 .flex()
                 .items_center()
                 .justify_between()
-                .bg(current_theme().surface)
+                .bg(current_theme().bg)
                 .border_b_1()
                 .border_color(current_theme().border)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .child(sup_logo(18.0, current_theme().text_bright))
+                        .gap_2p5()
+                        .child(sup_logo(26.0, current_theme().text_bright))
                         .child(
                             div()
                                 .text_xs()
@@ -511,17 +511,6 @@ fn render_compact_row(
         .border_b_1()
         .border_color(current_theme().divider)
         .bg(if selected { current_theme().row_selected } else { current_theme().bg })
-        .when(selected, |s| {
-            s.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_1()
-                    .bottom_1()
-                    .w(px(2.5))
-                    .bg(current_theme().accent),
-            )
-        })
         .when(!selected, |s| s.hover(|h| h.bg(current_theme().surface_hover)))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
             let was_selected = this.cursor == ix;
@@ -542,11 +531,7 @@ fn render_compact_row(
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_size(px(13.0))
-                        .font_weight(if selected {
-                            gpui::FontWeight::SEMIBOLD
-                        } else {
-                            gpui::FontWeight::MEDIUM
-                        })
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(if selected {
                             current_theme().text_bright
                         } else {

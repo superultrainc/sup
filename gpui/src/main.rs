@@ -137,16 +137,21 @@ fn main() {
     application()
         .with_assets(assets::SupAssets)
         .run(move |cx: &mut App| {
+        let interactive = screenshot_path.is_none();
         let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            focus: false,
+            focus: interactive,
             titlebar: Some(TitlebarOptions {
                 title: Some("sup".into()),
                 ..Default::default()
             }),
             ..Default::default()
         };
+
+        if interactive {
+            cx.activate(true);
+        }
 
         let task = cx.open_window(options, move |_, cx| cx.new(|cx| SupApp::new(cfg, cx)));
         cx.spawn(async move |cx| {

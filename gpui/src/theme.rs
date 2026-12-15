@@ -1164,7 +1164,76 @@ impl Theme {
         }
     }
 
+    /// Continuous specular top catch-light color for floating glass panes.
+    pub fn pane_top_highlight(&self) -> Rgba {
+        if self.is_dark {
+            with_alpha(hex(0xffffff), 0.16)
+        } else {
+            with_alpha(hex(0xffffff), 0.90)
+        }
+    }
+
+    /// Grounding outer drop shadow for continuous-squircle floating glass panes.
+    pub fn pane_drop_shadow(&self) -> Vec<gpui::BoxShadow> {
+        let m = current_material();
+        if !m.is_glass() {
+            return Vec::new();
+        }
+        if self.is_dark {
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.34),
+                offset: gpui::point(gpui::px(0.0), gpui::px(3.0)),
+                blur_radius: gpui::px(12.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
+        } else {
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.07),
+                offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
+                blur_radius: gpui::px(8.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
+        }
+    }
+
+    /// Continuous specular top catch-light color for lifted selected rows.
+    pub fn row_top_highlight(&self) -> Rgba {
+        if self.is_dark {
+            with_alpha(hex(0xffffff), 0.20)
+        } else {
+            with_alpha(hex(0xffffff), 1.0)
+        }
+    }
+
+    /// Gentle outer lift shadow for continuous-squircle selected row cards.
+    pub fn row_selected_drop_shadow(&self) -> Vec<gpui::BoxShadow> {
+        let m = current_material();
+        if !m.is_glass() {
+            return Vec::new();
+        }
+        if self.is_dark {
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.28),
+                offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
+                blur_radius: gpui::px(6.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
+        } else {
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.085),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
+                blur_radius: gpui::px(4.5),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
+        }
+    }
+
     /// Directional specular top catch-light + soft grounding shadow under floating glass panes.
+    #[allow(dead_code)]
     pub fn pane_shadow(&self) -> Vec<gpui::BoxShadow> {
         let m = current_material();
         if !m.is_glass() {
@@ -1387,6 +1456,47 @@ impl Theme {
                 inset: false,
             },
         ]
+    }
+
+    /// Subtle glass-etched keycap fill & hairline border for refined Apple-style shortcut hints.
+    pub fn keycap_fill(&self) -> Rgba {
+        let m = current_material();
+        if !m.is_glass() {
+            return self.keycap_bg;
+        }
+        if self.is_dark {
+            with_alpha(hex(0xffffff), 0.055)
+        } else {
+            with_alpha(hex(0xffffff), 0.62)
+        }
+    }
+
+    pub fn keycap_border(&self) -> Rgba {
+        if self.is_dark {
+            with_alpha(hex(0xffffff), 0.11)
+        } else {
+            with_alpha(hex(0x000000), 0.10)
+        }
+    }
+
+    pub fn keycap_shadow(&self) -> Vec<gpui::BoxShadow> {
+        if self.is_dark {
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.25),
+                offset: gpui::point(gpui::px(0.0), gpui::px(0.75)),
+                blur_radius: gpui::px(0.5),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
+        } else {
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.07),
+                offset: gpui::point(gpui::px(0.0), gpui::px(0.75)),
+                blur_radius: gpui::px(0.5),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
+        }
     }
 
     /// Soft glass hover wash.

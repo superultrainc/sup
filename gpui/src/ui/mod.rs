@@ -4,6 +4,7 @@ pub mod diff_view;
 pub mod list_view;
 pub mod modals;
 pub mod pr_view;
+pub mod squircle;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -419,7 +420,13 @@ impl SupApp {
             self.cursor = idx;
         }
         if !self.filtered.is_empty() {
-            let reveal_ix = if self.cursor == 0 { 0 } else { self.cursor + 1 };
+            let reveal_ix = if self.cursor == 0 {
+                0
+            } else if self.cursor + 1 == self.filtered.len() {
+                self.filtered.len() + 1
+            } else {
+                self.cursor + 1
+            };
             self.list_state.scroll_to_reveal_item(reveal_ix);
         }
     }
@@ -427,7 +434,13 @@ impl SupApp {
     pub fn select_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix < self.filtered.len() {
             self.cursor = ix;
-            let reveal_ix = if ix == 0 { 0 } else { ix + 1 };
+            let reveal_ix = if ix == 0 {
+                0
+            } else if ix + 1 == self.filtered.len() {
+                self.filtered.len() + 1
+            } else {
+                ix + 1
+            };
             self.list_state.scroll_to_reveal_item(reveal_ix);
             if self.preview_on {
                 self.preview_scroll

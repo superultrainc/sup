@@ -15,6 +15,7 @@ use crate::sort::SortColumn;
 use crate::theme::{REX_THEMES, RexThemeSpec, TRANSPARENT, current_theme, hex};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
+use crate::ui::squircle::squircle_surface;
 
 fn modal_shadow() -> Vec<gpui::BoxShadow> {
     current_theme().modal_shadow()
@@ -913,11 +914,18 @@ pub fn render_palette_modal(
                     .h(px(34.0))
                     .mx(px(10.0))
                     .px_3()
-                    .rounded(px(9.0))
+                    .rounded(px(12.0))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .when(selected, |s| s.bg(t.row_selected_fill()))
+                    .when(selected, |s| {
+                        s.child(squircle_surface(
+                            12.0,
+                            t.row_selected_fill(),
+                            TRANSPARENT,
+                            Some(t.row_top_highlight()),
+                        ))
+                    })
                     .when(!selected, |s| s.bg(TRANSPARENT))
                     .when(!selected, |s| s.hover(move |h| h.bg(t.row_hover_bg())))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -964,18 +972,21 @@ pub fn render_palette_modal(
                     .when(!it.shortcut.is_empty(), |s| {
                         s.child(
                             div()
-                                .h(px(21.0))
-                                .min_w(px(24.0))
-                                .px_1p5()
-                                .rounded_sm()
-                                .bg(t.keycap_bg)
+                                .h(px(19.0))
+                                .min_w(px(22.0))
+                                .px(px(5.0))
+                                .rounded(px(5.0))
+                                .bg(t.keycap_fill())
+                                .border_1()
+                                .border_color(t.keycap_border())
+                                .shadow(t.keycap_shadow())
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(11.0))
-                                .line_height(px(12.0))
+                                .text_size(px(10.5))
+                                .line_height(px(11.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(t.text_secondary)
+                                .text_color(t.muted)
                                 .child(it.shortcut),
                         )
                     }),
@@ -1007,16 +1018,20 @@ pub fn render_palette_modal(
 
     let card = div()
         .id("palette-card")
+        .relative()
         .on_click(|_, _, _| {})
         .w(px(580.0))
-        .rounded(px(16.0))
-        .bg(current_theme().modal_surface)
-        .border_1()
-        .border_color(current_theme().border_strong)
+        .rounded(px(22.0))
         .shadow(modal_shadow())
         .overflow_hidden()
         .flex()
         .flex_col()
+        .child(squircle_surface(
+            22.0,
+            current_theme().modal_surface,
+            current_theme().border_strong,
+            Some(current_theme().pane_top_highlight()),
+        ))
         .child(
             div()
                 .pl_5()
@@ -1065,28 +1080,31 @@ pub fn render_palette_modal(
                 div()
                     .flex()
                     .items_center()
-                    .gap_1p5()
+                    .gap(px(5.0))
                     .child(
                         div()
                             .text_size(px(11.0))
                             .line_height(px(14.0))
-                            .text_color(t.muted)
+                            .text_color(t.faint)
                             .child(desc),
                     )
                     .child(
                         div()
-                            .h(px(18.0))
-                            .min_w(px(18.0))
-                            .px_1p5()
-                            .rounded_sm()
-                            .bg(t.keycap_bg)
+                            .h(px(17.0))
+                            .min_w(px(17.0))
+                            .px(px(4.5))
+                            .rounded(px(4.5))
+                            .bg(t.keycap_fill())
+                            .border_1()
+                            .border_color(t.keycap_border())
+                            .shadow(t.keycap_shadow())
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(10.5))
-                            .line_height(px(12.0))
+                            .text_size(px(10.0))
+                            .line_height(px(11.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(t.text_secondary)
+                            .text_color(t.muted)
                             .child(k),
                     )
             };
@@ -2159,15 +2177,23 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
             rows_col = rows_col.child(
                 div()
                     .id(SharedString::from(format!("theme-row-{i}")))
+                    .relative()
                     .cursor_pointer()
                     .mx(px(10.0))
                     .px_3()
                     .h(px(32.0))
-                    .rounded(px(9.0))
+                    .rounded(px(12.0))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .when(selected, |s| s.bg(t.row_selected_fill()))
+                    .when(selected, |s| {
+                        s.child(squircle_surface(
+                            12.0,
+                            t.row_selected_fill(),
+                            TRANSPARENT,
+                            Some(t.row_top_highlight()),
+                        ))
+                    })
                     .when(!selected, |s| s.bg(TRANSPARENT))
                     .when(!selected, |s| s.hover(move |h| h.bg(t.row_hover_bg())))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -2211,16 +2237,20 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
     let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
     let card = div()
         .id("theme-modal-card")
+        .relative()
         .on_click(|_, _, _| {})
         .w(px(460.0))
-        .rounded(px(16.0))
-        .bg(t.modal_surface)
-        .border_1()
-        .border_color(t.border_strong)
+        .rounded(px(22.0))
         .shadow(modal_shadow())
         .overflow_hidden()
         .flex()
         .flex_col()
+        .child(squircle_surface(
+            22.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ))
         .child(
             div()
                 .pl_5()

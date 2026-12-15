@@ -18,6 +18,7 @@ use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
 use crate::theme::{TRANSPARENT, Theme, current_theme, mix};
 use crate::ui::SupApp;
+use crate::ui::squircle::squircle_surface;
 
 fn tabular_nums() -> FontFeatures {
     static TNUM: OnceLock<FontFeatures> = OnceLock::new();
@@ -77,19 +78,23 @@ pub fn render_list_screen(
     );
 
     let left_col = if is_glass {
-        // Column headers float cleanly ABOVE the rounded glass card — zero separating line inside the card
+        // Column headers float cleanly ABOVE the Apple continuous-squircle glass card
         let table_card = div()
+            .relative()
             .flex_1()
             .min_h_0()
             .w_full()
             .flex()
             .flex_col()
-            .rounded(px(14.0))
-            .bg(t.pane_bg())
-            .border_1()
-            .border_color(t.pane_border())
-            .shadow(t.pane_shadow())
+            .rounded(px(20.0))
+            .shadow(t.pane_drop_shadow())
             .overflow_hidden()
+            .child(squircle_surface(
+                20.0,
+                t.pane_bg(),
+                t.pane_border(),
+                Some(t.pane_top_highlight()),
+            ))
             .child(table_body);
 
         div()
@@ -117,48 +122,65 @@ pub fn render_list_screen(
         .w_full()
         .flex()
         .flex_row()
-        .when(is_glass, |s| s.px_2p5().gap_2p5())
+        .when(is_glass, |s| s.px_2p5())
         .child(left_col);
 
-    if app.preview_on {
+    // Keep the preview drawer mounted so both appear (340/32) and faster disappear (640/44)
+    // share the exact same smooth interruptible spring physics!
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    if animate || app.preview_on {
+        let target: f32 = if app.preview_on { 1.0 } else { 0.0 };
+        let spring = if app.preview_on {
+            SpringConfig::new(340.0, 32.0, 1.0)
+        } else {
+            SpringConfig::new(640.0, 44.0, 1.0)
+        };
+        let gap_w: f32 = if is_glass { 10.0 } else { 0.0 };
+
         let preview_col = div()
-            .w(px(preview_w))
+            .w(px(if app.preview_on { preview_w } else { 0.0 }))
             .flex_none()
             .h_full()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .when(is_glass, |s| s.pt(px(28.0)))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .w_full()
+                    .w(px(preview_w))
                     .when(is_glass, |s| {
-                        s.rounded(px(14.0))
-                            .bg(t.pane_bg())
-                            .border_1()
-                            .border_color(t.pane_border())
-                            .shadow(t.pane_shadow())
+                        s.rounded(px(20.0))
+                            .shadow(t.pane_drop_shadow())
                             .overflow_hidden()
+                            .child(squircle_surface(
+                                20.0,
+                                t.pane_bg(),
+                                t.pane_border(),
+                                Some(t.pane_top_highlight()),
+                            ))
                     })
                     .when(!is_glass, |s| s.border_l_1().border_color(t.border))
                     .child(crate::ui::pr_view::render_preview_pane(app, cx)),
             );
 
-        if std::env::var_os("SUP_SCREENSHOT").is_none() {
+        if animate {
             body = body.child(preview_col.with_spring(
                 "preview-drawer-spring",
-                SpringAnimation::new(SpringConfig::new(340.0, 32.0, 1.0))
-                    .to(1.0_f32)
-                    .from(0.0_f32)
-                    .with_epsilon(0.005),
+                SpringAnimation::new(spring)
+                    .to(target)
+                    .with_epsilon(0.004),
                 move |this, p| {
-                    let t = p.clamp(0.0, 1.0);
-                    this.w(px(preview_w * t)).opacity(t)
+                    let prog = p.clamp(0.0, 1.0);
+                    this.w(px(preview_w * prog))
+                        .ml(px(gap_w * prog))
+                        .opacity(prog)
                 },
             ));
         } else {
-            body = body.child(preview_col);
+            body = body.child(preview_col.ml(px(gap_w)));
         }
     }
 
@@ -170,7 +192,7 @@ pub fn render_list_screen(
         .text_color(t.text)
         .child(render_top_bar(app, t, cx))
         .child(body)
-        .child(render_footer(app, t))
+        .child(render_footer(app, t, cx))
         .into_any_element()
 }
 
@@ -370,17 +392,20 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .child(query_text)
             .child(
                 div()
-                    .h(px(20.0))
-                    .px_1p5()
-                    .rounded_sm()
-                    .bg(t.keycap_bg)
+                    .h(px(18.0))
+                    .px(px(5.0))
+                    .rounded(px(4.5))
+                    .bg(t.keycap_fill())
+                    .border_1()
+                    .border_color(t.keycap_border())
+                    .shadow(t.keycap_shadow())
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(10.5))
-                    .line_height(px(12.0))
+                    .text_size(px(10.0))
+                    .line_height(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text_secondary)
+                    .text_color(t.muted)
                     .child("Esc"),
             );
 
@@ -513,18 +538,21 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             )
             .child(
                 div()
-                    .h(px(20.0))
-                    .min_w(px(20.0))
-                    .px_1p5()
-                    .rounded_sm()
-                    .bg(t.keycap_bg)
+                    .h(px(18.0))
+                    .min_w(px(18.0))
+                    .px(px(4.5))
+                    .rounded(px(4.5))
+                    .bg(t.keycap_fill())
+                    .border_1()
+                    .border_color(t.keycap_border())
+                    .shadow(t.keycap_shadow())
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(11.0))
-                    .line_height(px(12.0))
+                    .text_size(px(10.0))
+                    .line_height(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text_secondary)
+                    .text_color(t.muted)
                     .child("/"),
             );
 
@@ -696,7 +724,7 @@ fn render_table_header(
     let mut row = div()
         .w_full()
         .h(if is_glass { px(28.0) } else { px(34.0) })
-        .px(if is_glass { px(25.0) } else { px(24.0) })
+        .px(px(24.0))
         .flex()
         .flex_row()
         .items_center()
@@ -803,11 +831,15 @@ fn render_table_body(
     }
 
     let count = app.filtered.len();
+    let expected_list_len = count + 2;
+    if app.list_state.item_count() != expected_list_len {
+        app.list_state.reset(expected_list_len);
+    }
     let list_state = app.list_state.clone();
     let is_glass = crate::theme::current_material().is_glass();
 
-    // Item 0 & item `count + 1` are 5px glass caps (+ 2px row py = exact 7px top/bottom inset matching
-    // 7px left/right inset, concentric with 14px card corners), while scrolling clips RIGHT at the 0px edge!
+    // Item 0 & item `count + 1` are 6px glass caps (+ 2px row py = exact 8px top/bottom inset matching
+    // 8px left/right inset, 100% concentric with 20px outer squircle → 12px row squircle!).
     div()
         .flex_1()
         .w_full()
@@ -819,7 +851,7 @@ fn render_table_body(
                     if list_ix == 0 || list_ix > count {
                         return div()
                             .w_full()
-                            .h(if is_glass { px(5.0) } else { px(0.0) })
+                            .h(if is_glass { px(6.0) } else { px(0.0) })
                             .into_any_element();
                     }
                     let ix = list_ix - 1;
@@ -882,19 +914,9 @@ fn render_pr_row(
         .id(ix)
         .relative()
         .size_full()
-        // Keep identical 1px border on EVERY glass row (transparent when unselected) so
-        // row text never shifts horizontally by 1px on selection, and 16px inner padding
-        // gives truncated titles generous breathing room in split preview.
-        .when(is_glass, |s| {
-            s.px_4()
-                .rounded(px(7.0))
-                .border_1()
-                .border_color(if selected {
-                    t.row_selected_border()
-                } else {
-                    TRANSPARENT
-                })
-        })
+        // Apple continuous 12px squircle on selected rows (exact 20px card - 8px even inset = 12px!)
+        // with zero border box layout shift.
+        .when(is_glass, |s| s.px_4().rounded(px(12.0)))
         .when(!is_glass, |s| {
             s.px_6().border_b_1().border_color(t.divider)
         })
@@ -903,10 +925,16 @@ fn render_pr_row(
         .items_center()
         .gap_5()
         .cursor_pointer()
-        .when(selected, |s| s.bg(t.row_selected_fill()))
+        .when(selected && !is_glass, |s| s.bg(t.row_selected))
         .when(!selected, |s| s.bg(TRANSPARENT))
         .when(selected && is_glass, |s| {
-            s.shadow(t.row_selected_shadow())
+            s.shadow(t.row_selected_drop_shadow())
+                .child(squircle_surface(
+                    12.0,
+                    t.row_selected_fill(),
+                    t.row_selected_border(),
+                    Some(t.row_top_highlight()),
+                ))
         })
         .when(!selected && pointer_active, |s| {
             s.hover(move |h| h.bg(t.row_hover_bg()))
@@ -1095,13 +1123,13 @@ fn render_pr_row(
 
     div()
         .w_full()
-        .h(if is_glass { px(39.0) } else { px(38.0) })
-        .when(is_glass, |s| s.px(px(7.0)).py(px(2.0)))
+        .h(if is_glass { px(40.0) } else { px(38.0) })
+        .when(is_glass, |s| s.px(px(8.0)).py(px(2.0)))
         .child(row)
         .into_any_element()
 }
 
-fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
+fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement {
     let total = app.prs.len();
     let shown = app.filtered.len();
     let count_text = if shown != total {
@@ -1194,32 +1222,42 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
         );
     }
 
-    let hint = |desc: &'static str, k: &'static str| {
+    // Refined Apple-style etched glass micro-keycaps + quiet clickable footer hints
+    let hint = |id: &'static str, desc: &'static str, k: &'static str| {
         div()
+            .id(id)
+            .cursor_pointer()
+            .px_1p5()
+            .py_0p5()
+            .rounded_md()
             .flex()
             .items_center()
-            .gap_1p5()
+            .gap(px(5.0))
+            .text_color(t.faint)
+            .hover(move |s| s.bg(t.surface_hover).text_color(t.text_secondary))
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(11.5))
                     .line_height(px(14.0))
-                    .text_color(t.muted)
                     .child(desc),
             )
             .child(
                 div()
-                    .h(px(20.0))
-                    .min_w(px(20.0))
-                    .px_1p5()
-                    .rounded_sm()
-                    .bg(t.keycap_bg)
+                    .h(px(17.0))
+                    .min_w(px(17.0))
+                    .px(px(4.5))
+                    .rounded(px(4.5))
+                    .bg(t.keycap_fill())
+                    .border_1()
+                    .border_color(t.keycap_border())
+                    .shadow(t.keycap_shadow())
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(11.0))
-                    .line_height(px(12.0))
+                    .text_size(px(10.0))
+                    .line_height(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text_secondary)
+                    .text_color(t.muted)
                     .child(k),
             )
     };
@@ -1228,17 +1266,29 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
         .flex()
         .flex_row()
         .items_center()
-        .gap_4()
-        .child(hint("Commands", "⌘K"))
-        .child(hint(
-            if app.preview_on {
-                "Close preview"
-            } else {
-                "Preview"
-            },
-            "Space",
-        ))
-        .child(hint("Shortcuts", "?"));
+        .gap_2p5()
+        .child(
+            hint("ftr-commands", "Commands", "⌘K").on_click(cx.listener(|this, _, _, cx| {
+                this.open_palette(cx);
+            })),
+        )
+        .child(
+            hint("ftr-preview", "Preview", "Space").on_click(cx.listener(|this, _, _, cx| {
+                this.preview_on = !this.preview_on;
+                if this.preview_on {
+                    this.preview_scroll
+                        .set_offset(gpui::point(px(0.0), px(0.0)));
+                    this.ensure_preview_loaded(cx);
+                }
+                cx.notify();
+            })),
+        )
+        .child(
+            hint("ftr-shortcuts", "Shortcuts", "?").on_click(cx.listener(|this, _, _, cx| {
+                this.help_mode = !this.help_mode;
+                cx.notify();
+            })),
+        );
 
     let is_glass = crate::theme::current_material().is_glass();
     div()

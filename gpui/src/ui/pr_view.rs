@@ -27,6 +27,7 @@ use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
 use crate::ui::diff_view::{DiffViewState, render_diff_tab};
 use crate::ui::modals::{ALL_MERGE_METHODS, MergeMethod, allowed_merge_methods};
+use crate::ui::squircle::squircle_surface;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PrTab {
@@ -236,18 +237,22 @@ pub fn render_pr_view(
         cx,
     );
     let content_pane = div()
+        .relative()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
         .when(is_glass, |s| {
             s.mx_2p5()
-                .rounded(px(14.0))
-                .bg(t.pane_bg())
-                .border_1()
-                .border_color(t.pane_border())
-                .shadow(t.pane_shadow())
+                .rounded(px(20.0))
+                .shadow(t.pane_drop_shadow())
                 .overflow_hidden()
+                .child(squircle_surface(
+                    20.0,
+                    t.pane_bg(),
+                    t.pane_border(),
+                    Some(t.pane_top_highlight()),
+                ))
         })
         .child(pr_title_block)
         .child(render_tab_bar(
@@ -3103,34 +3108,37 @@ fn render_pr_footer(
         vec![("Commands", "⌘K"), ("Back", "Esc")]
     };
 
-    let mut right = div().flex().flex_row().items_center().gap_4();
+    let mut right = div().flex().flex_row().items_center().gap_3p5();
     for (desc, k) in pairs {
         right = right.child(
             div()
                 .flex()
                 .items_center()
-                .gap_1p5()
+                .gap(px(5.0))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(11.5))
                         .line_height(px(14.0))
-                        .text_color(t.muted)
+                        .text_color(t.faint)
                         .child(desc),
                 )
                 .child(
                     div()
-                        .h(px(20.0))
-                        .min_w(px(20.0))
-                        .px_1p5()
-                        .rounded_sm()
-                        .bg(t.keycap_bg)
+                        .h(px(17.0))
+                        .min_w(px(17.0))
+                        .px(px(4.5))
+                        .rounded(px(4.5))
+                        .bg(t.keycap_fill())
+                        .border_1()
+                        .border_color(t.keycap_border())
+                        .shadow(t.keycap_shadow())
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(11.0))
-                        .line_height(px(12.0))
+                        .text_size(px(10.0))
+                        .line_height(px(11.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(t.text_secondary)
+                        .text_color(t.muted)
                         .child(k),
                 ),
         );

@@ -11,6 +11,7 @@ use gpui::{
 
 use crate::assets::{
     chevron_down_icon, chevron_up_icon, search_icon, sort_arrows_icon, spinner_icon, sup_logo,
+    x_icon,
 };
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
@@ -129,12 +130,24 @@ pub fn render_list_screen(
 }
 
 fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement {
-    let active_filters = app.filter.active_labels();
     let my_prs_on = !app.current_user.is_empty()
         && app.filter.author_filter == format!("!{}", app.current_user);
     let my_rev_on = !app.current_user.is_empty()
         && app.filter.author_filter == format!("@{}", app.current_user);
-    let all_on = !my_prs_on && !my_rev_on && !app.filter.is_active();
+    let all_on = !my_prs_on && !my_rev_on;
+    // Scope (`Mine` / `Reviews`) is already represented by the left segmented picker,
+    // so don't duplicate `!user` / `@user` as a redundant badge over the Search capsule.
+    let scope_token = if my_prs_on || my_rev_on {
+        Some(app.filter.author_filter.as_str())
+    } else {
+        None
+    };
+    let extra_filters: Vec<String> = app
+        .filter
+        .active_labels()
+        .into_iter()
+        .filter(|lbl| scope_token != Some(lbl.as_str()))
+        .collect();
 
     // Segmented scope capsule inside a sleek macOS Tahoe glass well
     let scope_btn = |id: &'static str, label: &'static str, active: bool| {
@@ -203,7 +216,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 ),
         );
 
-    // Filter bar (anchored at top right)
+    // Filter bar (anchored at top right — always a sleek 30px capsule matching the left scope picker)
     let filter_el = if app.filter_mode {
         let query_text = if app.filter.filter_text.is_empty() {
             div()
@@ -211,10 +224,9 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 .items_center()
                 .min_w_0()
                 .flex_1()
-                .child(div().w(px(1.5)).h(px(14.0)).bg(t.accent))
+                .child(div().mr_1().w(px(1.5)).h(px(14.0)).rounded_full().bg(t.accent))
                 .child(
                     div()
-                        .ml_1p5()
                         .text_xs()
                         .text_color(t.faint)
                         .child("title, #repo, @reviewer…"),
@@ -238,6 +250,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                         .ml_0p5()
                         .w(px(1.5))
                         .h(px(14.0))
+                        .rounded_full()
                         .bg(t.accent),
                 )
         };
@@ -247,51 +260,119 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .items_center()
             .justify_between()
             .flex_none()
-            .w(px(260.0))
-            .h(px(28.0))
-            .px_2p5()
-            .bg(t.bg)
+            .w(px(268.0))
+            .h(px(30.0))
+            .pl_3p5()
+            .pr_2()
+            .rounded_full()
+            .bg(t.control_bg())
             .border_1()
             .border_color(t.accent)
+            .shadow(t.pill_shadow())
             .gap_2()
             .child(search_icon(12.0, t.accent))
             .child(query_text)
-            .child(div().text_size(px(10.0)).text_color(t.faint).child("esc"))
+            .child(
+                div()
+                    .h(px(20.0))
+                    .px_1p5()
+                    .rounded_sm()
+                    .bg(t.keycap_bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(10.5))
+                    .line_height(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_secondary)
+                    .child("Esc"),
+            )
             .into_any_element()
-    } else if !active_filters.is_empty() {
-        let mut chips = div()
+    } else if !extra_filters.is_empty() {
+        let mut pills = div()
             .flex()
             .items_center()
-            .justify_end()
-            .gap_1p5()
-            .flex_none();
-        for label in active_filters {
-            chips = chips.child(
+            .gap_1()
+            .min_w_0()
+            .overflow_hidden();
+        for label in extra_filters {
+            pills = pills.child(
                 div()
-                    .px_2()
-                    .py_0p5()
+                    .h(px(22.0))
+                    .px_2p5()
+                    .rounded_full()
                     .bg(t.accent_bg)
+                    .flex()
+                    .items_center()
                     .text_xs()
+                    .line_height(px(14.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.accent)
                     .child(label),
             );
         }
-        chips = chips.child(
-            div()
-                .id("clear-filters")
-                .cursor_pointer()
-                .px_1p5()
-                .py_0p5()
-                .text_xs()
-                .text_color(t.muted)
-                .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.clear_all_filters(cx);
-                }))
-                .child("Clear"),
-        );
-        chips.into_any_element()
+
+        div()
+            .id("active-filter-capsule")
+            .cursor_pointer()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .h(px(30.0))
+            .min_w(px(236.0))
+            .max_w(px(380.0))
+            .pl_3()
+            .pr_1p5()
+            .rounded_full()
+            .bg(t.chrome_surface())
+            .when(!is_glass, |s| s.border_1().border_color(t.border))
+            .hover(move |s| s.bg(t.surface_hover))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.filter_mode = true;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .flex_1()
+                    .child(search_icon(12.0, t.accent))
+                    .child(pills),
+            )
+            .child(
+                div()
+                    .id("clear-filters")
+                    .cursor_pointer()
+                    .size(px(22.0))
+                    .rounded_full()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(move |s| s.bg(t.keycap_bg))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.filter.filter_text.clear();
+                        this.filter.repo_filter_index = None;
+                        this.filter.status_filter_index = None;
+                        if this.filter.author_filter != format!("!{}", this.current_user)
+                            && this.filter.author_filter != format!("@{}", this.current_user)
+                        {
+                            this.filter.author_filter.clear();
+                        }
+                        this.filter_mode = false;
+                        this.apply_filter(false);
+                        cx.notify();
+                    }))
+                    .child(x_icon(11.0, t.muted)),
+            )
+            .into_any_element()
     } else {
         div()
             .id("open-filter-btn")

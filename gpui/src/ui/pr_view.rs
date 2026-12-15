@@ -987,27 +987,29 @@ fn render_tab_bar(
         .child(tabs);
 
     if let Some(s) = search {
+        let th = current_theme();
         bar = bar.child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .px_2p5()
-                .py_1()
-                .bg(current_theme().bg)
+                .h(px(24.0))
+                .px_3()
+                .rounded_full()
+                .bg(th.chrome_surface())
                 .border_1()
-                .border_color(if s.typing { current_theme().accent } else { current_theme().border_strong })
-                .child(div().text_xs().text_color(current_theme().accent).child("/"))
+                .border_color(if s.typing { th.accent } else { th.border_strong })
+                .child(div().text_xs().text_color(th.accent).child("/"))
                 .when(s.typing && s.query.is_empty(), |d| {
-                    d.child(div().w(px(1.5)).h(px(12.0)).bg(current_theme().accent))
+                    d.child(div().w(px(1.5)).h(px(12.0)).rounded_full().bg(th.accent))
                 })
                 .child(
                     div()
                         .text_xs()
                         .text_color(if s.query.is_empty() {
-                            current_theme().faint
+                            th.faint
                         } else {
-                            current_theme().text_bright
+                            th.text_bright
                         })
                         .child(if s.query.is_empty() {
                             "Search tab…".to_string()
@@ -1016,7 +1018,7 @@ fn render_tab_bar(
                         }),
                 )
                 .when(s.typing && !s.query.is_empty(), |d| {
-                    d.child(div().w(px(1.5)).h(px(12.0)).bg(current_theme().accent))
+                    d.child(div().w(px(1.5)).h(px(12.0)).rounded_full().bg(th.accent))
                 }),
         );
     }

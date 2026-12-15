@@ -2326,6 +2326,12 @@ impl SupApp {
             PaletteAction::OpenGallery => self.open_gallery(cx),
             PaletteAction::OpenThemePicker => self.open_theme_modal(cx),
             PaletteAction::SelectTheme(id) => self.apply_rex_theme(id, true, cx),
+            PaletteAction::SelectAppIcon(id) => {
+                if let Some(spec) = crate::app_icon::select_app_icon(id) {
+                    self.action_status = Some(format!("App icon: {}", spec.name));
+                    cx.notify();
+                }
+            }
             PaletteAction::ToggleHelp => {
                 self.help_mode = !self.help_mode;
                 cx.notify();

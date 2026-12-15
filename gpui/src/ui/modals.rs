@@ -521,6 +521,7 @@ pub enum PaletteAction {
     OpenGallery,
     OpenThemePicker,
     SelectTheme(&'static str),
+    SelectAppIcon(&'static str),
     ToggleHelp,
     Quit,
 }
@@ -761,6 +762,14 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
         shortcut: "t",
         action: PaletteAction::OpenThemePicker,
     });
+    for spec in crate::app_icon::APP_ICONS {
+        actions.push(PaletteItem {
+            section: "Appearance",
+            label: format!("App icon: {}", spec.name),
+            shortcut: "",
+            action: PaletteAction::SelectAppIcon(spec.id),
+        });
+    }
     if !q.is_empty() {
         for spec in REX_THEMES {
             actions.push(PaletteItem {
@@ -895,6 +904,12 @@ pub fn render_palette_modal(
             }
             let selected = idx == palette.cursor;
             let action = it.action.clone();
+            let icon_spec = match &it.action {
+                PaletteAction::SelectAppIcon(id) => crate::app_icon::find_app_icon(id),
+                _ => None,
+            };
+            let is_active_icon = icon_spec
+                .is_some_and(|spec| spec.id == crate::app_icon::current_app_icon().id);
             list_col = list_col.child(
                 div()
                     .id(("pal-item", idx))
@@ -917,19 +932,41 @@ pub fn render_palette_modal(
                     }))
                     .child(
                         div()
-                            .text_size(px(13.0))
-                            .font_weight(if selected {
-                                gpui::FontWeight::SEMIBOLD
-                            } else {
-                                gpui::FontWeight::NORMAL
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when_some(icon_spec, |d, spec| {
+                                d.child(
+                                    gpui::img(spec.asset_path)
+                                        .size(px(20.0))
+                                        .flex_none(),
+                                )
                             })
-                            .text_color(if selected {
-                                current_theme().text_bright
-                            } else {
-                                current_theme().text
-                            })
-                            .child(it.label.clone()),
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(if selected {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if selected {
+                                        current_theme().text_bright
+                                    } else {
+                                        current_theme().text
+                                    })
+                                    .child(it.label.clone()),
+                            ),
                     )
+                    .when(is_active_icon, |s| {
+                        s.child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(current_theme().accent)
+                                .child("Active"),
+                        )
+                    })
                     .when(!it.shortcut.is_empty(), |s| {
                         s.child(
                             div()

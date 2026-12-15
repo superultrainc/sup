@@ -95,13 +95,16 @@ impl AssetSource for SupAssets {
             "icons/sort-arrows.svg" => Some(SORT_ARROWS_SVG),
             "icons/github.svg" => Some(GITHUB_SVG),
             "icons/arrow-left.svg" => Some(ARROW_LEFT_SVG),
-            _ => None,
+            other => crate::app_icon::APP_ICONS
+                .iter()
+                .find(|spec| spec.asset_path == other)
+                .map(|spec| spec.png),
         };
         Ok(bytes.map(Cow::Borrowed))
     }
 
     fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
-        Ok(vec![
+        let mut out: Vec<SharedString> = vec![
             "sup-logo.svg".into(),
             "icons/loader.svg".into(),
             "icons/search.svg".into(),
@@ -118,7 +121,11 @@ impl AssetSource for SupAssets {
             "icons/sort-arrows.svg".into(),
             "icons/github.svg".into(),
             "icons/arrow-left.svg".into(),
-        ])
+        ];
+        for spec in crate::app_icon::APP_ICONS {
+            out.push(spec.asset_path.into());
+        }
+        Ok(out)
     }
 }
 

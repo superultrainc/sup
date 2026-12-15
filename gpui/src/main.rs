@@ -1,0 +1,178 @@
+mod cache;
+mod demo;
+mod diffparse;
+mod filter;
+mod github;
+mod highlight;
+mod images;
+mod markdown;
+mod model;
+mod openarg;
+mod sort;
+mod theme;
+mod ui;
+
+use std::time::Duration;
+
+use gpui::{
+    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+};
+use gpui_platform::application;
+
+use crate::cache::{load_cached_meta, load_cached_prs};
+use crate::openarg::{ZSH_COMPLETION, completions, parse_pr_args};
+use crate::sort::SortColumn;
+use crate::ui::pr_view::PrTab;
+use crate::ui::{LaunchConfig, SupApp};
+
+fn parse_sort_env(s: &str) -> Option<SortColumn> {
+    match s.to_lowercase().as_str() {
+        "status" => Some(SortColumn::Status),
+        "number" | "#" => Some(SortColumn::Number),
+        "repo" => Some(SortColumn::Repo),
+        "title" => Some(SortColumn::Title),
+        "author" => Some(SortColumn::Author),
+        "reviewer" => Some(SortColumn::Reviewer),
+        "branch" => Some(SortColumn::Branch),
+        "size" | "+/-" => Some(SortColumn::Size),
+        _ => None,
+    }
+}
+
+fn parse_tab_env(s: &str) -> PrTab {
+    match s.to_lowercase().as_str() {
+        "files" | "diff" => PrTab::Files,
+        "commits" => PrTab::Commits,
+        "checks" => PrTab::Checks,
+        _ => PrTab::Conversation,
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut demo_mode = false;
+    let mut mine_mode = false;
+    let mut pr_args = Vec::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--demo" => demo_mode = true,
+            "--mine" | "-m" => mine_mode = true,
+            "--version" | "-v" => {
+                println!("sup-gpui {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            "--zsh-completion" => {
+                print!("{ZSH_COMPLETION}");
+                return;
+            }
+            "--complete" => {
+                let repo = args.get(i + 1).map(String::as_str).unwrap_or("");
+                let meta = load_cached_meta().unwrap_or_default();
+                let prs = load_cached_prs().unwrap_or_default();
+                for line in completions(repo, &prs, &meta.orgs) {
+                    println!("{line}");
+                }
+                return;
+            }
+            other => pr_args.push(other.to_string()),
+        }
+        i += 1;
+    }
+
+    let start_pr = if !pr_args.is_empty() {
+        let meta = load_cached_meta().unwrap_or_default();
+        let prs = if demo_mode {
+            demo::demo_prs()
+        } else {
+            load_cached_prs().unwrap_or_default()
+        };
+        match parse_pr_args(&pr_args, &prs, &meta.orgs) {
+            Ok(pr) => Some(pr),
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
+
+    let initial_filter = std::env::var("SUP_INITIAL_FILTER")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let initial_sort = std::env::var("SUP_INITIAL_SORT")
+        .ok()
+        .and_then(|s| parse_sort_env(&s));
+    let initial_open_pr_number = std::env::var("SUP_OPEN_PR")
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok());
+    let initial_tab = std::env::var("SUP_OPEN_TAB")
+        .ok()
+        .map(|s| parse_tab_env(&s))
+        .unwrap_or(PrTab::Conversation);
+    let initial_preview = std::env::var("SUP_PREVIEW").ok().as_deref() == Some("1");
+    let screenshot_path = std::env::var("SUP_SCREENSHOT")
+        .ok()
+        .filter(|s| !s.is_empty());
+
+    let cfg = LaunchConfig {
+        demo_mode,
+        mine_mode,
+        initial_filter,
+        initial_sort,
+        start_pr,
+        initial_open_pr_number,
+        initial_tab,
+        initial_preview,
+    };
+
+    application().run(move |cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            focus: false,
+            titlebar: Some(TitlebarOptions {
+                title: Some("sup".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let task = cx.open_window(options, move |_, cx| cx.new(|cx| SupApp::new(cfg, cx)));
+        cx.spawn(async move |cx| {
+            let Ok(handle) = task.await else {
+                return;
+            };
+            #[cfg(feature = "screenshot")]
+            if let Some(out_path) = screenshot_path {
+                let wait_ms = std::env::var("SUP_SCREENSHOT_WAIT_MS")
+                    .ok()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(500);
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait_ms))
+                    .await;
+                let _ = handle.update(cx, |_view, window, _cx| window.refresh());
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let res = handle.update(cx, |_view, window, _cx| window.render_to_image());
+                match res {
+                    Ok(Ok(img)) => {
+                        if let Err(e) = img.save(&out_path) {
+                            eprintln!("Failed to save screenshot to {out_path}: {e}");
+                        }
+                    }
+                    Ok(Err(e)) => eprintln!("render_to_image failed: {e}"),
+                    Err(e) => eprintln!("window update failed: {e}"),
+                }
+                let _ = cx.update(|cx| cx.quit());
+            }
+            #[cfg(not(feature = "screenshot"))]
+            let _ = (&handle, screenshot_path);
+        })
+        .detach();
+    });
+}

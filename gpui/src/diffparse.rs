@@ -478,7 +478,7 @@ fn changed_spans(toks: &[WordToken<'_>], keep: &[bool]) -> Vec<Span> {
             if !keep[i + 1] {
                 i += 1;
                 s.end = toks[i].end;
-            } else if i + 2 < toks.len() && !keep[i + 2] && toks[i + 1].text.trim().is_empty() {
+            } else if i + 2 < toks.len() && !keep[i + 2] && toks[i + 1].text.len() <= 2 {
                 i += 2;
                 s.end = toks[i].end;
             } else {

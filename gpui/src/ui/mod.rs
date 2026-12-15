@@ -151,6 +151,7 @@ pub struct SupApp {
     pub prs_dirty: bool,
     pub prs_save_scheduled: bool,
     pub was_window_active: bool,
+    pub pointer_active: bool,
 }
 
 impl SupApp {
@@ -247,6 +248,7 @@ impl SupApp {
             prs_dirty: false,
             prs_save_scheduled: false,
             was_window_active: true,
+            pointer_active: false,
         };
 
         if let Some(pr) = cfg.start_pr {
@@ -381,6 +383,7 @@ impl SupApp {
         if self.filtered.is_empty() {
             return;
         }
+        self.pointer_active = false;
         let max_ix = (self.filtered.len() - 1) as isize;
         let next = (self.cursor as isize + delta).clamp(0, max_ix) as usize;
         self.select_row(next, cx);
@@ -3040,6 +3043,12 @@ impl Render for SupApp {
             .relative()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_move(cx.listener(|this, _, _, cx| {
+                if !this.pointer_active {
+                    this.pointer_active = true;
+                    cx.notify();
+                }
+            }))
             .child(main_view);
 
         if self.help_mode {

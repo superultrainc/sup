@@ -1,4 +1,4 @@
-//! PR list view: refined typography-first desktop UI supporting all 34 Rex themes (Dark & Light)
+//! PR list view: calm, breathable typography-first desktop UI supporting all 34 Rex themes (Dark & Light)
 //! with virtualized `uniform_list`, official `sup` SVG logo, GPU spinning loader, and top-right filter.
 
 use gpui::{
@@ -6,19 +6,19 @@ use gpui::{
     Styled, Window, div, prelude::*, px, uniform_list,
 };
 
-use crate::assets::{refresh_icon, search_icon, spinner_icon, sup_logo};
+use crate::assets::{refresh_icon, search_icon, spinner_icon, sup_logo, theme_icon};
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
 use crate::theme::{Theme, current_theme};
 use crate::ui::SupApp;
 
-const COL_STATUS: f32 = 84.0;
-const COL_REPO: f32 = 128.0;
-const COL_NUM: f32 = 48.0;
-const COL_AUTHOR: f32 = 96.0;
-const COL_REVIEWER: f32 = 96.0;
-const COL_BRANCH: f32 = 196.0;
-const COL_SIZE: f32 = 94.0;
+const COL_STATUS: f32 = 100.0;
+const COL_REPO: f32 = 152.0;
+const COL_NUM: f32 = 54.0;
+const COL_AUTHOR: f32 = 124.0;
+const COL_REVIEWER: f32 = 124.0;
+const COL_BRANCH: f32 = 180.0;
+const COL_SIZE: f32 = 96.0;
 
 pub fn render_list_screen(
     app: &mut SupApp,
@@ -27,9 +27,9 @@ pub fn render_list_screen(
 ) -> AnyElement {
     let t = current_theme();
     let win_w = window.viewport_size().width.as_f32();
-    let show_branch = win_w >= 1140.0;
-    let show_reviewer = win_w >= 940.0;
-    let show_author = win_w >= 800.0;
+    let show_branch = win_w >= 1480.0;
+    let show_reviewer = win_w >= 980.0;
+    let show_author = win_w >= 820.0;
 
     div()
         .size_full()
@@ -62,208 +62,77 @@ fn hairline(t: Theme) -> impl IntoElement {
     div()
         .w(px(1.0))
         .h(px(14.0))
-        .mx_1()
+        .mx_1p5()
         .bg(t.border)
         .flex_none()
 }
 
 fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement {
-    let org_label = if app.demo_mode {
-        "acme-corp".to_string()
-    } else if app.mine_mode {
-        format!("@{}", app.current_user)
-    } else if !app.orgs.is_empty() {
-        app.orgs.join(", ")
-    } else {
-        "github".to_string()
-    };
-
     let active_filters = app.filter.active_labels();
     let my_prs_on = !app.current_user.is_empty()
         && app.filter.author_filter == format!("!{}", app.current_user);
     let my_rev_on = !app.current_user.is_empty()
         && app.filter.author_filter == format!("@{}", app.current_user);
+    let all_on = !my_prs_on && !my_rev_on && !app.filter.is_active();
 
-    // Refined borderless text control: no box or outline at rest; subtle hover wash.
-    let text_ctl = |id: &'static str, label: &'static str, shortcut: &'static str, active: bool| {
+    // Clean, quiet borderless scope item (no shortcut-letter noise)
+    let scope_btn = |id: &'static str, label: &'static str, active: bool| {
         div()
             .id(id)
             .cursor_pointer()
             .h(px(26.0))
-            .px_2()
+            .px_2p5()
             .rounded_sm()
             .flex()
             .items_center()
-            .gap_1p5()
             .text_xs()
             .font_weight(if active {
                 FontWeight::SEMIBOLD
             } else {
                 FontWeight::MEDIUM
             })
-            .text_color(if active { t.accent } else { t.muted })
-            .when(active, |s| s.bg(t.accent_bg))
-            .hover(move |s| s.bg(t.surface_alt).text_color(t.text_bright))
+            .text_color(if active { t.text_bright } else { t.muted })
+            .when(active, |s| s.bg(t.surface_alt))
+            .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
             .child(label)
-            .when(!shortcut.is_empty(), |s| {
-                s.child(
-                    div()
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(if active { t.accent } else { t.faint })
-                        .child(shortcut),
-                )
-            })
     };
 
-    // Left: official sup SVG logo, quiet org context, and refined text filter/action controls
+    // Left: official sup SVG logo + clean 3-item scope switcher
     let left = div()
         .flex()
         .flex_row()
         .items_center()
         .gap_2()
         .min_w_0()
-        .flex_1()
-        // Brand logo + org
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2p5()
-                .flex_none()
-                .child(sup_logo(26.0, t.text_bright))
-                .child(
-                    div()
-                        .max_w(px(200.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_xs()
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(t.muted)
-                        .child(org_label),
-                )
-                .when(app.demo_mode, |s| {
-                    s.child(
-                        div()
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.accent)
-                            .child("DEMO"),
-                    )
-                }),
-        )
+        .flex_none()
+        .child(sup_logo(26.0, t.text_bright))
         .child(hairline(t))
-        // Quiet text filter controls
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_1()
-                .flex_none()
+                .child(scope_btn("btn-scope-all", "All", all_on).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.clear_all_filters(cx);
+                    },
+                )))
+                .child(scope_btn("btn-my-prs", "Mine", my_prs_on).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.toggle_my_prs(cx);
+                    },
+                )))
                 .child(
-                    text_ctl("btn-my-prs", "My PRs", "a", my_prs_on).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.toggle_my_prs(cx);
-                        },
-                    )),
-                )
-                .child(
-                    text_ctl("btn-my-reviews", "Reviews", "r", my_rev_on).on_click(cx.listener(
+                    scope_btn("btn-my-reviews", "Reviews", my_rev_on).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.toggle_my_reviews(cx);
                         },
                     )),
-                )
-                .child(
-                    text_ctl(
-                        "btn-status",
-                        "Status",
-                        "s",
-                        app.filter.status_filter_index.is_some(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.cycle_status_filter(1, cx);
-                    })),
-                )
-                .child(
-                    text_ctl(
-                        "btn-repo",
-                        "Repo",
-                        "p",
-                        app.filter.repo_filter_index.is_some(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.cycle_repo_filter(1, cx);
-                    })),
-                ),
-        )
-        .child(hairline(t))
-        // Quiet text utility controls
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_0p5()
-                .flex_none()
-                .child(
-                    text_ctl("btn-palette", "Commands", "⌘K", app.palette.is_some()).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.open_palette(cx);
-                        }),
-                    ),
-                )
-                .child(
-                    text_ctl("btn-theme", "Theme", "t", app.theme_modal.is_some()).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.open_theme_modal(cx);
-                        }),
-                    ),
-                )
-                .child(
-                    div()
-                        .id("btn-refresh")
-                        .cursor_pointer()
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .rounded_sm()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .hover(move |s| s.bg(t.surface_alt))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.start_refresh(cx);
-                        }))
-                        .child(if app.refreshing {
-                            spinner_icon(13.0, t.amber).into_any_element()
-                        } else {
-                            refresh_icon(13.0, t.muted).into_any_element()
-                        }),
-                )
-                .child(
-                    div()
-                        .id("btn-help")
-                        .cursor_pointer()
-                        .h(px(26.0))
-                        .px_1p5()
-                        .rounded_sm()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if app.help_mode { t.accent } else { t.faint })
-                        .hover(move |s| s.bg(t.surface_alt).text_color(t.text_bright))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.help_mode = !this.help_mode;
-                            cx.notify();
-                        }))
-                        .child("?"),
                 ),
         );
 
-    // Top Right: Filter bar
-    let right = if app.filter_mode {
+    // Filter bar (anchored at top right)
+    let filter_el = if app.filter_mode {
         let query_text = if app.filter.filter_text.is_empty() {
             div()
                 .flex()
@@ -276,7 +145,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                         .ml_1p5()
                         .text_xs()
                         .text_color(t.faint)
-                        .child("title, #repo, @reviewer, !author…"),
+                        .child("title, #repo, @reviewer…"),
                 )
         } else {
             div()
@@ -307,7 +176,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .items_center()
             .justify_between()
             .flex_none()
-            .w(px(280.0))
+            .w(px(260.0))
             .h(px(28.0))
             .px_2p5()
             .rounded_md()
@@ -363,13 +232,13 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .flex()
             .items_center()
             .justify_between()
-            .w(px(240.0))
+            .w(px(228.0))
             .h(px(28.0))
             .px_2p5()
             .rounded_md()
             .bg(t.bg)
             .border_1()
-            .border_color(t.divider)
+            .border_color(t.border)
             .hover(move |s| s.border_color(t.border_strong))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.filter_mode = true;
@@ -381,26 +250,96 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                     .items_center()
                     .gap_2()
                     .child(search_icon(12.0, t.faint))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(t.faint)
-                            .child("Filter pull requests…"),
-                    ),
+                    .child(div().text_xs().text_color(t.faint).child("Filter…")),
             )
             .child(div().text_size(px(10.5)).text_color(t.faint).child("/"))
             .into_any_element()
     };
 
+    // Right: quiet icon-only controls + top-right filter bar
+    let right = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .flex_none()
+        .child(
+            div()
+                .id("btn-palette")
+                .cursor_pointer()
+                .h(px(26.0))
+                .px_2()
+                .rounded_sm()
+                .flex()
+                .items_center()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if app.palette.is_some() {
+                    t.accent
+                } else {
+                    t.muted
+                })
+                .hover(move |s| s.bg(t.surface_alt).text_color(t.text_bright))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_palette(cx);
+                }))
+                .child("⌘K"),
+        )
+        .child(
+            div()
+                .id("btn-theme")
+                .cursor_pointer()
+                .w(px(26.0))
+                .h(px(26.0))
+                .rounded_sm()
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(move |s| s.bg(t.surface_alt))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_theme_modal(cx);
+                }))
+                .child(theme_icon(
+                    13.5,
+                    if app.theme_modal.is_some() {
+                        t.accent
+                    } else {
+                        t.muted
+                    },
+                )),
+        )
+        .child(
+            div()
+                .id("btn-refresh")
+                .cursor_pointer()
+                .w(px(26.0))
+                .h(px(26.0))
+                .rounded_sm()
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(move |s| s.bg(t.surface_alt))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.start_refresh(cx);
+                }))
+                .child(if app.refreshing {
+                    spinner_icon(13.0, t.amber).into_any_element()
+                } else {
+                    refresh_icon(13.0, t.muted).into_any_element()
+                }),
+        )
+        .child(hairline(t))
+        .child(filter_el);
+
     div()
         .w_full()
-        .h(px(48.0))
-        .px_4()
+        .h(px(50.0))
+        .px_5()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
-        .gap_3()
+        .gap_4()
         .bg(t.surface)
         .border_b_1()
         .border_color(t.border)
@@ -442,19 +381,19 @@ fn render_table_header(
             if let Some(w) = width {
                 el = el.w(px(w)).flex_none();
             } else {
-                el = el.flex_1().min_w(px(200.0));
+                el = el.flex_1().min_w(px(240.0));
             }
             el
         };
 
     let mut row = div()
         .w_full()
-        .h(px(30.0))
-        .px_4()
+        .h(px(32.0))
+        .px_6()
         .flex()
         .flex_row()
         .items_center()
-        .gap_3()
+        .gap_5()
         .bg(t.bg)
         .border_b_1()
         .border_color(t.border)
@@ -568,6 +507,7 @@ fn render_table_body(
                 count,
                 cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                     let t = current_theme();
+                    let pointer_active = this.pointer_active;
                     let mut items = Vec::with_capacity(range.len());
                     for ix in range {
                         if let Some(pr) = this.filtered.get(ix) {
@@ -578,6 +518,7 @@ fn render_table_body(
                                 pr,
                                 kind,
                                 selected,
+                                pointer_active,
                                 t,
                                 show_author,
                                 show_reviewer,
@@ -601,6 +542,7 @@ fn render_pr_row(
     pr: &PR,
     kind: StatusKind,
     selected: bool,
+    pointer_active: bool,
     t: Theme,
     show_author: bool,
     show_reviewer: bool,
@@ -623,12 +565,12 @@ fn render_pr_row(
         .id(ix)
         .relative()
         .w_full()
-        .h(px(36.0))
-        .px_4()
+        .h(px(42.0))
+        .px_6()
         .flex()
         .flex_row()
         .items_center()
-        .gap_3()
+        .gap_5()
         .cursor_pointer()
         .border_b_1()
         .border_color(t.divider)
@@ -638,14 +580,16 @@ fn render_pr_row(
                 div()
                     .absolute()
                     .left_0()
-                    .top_1()
-                    .bottom_1()
-                    .w(px(2.5))
+                    .top_1p5()
+                    .bottom_1p5()
+                    .w(px(3.0))
                     .rounded_r_sm()
                     .bg(t.accent),
             )
         })
-        .when(!selected, |s| s.hover(move |h| h.bg(t.surface_hover)))
+        .when(!selected && pointer_active, |s| {
+            s.hover(move |h| h.bg(t.surface_hover))
+        })
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
             let was_selected = this.cursor == ix;
             this.select_row(ix, cx);
@@ -653,7 +597,7 @@ fn render_pr_row(
                 this.open_selected_pr(false, cx);
             }
         }))
-        // Clean typographic status label — no dot, no containing pill
+        // Pure typographic status label — no dot, no containing pill
         .child(
             div()
                 .w(px(COL_STATUS))
@@ -676,8 +620,8 @@ fn render_pr_row(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if selected { t.text } else { t.muted })
+                .font_weight(FontWeight::NORMAL)
+                .text_color(if selected { t.text_secondary } else { t.muted })
                 .child(pr.repository.name.clone()),
         )
         // PR number (directly left of title)
@@ -687,21 +631,17 @@ fn render_pr_row(
                 .flex_none()
                 .flex()
                 .justify_end()
+                .pt(px(1.0))
                 .text_size(px(12.0))
-                .font_family("Menlo")
-                .font_weight(if selected {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if selected { t.text_secondary } else { t.faint })
+                .font_family("SF Mono")
+                .text_color(if selected { t.muted } else { t.faint })
                 .child(format!("#{}", pr.number)),
         )
         // Title (primary typographic anchor)
         .child(
             div()
                 .flex_1()
-                .min_w(px(200.0))
+                .min_w(px(240.0))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -738,7 +678,6 @@ fn render_pr_row(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(px(12.0))
-                .font_weight(FontWeight::NORMAL)
                 .text_color(if reviewer.is_empty() {
                     t.faint
                 } else if selected {
@@ -758,20 +697,14 @@ fn render_pr_row(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(11.5))
+                .text_size(px(11.0))
                 .font_family("Menlo")
-                .text_color(if is_draft {
-                    t.faint
-                } else if selected {
-                    t.text_secondary
-                } else {
-                    t.faint
-                })
+                .text_color(if selected { t.muted } else { t.faint })
                 .child(pr.head_ref_name.clone()),
         );
     }
 
-    // +/- stats (monospaced tabular)
+    // +/- stats (monospaced tabular; +0 / -0 muted)
     let stats_el = if pr.partial {
         div()
             .w(px(COL_SIZE))
@@ -790,9 +723,10 @@ fn render_pr_row(
             .flex_row()
             .items_center()
             .justify_end()
+            .pt(px(1.0))
             .gap_1p5()
-            .text_size(px(11.5))
-            .font_family("Menlo")
+            .text_size(px(12.0))
+            .font_family("SF Mono")
             .font_weight(if selected {
                 FontWeight::SEMIBOLD
             } else {
@@ -826,41 +760,68 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
     let total = app.prs.len();
     let shown = app.filtered.len();
     let count_text = if shown != total {
-        format!("{shown} of {total} pull requests")
+        format!("{shown} / {total} PRs")
     } else if total == 1 {
-        "1 pull request".to_string()
+        "1 PR".to_string()
     } else {
-        format!("{total} pull requests")
+        format!("{total} PRs")
+    };
+
+    let org_label = if app.demo_mode {
+        "acme-corp · demo".to_string()
+    } else if app.mine_mode {
+        format!("@{}", app.current_user)
+    } else if !app.orgs.is_empty() {
+        app.orgs.join(", ")
+    } else {
+        String::new()
     };
 
     let mut left = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_2p5()
+        .gap_2()
         .child(
             div()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text_secondary)
+                .text_color(t.muted)
                 .child(count_text),
         );
 
+    if !org_label.is_empty() {
+        left = left
+            .child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
+            .child(
+                div()
+                    .max_w(px(280.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_xs()
+                    .text_color(t.faint)
+                    .child(org_label),
+            );
+    }
+
     if let Some(status) = &app.action_status {
         let is_err = status.starts_with("Error");
-        left = left.child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if is_err { t.red_bright } else { t.green_bright })
-                .child(status.clone()),
-        );
+        left = left
+            .child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if is_err { t.red_bright } else { t.green_bright })
+                    .child(status.clone()),
+            );
     } else if app.refreshing {
-        // Crisp GPU-spinning loader symbol instead of "Refreshing..." text
-        left = left.child(spinner_icon(13.0, t.amber));
+        left = left.child(div().ml_0p5().child(spinner_icon(12.0, t.amber)));
     } else if app.warm_in_flight > 0 && app.warm_total > 0 {
         left = left.child(
             div()
+                .ml_0p5()
                 .flex()
                 .items_center()
                 .gap_1p5()
@@ -878,14 +839,9 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
                 ),
         );
     } else if let Some(fresh) = app.freshness_text() {
-        left = left.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
-                .child(div().text_xs().text_color(t.faint).child(fresh)),
-        );
+        left = left
+            .child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
+            .child(div().text_xs().text_color(t.faint).child(fresh));
     }
 
     let hint = |k: &'static str, desc: &'static str| {
@@ -900,25 +856,24 @@ fn render_footer(app: &SupApp, t: Theme) -> AnyElement {
                     .text_color(t.muted)
                     .child(k),
             )
-            .child(div().text_size(px(11.0)).text_color(t.faint).child(desc))
+            .when(!desc.is_empty(), |s| {
+                s.child(div().text_size(px(11.0)).text_color(t.faint).child(desc))
+            })
     };
 
     let right = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_3()
+        .gap_4()
         .child(hint("⌘K", "Commands"))
-        .child(hint("t", "Theme"))
         .child(hint("Space", "Preview"))
-        .child(hint("m", "Merge"))
-        .child(hint("Enter", "Open"))
         .child(hint("?", "Shortcuts"));
 
     div()
         .w_full()
         .h(px(32.0))
-        .px_4()
+        .px_5()
         .flex()
         .flex_row()
         .items_center()

@@ -10,9 +10,9 @@ use gpui::{
     Window, div, img, prelude::*, px,
 };
 
-use crate::assets::{refresh_icon, spinner_icon, sup_logo};
+use crate::assets::{copy_icon, external_icon, refresh_icon, spinner_icon, sup_logo, theme_icon};
 use crate::diffparse::DiffFile;
-use crate::images::{ImageEntry, clean_body, collect_detail_images};
+use crate::images::{ImageEntry, clean_body};
 use crate::markdown::{InlineSpan, MdBlock, parse_inline, parse_markdown};
 use crate::model::{
     CheckContext, PR, PrCommit, PrDetail, ReviewThread, StatusKind, get_requested_reviewer_names,
@@ -192,6 +192,7 @@ pub fn render_pr_view(
     let err = view.err.clone();
     let tab = view.tab;
     let search = view.search.clone();
+    let files_arc = view.diff.files.clone();
     let win_w = window.viewport_size().width.as_f32();
     let show_sidebar = win_w >= 1020.0;
 
@@ -218,7 +219,7 @@ pub fn render_pr_view(
         .flex_col()
         .bg(current_theme().bg)
         .text_color(current_theme().text)
-        .child(render_pr_header(&pr, detail.as_ref(), loading, cx))
+        .child(render_pr_header(&pr, detail.as_ref(), &files_arc, loading, cx))
         .child(render_tab_bar(
             &pr,
             detail.as_ref(),
@@ -548,6 +549,7 @@ fn render_compact_row(
 fn render_pr_header(
     pr: &PR,
     detail: Option<&PrDetail>,
+    parsed_files: &[DiffFile],
     loading: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
@@ -572,11 +574,19 @@ fn render_pr_header(
         .filter(|s| !s.is_empty())
         .unwrap_or("main")
         .to_string();
-    let adds = detail.map(|d| d.additions).unwrap_or(pr.additions);
-    let dels = detail.map(|d| d.deletions).unwrap_or(pr.deletions);
     let files_count = detail
         .map(|d| d.changed_files.max(d.files.nodes.len() as i64))
-        .unwrap_or(0);
+        .unwrap_or(parsed_files.len() as i64);
+    let (adds, dels) = if !parsed_files.is_empty() && parsed_files.len() as i64 == files_count {
+        let a: usize = parsed_files.iter().map(|f| f.additions).sum();
+        let d: usize = parsed_files.iter().map(|f| f.deletions).sum();
+        (a as i64, d as i64)
+    } else {
+        (
+            detail.map(|d| d.additions).unwrap_or(pr.additions),
+            detail.map(|d| d.deletions).unwrap_or(pr.deletions),
+        )
+    };
     let commit_count = detail
         .map(|d| d.commits.total_count.max(d.all_commits.nodes.len() as i64))
         .unwrap_or(0);
@@ -605,12 +615,41 @@ fn render_pr_header(
             .child(label)
     };
 
+    let (changes_req, failed_checks) = detail
+        .map(|d| {
+            let (latest, _) = latest_review_states(d);
+            let cr = d.review_decision.as_deref() == Some("CHANGES_REQUESTED")
+                || latest.values().any(|s| s == "CHANGES_REQUESTED");
+            let (_, fail, _) = count_checks(&d.checks());
+            (cr, fail)
+        })
+        .unwrap_or((false, 0));
+
+    let blocker_text = {
+        let mut parts = Vec::new();
+        if changes_req {
+            parts.push("Changes requested".to_string());
+        }
+        if failed_checks > 0 {
+            parts.push(if failed_checks == 1 {
+                "1 failing check".to_string()
+            } else {
+                format!("{failed_checks} failing checks")
+            });
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join(" · "))
+        }
+    };
+
     let can_clean_merge = detail.is_some_and(|d| {
         d.state == "OPEN"
             && !d.is_draft
             && d.merge_state_status == "CLEAN"
-            && d.review_decision.as_deref() != Some("CHANGES_REQUESTED")
-            && !d.checks().iter().any(|c| check_state(&c.result()) < 0)
+            && !changes_req
+            && failed_checks == 0
     });
 
     let merge_btn = if can_clean_merge {
@@ -640,12 +679,14 @@ fn render_pr_header(
             .h(px(26.0))
             .px_2p5()
             .rounded_sm()
+            .border_1()
+            .border_color(t.divider)
             .flex()
             .items_center()
             .text_xs()
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(t.muted)
-            .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
+            .text_color(t.faint)
+            .hover(move |s| s.text_color(t.text_secondary).border_color(t.border_strong))
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(p) = this.current_pr() {
                     this.open_merge_modal(p, cx);
@@ -693,6 +734,16 @@ fn render_pr_header(
                 .items_center()
                 .gap_1()
                 .flex_none()
+                .when_some(blocker_text, |s, msg| {
+                    s.child(
+                        div()
+                            .mr_2()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(t.red_bright)
+                            .child(msg),
+                    )
+                })
                 .child(merge_btn)
                 .child(div().w(px(1.0)).h(px(12.0)).mx_1().bg(t.border))
                 .child(
@@ -701,28 +752,57 @@ fn render_pr_header(
                     })),
                 )
                 .child(
-                    text_action("pr-theme-btn", "Theme").on_click(cx.listener(|this, _, _, cx| {
-                        this.open_theme_modal(cx);
-                    })),
+                    div()
+                        .id("pr-theme-btn")
+                        .cursor_pointer()
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(move |s| s.bg(t.surface_alt))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_theme_modal(cx);
+                        }))
+                        .child(theme_icon(13.5, t.muted)),
                 )
                 .child(
-                    text_action("pr-copy-btn", "Copy link").on_click(cx.listener(
-                        |this, _, _, cx| {
+                    div()
+                        .id("pr-copy-btn")
+                        .cursor_pointer()
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(move |s| s.bg(t.surface_alt))
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.copy_current_pr_link(cx);
-                        },
-                    )),
+                        }))
+                        .child(copy_icon(13.5, t.muted)),
                 )
                 .child(
-                    text_action("pr-open-browser-btn", "GitHub ↗").on_click(cx.listener(
-                        |this, _, _, cx| {
+                    div()
+                        .id("pr-open-browser-btn")
+                        .cursor_pointer()
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(move |s| s.bg(t.surface_alt))
+                        .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(p) = this.current_pr() {
                                 this.open_in_browser(&p);
                                 this.action_status =
                                     Some(format!("Opened PR #{} in browser", p.number));
                                 cx.notify();
                             }
-                        },
-                    )),
+                        }))
+                        .child(external_icon(13.5, t.muted)),
                 )
                 .child(
                     div()
@@ -810,7 +890,7 @@ fn render_pr_header(
 
     div()
         .w_full()
-        .px_5()
+        .px_6()
         .pt_3()
         .pb_3()
         .flex()
@@ -852,12 +932,8 @@ fn render_tab_bar(
     let conv_count = detail.map(|d| d.comments.nodes.len() + d.review_threads.nodes.len());
     let files_count = detail.map(|d| d.changed_files.max(d.files.nodes.len() as i64) as usize);
     let commits_count = detail.map(|d| d.all_commits.nodes.len());
-    let checks_count = detail.map(|d| d.checks().len());
-    let checks_fail = detail.is_some_and(|d| {
-        d.checks()
-            .iter()
-            .any(|c| check_state(&c.result()) < 0)
-    });
+    let checks_summary = detail.map(|d| count_checks(&d.checks()));
+    let checks_count = checks_summary.map(|(p, f, pend)| p + f + pend);
 
     let mut tabs = div().flex().flex_row().items_center().gap_1();
     for (idx, t) in PrTab::ALL.into_iter().enumerate() {
@@ -895,23 +971,41 @@ fn render_tab_bar(
             .child(t.label());
 
         if let Some(c) = count {
-            let is_fail = t == PrTab::Checks && checks_fail;
+            let (badge_txt, badge_fg, bold) = if t == PrTab::Checks {
+                match checks_summary {
+                    Some((_, f, _)) if f > 0 => (format!("✕ {f}"), current_theme().red_bright, true),
+                    Some((p, 0, 0)) if p > 0 => (format!("✓ {p}"), current_theme().green_bright, false),
+                    _ => (
+                        c.to_string(),
+                        if is_active {
+                            current_theme().muted
+                        } else {
+                            current_theme().faint
+                        },
+                        false,
+                    ),
+                }
+            } else {
+                (
+                    c.to_string(),
+                    if is_active {
+                        current_theme().muted
+                    } else {
+                        current_theme().faint
+                    },
+                    false,
+                )
+            };
             btn = btn.child(
                 div()
                     .text_size(px(11.0))
-                    .font_weight(if is_fail {
+                    .font_weight(if bold {
                         gpui::FontWeight::SEMIBOLD
                     } else {
                         gpui::FontWeight::NORMAL
                     })
-                    .text_color(if is_fail {
-                        current_theme().red_bright
-                    } else if is_active {
-                        current_theme().muted
-                    } else {
-                        current_theme().faint
-                    })
-                    .child(c.to_string()),
+                    .text_color(badge_fg)
+                    .child(badge_txt),
             );
         } else {
             btn = btn.child(
@@ -941,7 +1035,7 @@ fn render_tab_bar(
     let mut bar = div()
         .w_full()
         .h(px(38.0))
-        .px_5()
+        .px_6()
         .flex()
         .flex_row()
         .items_center()
@@ -1122,9 +1216,9 @@ fn render_conversation_tab(
 
     let connector = || {
         div()
-            .pl(px(22.0))
+            .pl(px(19.0))
             .h(px(16.0))
-            .child(div().w(px(2.0)).h_full().bg(current_theme().border))
+            .child(div().w(px(1.0)).h_full().bg(current_theme().border))
     };
 
     let mut i = 0;
@@ -1214,7 +1308,7 @@ fn render_conversation_tab(
         .px_6()
         .pt_5()
         .pb_8()
-        .child(div().w_full().child(timeline));
+        .child(div().w_full().max_w(px(820.0)).child(timeline));
 
     if show_sidebar {
         div()
@@ -1617,21 +1711,33 @@ fn render_commit_group(commits: &[&PrCommit]) -> AnyElement {
     let author = first.author_name().to_string();
     let n = commits.len();
     let mut box_el = div()
-        .px_4()
+        .relative()
+        .pl(px(15.5))
+        .pr_4()
         .py_2()
         .flex()
         .flex_col()
         .gap_1p5()
         .child(
             div()
+                .absolute()
+                .left(px(19.0))
+                .top_0()
+                .bottom_0()
+                .w(px(1.0))
+                .bg(current_theme().border),
+        )
+        .child(
+            div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap_2p5()
                 .child(
                     div()
-                        .w(px(7.0))
-                        .h(px(7.0))
+                        .w(px(8.0))
+                        .h(px(8.0))
                         .rounded_full()
+                        .bg(current_theme().bg)
                         .border_1()
                         .border_color(current_theme().muted),
                 )
@@ -1668,7 +1774,7 @@ fn render_commit_group(commits: &[&PrCommit]) -> AnyElement {
         }
         box_el = box_el.child(
             div()
-                .pl_4()
+                .pl(px(18.0))
                 .flex()
                 .items_center()
                 .gap_2p5()
@@ -1912,17 +2018,10 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
 
     let mut rev_sec = div().flex().flex_col().gap_2().child(
         div()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(current_theme().muted)
-                    .child("REVIEWERS"),
-            )
-            .child(div().text_size(px(10.5)).text_color(current_theme().faint).child("r")),
+            .text_size(px(11.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(current_theme().muted)
+            .child("REVIEWERS"),
     );
 
     let mut any_rev = false;
@@ -2025,10 +2124,10 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
                 div()
                     .px_2()
                     .py_0p5()
-                    .rounded_full()
+                    .rounded_sm()
                     .bg(bg)
                     .text_size(px(11.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(fg)
                     .child(l.name.clone()),
             );
@@ -2361,8 +2460,8 @@ fn render_inline_image(
     let url_owned = url.to_string();
     match app.image_cache.get(url) {
         Some(ImageEntry::Ready(loaded)) => {
-            let max_w = css_width.map(|w| w.min(600) as f32).unwrap_or(600.0);
-            let max_h = 260.0_f32;
+            let max_w = css_width.map(|w| w.min(780) as f32).unwrap_or(780.0);
+            let max_h = 300.0_f32;
             let nat_w = loaded.width as f32;
             let nat_h = loaded.height as f32;
             let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
@@ -2380,10 +2479,10 @@ fn render_inline_image(
                         .cursor_pointer()
                         .w(px(disp_w))
                         .h(px(disp_h))
-                        .rounded_lg()
+                        .rounded_md()
                         .overflow_hidden()
                         .border_1()
-                        .border_color(current_theme().border)
+                        .border_color(current_theme().divider)
                         .hover(|s| s.border_color(current_theme().accent))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_gallery_at(&url_owned, cx);
@@ -2924,51 +3023,18 @@ fn render_pr_footer(
             .text_color(current_theme().accent)
             .child(format!("Searching: \"{}\"", s.query))
     } else {
-        let slug_label = app
-            .detail
-            .as_ref()
-            .map(|v| format!("{} #{}", v.pr.slug(), v.pr.number))
-            .unwrap_or_default();
+        let fresh = app.freshness_text().unwrap_or_default();
         div()
             .text_xs()
             .text_color(current_theme().faint)
-            .child(slug_label)
+            .child(fresh)
     };
 
     let t = current_theme();
-    let has_images = app
-        .detail
-        .as_ref()
-        .and_then(|v| v.detail.as_ref())
-        .is_some_and(|d| !collect_detail_images(d).is_empty());
-
     let pairs: Vec<(&'static str, &'static str)> = if tab == PrTab::Files {
-        vec![
-            ("s", "Layout"),
-            ("w", "Wrap"),
-            ("x", "Fold"),
-            ("[ ]", "File"),
-            ("n/N", "Thread"),
-            ("Tab", "Tabs"),
-            ("Esc", "Back"),
-        ]
-    } else if has_images {
-        vec![
-            ("Tab", "Tabs"),
-            ("j/k", "Scroll"),
-            ("i", "Images"),
-            ("/", "Search"),
-            ("r", "Reviewers"),
-            ("Esc", "Back"),
-        ]
+        vec![("s", "Layout"), ("n", "Thread"), ("⌘K", "Commands"), ("Esc", "Back")]
     } else {
-        vec![
-            ("Tab", "Tabs"),
-            ("j/k", "Scroll"),
-            ("/", "Search"),
-            ("r", "Reviewers"),
-            ("Esc", "Back"),
-        ]
+        vec![("⌘K", "Commands"), ("Tab", "Tabs"), ("Esc", "Back")]
     };
 
     let mut right = div().flex().flex_row().items_center().gap_3();

@@ -78,6 +78,11 @@ fn syntect_to_rgba(style: Style, ui_theme: Theme) -> Rgba {
         if c.r > 210 && c.g > 210 && c.b > 210 {
             return ui_theme.text;
         }
+        // base16-eighties maps struct fields/variables to salmon-red (~#f2777a),
+        // which collides with diff deletion coral; map it softly to warm theme text.
+        if c.r > 220 && c.g < 140 && c.b < 140 {
+            return ui_theme.text_secondary;
+        }
     } else if c.r < 55 && c.g < 55 && c.b < 55 {
         return ui_theme.text;
     }

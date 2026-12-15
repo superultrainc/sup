@@ -72,6 +72,7 @@ pub enum DiffRow {
     ReviewThreadCard {
         thread: ReviewThread,
         label: String,
+        split_side: Option<bool>, // Some(true) = left pane, Some(false) = right pane, None = full width
     },
     Spacer,
 }
@@ -209,9 +210,11 @@ impl DiffViewState {
                 rows.push(DiffRow::ReviewThreadCard {
                     thread: t.clone(),
                     label,
+                    split_side: None,
                 });
             }
 
+            let use_split = split && f.status != "added" && f.status != "deleted";
             let mut place_anchor = |left: bool, line_no: usize, rows: &mut Vec<DiffRow>, tmarks: &mut Vec<usize>| {
                 if line_no == 0 || !placed.insert((left, line_no)) {
                     return;
@@ -222,13 +225,13 @@ impl DiffViewState {
                         rows.push(DiffRow::ReviewThreadCard {
                             thread: (*t).clone(),
                             label: String::new(),
+                            split_side: None,
                         });
                     }
                 }
             };
 
             let mut prev_end = 1usize;
-            let use_split = split && f.status != "added" && f.status != "deleted";
 
             for (hi, h) in f.hunks.iter().enumerate() {
                 let gap = h.new_start.saturating_sub(prev_end);
@@ -312,6 +315,7 @@ impl DiffViewState {
                     rows.push(DiffRow::ReviewThreadCard {
                         thread: t.clone(),
                         label: format!("Line {ln}"),
+                        split_side: None,
                     });
                 }
             }
@@ -437,20 +441,9 @@ pub fn render_diff_tab(
 
     let layout = view.diff.layout;
     let wrap = view.diff.wrap;
-    let file_count = view
-        .detail
-        .as_ref()
-        .map(|d| d.changed_files.max(view.diff.files.len() as i64) as usize)
-        .unwrap_or_else(|| view.diff.files.len());
+    let file_count = view.diff.files.len();
     let total_adds: usize = view.diff.files.iter().map(|f| f.additions).sum();
     let total_dels: usize = view.diff.files.iter().map(|f| f.deletions).sum();
-    let (shown_adds, shown_dels) = view
-        .detail
-        .as_ref()
-        .filter(|d| d.additions > 0 || d.deletions > 0)
-        .map(|d| (d.additions.max(0) as usize, d.deletions.max(0) as usize))
-        .unwrap_or((total_adds, total_dels));
-    let thread_count = view.diff.thread_marks.len();
     let cur_file = view.diff.current_file_index();
     let list_state = view.diff.list_state.clone();
     let files_arc = view.diff.files.clone();
@@ -458,9 +451,8 @@ pub fn render_diff_tab(
 
     let toolbar = render_diff_toolbar(
         file_count,
-        shown_adds,
-        shown_dels,
-        thread_count,
+        total_adds,
+        total_dels,
         layout,
         wrap,
         cx,
@@ -525,7 +517,6 @@ fn render_diff_toolbar(
     file_count: usize,
     adds: usize,
     dels: usize,
-    threads: usize,
     layout: DiffLayout,
     wrap: bool,
     cx: &mut Context<SupApp>,
@@ -588,22 +579,7 @@ fn render_diff_toolbar(
                         .font_family("Menlo")
                         .child(div().text_color(current_theme().green_bright).child(format!("+{adds}")))
                         .child(div().text_color(current_theme().red_bright).child(format!("-{dels}"))),
-                )
-                .when(threads > 0, |s| {
-                    s.child(
-                        div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .bg(current_theme().amber_bg)
-                            .text_size(px(11.0))
-                            .text_color(current_theme().amber)
-                            .child(format!(
-                                "{threads} {}",
-                                if threads == 1 { "thread" } else { "threads" }
-                            )),
-                    )
-                }),
+                ),
         )
         .child(
             div()
@@ -645,7 +621,7 @@ fn render_diff_toolbar(
                         } else {
                             gpui::FontWeight::MEDIUM
                         })
-                        .text_color(if wrap { t.accent } else { t.muted })
+                        .text_color(if wrap { t.text_secondary } else { t.muted })
                         .hover(move |s| s.text_color(t.text_bright).bg(t.surface_alt))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.toggle_diff_wrap(cx);
@@ -1002,7 +978,7 @@ fn render_diff_row(
             let mut label = String::new();
             if *gap > 0 {
                 label.push_str(&format!(
-                    "{gap} unchanged {}",
+                    "↕ {gap} unchanged {}",
                     if *gap == 1 { "line" } else { "lines" }
                 ));
             }
@@ -1050,7 +1026,11 @@ fn render_diff_row(
             let right = right_idx.map(|i| &h.lines[i]);
             render_split_line(left, right, wrap)
         }
-        DiffRow::ReviewThreadCard { thread, label } => render_inline_diff_thread(thread, label),
+        DiffRow::ReviewThreadCard {
+            thread,
+            label,
+            split_side,
+        } => render_inline_diff_thread(thread, label, *split_side),
     }
 }
 
@@ -1255,7 +1235,12 @@ fn render_unified_line(line: &DiffLine, single_side: bool, wrap: bool) -> AnyEle
     .into_any_element()
 }
 
-fn render_split_side(line: Option<&DiffLine>, is_left: bool, wrap: bool) -> AnyElement {
+fn render_split_side(
+    line: Option<&DiffLine>,
+    is_left: bool,
+    force_context: bool,
+    wrap: bool,
+) -> AnyElement {
     let Some(l) = line else {
         return div()
             .flex_1()
@@ -1264,7 +1249,12 @@ fn render_split_side(line: Option<&DiffLine>, is_left: bool, wrap: bool) -> AnyE
             .bg(current_theme().empty_bg)
             .into_any_element();
     };
-    let (bg, emph_bg, bar, num_fg, sign) = line_colors(l.kind);
+    let kind = if force_context {
+        DiffLineKind::Context
+    } else {
+        l.kind
+    };
+    let (bg, emph_bg, bar, num_fg, sign) = line_colors(kind);
     let no = if is_left { l.old_no } else { l.new_no };
 
     div()
@@ -1322,6 +1312,12 @@ fn render_split_side(line: Option<&DiffLine>, is_left: bool, wrap: bool) -> AnyE
 }
 
 fn render_split_line(left: Option<&DiffLine>, right: Option<&DiffLine>, wrap: bool) -> AnyElement {
+    // If paired Del & Add lines are identical text (common in hunk rewrites), display cleanly as context
+    let identical = matches!(
+        (left, right),
+        (Some(l), Some(r))
+            if l.kind == DiffLineKind::Del && r.kind == DiffLineKind::Add && l.text == r.text
+    );
     div()
         .w_full()
         .border_x_1()
@@ -1329,13 +1325,17 @@ fn render_split_line(left: Option<&DiffLine>, right: Option<&DiffLine>, wrap: bo
         .flex()
         .flex_row()
         .items_stretch()
-        .child(render_split_side(left, true, wrap))
+        .child(render_split_side(left, true, identical, wrap))
         .child(div().w(px(1.0)).flex_none().bg(current_theme().divider))
-        .child(render_split_side(right, false, wrap))
+        .child(render_split_side(right, false, identical, wrap))
         .into_any_element()
 }
 
-fn render_inline_diff_thread(t: &ReviewThread, label: &str) -> AnyElement {
+fn render_inline_diff_thread(
+    t: &ReviewThread,
+    label: &str,
+    split_side: Option<bool>,
+) -> AnyElement {
     let Some(first) = t.comments.nodes.first() else {
         return div().into_any_element();
     };
@@ -1510,13 +1510,37 @@ fn render_inline_diff_thread(t: &ReviewThread, label: &str) -> AnyElement {
         );
     }
 
-    div()
-        .w_full()
-        .px_4()
-        .py_2()
-        .bg(current_theme().bg)
-        .border_x_1()
-        .border_color(current_theme().border)
-        .child(inner)
-        .into_any_element()
+    match split_side {
+        Some(true) => div()
+            .w_full()
+            .border_x_1()
+            .border_color(th.border)
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .child(div().flex_1().min_w_0().p_3().bg(th.bg).child(inner))
+            .child(div().w(px(1.0)).flex_none().bg(th.divider))
+            .child(div().flex_1().min_w_0().bg(th.empty_bg))
+            .into_any_element(),
+        Some(false) => div()
+            .w_full()
+            .border_x_1()
+            .border_color(th.border)
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .child(div().flex_1().min_w_0().bg(th.empty_bg))
+            .child(div().w(px(1.0)).flex_none().bg(th.divider))
+            .child(div().flex_1().min_w_0().p_3().bg(th.bg).child(inner))
+            .into_any_element(),
+        None => div()
+            .w_full()
+            .px_4()
+            .py_2()
+            .bg(th.bg)
+            .border_x_1()
+            .border_color(th.border)
+            .child(inner)
+            .into_any_element(),
+    }
 }

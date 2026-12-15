@@ -649,7 +649,7 @@ impl Theme {
     pub fn from_spec(s: &RexThemeSpec) -> Self {
         let bg = hex(s.bg);
         let fg = hex(s.fg);
-        let pill = hex(s.pill);
+        let _pill = hex(s.pill);
         let accent = hex(s.accent);
         let red = hex(s.red);
         let green = hex(s.green);
@@ -660,13 +660,13 @@ impl Theme {
 
         if s.is_dark {
             let white = hex(0xffffff);
-            let surface = mix(bg, fg, 0.045);
-            let surface_alt = mix(bg, fg, 0.09);
-            let surface_hover = mix(bg, fg, 0.065);
-            let row_selected = mix(bg, pill, 0.52);
-            let border = mix(bg, fg, 0.13);
-            let border_strong = mix(bg, fg, 0.22);
-            let divider = mix(bg, fg, 0.075);
+            let surface = mix(bg, fg, 0.042);
+            let surface_alt = mix(bg, fg, 0.085);
+            let surface_hover = mix(bg, fg, 0.042);
+            let row_selected = mix(bg, fg, 0.068);
+            let border = mix(bg, fg, 0.12);
+            let border_strong = mix(bg, fg, 0.20);
+            let divider = mix(bg, fg, 0.048);
 
             let text_bright = mix(fg, white, 0.40);
             let text = fg;
@@ -734,19 +734,19 @@ impl Theme {
             }
         } else {
             let black = hex(0x000000);
-            let surface = mix(bg, fg, 0.032);
-            let surface_alt = mix(bg, fg, 0.068);
-            let surface_hover = mix(bg, fg, 0.045);
-            let row_selected = mix(bg, pill, 0.42);
-            let border = mix(bg, fg, 0.13);
-            let border_strong = mix(bg, fg, 0.24);
-            let divider = mix(bg, fg, 0.08);
+            let surface = mix(bg, fg, 0.028);
+            let surface_alt = mix(bg, fg, 0.062);
+            let surface_hover = mix(bg, fg, 0.032);
+            let row_selected = mix(bg, fg, 0.052);
+            let border = mix(bg, fg, 0.12);
+            let border_strong = mix(bg, fg, 0.22);
+            let divider = mix(bg, fg, 0.055);
 
             let text_bright = mix(fg, black, 0.25);
             let text = fg;
-            let text_secondary = mix(fg, bg, 0.20);
-            let muted = mix(fg, bg, 0.42);
-            let faint = mix(fg, bg, 0.56);
+            let text_secondary = mix(fg, bg, 0.16);
+            let muted = mix(fg, bg, 0.34);
+            let faint = mix(fg, bg, 0.46);
 
             let accent_bg = mix(bg, accent, 0.12);
             let green_bright = mix(green, black, 0.10);
@@ -812,12 +812,12 @@ impl Theme {
     /// Semantic color for PR list status text (refined typography — no pill or dot).
     pub fn status_color(&self, kind: StatusKind) -> Rgba {
         match kind {
-            StatusKind::Draft => self.muted,
+            StatusKind::Draft => self.faint,
             StatusKind::Approved => self.green_bright,
             StatusKind::Denied => self.red_bright,
-            StatusKind::Commented => self.cyan,
+            StatusKind::Commented => self.purple,
             StatusKind::Review => self.amber,
-            StatusKind::Open => self.purple,
+            StatusKind::Open => self.cyan,
             StatusKind::Pending => self.faint,
             StatusKind::Merging => self.accent,
         }
@@ -900,31 +900,23 @@ pub fn set_theme_by_id(id: &str) -> Option<Theme> {
     Some(t)
 }
 
-/// Parses a GitHub label hex color (e.g. "0e8a16") into subtle tinted (bg, fg).
+/// Parses a GitHub label hex color (e.g. "0e8a16") into subtle palette-harmonized (bg, fg).
 pub fn label_colors(hex_str: &str) -> (Rgba, Rgba) {
     let t = current_theme();
     let trimmed = hex_str.trim().trim_start_matches('#');
     let Ok(v) = u32::from_str_radix(trimmed, 16) else {
         return (t.badge_bg, t.text_secondary);
     };
-    let c = hex(v);
+    let raw = hex(v);
+    // Harmonize raw GitHub label colors softly toward the active Rex palette so labels never clash
+    let c = mix(raw, t.purple, 0.35);
     if t.is_dark {
-        let fg = Rgba {
-            r: (c.r * 0.72 + 0.28).min(1.0),
-            g: (c.g * 0.72 + 0.28).min(1.0),
-            b: (c.b * 0.72 + 0.28).min(1.0),
-            a: 1.0,
-        };
-        let bg = mix(t.bg, c, 0.18);
+        let fg = mix(c, t.text_bright, 0.42);
+        let bg = mix(t.bg, c, 0.14);
         (bg, fg)
     } else {
-        let fg = Rgba {
-            r: (c.r * 0.65).clamp(0.0, 1.0),
-            g: (c.g * 0.65).clamp(0.0, 1.0),
-            b: (c.b * 0.65).clamp(0.0, 1.0),
-            a: 1.0,
-        };
-        let bg = mix(t.bg, c, 0.15);
+        let fg = mix(c, t.text_bright, 0.32);
+        let bg = mix(t.bg, c, 0.12);
         (bg, fg)
     }
 }

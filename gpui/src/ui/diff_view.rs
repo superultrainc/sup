@@ -6,9 +6,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
-    ListAlignment, ListOffset, ListState, ParentElement, Rgba, Styled, StyledText, Window, div,
-    list, prelude::*, px,
+    AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Rgba, SpringAnimation,
+    SpringConfig, Styled, StyledText, Window, div, list, prelude::*, px,
 };
 
 use crate::assets::{check_icon, comment_icon};
@@ -541,20 +541,48 @@ fn render_diff_toolbar(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let t = current_theme();
-    // Match the capsule glass All/Mine/Reviews segmented picker design from the main list
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let split_active = layout == DiffLayout::Split || (layout == DiffLayout::Auto && is_split);
+    let unified_active = !split_active;
+
+    // Sliding 120Hz spring capsule thumb matching All/Mine/Reviews on the main list
+    const SEG_W: f32 = 66.0;
+    const SEG_GAP: f32 = 2.0;
+    let thumb_left = if split_active { 3.0 } else { 3.0 + SEG_W + SEG_GAP };
+
+    let thumb_base = div()
+        .absolute()
+        .top(px(3.0))
+        .left(px(thumb_left))
+        .w(px(SEG_W))
+        .h(px(24.0))
+        .rounded_full()
+        .bg(t.pill_active_bg())
+        .border_1()
+        .border_color(t.glass_rim)
+        .shadow(t.pill_shadow());
+
+    let sliding_thumb = if animate {
+        thumb_base
+            .with_spring(
+                "diff-layout-pill-spring",
+                SpringAnimation::new(SpringConfig::new(420.0, 34.0, 1.0))
+                    .to(px(thumb_left))
+                    .with_epsilon(0.25),
+                |this, left| this.left(left),
+            )
+            .into_any_element()
+    } else {
+        thumb_base.into_any_element()
+    };
+
     let seg_btn = |id: &'static str, label: &'static str, active: bool| {
         div()
             .id(id)
             .cursor_pointer()
+            .w(px(SEG_W))
             .h(px(24.0))
-            .px_3p5()
             .rounded_full()
-            .when(active, |s| {
-                s.bg(t.pill_active_bg())
-                    .border_1()
-                    .border_color(t.glass_rim)
-                    .shadow(t.pill_shadow())
-            })
             .flex()
             .items_center()
             .justify_center()
@@ -567,11 +595,9 @@ fn render_diff_toolbar(
             })
             .text_color(if active { t.text_bright } else { t.muted })
             .hover(move |s| s.text_color(t.text_bright))
+            .active(|s| s.opacity(0.78))
             .child(label)
     };
-
-    let split_active = layout == DiffLayout::Split || (layout == DiffLayout::Auto && is_split);
-    let unified_active = !split_active;
 
     div()
         .w_full()
@@ -603,6 +629,7 @@ fn render_diff_toolbar(
                 .gap_4()
                 .child(
                     div()
+                        .relative()
                         .p(px(3.0))
                         .rounded_full()
                         .bg(t.chrome_surface())
@@ -611,7 +638,8 @@ fn render_diff_toolbar(
                         })
                         .flex()
                         .items_center()
-                        .gap(px(2.0))
+                        .gap(px(SEG_GAP))
+                        .child(sliding_thumb)
                         .child(
                             seg_btn("diff-split", "Split", split_active).on_click(
                                 cx.listener(|this, _, _, cx| {

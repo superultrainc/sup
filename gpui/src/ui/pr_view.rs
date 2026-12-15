@@ -2,12 +2,14 @@
 //! inline images, image lightbox gallery, right sidebar, merge readiness card, and split preview.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use chrono::{DateTime, Local, Utc};
 use gpui::{
-    AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
-    ObjectFit, ParentElement, ScrollHandle, SharedString, Styled, StyledText, UnderlineStyle,
-    Window, WindowControlArea, div, img, prelude::*, px,
+    Animation, AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, ScrollHandle, SharedString,
+    SpringAnimation, SpringConfig, Styled, StyledText, UnderlineStyle, Window, WindowControlArea,
+    div, img, prelude::*, px,
 };
 
 use crate::assets::{
@@ -465,11 +467,12 @@ fn render_merge_dropdown_overlay(
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| ALL_MERGE_METHODS.to_vec());
 
+    let is_glass = crate::theme::current_material().is_glass();
     let mut menu = div()
         .id("merge-method-menu")
         .absolute()
         .top(px(46.0))
-        .right(px(58.0))
+        .right(if is_glass { px(48.0) } else { px(60.0) })
         .w(px(292.0))
         .p_1p5()
         .rounded_xl()
@@ -545,6 +548,23 @@ fn render_merge_dropdown_overlay(
         );
     }
 
+    let menu_el: AnyElement = if std::env::var_os("SUP_SCREENSHOT").is_none() {
+        menu.with_spring(
+            "merge-menu-spring",
+            SpringAnimation::new(SpringConfig::new(460.0, 34.0, 1.0))
+                .to(1.0_f32)
+                .from(0.0_f32)
+                .with_epsilon(0.005),
+            |this, p| {
+                let t = p.clamp(0.0, 1.0);
+                this.top(px(38.0 + 8.0 * t)).opacity(t)
+            },
+        )
+        .into_any_element()
+    } else {
+        menu.into_any_element()
+    };
+
     div()
         .id("merge-menu-backdrop")
         .absolute()
@@ -558,7 +578,7 @@ fn render_merge_dropdown_overlay(
                 cx.notify();
             }),
         )
-        .child(menu)
+        .child(menu_el)
         .into_any_element()
 }
 
@@ -710,7 +730,7 @@ fn render_pr_header(
     let top_row = div()
         .w_full()
         .h(px(50.0))
-        .pl(px(84.0))
+        .pl(px(94.0))
         .pr(if is_glass { px(12.0) } else { px(24.0) })
         .window_control_area(WindowControlArea::Drag)
         .flex()
@@ -989,6 +1009,27 @@ fn render_tab_bar(
 
     if let Some(s) = search {
         let th = current_theme();
+        let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+        let tab_caret = |id: &'static str| {
+            let bar = div()
+                .w(px(1.5))
+                .h(px(12.0))
+                .rounded_full()
+                .bg(th.text_secondary);
+            if animate {
+                bar.with_animation(
+                    id,
+                    Animation::new(Duration::from_millis(1060)).repeat(),
+                    |this, delta| {
+                        let phase = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+                        this.opacity(0.2 + 0.8 * phase)
+                    },
+                )
+                .into_any_element()
+            } else {
+                bar.into_any_element()
+            }
+        };
         bar = bar.child(
             div()
                 .flex()
@@ -997,12 +1038,13 @@ fn render_tab_bar(
                 .h(px(24.0))
                 .px_3()
                 .rounded_full()
-                .bg(th.chrome_surface())
+                .bg(if s.typing { th.control_bg() } else { th.chrome_surface() })
                 .border_1()
-                .border_color(if s.typing { th.accent } else { th.border_strong })
-                .child(div().text_xs().text_color(th.accent).child("/"))
+                .border_color(th.border)
+                .when(s.typing, |d| d.shadow(th.pill_shadow()))
+                .child(div().text_xs().text_color(th.muted).child("/"))
                 .when(s.typing && s.query.is_empty(), |d| {
-                    d.child(div().w(px(1.5)).h(px(12.0)).rounded_full().bg(th.accent))
+                    d.child(tab_caret("tab-search-caret-empty"))
                 })
                 .child(
                     div()
@@ -1019,7 +1061,7 @@ fn render_tab_bar(
                         }),
                 )
                 .when(s.typing && !s.query.is_empty(), |d| {
-                    d.child(div().w(px(1.5)).h(px(12.0)).rounded_full().bg(th.accent))
+                    d.child(tab_caret("tab-search-caret-text"))
                 }),
         );
     }

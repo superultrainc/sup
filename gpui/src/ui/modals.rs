@@ -2,10 +2,11 @@
 //! Confirm Modal (A/W/X), Comment/Request-Changes Modal (M/D with @-completion), and Reviewer Picker (r).
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, SpringAnimation, SpringConfig, Styled, div, ease_out_quint, prelude::*, px,
 };
 
 use crate::github::ReviewerCandidate;
@@ -982,7 +983,149 @@ pub fn render_palette_modal(
         }
     }
 
-    div()
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let pal_caret = |id: &'static str| {
+        let bar = div()
+            .w(px(2.0))
+            .h(px(16.0))
+            .rounded_full()
+            .bg(current_theme().blue);
+        if animate {
+            bar.with_animation(
+                id,
+                Animation::new(Duration::from_millis(1060)).repeat(),
+                |this, delta| {
+                    let phase = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+                    this.opacity(0.2 + 0.8 * phase)
+                },
+            )
+            .into_any_element()
+        } else {
+            bar.into_any_element()
+        }
+    };
+
+    let card = div()
+        .id("palette-card")
+        .on_click(|_, _, _| {})
+        .w(px(580.0))
+        .rounded(px(16.0))
+        .bg(current_theme().modal_surface)
+        .border_1()
+        .border_color(current_theme().border_strong)
+        .shadow(modal_shadow())
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .pl_5()
+                .pr_4()
+                .pt_3p5()
+                .pb_2p5()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(if palette.query.is_empty() {
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .child(div().mr_1p5().child(pal_caret("pal-caret-empty")))
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .text_color(current_theme().faint)
+                                .child("Search commands, repositories, or sort…"),
+                        )
+                } else {
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .text_color(current_theme().text_bright)
+                                .child(palette.query.clone()),
+                        )
+                        .child(div().ml_1().child(pal_caret("pal-caret-text")))
+                })
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(current_theme().faint)
+                        .child(format!("{} commands", items.len())),
+                ),
+        )
+        .child(list_col)
+        .child({
+            let t = current_theme();
+            let fhint = |desc: &'static str, k: &'static str| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .line_height(px(14.0))
+                            .text_color(t.muted)
+                            .child(desc),
+                    )
+                    .child(
+                        div()
+                            .h(px(18.0))
+                            .min_w(px(18.0))
+                            .px_1p5()
+                            .rounded_sm()
+                            .bg(t.keycap_bg)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.5))
+                            .line_height(px(12.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(t.text_secondary)
+                            .child(k),
+                    )
+            };
+            div()
+                .px_4()
+                .pt_2()
+                .pb_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_4()
+                        .child(fhint("Select", "↑↓"))
+                        .child(fhint("Run", "↩")),
+                )
+                .child(fhint("Close", "Esc"))
+        });
+
+    let card_el: AnyElement = if animate {
+        card.with_spring(
+            "palette-card-spring",
+            SpringAnimation::new(SpringConfig::new(420.0, 32.0, 1.0))
+                .to(1.0_f32)
+                .from(0.0_f32)
+                .with_epsilon(0.005),
+            |this, p| {
+                let t = p.clamp(0.0, 1.0);
+                this.mt(px(-10.0 * (1.0 - t))).opacity(t)
+            },
+        )
+        .into_any_element()
+    } else {
+        card.into_any_element()
+    };
+
+    let backdrop = div()
         .id("palette-backdrop")
         .absolute()
         .inset_0()
@@ -995,125 +1138,19 @@ pub fn render_palette_modal(
             this.palette = None;
             cx.notify();
         }))
-        .child(
-            div()
-                .id("palette-card")
-                .on_click(|_, _, _| {})
-                .w(px(580.0))
-                .rounded(px(16.0))
-                .bg(current_theme().modal_surface)
-                .border_1()
-                .border_color(current_theme().border_strong)
-                .shadow(modal_shadow())
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .pl_5()
-                        .pr_4()
-                        .pt_3p5()
-                        .pb_2p5()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(if palette.query.is_empty() {
-                            div()
-                                .flex_1()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .mr_1p5()
-                                        .w(px(2.0))
-                                        .h(px(16.0))
-                                        .rounded_full()
-                                        .bg(current_theme().blue),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(14.0))
-                                        .text_color(current_theme().faint)
-                                        .child("Search commands, repositories, or sort…"),
-                                )
-                        } else {
-                            div()
-                                .flex_1()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .text_size(px(14.0))
-                                        .text_color(current_theme().text_bright)
-                                        .child(palette.query.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .ml_1()
-                                        .w(px(2.0))
-                                        .h(px(16.0))
-                                        .rounded_full()
-                                        .bg(current_theme().blue),
-                                )
-                        })
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(current_theme().faint)
-                                .child(format!("{} commands", items.len())),
-                        ),
-                )
-                .child(list_col)
-                .child({
-                    let t = current_theme();
-                    let fhint = |desc: &'static str, k: &'static str| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .line_height(px(14.0))
-                                    .text_color(t.muted)
-                                    .child(desc),
-                            )
-                            .child(
-                                div()
-                                    .h(px(18.0))
-                                    .min_w(px(18.0))
-                                    .px_1p5()
-                                    .rounded_sm()
-                                    .bg(t.keycap_bg)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(10.5))
-                                    .line_height(px(12.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(t.text_secondary)
-                                    .child(k),
-                            )
-                    };
-                    div()
-                        .px_4()
-                        .pt_2()
-                        .pb_3()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_4()
-                                .child(fhint("Select", "↑↓"))
-                                .child(fhint("Run", "↩")),
-                        )
-                        .child(fhint("Close", "Esc"))
-                }),
-        )
-        .into_any_element()
+        .child(card_el);
+
+    if animate {
+        backdrop
+            .with_animation(
+                "palette-backdrop-fade",
+                Animation::new(Duration::from_millis(130)).with_easing(ease_out_quint()),
+                |this, delta| this.opacity(delta),
+            )
+            .into_any_element()
+    } else {
+        backdrop.into_any_element()
+    }
 }
 
 pub fn render_merge_modal(
@@ -2171,6 +2208,104 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
         }
     }
 
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let card = div()
+        .id("theme-modal-card")
+        .on_click(|_, _, _| {})
+        .w(px(460.0))
+        .rounded(px(16.0))
+        .bg(t.modal_surface)
+        .border_1()
+        .border_color(t.border_strong)
+        .shadow(modal_shadow())
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .pl_5()
+                .pr_4()
+                .pt_3p5()
+                .pb_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(if tm.query.is_empty() {
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .mr_1p5()
+                                .w(px(2.0))
+                                .h(px(15.0))
+                                .rounded_full()
+                                .bg(t.blue),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(t.faint)
+                                .child("Filter Rex themes (dark, light, name)…"),
+                        )
+                } else {
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(t.text_bright)
+                                .child(tm.query.clone()),
+                        )
+                        .child(
+                            div()
+                                .ml_1()
+                                .w(px(2.0))
+                                .h(px(15.0))
+                                .rounded_full()
+                                .bg(t.blue),
+                        )
+                })
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.faint)
+                        .child(format!("{}/34", list.len())),
+                ),
+        )
+        .child(rows_col)
+        .child(
+            div()
+                .px_4()
+                .pt_2()
+                .pb_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_size(px(11.0))
+                .text_color(t.faint)
+                .child("↑/↓ live preview · ↩ apply · Esc revert")
+                .child(div().text_color(t.muted).child(t.name)),
+        );
+
+    let card_el: AnyElement = if animate {
+        card.with_spring(
+            "theme-card-spring",
+            SpringAnimation::new(SpringConfig::new(420.0, 32.0, 1.0))
+                .to(1.0_f32)
+                .from(0.0_f32)
+                .with_epsilon(0.005),
+            |this, p| {
+                let prog = p.clamp(0.0, 1.0);
+                this.mt(px(-10.0 * (1.0 - prog))).opacity(prog)
+            },
+        )
+        .into_any_element()
+    } else {
+        card.into_any_element()
+    };
+
     div()
         .id("theme-modal-backdrop")
         .absolute()
@@ -2183,87 +2318,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
         .on_click(cx.listener(|this, _, _, cx| {
             this.cancel_theme_modal(cx);
         }))
-        .child(
-            div()
-                .id("theme-modal-card")
-                .on_click(|_, _, _| {})
-                .w(px(460.0))
-                .rounded(px(16.0))
-                .bg(t.modal_surface)
-                .border_1()
-                .border_color(t.border_strong)
-                .shadow(modal_shadow())
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .pl_5()
-                        .pr_4()
-                        .pt_3p5()
-                        .pb_2()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(if tm.query.is_empty() {
-                            div()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .mr_1p5()
-                                        .w(px(2.0))
-                                        .h(px(15.0))
-                                        .rounded_full()
-                                        .bg(t.blue),
-                                )
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(t.faint)
-                                        .child("Filter Rex themes (dark, light, name)…"),
-                                )
-                        } else {
-                            div()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(t.text_bright)
-                                        .child(tm.query.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .ml_1()
-                                        .w(px(2.0))
-                                        .h(px(15.0))
-                                        .rounded_full()
-                                        .bg(t.blue),
-                                )
-                        })
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(t.faint)
-                                .child(format!("{}/34", list.len())),
-                        ),
-                )
-                .child(rows_col)
-                .child(
-                    div()
-                        .px_4()
-                        .pt_2()
-                        .pb_3()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_size(px(11.0))
-                        .text_color(t.faint)
-                        .child("↑/↓ live preview · ↩ apply · Esc revert")
-                        .child(div().text_color(t.muted).child(t.name)),
-                ),
-        )
+        .child(card_el)
         .into_any_element()
 }
 

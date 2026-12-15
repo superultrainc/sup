@@ -2,11 +2,12 @@
 //! with virtualized `uniform_list`, official `sup` SVG logo, GPU spinning loader, and top-right filter.
 
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, FontFeatureTag, FontFeatures, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Styled, Window, WindowControlArea, div, prelude::*, px,
-    uniform_list,
+    Animation, AnimationExt, AnyElement, Context, FontFeatureTag, FontFeatures, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, SharedString, SpringAnimation, SpringConfig,
+    Styled, Window, WindowControlArea, div, prelude::*, px, uniform_list,
 };
 
 use crate::assets::{
@@ -120,31 +121,45 @@ pub fn render_list_screen(
         .child(left_col);
 
     if app.preview_on {
-        body = body.child(
-            div()
-                .w(px(preview_w))
-                .flex_none()
-                .h_full()
-                .flex()
-                .flex_col()
-                .when(is_glass, |s| s.pt(px(28.0)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .when(is_glass, |s| {
-                            s.rounded(px(14.0))
-                                .bg(t.pane_bg())
-                                .border_1()
-                                .border_color(t.pane_border())
-                                .shadow(t.pane_shadow())
-                                .overflow_hidden()
-                        })
-                        .when(!is_glass, |s| s.border_l_1().border_color(t.border))
-                        .child(crate::ui::pr_view::render_preview_pane(app, cx)),
-                ),
-        );
+        let preview_col = div()
+            .w(px(preview_w))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .when(is_glass, |s| s.pt(px(28.0)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .when(is_glass, |s| {
+                        s.rounded(px(14.0))
+                            .bg(t.pane_bg())
+                            .border_1()
+                            .border_color(t.pane_border())
+                            .shadow(t.pane_shadow())
+                            .overflow_hidden()
+                    })
+                    .when(!is_glass, |s| s.border_l_1().border_color(t.border))
+                    .child(crate::ui::pr_view::render_preview_pane(app, cx)),
+            );
+
+        if std::env::var_os("SUP_SCREENSHOT").is_none() {
+            body = body.child(preview_col.with_spring(
+                "preview-drawer-spring",
+                SpringAnimation::new(SpringConfig::new(340.0, 32.0, 1.0))
+                    .to(1.0_f32)
+                    .from(0.0_f32)
+                    .with_epsilon(0.005),
+                move |this, p| {
+                    let t = p.clamp(0.0, 1.0);
+                    this.w(px(preview_w * t)).opacity(t)
+                },
+            ));
+        } else {
+            body = body.child(preview_col);
+        }
     }
 
     div()
@@ -179,13 +194,53 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .filter(|lbl| scope_token != Some(lbl.as_str()))
         .collect();
 
-    // Segmented scope capsule inside a sleek macOS Tahoe glass well
+    let is_glass = crate::theme::current_material().is_glass();
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+
+    // Fixed-width segments with a single sliding 120Hz spring glass pill underneath
+    const SEG_W: f32 = 68.0;
+    const SEG_GAP: f32 = 2.0;
+    let active_idx: f32 = if my_prs_on {
+        1.0
+    } else if my_rev_on {
+        2.0
+    } else {
+        0.0
+    };
+    let thumb_left = 3.0 + active_idx * (SEG_W + SEG_GAP);
+
+    let thumb_base = div()
+        .absolute()
+        .top(px(3.0))
+        .left(px(thumb_left))
+        .w(px(SEG_W))
+        .h(px(24.0))
+        .rounded_full()
+        .bg(t.pill_active_bg())
+        .border_1()
+        .border_color(t.glass_rim)
+        .shadow(t.pill_shadow());
+
+    let sliding_thumb = if animate {
+        thumb_base
+            .with_spring(
+                "scope-pill-spring",
+                SpringAnimation::new(SpringConfig::new(420.0, 34.0, 1.0))
+                    .to(px(thumb_left))
+                    .with_epsilon(0.25),
+                |this, left| this.left(left),
+            )
+            .into_any_element()
+    } else {
+        thumb_base.into_any_element()
+    };
+
     let scope_btn = |id: &'static str, label: &'static str, active: bool| {
         div()
             .id(id)
             .cursor_pointer()
+            .w(px(SEG_W))
             .h(px(24.0))
-            .px_3p5()
             .rounded_full()
             .flex()
             .items_center()
@@ -198,35 +253,31 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 FontWeight::MEDIUM
             })
             .text_color(if active { t.text_bright } else { t.muted })
-            .when(active, |s| {
-                s.bg(t.pill_active_bg())
-                    .border_1()
-                    .border_color(t.glass_rim)
-                    .shadow(t.pill_shadow())
-            })
             .hover(move |s| s.text_color(t.text_bright))
+            .active(|s| s.opacity(0.78))
             .child(label)
     };
 
-    let is_glass = crate::theme::current_material().is_glass();
-    // Left: official sup SVG logo + frameless capsule glass scope picker (no vertical pipe)
+    // Left: official sup SVG logo with balanced breathing room + sliding capsule glass scope picker
     let left = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_5()
+        .gap_6()
         .min_w_0()
         .flex_none()
-        .child(sup_logo(26.0, t.text_bright))
+        .child(div().mt(px(-1.0)).child(sup_logo(25.0, t.text_bright)))
         .child(
             div()
+                .relative()
                 .p(px(3.0))
                 .rounded_full()
                 .bg(t.chrome_surface())
                 .when(!is_glass, |s| s.border_1().border_color(t.border))
                 .flex()
                 .items_center()
-                .gap(px(2.0))
+                .gap(px(SEG_GAP))
+                .child(sliding_thumb)
                 .child(scope_btn("btn-scope-all", "All", all_on).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.clear_all_filters(cx);
@@ -246,7 +297,29 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 ),
         );
 
-    // Filter bar (anchored at top right — always a sleek 30px capsule matching the left scope picker)
+    let caret_el = |id: &'static str| {
+        let bar = div()
+            .w(px(1.5))
+            .h(px(14.0))
+            .rounded_full()
+            .bg(t.text_secondary);
+        if animate {
+            bar.with_animation(
+                id,
+                Animation::new(Duration::from_millis(1060)).repeat(),
+                |this, delta| {
+                    let phase = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+                    this.opacity(0.2 + 0.8 * phase)
+                },
+            )
+            .into_any_element()
+        } else {
+            bar.into_any_element()
+        }
+    };
+
+    // Filter bar (anchored at top right — always a sleek 30px capsule with smooth spring width, NO blue stroke)
+    let search_target_w: f32 = if app.filter_mode { 276.0 } else { 228.0 };
     let filter_el = if app.filter_mode {
         let query_text = if app.filter.filter_text.is_empty() {
             div()
@@ -254,7 +327,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 .items_center()
                 .min_w_0()
                 .flex_1()
-                .child(div().mr_1().w(px(1.5)).h(px(14.0)).rounded_full().bg(t.accent))
+                .child(div().mr_1().child(caret_el("search-caret-empty")))
                 .child(
                     div()
                         .text_xs()
@@ -275,32 +348,25 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                         .text_color(t.text_bright)
                         .child(app.filter.filter_text.clone()),
                 )
-                .child(
-                    div()
-                        .ml_0p5()
-                        .w(px(1.5))
-                        .h(px(14.0))
-                        .rounded_full()
-                        .bg(t.accent),
-                )
+                .child(div().ml_0p5().child(caret_el("search-caret-text")))
         };
 
-        div()
+        let focused_pill = div()
             .flex()
             .items_center()
             .justify_between()
             .flex_none()
-            .w(px(256.0))
+            .w(px(search_target_w))
             .h(px(30.0))
             .pl_3p5()
             .pr_2()
             .rounded_full()
             .bg(t.control_bg())
             .border_1()
-            .border_color(t.accent)
+            .border_color(t.border)
             .shadow(t.pill_shadow())
             .gap_2()
-            .child(search_icon(12.0, t.accent))
+            .child(search_icon(12.0, t.text_secondary))
             .child(query_text)
             .child(
                 div()
@@ -316,8 +382,21 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text_secondary)
                     .child("Esc"),
-            )
-            .into_any_element()
+            );
+
+        if animate {
+            focused_pill
+                .with_spring(
+                    "search-pill-width",
+                    SpringAnimation::new(SpringConfig::new(380.0, 32.0, 1.0))
+                        .to(px(search_target_w))
+                        .with_epsilon(0.25),
+                    |this, w| this.w(w),
+                )
+                .into_any_element()
+        } else {
+            focused_pill.into_any_element()
+        }
     } else if !extra_filters.is_empty() {
         let mut pills = div()
             .flex()
@@ -351,7 +430,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .justify_between()
             .gap_2()
             .h(px(30.0))
-            .min_w(px(256.0))
+            .min_w(px(228.0))
             .max_w(px(380.0))
             .pl_3()
             .pr_1p5()
@@ -404,14 +483,14 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             )
             .into_any_element()
     } else {
-        div()
+        let idle_pill = div()
             .id("open-filter-btn")
             .cursor_pointer()
             .flex_none()
             .flex()
             .items_center()
             .justify_between()
-            .w(px(256.0))
+            .w(px(search_target_w))
             .h(px(30.0))
             .pl_3p5()
             .pr_2()
@@ -447,8 +526,21 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text_secondary)
                     .child("/"),
-            )
-            .into_any_element()
+            );
+
+        if animate {
+            idle_pill
+                .with_spring(
+                    "search-pill-width",
+                    SpringAnimation::new(SpringConfig::new(380.0, 32.0, 1.0))
+                        .to(px(search_target_w))
+                        .with_epsilon(0.25),
+                    |this, w| this.w(w),
+                )
+                .into_any_element()
+        } else {
+            idle_pill.into_any_element()
+        }
     };
 
     // Right: subtle loader only while refreshing + top-right search bar (theme & refresh via shortcuts/⌘K)
@@ -461,11 +553,10 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .when(app.refreshing, |s| s.child(spinner_icon(13.0, t.amber)))
         .child(filter_el);
 
-    let is_glass = crate::theme::current_material().is_glass();
     div()
         .w_full()
         .h(px(50.0))
-        .pl(px(84.0))
+        .pl(px(94.0))
         .pr(if is_glass { px(12.0) } else { px(24.0) })
         .window_control_area(WindowControlArea::Drag)
         .flex()
@@ -712,11 +803,10 @@ fn render_table_body(
     let count = app.filtered.len();
     let scroll_handle = app.list_scroll_handle.clone();
 
-    let is_glass = crate::theme::current_material().is_glass();
+    // Zero outer vertical padding on uniform_list so scrolled rows clip RIGHT AT THE TOP/BOTTOM EDGE of the card
     div()
         .flex_1()
         .w_full()
-        .when(is_glass, |s| s.py_2())
         .overflow_hidden()
         .child(
             uniform_list(
@@ -998,8 +1088,8 @@ fn render_pr_row(
 
     div()
         .w_full()
-        .h(px(38.0))
-        .when(is_glass, |s| s.px(px(10.0)).py(px(1.5)))
+        .h(if is_glass { px(42.0) } else { px(38.0) })
+        .when(is_glass, |s| s.px(px(10.0)).py(px(3.5)))
         .child(row)
         .into_any_element()
 }

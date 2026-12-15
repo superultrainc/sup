@@ -18,7 +18,37 @@ use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
 use crate::theme::{TRANSPARENT, Theme, current_theme, mix};
 use crate::ui::SupApp;
-use crate::ui::squircle::squircle_surface;
+use crate::ui::squircle::{squircle_border, squircle_fill, squircle_surface};
+
+#[derive(Clone, Copy)]
+struct ColumnVis {
+    show_author: bool,
+    show_reviewer: bool,
+    show_branch: bool,
+    show_size: bool,
+    fade_author: bool,
+    fade_reviewer: bool,
+    fade_branch: bool,
+    fade_size: bool,
+    fade_gen: usize,
+}
+
+fn maybe_fade_col(
+    el: gpui::Div,
+    should_fade: bool,
+    anim_id: (&'static str, usize),
+) -> AnyElement {
+    if should_fade && std::env::var_os("SUP_SCREENSHOT").is_none() {
+        el.with_animation(
+            anim_id,
+            Animation::new(Duration::from_millis(220)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+            |this, delta| this.opacity(delta),
+        )
+        .into_any_element()
+    } else {
+        el.into_any_element()
+    }
+}
 
 fn tabular_nums() -> FontFeatures {
     static TNUM: OnceLock<FontFeatures> = OnceLock::new();
@@ -48,37 +78,39 @@ pub fn render_list_screen(
     let is_glass = crate::theme::current_material().is_glass();
     let win_w = window.viewport_size().width.as_f32();
     let preview_w = (win_w * 0.45).clamp(440.0, 640.0);
-    let list_w = if app.preview_on {
-        (win_w - preview_w).max(460.0)
-    } else {
-        win_w
-    };
-    let show_branch = list_w >= 1480.0;
-    let show_reviewer = list_w >= 1020.0;
-    let show_author = list_w >= 860.0;
-    let show_size = list_w >= 780.0;
+    let preview_list_w = (win_w - preview_w).max(460.0);
+    let full_branch = win_w >= 1480.0;
+    let full_reviewer = win_w >= 1020.0;
+    let full_author = win_w >= 860.0;
+    let full_size = win_w >= 780.0;
+    let prev_branch = preview_list_w >= 1480.0;
+    let prev_reviewer = preview_list_w >= 1020.0;
+    let prev_author = preview_list_w >= 860.0;
+    let prev_size = preview_list_w >= 780.0;
 
-    let table_header = render_table_header(
-        app,
-        t,
-        show_author,
-        show_reviewer,
-        show_branch,
-        show_size,
-        cx,
-    );
-    let table_body = render_table_body(
-        app,
-        t,
-        show_author,
-        show_reviewer,
-        show_branch,
-        show_size,
-        cx,
-    );
+    // While preview is open OR collapsing back to full width, keep preview-hidden columns off
+    // so they never slide horizontally; once the list reaches full width, fade them cleanly in!
+    let showing_full_cols = !app.preview_on && app.extra_cols_visible;
+    let fade_active = showing_full_cols && app.cols_fade_gen > 0;
+    let cols = ColumnVis {
+        show_author: if showing_full_cols { full_author } else { prev_author },
+        show_reviewer: if showing_full_cols { full_reviewer } else { prev_reviewer },
+        show_branch: if showing_full_cols { full_branch } else { prev_branch },
+        show_size: if showing_full_cols { full_size } else { prev_size },
+        fade_author: fade_active && full_author && !prev_author,
+        fade_reviewer: fade_active && full_reviewer && !prev_reviewer,
+        fade_branch: fade_active && full_branch && !prev_branch,
+        fade_size: fade_active && full_size && !prev_size,
+        fade_gen: app.cols_fade_gen,
+    };
+
+    let table_header = render_table_header(app, t, cols, cx);
+    let table_body = render_table_body(app, t, cols, cx);
 
     let left_col = if is_glass {
-        // Column headers float cleanly ABOVE the Apple continuous-squircle glass card
+        // Column headers float cleanly ABOVE the Apple continuous-squircle glass card.
+        // Outer card paints unclipped 20px continuous squircle fill + top rim; inner body clips
+        // scrolled rows at 18.5px so scrolling never touches or notches the 20px squircle border.
         let table_card = div()
             .relative()
             .flex_1()
@@ -88,14 +120,23 @@ pub fn render_list_screen(
             .flex_col()
             .rounded(px(20.0))
             .shadow(t.pane_drop_shadow())
-            .overflow_hidden()
-            .child(squircle_surface(
+            .child(squircle_fill(20.0, t.pane_bg()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(18.5))
+                    .overflow_hidden()
+                    .child(table_body),
+            )
+            .child(squircle_border(
                 20.0,
-                t.pane_bg(),
                 t.pane_border(),
                 Some(t.pane_top_highlight()),
-            ))
-            .child(table_body);
+            ));
 
         div()
             .flex_1()
@@ -151,19 +192,31 @@ pub fn render_list_screen(
                     .flex_1()
                     .min_h_0()
                     .w(px(preview_w))
+                    .flex()
+                    .flex_col()
                     .when(is_glass, |s| {
                         s.rounded(px(20.0))
                             .shadow(t.pane_drop_shadow())
-                            .overflow_hidden()
-                            .child(squircle_surface(
-                                20.0,
-                                t.pane_bg(),
-                                t.pane_border(),
-                                Some(t.pane_top_highlight()),
-                            ))
+                            .child(squircle_fill(20.0, t.pane_bg()))
                     })
                     .when(!is_glass, |s| s.border_l_1().border_color(t.border))
-                    .child(crate::ui::pr_view::render_preview_pane(app, cx)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .when(is_glass, |s| s.rounded(px(18.5)).overflow_hidden())
+                            .child(crate::ui::pr_view::render_preview_pane(app, cx)),
+                    )
+                    .when(is_glass, |s| {
+                        s.child(squircle_border(
+                            20.0,
+                            t.pane_border(),
+                            Some(t.pane_top_highlight()),
+                        ))
+                    }),
             );
 
         if animate {
@@ -426,24 +479,40 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         let mut pills = div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .min_w_0()
             .overflow_hidden();
         for label in extra_filters {
-            pills = pills.child(
-                div()
-                    .h(px(22.0))
-                    .px_2p5()
-                    .rounded_full()
-                    .bg(t.accent_bg)
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .line_height(px(14.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.accent)
-                    .child(label),
-            );
+            let mut chip = div()
+                .h(px(22.0))
+                .px_2p5()
+                .rounded_full()
+                .bg(t.pill_active_bg())
+                .border_1()
+                .border_color(if is_glass { t.glass_rim } else { t.border })
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .line_height(px(14.0))
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap();
+            if let Some((main, count)) = label.rsplit_once(" (")
+                && count.ends_with(')')
+            {
+                chip = chip
+                    .child(div().text_color(t.text_bright).child(main.to_string()))
+                    .child(
+                        div()
+                            .text_color(t.muted)
+                            .font_weight(FontWeight::NORMAL)
+                            .font_features(tabular_nums())
+                            .child(format!("({count}")),
+                    );
+            } else {
+                chip = chip.text_color(t.text_bright).child(label);
+            }
+            pills = pills.child(chip);
         }
 
         div()
@@ -474,7 +543,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                     .gap_2()
                     .min_w_0()
                     .flex_1()
-                    .child(search_icon(12.0, t.accent))
+                    .child(search_icon(12.0, t.text_secondary))
                     .child(pills),
             )
             .child(
@@ -487,7 +556,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                     .flex()
                     .items_center()
                     .justify_center()
-                    .hover(move |s| s.bg(t.keycap_bg))
+                    .hover(move |s| s.bg(t.pill_active_bg()))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                     })
@@ -504,7 +573,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                         this.apply_filter(false);
                         cx.notify();
                     }))
-                    .child(x_icon(11.0, t.muted)),
+                    .child(x_icon(11.0, t.text_secondary)),
             )
             .into_any_element()
     } else {
@@ -603,10 +672,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
 fn render_table_header(
     app: &SupApp,
     t: Theme,
-    show_author: bool,
-    show_reviewer: bool,
-    show_branch: bool,
-    show_size: bool,
+    cols: ColumnVis,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let sort = app.sort;
@@ -625,7 +691,7 @@ fn render_table_header(
                 .gap(px(6.0))
                 .text_size(px(10.5))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if active { t.accent } else { t.faint })
+                .text_color(if active { t.text_bright } else { t.faint })
                 .hover(move |s| s.text_color(t.text))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pick_sort(col, cx);
@@ -644,9 +710,9 @@ fn render_table_header(
                     .items_center()
                     .justify_center()
                     .child(if sort.reverse {
-                        chevron_up_icon(10.0, t.accent).into_any_element()
+                        chevron_up_icon(10.0, t.text_secondary).into_any_element()
                     } else {
-                        chevron_down_icon(10.0, t.accent).into_any_element()
+                        chevron_down_icon(10.0, t.text_secondary).into_any_element()
                     })
             } else {
                 div()
@@ -687,7 +753,7 @@ fn render_table_header(
         .gap(px(5.0))
         .text_size(px(10.5))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(if size_active { t.accent } else { t.faint })
+        .text_color(if size_active { t.text_bright } else { t.faint })
         .hover(move |s| s.text_color(t.text))
         .on_click(cx.listener(|this, _, _, cx| {
             this.pick_sort(SortColumn::Size, cx);
@@ -700,9 +766,9 @@ fn render_table_header(
                     .items_center()
                     .justify_center()
                     .child(if sort.reverse {
-                        chevron_up_icon(10.0, t.accent).into_any_element()
+                        chevron_up_icon(10.0, t.text_secondary).into_any_element()
                     } else {
-                        chevron_down_icon(10.0, t.accent).into_any_element()
+                        chevron_down_icon(10.0, t.text_secondary).into_any_element()
                     }),
             )
         })
@@ -735,22 +801,48 @@ fn render_table_header(
         .child(hdr_btn(SortColumn::Number, Some(COL_NUM), true, cx))
         .child(hdr_btn(SortColumn::Title, None, false, cx));
 
-    if show_author {
-        row = row.child(hdr_btn(SortColumn::Author, Some(COL_AUTHOR), false, cx));
-    }
-    if show_reviewer {
-        row = row.child(hdr_btn(
-            SortColumn::Reviewer,
-            Some(COL_REVIEWER),
-            false,
-            cx,
+    if cols.show_author {
+        row = row.child(maybe_fade_col(
+            div().flex_none().child(hdr_btn(
+                SortColumn::Author,
+                Some(COL_AUTHOR),
+                false,
+                cx,
+            )),
+            cols.fade_author,
+            ("hdr-fade-author", cols.fade_gen),
         ));
     }
-    if show_branch {
-        row = row.child(hdr_btn(SortColumn::Branch, Some(COL_BRANCH), false, cx));
+    if cols.show_reviewer {
+        row = row.child(maybe_fade_col(
+            div().flex_none().child(hdr_btn(
+                SortColumn::Reviewer,
+                Some(COL_REVIEWER),
+                false,
+                cx,
+            )),
+            cols.fade_reviewer,
+            ("hdr-fade-reviewer", cols.fade_gen),
+        ));
     }
-    if show_size {
-        row = row.child(size_hdr);
+    if cols.show_branch {
+        row = row.child(maybe_fade_col(
+            div().flex_none().child(hdr_btn(
+                SortColumn::Branch,
+                Some(COL_BRANCH),
+                false,
+                cx,
+            )),
+            cols.fade_branch,
+            ("hdr-fade-branch", cols.fade_gen),
+        ));
+    }
+    if cols.show_size {
+        row = row.child(maybe_fade_col(
+            div().flex_none().child(size_hdr),
+            cols.fade_size,
+            ("hdr-fade-size", cols.fade_gen),
+        ));
     }
 
     row.into_any_element()
@@ -759,10 +851,7 @@ fn render_table_header(
 fn render_table_body(
     app: &mut SupApp,
     t: Theme,
-    show_author: bool,
-    show_reviewer: bool,
-    show_branch: bool,
-    show_size: bool,
+    cols: ColumnVis,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     if let Some(err) = &app.error {
@@ -831,15 +920,14 @@ fn render_table_body(
     }
 
     let count = app.filtered.len();
-    let expected_list_len = count + 2;
-    if app.list_state.item_count() != expected_list_len {
-        app.list_state.reset(expected_list_len);
+    if app.list_state.item_count() != count {
+        app.list_state.reset(count);
     }
     let list_state = app.list_state.clone();
-    let is_glass = crate::theme::current_material().is_glass();
 
-    // Item 0 & item `count + 1` are 6px glass caps (+ 2px row py = exact 8px top/bottom inset matching
-    // 8px left/right inset, 100% concentric with 20px outer squircle → 12px row squircle!).
+    // First row owns 8px top inset and last row owns 8px bottom inset (matching 8px left/right inset,
+    // 100% concentric with 20px outer squircle → 12px row squircle!) so scrolling to the very bottom
+    // or selecting the last row ALWAYS displays exact symmetric 8px bottom padding.
     div()
         .flex_1()
         .w_full()
@@ -847,30 +935,22 @@ fn render_table_body(
         .child(
             list(
                 list_state,
-                cx.processor(move |this, list_ix: usize, _window, cx| {
-                    if list_ix == 0 || list_ix > count {
-                        return div()
-                            .w_full()
-                            .h(if is_glass { px(6.0) } else { px(0.0) })
-                            .into_any_element();
-                    }
-                    let ix = list_ix - 1;
+                cx.processor(move |this, ix: usize, _window, cx| {
                     let t = current_theme();
                     let pointer_active = this.pointer_active;
+                    let total = this.filtered.len();
                     if let Some(pr) = this.filtered.get(ix) {
                         let selected = this.cursor == ix;
                         let kind = this.row_kind(pr);
                         render_pr_row(
                             ix,
+                            total,
                             pr,
                             kind,
                             selected,
                             pointer_active,
                             t,
-                            show_author,
-                            show_reviewer,
-                            show_branch,
-                            show_size,
+                            cols,
                             cx,
                         )
                     } else {
@@ -886,15 +966,13 @@ fn render_table_body(
 #[allow(clippy::too_many_arguments)]
 fn render_pr_row(
     ix: usize,
+    total: usize,
     pr: &PR,
     kind: StatusKind,
     selected: bool,
     pointer_active: bool,
     t: Theme,
-    show_author: bool,
-    show_reviewer: bool,
-    show_branch: bool,
-    show_size: bool,
+    cols: ColumnVis,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let status_fg = t.status_color(kind);
@@ -999,8 +1077,8 @@ fn render_pr_row(
                 .child(pr.title.clone()),
         );
 
-    if show_author {
-        row = row.child(
+    if cols.show_author {
+        row = row.child(maybe_fade_col(
             div()
                 .w(px(COL_AUTHOR))
                 .flex_none()
@@ -1011,11 +1089,13 @@ fn render_pr_row(
                 .line_height(px(20.0))
                 .text_color(if selected { t.text_secondary } else { t.muted })
                 .child(pr.author_login().to_string()),
-        );
+            cols.fade_author,
+            ("row-fade-author", ix * 1024 + cols.fade_gen),
+        ));
     }
 
-    if show_reviewer {
-        row = row.child(
+    if cols.show_reviewer {
+        row = row.child(maybe_fade_col(
             div()
                 .w(px(COL_REVIEWER))
                 .flex_none()
@@ -1032,11 +1112,13 @@ fn render_pr_row(
                     t.muted
                 })
                 .child(reviewer),
-        );
+            cols.fade_reviewer,
+            ("row-fade-reviewer", ix * 1024 + cols.fade_gen),
+        ));
     }
 
-    if show_branch {
-        row = row.child(
+    if cols.show_branch {
+        row = row.child(maybe_fade_col(
             div()
                 .w(px(COL_BRANCH))
                 .flex_none()
@@ -1048,7 +1130,9 @@ fn render_pr_row(
                 .font_family("Menlo")
                 .text_color(if selected { t.muted } else { t.faint })
                 .child(pr.head_ref_name.clone()),
-        );
+            cols.fade_branch,
+            ("row-fade-branch", ix * 1024 + cols.fade_gen),
+        ));
     }
 
     // +/- stats (separate fixed-width right-aligned tabular columns matching row baseline)
@@ -1117,14 +1201,24 @@ fn render_pr_row(
                     .child(del_txt),
             )
     };
-    if show_size {
-        row = row.child(stats_el);
+    if cols.show_size {
+        row = row.child(maybe_fade_col(
+            stats_el,
+            cols.fade_size,
+            ("row-fade-size", ix * 1024 + cols.fade_gen),
+        ));
     }
 
+    let pt = if ix == 0 { 8.0 } else { 2.0 };
+    let pb = if ix + 1 == total { 8.0 } else { 2.0 };
     div()
         .w_full()
-        .h(if is_glass { px(40.0) } else { px(38.0) })
-        .when(is_glass, |s| s.px(px(8.0)).py(px(2.0)))
+        .h(if is_glass {
+            px(36.0 + pt + pb)
+        } else {
+            px(38.0)
+        })
+        .when(is_glass, |s| s.px(px(8.0)).pt(px(pt)).pb(px(pb)))
         .child(row)
         .into_any_element()
 }
@@ -1274,13 +1368,7 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
         )
         .child(
             hint("ftr-preview", "Preview", "Space").on_click(cx.listener(|this, _, _, cx| {
-                this.preview_on = !this.preview_on;
-                if this.preview_on {
-                    this.preview_scroll
-                        .set_offset(gpui::point(px(0.0), px(0.0)));
-                    this.ensure_preview_loaded(cx);
-                }
-                cx.notify();
+                this.toggle_preview(cx);
             })),
         )
         .child(
@@ -1358,7 +1446,7 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
                 div()
                     .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.accent)
+                    .text_color(t.text_bright)
                     .mb_0p5()
                     .child(*title),
             );

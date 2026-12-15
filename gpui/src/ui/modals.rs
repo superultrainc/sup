@@ -1023,7 +1023,6 @@ pub fn render_palette_modal(
         .w(px(580.0))
         .rounded(px(22.0))
         .shadow(modal_shadow())
-        .overflow_hidden()
         .flex()
         .flex_col()
         .child(squircle_surface(
@@ -2242,7 +2241,6 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
         .w(px(460.0))
         .rounded(px(22.0))
         .shadow(modal_shadow())
-        .overflow_hidden()
         .flex()
         .flex_col()
         .child(squircle_surface(

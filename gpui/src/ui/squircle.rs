@@ -6,7 +6,7 @@
 
 use gpui::{
     AnyElement, Background, Bounds, Path, PathBuilder, Pixels, Point, Rgba, Styled, canvas, div,
-    point, prelude::*, px,
+    linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 
 /// Tangent distance factor from corner vertex for Apple's continuous corner curve.
@@ -117,46 +117,20 @@ pub fn build_squircle_path(
     pb.build().ok()
 }
 
-/// Builds an open stroke path tracing ONLY the upper continuous edge + upper corners
-/// for an authentic Apple Liquid Glass directional top catch-light.
-fn build_top_catchlight_path(bounds: Bounds<Pixels>, radius: f32, inset: f32) -> Option<Path> {
-    let x0 = bounds.origin.x.as_f32() + inset;
-    let y0 = bounds.origin.y.as_f32() + inset;
-    let w = bounds.size.width.as_f32() - inset * 2.0;
-    let h = bounds.size.height.as_f32() - inset * 2.0;
-    if w <= 2.0 || h <= 2.0 {
-        return None;
+fn border_gradient(border: Rgba, top_highlight: Option<Rgba>) -> Option<Background> {
+    match top_highlight {
+        Some(top) if top.a > 0.001 || border.a > 0.001 => Some(linear_gradient(
+            180.0,
+            linear_color_stop(top, 0.0),
+            linear_color_stop(border, 1.0),
+        )),
+        _ if border.a > 0.001 => Some(border.into()),
+        _ => None,
     }
-    let x1 = x0 + w;
-    let r = (radius - inset).max(0.0);
-    let (p, u) = effective_unit(w, h, r);
-
-    let mut pb = PathBuilder::stroke(px(1.0));
-    if u > 0.05 {
-        // Start partway up the left continuous shoulder (END_2 -> END_3 of top-left corner)
-        let tl = |pair| corner_pt(x0, y0, 0.0, 1.0, 1.0, 0.0, u, pair);
-        pb.move_to(tl(END_2));
-        pb.cubic_bezier_to(tl(END_3), tl(C3_A), tl(C3_B));
-    } else {
-        pb.move_to(point(px(x0), px(y0)));
-    }
-    pb.line_to(point(px(x1 - p), px(y0)));
-    if u > 0.05 {
-        // Flow cleanly into the right continuous shoulder (start -> END_1 of top-right corner)
-        let tr = |pair| corner_pt(x1, y0, -1.0, 0.0, 0.0, 1.0, u, pair);
-        pb.cubic_bezier_to(tr(END_1), tr(C1_A), tr(C1_B));
-    }
-    pb.build().ok()
 }
 
-/// Renders an absolute full-bleed Apple continuous squircle surface (GPU vector fill + 1px rim +
-/// optional top specular catch-light curve) behind a container's children.
-pub fn squircle_surface(
-    radius: f32,
-    fill: impl Into<Background>,
-    border: Rgba,
-    top_highlight: Option<Rgba>,
-) -> AnyElement {
+/// Renders ONLY the continuous squircle vector fill (behind children).
+pub fn squircle_fill(radius: f32, fill: impl Into<Background>) -> AnyElement {
     let fill_bg: Background = fill.into();
     div()
         .absolute()
@@ -169,17 +143,64 @@ pub fn squircle_surface(
                     if let Some(fill_path) = build_squircle_path(bounds, radius, 0.0, None) {
                         window.paint_path(fill_path, fill_bg);
                     }
-                    if let Some(hl) = top_highlight
-                        && hl.a > 0.001
-                        && let Some(hl_path) = build_top_catchlight_path(bounds, radius, 1.25)
-                    {
-                        window.paint_path(hl_path, hl);
-                    }
-                    if border.a > 0.001
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+/// Renders ONLY the crisp 1px continuous squircle rim (smooth top-to-bottom gradient, zero notch),
+/// intended to be painted cleanly over clipped scroll content so the glass edge stays razor-sharp.
+pub fn squircle_border(radius: f32, border: Rgba, top_highlight: Option<Rgba>) -> AnyElement {
+    let rim_bg = border_gradient(border, top_highlight);
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .child(
+            canvas(
+                move |_bounds, _window, _cx| {},
+                move |bounds, _, window, _cx| {
+                    if let Some(bg) = rim_bg
                         && let Some(stroke_path) =
                             build_squircle_path(bounds, radius, 0.5, Some(1.0))
                     {
-                        window.paint_path(stroke_path, border);
+                        window.paint_path(stroke_path, bg);
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+/// Renders an absolute full-bleed Apple continuous squircle surface (GPU vector fill + single
+/// razor-sharp 1px continuous gradient rim) behind a container's children.
+pub fn squircle_surface(
+    radius: f32,
+    fill: impl Into<Background>,
+    border: Rgba,
+    top_highlight: Option<Rgba>,
+) -> AnyElement {
+    let fill_bg: Background = fill.into();
+    let rim_bg = border_gradient(border, top_highlight);
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .child(
+            canvas(
+                move |_bounds, _window, _cx| {},
+                move |bounds, _, window, _cx| {
+                    if let Some(fill_path) = build_squircle_path(bounds, radius, 0.0, None) {
+                        window.paint_path(fill_path, fill_bg);
+                    }
+                    if let Some(bg) = rim_bg
+                        && let Some(stroke_path) =
+                            build_squircle_path(bounds, radius, 0.5, Some(1.0))
+                    {
+                        window.paint_path(stroke_path, bg);
                     }
                 },
             )
@@ -194,13 +215,13 @@ mod tests {
     use gpui::size;
 
     #[test]
-    fn continuous_squircle_builds_fill_stroke_and_catchlight() {
+    fn continuous_squircle_builds_fill_and_rim() {
         let b = Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(200.0)));
         assert!(build_squircle_path(b, 20.0, 0.0, None).is_some());
         assert!(build_squircle_path(b, 20.0, 0.5, Some(1.0)).is_some());
-        assert!(build_top_catchlight_path(b, 20.0, 1.25).is_some());
-        // Tight height (e.g. 34px row with 12px radius) compresses cleanly without failing
-        let row = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(34.0)));
+        // Tight height (e.g. 36px row with 12px radius) compresses cleanly without failing
+        let row = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(36.0)));
         assert!(build_squircle_path(row, 12.0, 0.0, None).is_some());
+        assert!(build_squircle_path(row, 12.0, 0.5, Some(1.0)).is_some());
     }
 }

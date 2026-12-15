@@ -951,27 +951,26 @@ pub const WINDOW_MATERIALS: [WindowMaterialSpec; 4] = [
         id: "liquid-glass",
         name: "Liquid Glass",
         kind: MaterialKind::LiquidGlass,
-        // Rex-calibrated glass shell: dark 60% lets subtle theme-tinted ambiance breathe through
-        // while deeper 82% inset panes clearly separate; light 52% keeps shell luminous (#E6EAEF)
-        // beneath crisp #F6F7FA panes.
-        dark_wash_alpha: 0.60,
-        light_wash_alpha: 0.52,
-        glass_tint_alpha: 0.50,
+        // Let macOS's real behind-window Liquid Glass blur breathe clearly through the outer shell
+        // (avoid stacking heavy opaque wash on top of heavy tint), while inset panes stay legible.
+        dark_wash_alpha: 0.36,
+        light_wash_alpha: 0.36,
+        glass_tint_alpha: 0.24,
     },
     WindowMaterialSpec {
         id: "liquid-glass-clear",
         name: "Liquid Glass · Clear",
         kind: MaterialKind::LiquidGlassClear,
-        dark_wash_alpha: 0.46,
-        light_wash_alpha: 0.34,
-        glass_tint_alpha: 0.32,
+        dark_wash_alpha: 0.22,
+        light_wash_alpha: 0.20,
+        glass_tint_alpha: 0.14,
     },
     WindowMaterialSpec {
         id: "frosted-glass",
         name: "Frosted Glass",
         kind: MaterialKind::FrostedGlass,
-        dark_wash_alpha: 0.72,
-        light_wash_alpha: 0.54,
+        dark_wash_alpha: 0.56,
+        light_wash_alpha: 0.44,
         glass_tint_alpha: 0.0,
     },
     WindowMaterialSpec {
@@ -1139,41 +1138,41 @@ impl Theme {
         };
         let a = match m.kind {
             MaterialKind::LiquidGlassClear => {
-                if self.is_dark { 0.68 } else { 0.84 }
+                if self.is_dark { 0.64 } else { 0.80 }
             }
             MaterialKind::FrostedGlass => {
-                if self.is_dark { 0.84 } else { 0.94 }
+                if self.is_dark { 0.80 } else { 0.90 }
             }
             _ => {
-                if self.is_dark { 0.82 } else { 0.92 }
+                if self.is_dark { 0.78 } else { 0.88 }
             }
         };
         with_alpha(base, a)
     }
 
-    /// Crisp 1px rim border around floating glass content panes.
+    /// Crisp 1px bottom rim color around floating glass content panes.
     pub fn pane_border(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
             return self.border;
         }
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.13)
+            with_alpha(hex(0xffffff), 0.085)
         } else {
-            with_alpha(hex(0x000000), 0.075)
+            with_alpha(hex(0x000000), 0.08)
         }
     }
 
-    /// Continuous specular top catch-light color for floating glass panes.
+    /// Crisp 1px top rim color for the single continuous gradient stroke on floating glass panes.
     pub fn pane_top_highlight(&self) -> Rgba {
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.16)
+            with_alpha(hex(0xffffff), 0.17)
         } else {
-            with_alpha(hex(0xffffff), 0.90)
+            with_alpha(hex(0x000000), 0.055)
         }
     }
 
-    /// Grounding outer drop shadow for continuous-squircle floating glass panes.
+    /// Restrained outer drop shadow for continuous-squircle floating glass panes.
     pub fn pane_drop_shadow(&self) -> Vec<gpui::BoxShadow> {
         let m = current_material();
         if !m.is_glass() {
@@ -1181,29 +1180,29 @@ impl Theme {
         }
         if self.is_dark {
             vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.34),
-                offset: gpui::point(gpui::px(0.0), gpui::px(3.0)),
-                blur_radius: gpui::px(12.0),
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.24),
+                offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
+                blur_radius: gpui::px(8.0),
                 spread_radius: gpui::px(0.0),
                 inset: false,
             }]
         } else {
             vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.07),
-                offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
-                blur_radius: gpui::px(8.0),
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.05),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
+                blur_radius: gpui::px(6.0),
                 spread_radius: gpui::px(0.0),
                 inset: false,
             }]
         }
     }
 
-    /// Continuous specular top catch-light color for lifted selected rows.
+    /// Crisp 1px top rim color for the single continuous gradient stroke on lifted selected rows.
     pub fn row_top_highlight(&self) -> Rgba {
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.20)
+            with_alpha(hex(0xffffff), 0.21)
         } else {
-            with_alpha(hex(0xffffff), 1.0)
+            with_alpha(hex(0x000000), 0.065)
         }
     }
 
@@ -1215,17 +1214,17 @@ impl Theme {
         }
         if self.is_dark {
             vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.28),
-                offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
-                blur_radius: gpui::px(6.0),
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.20),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
+                blur_radius: gpui::px(4.5),
                 spread_radius: gpui::px(0.0),
                 inset: false,
             }]
         } else {
             vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.085),
-                offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
-                blur_radius: gpui::px(4.5),
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.065),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                blur_radius: gpui::px(3.5),
                 spread_radius: gpui::px(0.0),
                 inset: false,
             }]

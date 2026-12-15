@@ -27,7 +27,7 @@ use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
 use crate::ui::diff_view::{DiffViewState, render_diff_tab};
 use crate::ui::modals::{ALL_MERGE_METHODS, MergeMethod, allowed_merge_methods};
-use crate::ui::squircle::squircle_surface;
+use crate::ui::squircle::{squircle_border, squircle_fill};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PrTab {
@@ -236,6 +236,23 @@ pub fn render_pr_view(
         merge_menu_open,
         cx,
     );
+    let pane_inner = div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .flex_col()
+        .when(is_glass, |s| s.rounded(px(18.5)).overflow_hidden())
+        .child(pr_title_block)
+        .child(render_tab_bar(
+            &pr,
+            detail.as_ref(),
+            tab,
+            search.as_ref(),
+            cx,
+        ))
+        .child(body);
+
     let content_pane = div()
         .relative()
         .flex_1()
@@ -246,23 +263,16 @@ pub fn render_pr_view(
             s.mx_2p5()
                 .rounded(px(20.0))
                 .shadow(t.pane_drop_shadow())
-                .overflow_hidden()
-                .child(squircle_surface(
-                    20.0,
-                    t.pane_bg(),
-                    t.pane_border(),
-                    Some(t.pane_top_highlight()),
-                ))
+                .child(squircle_fill(20.0, t.pane_bg()))
         })
-        .child(pr_title_block)
-        .child(render_tab_bar(
-            &pr,
-            detail.as_ref(),
-            tab,
-            search.as_ref(),
-            cx,
-        ))
-        .child(body);
+        .child(pane_inner)
+        .when(is_glass, |s| {
+            s.child(squircle_border(
+                20.0,
+                t.pane_border(),
+                Some(t.pane_top_highlight()),
+            ))
+        });
 
     let mut page = div()
         .size_full()
@@ -410,8 +420,7 @@ pub fn render_preview_pane(
                                 .justify_center()
                                 .hover(move |s| s.bg(t.surface_hover))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.preview_on = false;
-                                    cx.notify();
+                                    this.set_preview(false, cx);
                                 }))
                                 .child(x_icon(13.0, t.muted)),
                         ),

@@ -130,6 +130,9 @@ pub struct SupApp {
     pub patch_cache: HashMap<String, Arc<Vec<DiffFile>>>,
     pub image_cache: HashMap<String, ImageEntry>,
     pub preview_on: bool,
+    pub extra_cols_visible: bool,
+    pub cols_fade_gen: usize,
+    pub preview_reveal_epoch: u64,
     pub preview_scroll: ScrollHandle,
 
     // Stage d: modals & unsent comment drafts
@@ -283,6 +286,9 @@ impl SupApp {
             patch_cache: HashMap::new(),
             image_cache: HashMap::new(),
             preview_on: cfg.initial_preview,
+            extra_cols_visible: !cfg.initial_preview,
+            cols_fade_gen: 0,
+            preview_reveal_epoch: 0,
             preview_scroll: ScrollHandle::new(),
             palette: None,
             merge_modal: None,
@@ -405,11 +411,7 @@ impl SupApp {
             None
         };
         self.filtered = self.filter.apply(&self.prs);
-        let list_len = if self.filtered.is_empty() {
-            0
-        } else {
-            self.filtered.len() + 2
-        };
+        let list_len = self.filtered.len();
         if self.list_state.item_count() != list_len {
             self.list_state.reset(list_len);
         }
@@ -420,28 +422,69 @@ impl SupApp {
             self.cursor = idx;
         }
         if !self.filtered.is_empty() {
-            let reveal_ix = if self.cursor == 0 {
-                0
+            if self.cursor == 0 {
+                self.list_state.scroll_to(gpui::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: gpui::px(0.0),
+                });
             } else if self.cursor + 1 == self.filtered.len() {
-                self.filtered.len() + 1
+                self.list_state.scroll_to_end();
             } else {
-                self.cursor + 1
-            };
-            self.list_state.scroll_to_reveal_item(reveal_ix);
+                self.list_state.scroll_to_reveal_item(self.cursor);
+            }
         }
+    }
+
+    pub fn set_preview(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.preview_on == open {
+            return;
+        }
+        self.preview_on = open;
+        self.preview_reveal_epoch = self.preview_reveal_epoch.wrapping_add(1);
+        let epoch = self.preview_reveal_epoch;
+        if open {
+            self.extra_cols_visible = false;
+            self.preview_scroll
+                .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+            self.ensure_preview_loaded(cx);
+        } else {
+            // Keep secondary columns hidden while the fast preview exit spring snaps the list
+            // back to full width, then fade them smoothly into place (zero horizontal sliding!).
+            self.extra_cols_visible = false;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(185))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.preview_reveal_epoch == epoch && !app.preview_on {
+                        app.extra_cols_visible = true;
+                        app.cols_fade_gen = app.cols_fade_gen.wrapping_add(1);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_preview(&mut self, cx: &mut Context<Self>) {
+        self.set_preview(!self.preview_on, cx);
     }
 
     pub fn select_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix < self.filtered.len() {
             self.cursor = ix;
-            let reveal_ix = if ix == 0 {
-                0
+            if ix == 0 {
+                self.list_state.scroll_to(gpui::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: gpui::px(0.0),
+                });
             } else if ix + 1 == self.filtered.len() {
-                self.filtered.len() + 1
+                self.list_state.scroll_to_end();
             } else {
-                ix + 1
-            };
-            self.list_state.scroll_to_reveal_item(reveal_ix);
+                self.list_state.scroll_to_reveal_item(ix);
+            }
             if self.preview_on {
                 self.preview_scroll
                     .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
@@ -2380,11 +2423,7 @@ impl SupApp {
                 }
             }
             PaletteAction::TogglePreview => {
-                self.preview_on = !self.preview_on;
-                if self.preview_on {
-                    self.ensure_preview_loaded(cx);
-                }
-                cx.notify();
+                self.toggle_preview(cx);
             }
             PaletteAction::CycleStatus => self.cycle_status_filter(1, cx),
             PaletteAction::CycleRepo => self.cycle_repo_filter(1, cx),
@@ -3066,8 +3105,7 @@ impl SupApp {
 
         if key == "escape" {
             if self.preview_on {
-                self.preview_on = false;
-                cx.notify();
+                self.set_preview(false, cx);
             } else if self.filter.is_active() {
                 self.clear_all_filters(cx);
             } else {
@@ -3090,11 +3128,7 @@ impl SupApp {
                 return;
             }
             "space" => {
-                self.preview_on = !self.preview_on;
-                if self.preview_on {
-                    self.ensure_preview_loaded(cx);
-                }
-                cx.notify();
+                self.toggle_preview(cx);
                 return;
             }
             _ => {}
@@ -3268,11 +3302,7 @@ impl Render for SupApp {
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::TogglePreview, _, cx| {
                 if this.detail.is_none() {
-                    this.preview_on = !this.preview_on;
-                    if this.preview_on {
-                        this.ensure_preview_loaded(cx);
-                    }
-                    cx.notify();
+                    this.toggle_preview(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::FilterAll, _, cx| {

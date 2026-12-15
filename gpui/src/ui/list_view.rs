@@ -18,7 +18,9 @@ use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
 use crate::theme::{TRANSPARENT, Theme, current_theme, mix};
 use crate::ui::SupApp;
-use crate::ui::squircle::{squircle_border, squircle_fill, squircle_surface_clipped};
+use crate::ui::squircle::{
+    squircle_border, squircle_fill, squircle_surface, squircle_surface_clipped,
+};
 
 #[derive(Clone, Copy)]
 struct ColumnVis {
@@ -1387,6 +1389,9 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
         .child(
             hint("ftr-shortcuts", "Shortcuts", "?").on_click(cx.listener(|this, _, _, cx| {
                 this.help_mode = !this.help_mode;
+                this.help_query.clear();
+                this.help_scroll
+                    .set_offset(gpui::point(px(0.0), px(0.0)));
                 cx.notify();
             })),
         );
@@ -1407,86 +1412,336 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
         .into_any_element()
 }
 
-pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
+pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
     let t = current_theme();
-    let sections: [(&'static str, &'static [(&'static str, &'static str)]); 4] = [
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+
+    // (Section title, &[(Action label, Display shortcut, extra search keywords)])
+    const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[
         (
             "Navigation",
             &[
-                ("j / ↓", "Move down"),
-                ("k / ↑", "Move up"),
-                ("g / G", "Top / bottom"),
-                ("Enter / v", "Open pull request"),
-                ("d", "Open diff"),
-            ],
-        ),
-        (
-            "Filter & Sort",
-            &[
-                ("/", "Filter (#repo @rev !author)"),
-                ("s / S", "Cycle status"),
-                ("p / P", "Cycle repository"),
-                ("a / r", "My PRs / My reviews"),
-                ("Click col", "Sort / reverse column"),
+                ("Move Down", "j / ↓", "down next arrow"),
+                ("Move Up", "k / ↑", "up prev arrow"),
+                ("Jump to Top", "g", "first top"),
+                ("Jump to Bottom", "G", "last end bottom"),
+                ("Open Pull Request", "↩ / v", "enter open view detail"),
+                ("Open Diff", "d", "files changed patch"),
+                ("Toggle Split Preview", "Space", "preview pane drawer"),
             ],
         ),
         (
             "Actions",
             &[
-                ("⌘K", "Command palette"),
-                ("m", "Merge pull request"),
-                ("o / O", "Open in browser / open all"),
-                ("c", "Copy pull request link"),
-                ("R", "Refresh list"),
+                ("Command Palette", "⌘K", "cmd+k commands palette"),
+                ("Merge Pull Request", "m", "squash rebase merge"),
+                ("Approve Pull Request", "a", "approve lgtm review"),
+                ("Comment on Pull Request", "c", "comment review"),
+                ("Open in Browser", "o", "github web url"),
+                ("Open All in Browser", "O", "github web all"),
+                ("Copy Pull Request Link", "y / c", "clipboard copy url"),
+                ("Refresh List", "R / ⌘R", "cmd+r reload sync"),
             ],
         ),
         (
-            "General",
+            "Filter & Sort",
             &[
-                ("t", "Switch Rex theme"),
-                ("Space", "Toggle split preview"),
-                ("?", "Toggle shortcuts"),
-                ("Esc", "Clear filter or quit"),
-                ("q / ⌘Q", "Quit"),
+                ("Search Pull Requests", "/", "filter search find #repo @reviewer"),
+                ("Cycle Status Filter", "s / S", "status approved draft review"),
+                ("Cycle Repository Filter", "p / P", "repo project"),
+                ("My Pull Requests", "a", "mine author"),
+                ("Review Requests", "r", "reviews assigned"),
+                ("Clear Filters / Back", "Esc", "escape reset clear"),
+            ],
+        ),
+        (
+            "App & Appearance",
+            &[
+                ("Switch Rex Theme", "t", "theme dark light color"),
+                ("Shortcuts", "?", "help keys keyboard"),
+                ("Hide Sup", "⌘H", "cmd+h hide"),
+                ("Hide Others", "⌥⌘H", "alt+cmd+h hide others"),
+                ("Quit Sup", "q / ⌘Q", "cmd+q quit exit"),
             ],
         ),
     ];
 
-    let render_col = |secs: &[(&'static str, &'static [(&'static str, &'static str)])]| {
-        let mut col = div().flex().flex_col().gap_4().w(px(280.0));
-        for (title, items) in secs {
-            let mut sec = div().flex().flex_col().gap_1p5().child(
+    let query = app.help_query.trim().to_lowercase();
+    let mut sections_col = div().flex().flex_col().gap_5();
+    let mut matched_any = false;
+
+    for (sec_title, items) in SECTIONS {
+        let filtered: Vec<&(&str, &str, &str)> = items
+            .iter()
+            .filter(|(label, key, kw)| {
+                if query.is_empty() {
+                    return true;
+                }
+                let hay = format!(
+                    "{} {} {} {}",
+                    sec_title.to_lowercase(),
+                    label.to_lowercase(),
+                    key.to_lowercase(),
+                    kw.to_lowercase()
+                );
+                query.split_whitespace().all(|tok| hay.contains(tok))
+            })
+            .collect();
+
+        if filtered.is_empty() {
+            continue;
+        }
+        matched_any = true;
+
+        let mut group_card = div()
+            .relative()
+            .w_full()
+            .rounded(px(14.0))
+            .flex()
+            .flex_col()
+            .child(squircle_surface(14.0, t.chrome_surface(), t.border, None));
+
+        for (i, (label, key, _)) in filtered.iter().enumerate() {
+            if i > 0 {
+                group_card = group_card.child(div().mx_4().h(px(1.0)).bg(t.divider));
+            }
+            group_card = group_card.child(
                 div()
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_bright)
-                    .mb_0p5()
-                    .child(*title),
+                    .w_full()
+                    .h(px(40.0))
+                    .px_4()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(t.text_bright)
+                            .child(*label),
+                    )
+                    .child(
+                        div()
+                            .w(px(108.0))
+                            .h(px(24.0))
+                            .px_3()
+                            .rounded(px(7.0))
+                            .bg(t.keycap_fill())
+                            .border_1()
+                            .border_color(t.keycap_border())
+                            .shadow(t.keycap_shadow())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(11.5))
+                            .line_height(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_bright)
+                            .child(*key),
+                    ),
             );
-            for (k, desc) in *items {
-                sec = sec.child(
+        }
+
+        sections_col = sections_col.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
                     div()
+                        .px_1()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_bright)
+                        .child(*sec_title),
+                )
+                .child(group_card),
+        );
+    }
+
+    if !matched_any {
+        sections_col = sections_col.child(
+            div()
+                .py_10()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(t.muted)
+                .child(format!("No shortcuts match \"{}\"", app.help_query.trim())),
+        );
+    }
+
+    let caret = {
+        let bar = div()
+            .w(px(1.5))
+            .h(px(14.0))
+            .rounded_full()
+            .bg(t.text_secondary);
+        if animate {
+            bar.with_animation(
+                "help-filter-caret",
+                Animation::new(Duration::from_millis(1060)).repeat(),
+                |this, delta| {
+                    let phase = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+                    this.opacity(0.2 + 0.8 * phase)
+                },
+            )
+            .into_any_element()
+        } else {
+            bar.into_any_element()
+        }
+    };
+
+    let card = div()
+        .id("help-card")
+        .relative()
+        .on_click(|_, _, _| {})
+        .w(px(560.0))
+        .h(px(600.0))
+        .rounded(px(22.0))
+        .shadow(t.modal_shadow())
+        .flex()
+        .flex_col()
+        .child(squircle_surface(
+            22.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ))
+        // Header: title + crisp circular close button
+        .child(
+            div()
+                .px_6()
+                .pt_5()
+                .pb_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(16.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_bright)
+                        .child("Shortcuts"),
+                )
+                .child(
+                    div()
+                        .id("help-close-btn")
+                        .cursor_pointer()
+                        .size(px(26.0))
+                        .rounded_full()
+                        .bg(t.chrome_surface())
                         .flex()
-                        .flex_row()
                         .items_center()
+                        .justify_center()
+                        .hover(move |s| s.bg(t.surface_hover))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.help_mode = false;
+                            this.help_query.clear();
+                            cx.notify();
+                        }))
+                        .child(x_icon(11.0, t.muted)),
+                ),
+        )
+        // Rex-style rounded filter bar + subtle caption
+        .child(
+            div()
+                .px_6()
+                .pb_3()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(34.0))
+                        .px_3p5()
+                        .rounded_full()
+                        .bg(t.chrome_surface())
+                        .border_1()
+                        .border_color(t.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
                         .gap_2()
                         .child(
                             div()
-                                .w(px(80.0))
-                                .flex_none()
-                                .text_xs()
-                                .font_family("Menlo")
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(t.amber)
-                                .child(*k),
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .min_w_0()
+                                .flex_1()
+                                .child(search_icon(13.0, t.muted))
+                                .child(if app.help_query.is_empty() {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .child(div().mr_0p5().child(caret))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.0))
+                                                .text_color(t.faint)
+                                                .child("Filter shortcuts…"),
+                                        )
+                                } else {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(
+                                            div()
+                                                .text_size(px(13.0))
+                                                .text_color(t.text_bright)
+                                                .child(app.help_query.clone()),
+                                        )
+                                        .child(div().ml_0p5().child(caret))
+                                }),
                         )
-                        .child(div().text_xs().text_color(t.text_secondary).child(*desc)),
-                );
-            }
-            col = col.child(sec);
-        }
-        col
-    };
+                        .when(!app.help_query.is_empty(), |s| {
+                            s.child(
+                                div()
+                                    .id("help-clear-query")
+                                    .cursor_pointer()
+                                    .size(px(20.0))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .hover(move |h| h.bg(t.pill_active_bg()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.help_query.clear();
+                                        cx.notify();
+                                    }))
+                                    .child(x_icon(10.0, t.text_secondary)),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .px_1()
+                        .text_size(px(11.5))
+                        .text_color(t.faint)
+                        .child("Search by action or key, such as ⌘K, Space, or merge."),
+                ),
+        )
+        // Scrollable grouped section cards
+        .child(
+            div()
+                .id("help-scroll-body")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .track_scroll(&app.help_scroll)
+                .px_6()
+                .pb_6()
+                .child(sections_col),
+        );
 
     div()
         .id("help-backdrop")
@@ -1498,48 +1753,24 @@ pub fn render_help_overlay(cx: &mut Context<SupApp>) -> AnyElement {
         .justify_center()
         .on_click(cx.listener(|this, _, _, cx| {
             this.help_mode = false;
+            this.help_query.clear();
             cx.notify();
         }))
-        .child(
-            div()
-                .id("help-card")
-                .on_click(|_, _, _| {})
-                .p_6()
-                .rounded_xl()
-                .bg(t.modal_surface)
-                .border_1()
-                .border_color(t.border_strong)
-                .shadow(t.modal_shadow())
-                .flex()
-                .flex_col()
-                .gap_5()
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(t.text_bright)
-                                .child("Keyboard Shortcuts"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(t.muted)
-                                .child("Esc to close"),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_6()
-                        .child(render_col(&sections[..2]))
-                        .child(render_col(&sections[2..])),
-                ),
-        )
+        .child(if animate {
+            card.with_spring(
+                "help-modal-pop",
+                SpringAnimation::new(SpringConfig::new(460.0, 32.0, 1.0))
+                    .to(1.0_f32)
+                    .from(0.0_f32)
+                    .with_epsilon(0.005),
+                |this, p| {
+                    let prog = p.clamp(0.0, 1.0);
+                    this.mt(px((1.0 - prog) * 10.0)).opacity(prog)
+                },
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        })
         .into_any_element()
 }

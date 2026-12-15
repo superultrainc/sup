@@ -123,6 +123,8 @@ pub struct SupApp {
     pub error: Option<String>,
     pub action_status: Option<String>,
     pub help_mode: bool,
+    pub help_query: String,
+    pub help_scroll: ScrollHandle,
     pub merging: HashMap<String, i64>,
 
     // Stage b & c: PR detail view, diff view, split preview, and inline image cache
@@ -282,6 +284,8 @@ impl SupApp {
             error: None,
             action_status: None,
             help_mode: false,
+            help_query: String::new(),
+            help_scroll: ScrollHandle::new(),
             merging: HashMap::new(),
             detail: None,
             detail_cache: HashMap::new(),
@@ -1867,6 +1871,9 @@ impl SupApp {
             Some("c") => self.copy_current_pr_link(cx),
             Some("?") => {
                 self.help_mode = true;
+                self.help_query.clear();
+                self.help_scroll
+                    .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
                 cx.notify();
             }
             _ => {}
@@ -3063,9 +3070,46 @@ impl SupApp {
         }
 
         if self.help_mode {
-            if key == "escape" || key == "q" || key_char == Some("?") {
-                self.help_mode = false;
-                cx.notify();
+            match key {
+                "escape" => {
+                    if !self.help_query.is_empty() {
+                        self.help_query.clear();
+                    } else {
+                        self.help_mode = false;
+                    }
+                    cx.notify();
+                }
+                "backspace" => {
+                    edit_backspace(&mut self.help_query, mods, false);
+                    cx.notify();
+                }
+                "w" if mods.control => {
+                    delete_word_backward(&mut self.help_query);
+                    cx.notify();
+                }
+                "u" if mods.control => {
+                    self.help_query.clear();
+                    cx.notify();
+                }
+                "v" if mods.platform => {
+                    if let Some(pasted) = read_clipboard_text(cx, true) {
+                        self.help_query.push_str(&pasted);
+                        cx.notify();
+                    }
+                }
+                _ => {
+                    if key_char == Some("?") && self.help_query.is_empty() {
+                        self.help_mode = false;
+                        cx.notify();
+                    } else if !mods.control
+                        && !mods.platform
+                        && let Some(ch) = key_char
+                        && !ch.chars().any(|c| c.is_control())
+                    {
+                        self.help_query.push_str(ch);
+                        cx.notify();
+                    }
+                }
             }
             return;
         }
@@ -3210,6 +3254,9 @@ impl SupApp {
             }
             Some("?") => {
                 self.help_mode = true;
+                self.help_query.clear();
+                self.help_scroll
+                    .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
                 cx.notify();
             }
             Some("a") => self.toggle_my_prs(cx),
@@ -3427,7 +3474,7 @@ impl Render for SupApp {
             .child(main_view);
 
         if self.help_mode {
-            root = root.child(list_view::render_help_overlay(cx));
+            root = root.child(list_view::render_help_overlay(self, cx));
         }
         if let Some(p) = self.palette.clone() {
             root = root.child(modals::render_palette_modal(self, &p, cx));

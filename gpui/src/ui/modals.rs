@@ -17,19 +17,22 @@ use crate::ui::pr_view::{PrTab, latest_review_states};
 
 fn modal_shadow() -> Vec<gpui::BoxShadow> {
     let is_dark = current_theme().is_dark;
-    let (a_far, a_near) = if is_dark { (0.62, 0.36) } else { (0.24, 0.12) };
+    // Matches Superwhisper macOS modal elevation:
+    // WarningModalView / PaywallModalView (.shadow(color: .black.opacity(0.25), radius: 20, y: 10))
+    // + PanelStyle tight contact shadow (.shadow(color: .black.opacity(0.4), radius: 1)).
+    let (a_main, a_tight) = if is_dark { (0.48, 0.36) } else { (0.25, 0.14) };
     vec![
         gpui::BoxShadow {
-            color: gpui::hsla(0.0, 0.0, 0.0, a_far),
-            offset: gpui::point(px(0.0), px(22.0)),
-            blur_radius: px(52.0),
-            spread_radius: px(-4.0),
+            color: gpui::hsla(0.0, 0.0, 0.0, a_main),
+            offset: gpui::point(px(0.0), px(10.0)),
+            blur_radius: px(20.0),
+            spread_radius: px(0.0),
             inset: false,
         },
         gpui::BoxShadow {
-            color: gpui::hsla(0.0, 0.0, 0.0, a_near),
-            offset: gpui::point(px(0.0), px(6.0)),
-            blur_radius: px(16.0),
+            color: gpui::hsla(0.0, 0.0, 0.0, a_tight),
+            offset: gpui::point(px(0.0), px(1.0)),
+            blur_radius: px(2.0),
             spread_radius: px(0.0),
             inset: false,
         },

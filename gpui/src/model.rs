@@ -607,13 +607,13 @@ pub struct PrDetail {
 }
 
 impl PrDetail {
-    pub fn checks(&self) -> Vec<CheckContext> {
+    pub fn checks(&self) -> &[CheckContext] {
         self.commits
             .nodes
             .last()
             .and_then(|c| c.commit.status_check_rollup.as_ref())
-            .map(|r| r.contexts.nodes.clone())
-            .unwrap_or_default()
+            .map(|r| r.contexts.nodes.as_slice())
+            .unwrap_or(&[])
     }
     #[allow(dead_code)]
     pub fn rollup_state(&self) -> String {

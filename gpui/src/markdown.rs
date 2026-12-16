@@ -379,14 +379,15 @@ fn decode_html_entities(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
     }
+    // Decode `&amp;` LAST so double-encoded entities like `&amp;lt;` become `&lt;` instead of `<`.
     s.replace("&nbsp;", " ")
         .replace("&#160;", " ")
-        .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 /// Normalizes common GitHub/bot HTML (`<picture>`, `<h2>`, `<details>`, `<summary>`,
@@ -1112,5 +1113,11 @@ Key | Value
         } else {
             panic!("expected HTML Table at 3, got {:?}", blocks[3]);
         }
+    }
+
+    #[test]
+    fn test_decode_html_entities_no_double_decode() {
+        assert_eq!(decode_html_entities("&amp;lt;div&amp;gt;"), "&lt;div&gt;");
+        assert_eq!(decode_html_entities("a &amp; b &lt; c"), "a & b < c");
     }
 }

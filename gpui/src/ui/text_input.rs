@@ -617,7 +617,9 @@ pub fn macos_caret(id: &'static str, height_px: f32, color: Rgba) -> AnyElement 
     if animate {
         bar.with_animation(
             id,
-            Animation::new(Duration::from_millis(1060)).repeat(),
+            Animation::new(Duration::from_millis(1060))
+                .repeat()
+                .with_max_fps(30.0),
             |this, delta| {
                 // Crisp macOS NSTextField step-like smooth pulse (mostly solid, gentle dip)
                 let phase = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;

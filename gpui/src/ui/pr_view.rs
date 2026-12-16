@@ -16,7 +16,7 @@ use crate::assets::{
     github_icon, spinner_icon, sup_logo_embossed, x_icon,
 };
 use crate::diffparse::DiffFile;
-use crate::images::{ImageEntry, clean_body, find_images, is_bot_action_image, is_inline_badge_image};
+use crate::images::{ImageEntry, find_images, is_bot_action_image, is_inline_badge_image};
 use crate::markdown::{
     InlineSpan, MdBlock, MdTable, TableAlign, parse_inline_cached, parse_markdown_cached,
 };
@@ -125,7 +125,7 @@ impl PrDetailViewState {
         tab: PrTab,
     ) -> Self {
         let mut diff = DiffViewState::new(files, diff_loading);
-        if !diff.files.is_empty() {
+        if tab == PrTab::Files && !diff.files.is_empty() {
             diff.rebuild_rows(detail.as_deref(), true);
         }
         Self {
@@ -846,7 +846,7 @@ fn render_pr_header(
             let (latest, _) = latest_review_states(d);
             let cr = d.review_decision.as_deref() == Some("CHANGES_REQUESTED")
                 || latest.values().any(|s| s == "CHANGES_REQUESTED");
-            let (_, fail, _) = count_checks(&d.checks());
+            let (_, fail, _) = count_checks(d.checks());
             (cr, fail)
         })
         .unwrap_or((false, 0));
@@ -1168,7 +1168,7 @@ fn render_tab_bar(
     let conv_count = detail.map(|d| d.comments.nodes.len() + d.review_threads.nodes.len());
     let files_count = detail.map(|d| d.changed_files.max(d.files.nodes.len() as i64) as usize);
     let commits_count = detail.map(|d| d.all_commits.nodes.len());
-    let checks_summary = detail.map(|d| count_checks(&d.checks()));
+    let checks_summary = detail.map(|d| count_checks(d.checks()));
     let checks_count = checks_summary.map(|(p, f, pend)| p + f + pend);
 
     // Flush-left tabs aligned on the exact same 24pt rail as Back, title, meta, and cards
@@ -1462,8 +1462,9 @@ fn render_conversation_tab(
         });
     }
     for r in &d.reviews.nodes {
-        let cleaned = clean_body(&r.body);
-        if r.state == "PENDING" || (r.state == "COMMENTED" && cleaned.is_empty()) {
+        if r.state == "PENDING"
+            || (r.state == "COMMENTED" && parse_markdown_cached(&r.body).blocks.is_empty())
+        {
             continue;
         }
         items.push(Item::Review {
@@ -3758,8 +3759,8 @@ fn render_checks_tab(
             .into_any_element();
     };
 
-    let mut checks = d.checks();
-    if checks.is_empty() {
+    let raw_checks = d.checks();
+    if raw_checks.is_empty() {
         return div()
             .flex_1()
             .flex()
@@ -3771,12 +3772,13 @@ fn render_checks_tab(
             .into_any_element();
     }
 
+    let mut checks: Vec<&CheckContext> = raw_checks.iter().collect();
     checks.sort_by_key(|c| match check_state(&c.result()) {
         -1 => 0,
         0 => 1,
         _ => 2,
     });
-    let (passed, failed, pending) = count_checks(&checks);
+    let (passed, failed, pending) = count_checks(raw_checks);
     let (title, summary_color) = if failed > 0 {
         ("Some checks were not successful", current_theme().red_bright)
     } else if pending > 0 {

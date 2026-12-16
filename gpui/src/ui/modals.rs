@@ -638,10 +638,33 @@ pub struct PaletteItem {
     pub action: PaletteAction,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct PaletteState {
     pub input: TextInputState,
     pub cursor: usize,
+    pub is_default_browser: bool,
+    pub fallback_browser_name: String,
+    pub fallback_browser_id: String,
+    pub installed_browsers: Vec<(String, String)>,
+}
+
+impl PaletteState {
+    pub fn new() -> Self {
+        Self {
+            input: TextInputState::single_line(),
+            cursor: 0,
+            is_default_browser: crate::url_handler::is_sup_default_browser(),
+            fallback_browser_name: crate::url_handler::fallback_browser_name(),
+            fallback_browser_id: crate::url_handler::fallback_browser_bundle_id(),
+            installed_browsers: crate::url_handler::installed_browsers(),
+        }
+    }
+}
+
+impl Default for PaletteState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
@@ -873,11 +896,27 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             });
         }
     }
-    if crate::url_handler::is_sup_default_browser() {
-        let browser = crate::url_handler::fallback_browser_name();
+    let (is_def_browser, fallback_name, installed_browsers): (
+        bool,
+        String,
+        Vec<(String, String)>,
+    ) = if let Some(pal) = app.palette.as_ref() {
+        (
+            pal.is_default_browser,
+            pal.fallback_browser_name.clone(),
+            pal.installed_browsers.clone(),
+        )
+    } else {
+        (
+            crate::url_handler::is_sup_default_browser(),
+            crate::url_handler::fallback_browser_name(),
+            crate::url_handler::installed_browsers(),
+        )
+    };
+    if is_def_browser {
         actions.push(PaletteItem {
             section: "GitHub Links",
-            label: format!("Stop opening GitHub links in Sup (restore {browser})"),
+            label: format!("Stop opening GitHub links in Sup (restore {fallback_name})"),
             shortcut: "",
             action: PaletteAction::RestoreDefaultBrowser,
         });
@@ -889,8 +928,8 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             action: PaletteAction::EnableGithubLinks,
         });
     }
-    if !q.is_empty() || crate::url_handler::is_sup_default_browser() {
-        for (bid, name) in crate::url_handler::installed_browsers() {
+    if !q.is_empty() || is_def_browser {
+        for (bid, name) in installed_browsers {
             actions.push(PaletteItem {
                 section: "GitHub Links",
                 label: format!("Fallback browser: {name}"),
@@ -1028,7 +1067,7 @@ pub fn render_palette_modal(
             ) || matches!(
                 &it.action,
                 PaletteAction::SetFallbackBrowser(id)
-                    if id.eq_ignore_ascii_case(&crate::url_handler::fallback_browser_bundle_id())
+                    if id.eq_ignore_ascii_case(&palette.fallback_browser_id)
             );
             let t = current_theme();
             list_col = list_col.child(

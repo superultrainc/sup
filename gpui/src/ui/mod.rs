@@ -169,7 +169,7 @@ pub struct SupApp {
     // Stage e: per-PR disk/memory cache, hover prefetch, warm-up queue, coalesced saves
     pub pr_cache: HashMap<String, PrCacheEntry>,
     pub hover_seq: u64,
-    pub warm_queue: Vec<PR>,
+    pub warm_queue: VecDeque<PR>,
     pub warm_in_flight: usize,
     pub warm_total: usize,
     pub warm_done: usize,
@@ -287,7 +287,7 @@ impl SupApp {
             drafts: HashMap::new(),
             pr_cache: HashMap::new(),
             hover_seq: 0,
-            warm_queue: Vec::new(),
+            warm_queue: VecDeque::new(),
             warm_in_flight: 0,
             warm_total: 0,
             warm_done: 0,
@@ -375,7 +375,7 @@ impl SupApp {
     }
 
     pub fn row_kind(&self, pr: &PR) -> StatusKind {
-        if self.merging.contains_key(&pr.key()) {
+        if !self.merging.is_empty() && self.merging.contains_key(&pr.key()) {
             return StatusKind::Merging;
         }
         status_kind(pr)
@@ -408,6 +408,7 @@ impl SupApp {
             None
         };
         self.filtered = self.filter.apply(&self.prs);
+        self.hovered_row = None;
         let list_len = self.filtered.len();
         if self.list_state.item_count() != list_len {
             self.list_state.reset(list_len);
@@ -1256,6 +1257,7 @@ impl SupApp {
         }
         entry.parsing = true;
         let expected_hash = entry.patch_hash;
+        let started_dark = current_theme().is_dark;
         let key_owned = key.to_string();
         cx.spawn(async move |this, cx| {
             let key_bg = key_owned.clone();
@@ -1271,7 +1273,7 @@ impl SupApp {
             })
             .await;
 
-            let mut stage2_input: Option<(Vec<DiffFile>, u64)> = None;
+            let mut stage2_input: Option<(Vec<DiffFile>, u64, bool)> = None;
             let _ = this.update(cx, |app, cx| {
                 let Some((files, hash, highlighted)) = stage1 else {
                     let entry = app.pr_cache.entry(key_owned.clone()).or_default();
@@ -1279,9 +1281,13 @@ impl SupApp {
                     entry.has_patch = false;
                     return;
                 };
+                let now_dark = current_theme().is_dark;
+                let theme_flipped = highlighted && now_dark != started_dark;
                 let (still_pending, needs_reparse) = {
                     let entry = app.pr_cache.entry(key_owned.clone()).or_default();
-                    if expected_hash != 0 && entry.patch_hash != 0 && entry.patch_hash != hash {
+                    if theme_flipped
+                        || (expected_hash != 0 && entry.patch_hash != 0 && entry.patch_hash != hash)
+                    {
                         entry.parsing = false;
                         (false, true)
                     } else {
@@ -1302,7 +1308,7 @@ impl SupApp {
                     app.cache_patch(key_owned.clone(), a.clone());
                     a
                 } else {
-                    stage2_input = Some((files.clone(), hash));
+                    stage2_input = Some((files.clone(), hash, now_dark));
                     Arc::new(files)
                 };
 
@@ -1322,7 +1328,7 @@ impl SupApp {
                 cx.notify();
             });
 
-            if let Some((mut files_to_hl, hash)) = stage2_input {
+            if let Some((mut files_to_hl, hash, stage2_dark)) = stage2_input {
                 let highlighted = run_blocking(move || {
                     highlight_files(&mut files_to_hl);
                     Arc::new(files_to_hl)
@@ -1335,6 +1341,10 @@ impl SupApp {
                         entry.patch_hash == hash
                     };
                     if !valid {
+                        return;
+                    }
+                    if current_theme().is_dark != stage2_dark {
+                        app.ensure_patch_parsed(&key_owned, cx);
                         return;
                     }
                     app.cache_patch(key_owned.clone(), highlighted.clone());
@@ -1386,8 +1396,10 @@ impl SupApp {
     }
 
     pub fn pump_warm(&mut self, cx: &mut Context<Self>) {
-        while self.warm_in_flight < WARM_CONCURRENCY && !self.warm_queue.is_empty() {
-            let pr = self.warm_queue.remove(0);
+        while self.warm_in_flight < WARM_CONCURRENCY {
+            let Some(pr) = self.warm_queue.pop_front() else {
+                break;
+            };
             let key = pr.key();
             let in_memory = self.pr_cache.contains_key(&key);
             let (mut detail_updated, mut head, mut known_fp, mut known_patch_hash) =
@@ -1601,6 +1613,7 @@ impl SupApp {
         let key = pr.key();
         let head_oid = pr.head_ref_oid.clone();
         let demo_mode = self.demo_mode;
+        let started_dark = current_theme().is_dark;
         let key_bg = key.clone();
         let head_bg = head_oid.clone();
         cx.spawn(async move |this, cx| {
@@ -1626,15 +1639,17 @@ impl SupApp {
             })
             .await;
 
-            let mut stage2_input: Option<(Vec<DiffFile>, u64)> = None;
+            let mut stage2_input: Option<(Vec<DiffFile>, u64, bool)> = None;
             let _ = this.update(cx, |app, cx| match res {
                 Ok((hash, files, highlighted)) => {
-                    let arc = if highlighted {
+                    let now_dark = current_theme().is_dark;
+                    let theme_flipped = highlighted && now_dark != started_dark;
+                    let arc = if highlighted && !theme_flipped {
                         let a = Arc::new(files);
                         app.cache_patch(key.clone(), a.clone());
                         a
                     } else {
-                        stage2_input = Some((files.clone(), hash));
+                        stage2_input = Some((files.clone(), hash, now_dark));
                         Arc::new(files)
                     };
                     let fallback_head = app
@@ -1644,7 +1659,7 @@ impl SupApp {
                         .unwrap_or_default();
                     let entry = app.pr_cache.entry(key.clone()).or_default();
                     entry.patch_pending = false;
-                    entry.parsing = !highlighted;
+                    entry.parsing = !highlighted || theme_flipped;
                     entry.patch_hash = hash;
                     entry.head = if !head_oid.is_empty() {
                         head_oid
@@ -1682,7 +1697,7 @@ impl SupApp {
                 }
             });
 
-            if let Some((mut files_to_hl, hash)) = stage2_input {
+            if let Some((mut files_to_hl, hash, stage2_dark)) = stage2_input {
                 let highlighted = run_blocking(move || {
                     highlight_files(&mut files_to_hl);
                     Arc::new(files_to_hl)
@@ -1695,6 +1710,10 @@ impl SupApp {
                         entry.patch_hash == hash
                     };
                     if !valid {
+                        return;
+                    }
+                    if current_theme().is_dark != stage2_dark {
+                        app.ensure_patch_parsed(&key, cx);
                         return;
                     }
                     app.cache_patch(key.clone(), highlighted.clone());
@@ -1819,7 +1838,11 @@ impl SupApp {
                     cx.notify();
                 }
                 if need_fetch {
-                    app.fetch_detail_async(pr_bg, cx);
+                    let entry = app.pr_cache.entry(key.clone()).or_default();
+                    if !entry.detail_pending {
+                        entry.detail_pending = true;
+                        app.fetch_detail_async(pr_bg, cx);
+                    }
                 }
             });
         })
@@ -1997,7 +2020,10 @@ impl SupApp {
                     // Re-measure any visible/cached diff ImagePreview row whose height just changed
                     // from loading placeholder to decoded image, without losing scroll position.
                     let demo_mode = app.demo_mode;
-                    if let Some(v) = app.detail.as_mut() {
+                    if let Some(v) = app.detail.as_mut()
+                        && v.tab == PrTab::Files
+                        && !v.diff.rows.is_empty()
+                    {
                         let (base_ref, head_ref) = resolve_diff_refs(&v.pr, v.detail.as_deref());
                         let mut to_splice = Vec::new();
                         for (ix, row) in v.diff.rows.iter().enumerate() {
@@ -2304,10 +2330,18 @@ impl SupApp {
                         if app.refresh_id != rid {
                             return;
                         }
+                        let mut pos_by_key: HashMap<String, usize> = app
+                            .prs
+                            .iter()
+                            .enumerate()
+                            .map(|(i, p)| (p.key(), i))
+                            .collect();
                         for u in updated {
-                            if let Some(pos) = app.prs.iter().position(|p| p.same(&u)) {
+                            let uk = u.key();
+                            if let Some(&pos) = pos_by_key.get(&uk) {
                                 app.prs[pos] = u;
                             } else {
+                                pos_by_key.insert(uk, app.prs.len());
                                 app.prs.push(u);
                             }
                         }

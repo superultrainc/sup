@@ -1667,8 +1667,8 @@ fn highlight_file_with_theme(file: &mut DiffFile, ui_theme: Theme) {
     let pal = palette_for(ui_theme);
 
     if file.deletions > 0 {
-        let mut old_state = LineState::Normal;
         for h in &mut file.hunks {
+            let mut old_state = LineState::Normal;
             for l in &mut h.lines {
                 if l.kind != DiffLineKind::Add && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
                     let spans = highlight_code_line(&l.text, lang, &mut old_state, pal);
@@ -1681,8 +1681,8 @@ fn highlight_file_with_theme(file: &mut DiffFile, ui_theme: Theme) {
     }
 
     if file.status != "deleted" {
-        let mut new_state = LineState::Normal;
         for h in &mut file.hunks {
+            let mut new_state = LineState::Normal;
             for l in &mut h.lines {
                 if l.kind != DiffLineKind::Del && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
                     l.spans = highlight_code_line(&l.text, lang, &mut new_state, pal);
@@ -1760,6 +1760,28 @@ index 1111111..2222222 100644
         // Verify multi-line block comment carried to line 2
         let mid_comment = &files[0].hunks[0].lines[2];
         assert!(mid_comment.spans.iter().any(|s| s.italic()));
+    }
+
+    #[test]
+    fn hunk_boundaries_reset_multiline_state() {
+        let patch = "\
+diff --git a/src/a.rs b/src/a.rs
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,2 +1,2 @@
++/* unclosed comment in hunk 1
++   still comment
+@@ -50,1 +50,2 @@
+ fn real_code() {
++    let x = 123;
+";
+        let mut files = parse_unified_diff(patch);
+        highlight_files(&mut files);
+        let hunk2_added = &files[0].hunks[1].lines[1];
+        assert!(
+            hunk2_added.spans.iter().all(|s| !s.italic()),
+            "unclosed comment from hunk 1 must not bleed into hunk 2"
+        );
     }
 
     #[test]

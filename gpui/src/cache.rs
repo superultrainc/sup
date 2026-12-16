@@ -2,12 +2,13 @@
 //! File paths and JSON schemas match the Go TUI (`main.go`, `prcache.go`, `warm.go`, `picker.go`)
 //! so `sup` and `sup-gpui` share `~/.cache/sup` seamlessly.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
-use std::io::{self, BufReader, BufWriter, Read};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
@@ -350,7 +351,8 @@ struct DiskCacheRawEntry {
 }
 
 /// Merges updated detail and/or patch fields into `~/.cache/sup/prs/<key>.json` atomically,
-/// streaming reads and writes and keeping untouched fields as raw JSON to avoid re-escaping multi-MB diffs.
+/// serialized with a lock so concurrent detail + patch fetches never clobber each other or
+/// share a `.tmp` path, while keeping untouched fields as raw JSON.
 pub fn update_pr_disk_cache(
     key: &str,
     new_detail_raw: Option<&[u8]>,
@@ -358,6 +360,9 @@ pub fn update_pr_disk_cache(
     new_patch: Option<&str>,
     new_head: Option<&str>,
 ) {
+    static DISK_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let _guard = DISK_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
     let path = pr_disk_cache_path(key);
     let mut entry = if new_detail_raw.is_none() || new_patch.is_none() {
         File::open(&path)
@@ -411,10 +416,12 @@ pub fn update_pr_disk_cache(
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let tmp = path.with_extension("json.tmp");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{seq}.tmp"));
     let wrote = File::create(&tmp).ok().and_then(|f| {
         let mut w = BufWriter::with_capacity(64 * 1024, f);
-        serde_json::to_writer(&mut w, &entry).ok()
+        serde_json::to_writer(&mut w, &entry).ok()?;
+        w.flush().ok()
     });
     if wrote.is_some() {
         let _ = fs::rename(&tmp, &path);
@@ -424,7 +431,7 @@ pub fn update_pr_disk_cache(
 }
 
 /// Orders nearest PRs for background warm-up (capped to `MAX_WARM_PRS` nearest the cursor).
-pub fn build_warm_queue(all_prs: &[PR], filtered: &[PR], cursor: usize) -> Vec<PR> {
+pub fn build_warm_queue(all_prs: &[PR], filtered: &[PR], cursor: usize) -> VecDeque<PR> {
     let pos: HashMap<String, usize> = filtered
         .iter()
         .enumerate()
@@ -438,7 +445,7 @@ pub fn build_warm_queue(all_prs: &[PR], filtered: &[PR], cursor: usize) -> Vec<P
             .unwrap_or(fallback)
     });
     queue.truncate(MAX_WARM_PRS);
-    queue
+    VecDeque::from(queue)
 }
 
 /// Deletes cached PRs and images older than `DISK_CACHE_MAX_AGE` (14 days).

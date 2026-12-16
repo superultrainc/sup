@@ -726,29 +726,33 @@ pub fn image_cache_path(key: &str) -> PathBuf {
 }
 
 /// Loads and decodes an image (demo embedded bytes, disk cache, or remote download) into a BGRA `RenderImage`.
+/// Writes remote downloads to disk ONLY after decoding succeeds so corrupt/broken responses are never cached.
 pub fn load_render_image(key: &str, download_url: &str) -> Result<LoadedImage> {
-    let bytes: Vec<u8> = if let Some(name) = download_url
+    if let Some(name) = download_url
         .strip_prefix("demo:")
         .or_else(|| key.strip_prefix("demo:"))
     {
-        demo::demo_image_bytes(name)
-            .ok_or_else(|| anyhow!("unknown demo image {name:?}"))?
-            .to_vec()
-    } else {
-        let path = image_cache_path(key);
-        if let Ok(cached) = fs::read(&path) {
-            cached
-        } else {
-            let fetched = github::download_image(download_url)?;
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(&path, &fetched);
-            fetched
-        }
-    };
+        let bytes = demo::demo_image_bytes(name)
+            .ok_or_else(|| anyhow!("unknown demo image {name:?}"))?;
+        return decode_to_render_image(bytes);
+    }
 
-    decode_to_render_image(&bytes)
+    let path = image_cache_path(key);
+    if let Ok(cached) = fs::read(&path) {
+        if let Ok(loaded) = decode_to_render_image(&cached) {
+            return Ok(loaded);
+        }
+        // Evict corrupted disk cache file and re-fetch cleanly.
+        let _ = fs::remove_file(&path);
+    }
+
+    let fetched = github::download_image(download_url)?;
+    let loaded = decode_to_render_image(&fetched)?;
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&path, &fetched);
+    Ok(loaded)
 }
 
 fn is_svg_bytes(bytes: &[u8]) -> bool {
@@ -809,9 +813,11 @@ fn decode_svg_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
     let sz = tree.size();
     let nat_w = sz.width().max(1.0);
     let nat_h = sz.height().max(1.0);
-    let scale = 2.0_f32;
-    let w = (nat_w * scale).round().clamp(1.0, MAX_DECODE_DIM as f32) as u32;
-    let h = (nat_h * scale).round().clamp(1.0, MAX_DECODE_DIM as f32) as u32;
+    // Uniform scale factor preserves exact aspect ratio even when clamping large SVGs.
+    let max_dim = MAX_DECODE_DIM as f32;
+    let scale = (max_dim / nat_w).min(max_dim / nat_h).min(2.0);
+    let w = (nat_w * scale).round().max(1.0) as u32;
+    let h = (nat_h * scale).round().max(1.0) as u32;
     let sx = w as f32 / nat_w;
     let sy = h as f32 / nat_h;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)
@@ -1044,5 +1050,13 @@ mod tests {
         let (b, a) = diff_file_image_urls(&pr, "main", "abc123", &deleted, false);
         assert!(b.is_some());
         assert!(a.is_none());
+    }
+
+    #[test]
+    fn test_svg_clamp_preserves_aspect_ratio() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="200"><rect width="1600" height="200" fill="red"/></svg>"#;
+        let loaded = decode_to_render_image(svg).expect("wide svg decodes");
+        assert_eq!(loaded.width, MAX_DECODE_DIM);
+        assert_eq!(loaded.height, 160);
     }
 }

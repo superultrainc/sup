@@ -85,17 +85,21 @@ fn token_lock() -> &'static Mutex<String> {
 }
 
 pub fn cache_dir() -> PathBuf {
-    let base = std::env::var("XDG_CACHE_HOME")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-            PathBuf::from(home).join(".cache")
-        });
-    let dir = base.join("sup");
-    let _ = fs::create_dir_all(&dir);
-    dir
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let base = std::env::var("XDG_CACHE_HOME")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+                PathBuf::from(home).join(".cache")
+            });
+        let dir = base.join("sup");
+        let _ = fs::create_dir_all(&dir);
+        dir
+    })
+    .clone()
 }
 
 fn token_cache_path() -> PathBuf {
@@ -1295,12 +1299,16 @@ pub fn download_image(raw_url: &str) -> Result<Vec<u8>> {
         }
         match req.call() {
             Ok(resp) => {
+                const MAX_IMAGE_BYTES: usize = 15 * 1024 * 1024;
                 let status = resp.status();
                 let mut bytes = Vec::new();
                 use std::io::Read;
                 resp.into_reader()
-                    .take(15 * 1024 * 1024)
+                    .take((MAX_IMAGE_BYTES + 1) as u64)
                     .read_to_end(&mut bytes)?;
+                if bytes.len() > MAX_IMAGE_BYTES {
+                    bail!("image exceeds 15 MB limit");
+                }
                 Ok((status, bytes))
             }
             Err(ureq::Error::Status(code, _)) => Ok((code, Vec::new())),
@@ -1326,10 +1334,10 @@ pub fn download_image(raw_url: &str) -> Result<Vec<u8>> {
 }
 
 fn is_github_host(url: &str) -> bool {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .unwrap_or("");
+    // Strictly require HTTPS before attaching a GitHub Bearer token.
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
     let host = rest.split('/').next().unwrap_or("");
     matches!(host, "github.com" | "api.github.com" | "raw.githubusercontent.com")
 }
@@ -1506,5 +1514,14 @@ mod tests {
             raw_file_url("https://user-images.githubusercontent.com/1/a.png"),
             "https://user-images.githubusercontent.com/1/a.png"
         );
+    }
+
+    #[test]
+    fn test_is_github_host_requires_https() {
+        assert!(is_github_host("https://api.github.com/repos/a/b"));
+        assert!(is_github_host("https://raw.githubusercontent.com/a/b"));
+        assert!(!is_github_host("http://api.github.com/repos/a/b"));
+        assert!(!is_github_host("http://raw.githubusercontent.com/a/b"));
+        assert!(!is_github_host("https://example.com/a.png"));
     }
 }

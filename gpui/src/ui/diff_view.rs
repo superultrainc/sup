@@ -154,6 +154,14 @@ impl DiffViewState {
     }
 
     pub fn rebuild_rows(&mut self, detail: Option<&PrDetail>, split: bool) {
+        let old_len = self.rows.len();
+        let old_split = self.last_split;
+        let prev_top = self.list_state.logical_scroll_top();
+        let prev_file = if !self.file_marks.is_empty() && prev_top.item_ix > 0 {
+            Some(self.current_file_index())
+        } else {
+            None
+        };
         self.last_split = split;
         let mut rows = Vec::new();
         let mut file_marks = Vec::new();
@@ -417,7 +425,10 @@ impl DiffViewState {
             }
             prev_dir = dir;
             file_to_tree_row.push(tree_rows.len());
-            let tcount = threads_by_path.get(f.path()).map_or(0, Vec::len);
+            let mut tcount = threads_by_path.get(f.path()).map_or(0, Vec::len);
+            if !f.old_path.is_empty() && f.old_path != f.path() {
+                tcount += threads_by_path.get(f.old_path.as_str()).map_or(0, Vec::len);
+            }
             tree_rows.push(FileTreeRow::File {
                 file_idx: i,
                 name,
@@ -431,17 +442,23 @@ impl DiffViewState {
         self.tree_rows = tree_rows;
         self.file_to_tree_row = file_to_tree_row;
         self.list_state.reset(self.rows.len());
+        if prev_top.item_ix > 0 && !self.rows.is_empty() {
+            if self.rows.len() == old_len && split == old_split {
+                self.list_state.scroll_to(prev_top);
+            } else if let Some(fi) = prev_file {
+                self.jump_to_file(fi.min(self.file_marks.len().saturating_sub(1)));
+            }
+        }
     }
 
     pub fn current_file_index(&self) -> usize {
-        let top = self.list_state.logical_scroll_top().item_ix;
-        let mut cur = 0;
-        for (i, &mk) in self.file_marks.iter().enumerate() {
-            if mk <= top + 1 {
-                cur = i;
-            }
+        if self.file_marks.is_empty() {
+            return 0;
         }
-        cur
+        let top = self.list_state.logical_scroll_top().item_ix;
+        self.file_marks
+            .partition_point(|&mk| mk <= top + 1)
+            .saturating_sub(1)
     }
 
     pub fn jump_to_file(&self, file_idx: usize) {

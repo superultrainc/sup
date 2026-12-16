@@ -231,6 +231,8 @@ pub fn render_list_screen(
     let mut detail_top_bar: Option<AnyElement> = None;
     let mut detail_footer: Option<AnyElement> = None;
 
+    let is_sliding = (p1 > 0.001 && p1 < 0.999) || (p2 > 0.001 && p2 < 0.999);
+
     if let Some(parts) = detail_parts {
         detail_top_bar = Some(parts.top_bar);
         detail_footer = Some(parts.footer);
@@ -288,7 +290,7 @@ pub fn render_list_screen(
             .opacity(p1)
             .flex_none()
             .h_full()
-            .overflow_hidden()
+            .when(is_sliding, |s| s.overflow_hidden())
             .flex()
             .flex_col()
             .when(is_glass, |s| s.pt(px(28.0 * (1.0 - p2))))
@@ -329,7 +331,7 @@ pub fn render_list_screen(
             .opacity(p1)
             .flex_none()
             .h_full()
-            .overflow_hidden()
+            .when(is_sliding, |s| s.overflow_hidden())
             .flex()
             .flex_col()
             .when(is_glass, |s| s.pt(px(28.0)))
@@ -498,11 +500,14 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .left(px(thumb_left))
         .w(px(SEG_W))
         .h(px(24.0))
-        .rounded_full()
-        .bg(t.pill_active_bg())
-        .border_1()
-        .border_color(t.glass_rim)
-        .shadow(t.pill_shadow());
+        .rounded(px(12.0))
+        .shadow(t.pill_shadow())
+        .child(squircle_surface(
+            12.0,
+            t.pill_active_bg(),
+            t.glass_rim,
+            None,
+        ));
 
     let sliding_thumb = if animate {
         thumb_base
@@ -554,9 +559,13 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             div()
                 .relative()
                 .p(px(3.0))
-                .rounded_full()
-                .bg(t.chrome_surface())
-                .when(!is_glass, |s| s.border_1().border_color(t.border))
+                .rounded(px(15.0))
+                .child(squircle_surface(
+                    15.0,
+                    t.chrome_surface(),
+                    if is_glass { TRANSPARENT } else { t.border },
+                    None,
+                ))
                 .flex()
                 .items_center()
                 .gap(px(SEG_GAP))
@@ -601,9 +610,17 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         }
     };
 
-    // Filter bar (anchored at top right — always a sleek 30px capsule with smooth spring width, NO blue stroke)
-    let search_target_w: f32 = if app.filter_mode { 276.0 } else { 228.0 };
-    let filter_el = if app.filter_mode {
+    // Filter bar (anchored at top right — ONE persistent continuous-squircle spring capsule so
+    // clicking, pressing `/`, and pressing `⌘F` all react identically with smooth spring width!)
+    let search_target_w: f32 = if app.filter_mode {
+        276.0
+    } else if !extra_filters.is_empty() {
+        286.0
+    } else {
+        228.0
+    };
+
+    let search_inner: AnyElement = if app.filter_mode {
         let query_text = if app.filter.filter_text.is_empty() {
             div()
                 .flex()
@@ -634,55 +651,43 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 .child(div().ml_0p5().child(caret_el("search-caret-text")))
         };
 
-        let focused_pill = div()
+        div()
+            .relative()
+            .size_full()
+            .pl_3p5()
+            .pr_2()
             .flex()
             .items_center()
             .justify_between()
-            .flex_none()
-            .w(px(search_target_w))
-            .h(px(30.0))
-            .pl_3p5()
-            .pr_2()
-            .rounded_full()
-            .bg(t.control_bg())
-            .border_1()
-            .border_color(t.border)
-            .shadow(t.pill_shadow())
             .gap_2()
             .child(search_icon(12.0, t.text_secondary))
             .child(query_text)
             .child(
                 div()
+                    .relative()
                     .h(px(18.0))
                     .px(px(5.0))
-                    .rounded(px(4.5))
-                    .bg(t.keycap_fill())
-                    .border_1()
-                    .border_color(t.keycap_border())
+                    .rounded(px(5.5))
                     .shadow(t.keycap_shadow())
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(10.0))
-                    .line_height(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.muted)
-                    .child("Esc"),
-            );
-
-        if animate {
-            focused_pill
-                .with_spring(
-                    "search-pill-width",
-                    SpringAnimation::new(SpringConfig::new(380.0, 32.0, 1.0))
-                        .to(px(search_target_w))
-                        .with_epsilon(0.25),
-                    |this, w| this.w(w),
-                )
-                .into_any_element()
-        } else {
-            focused_pill.into_any_element()
-        }
+                    .child(squircle_surface(
+                        5.5,
+                        t.keycap_fill(),
+                        t.keycap_border(),
+                        None,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .line_height(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.muted)
+                            .child("Esc"),
+                    ),
+            )
+            .into_any_element()
     } else if !extra_filters.is_empty() {
         let mut pills = div()
             .flex()
@@ -692,12 +697,16 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .overflow_hidden();
         for label in extra_filters {
             let mut chip = div()
+                .relative()
                 .h(px(22.0))
                 .px_2p5()
-                .rounded_full()
-                .bg(t.pill_active_bg())
-                .border_1()
-                .border_color(if is_glass { t.glass_rim } else { t.border })
+                .rounded(px(11.0))
+                .child(squircle_surface(
+                    11.0,
+                    t.pill_active_bg(),
+                    if is_glass { t.glass_rim } else { t.border },
+                    None,
+                ))
                 .flex()
                 .items_center()
                 .gap_1()
@@ -724,26 +733,14 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         }
 
         div()
-            .id("active-filter-capsule")
-            .cursor_pointer()
-            .flex_none()
+            .relative()
+            .size_full()
+            .pl_3()
+            .pr_1p5()
             .flex()
             .items_center()
             .justify_between()
             .gap_2()
-            .h(px(30.0))
-            .min_w(px(228.0))
-            .max_w(px(380.0))
-            .pl_3()
-            .pr_1p5()
-            .rounded_full()
-            .bg(t.chrome_surface())
-            .when(!is_glass, |s| s.border_1().border_color(t.border))
-            .hover(move |s| s.bg(t.surface_hover))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.filter_mode = true;
-                cx.notify();
-            }))
             .child(
                 div()
                     .flex()
@@ -785,26 +782,14 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             )
             .into_any_element()
     } else {
-        let idle_pill = div()
-            .id("open-filter-btn")
-            .cursor_pointer()
-            .flex_none()
+        div()
+            .relative()
+            .size_full()
+            .pl_3p5()
+            .pr(px(6.0))
             .flex()
             .items_center()
             .justify_between()
-            .w(px(search_target_w))
-            .h(px(30.0))
-            .pl_3p5()
-            .pr(px(6.0))
-            .rounded_full()
-            .bg(t.chrome_surface())
-            .border_1()
-            .border_color(if is_glass { TRANSPARENT } else { t.border })
-            .hover(move |s| s.bg(t.surface_hover))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.filter_mode = true;
-                cx.notify();
-            }))
             .child(
                 div()
                     .flex()
@@ -815,31 +800,65 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             )
             .child(
                 div()
+                    .relative()
                     .size(px(18.0))
                     .rounded(px(6.0))
-                    .bg(t.keycap_fill())
-                    .border_1()
-                    .border_color(t.keycap_border())
                     .shadow(t.keycap_shadow())
                     .flex()
                     .items_center()
                     .justify_center()
+                    .child(squircle_surface(
+                        6.0,
+                        t.keycap_fill(),
+                        t.keycap_border(),
+                        None,
+                    ))
                     .child(slash_key_icon(11.0, t.muted)),
-            );
+            )
+            .into_any_element()
+    };
 
-        if animate {
-            idle_pill
-                .with_spring(
-                    "search-pill-width",
-                    SpringAnimation::new(SpringConfig::new(380.0, 32.0, 1.0))
-                        .to(px(search_target_w))
-                        .with_epsilon(0.25),
-                    |this, w| this.w(w),
-                )
-                .into_any_element()
-        } else {
-            idle_pill.into_any_element()
-        }
+    let search_fill = if app.filter_mode {
+        t.control_bg()
+    } else {
+        t.chrome_surface()
+    };
+    let search_border = if app.filter_mode {
+        t.border_strong
+    } else if is_glass {
+        TRANSPARENT
+    } else {
+        t.border
+    };
+    let search_shell = div()
+        .id("search-pill-shell")
+        .relative()
+        .cursor_pointer()
+        .flex_none()
+        .w(px(search_target_w))
+        .h(px(30.0))
+        .rounded(px(15.0))
+        .when(app.filter_mode, |s| s.shadow(t.pill_shadow()))
+        .when(!app.filter_mode, |s| s.hover(move |h| h.bg(t.surface_hover)))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.filter_mode = true;
+            cx.notify();
+        }))
+        .child(squircle_surface(15.0, search_fill, search_border, None))
+        .child(search_inner);
+
+    let filter_el: AnyElement = if animate {
+        search_shell
+            .with_spring(
+                "search-pill-width",
+                SpringAnimation::new(SpringConfig::new(380.0, 32.0, 1.0))
+                    .to(px(search_target_w))
+                    .with_epsilon(0.25),
+                |this, w| this.w(w),
+            )
+            .into_any_element()
+    } else {
+        search_shell.into_any_element()
     };
 
     // Right: subtle loader only while refreshing + top-right search bar (theme & refresh via shortcuts/⌘K)
@@ -1539,22 +1558,29 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
             )
             .child(
                 div()
+                    .relative()
                     .h(px(17.0))
                     .min_w(px(17.0))
                     .px(px(4.5))
-                    .rounded(px(4.5))
-                    .bg(t.keycap_fill())
-                    .border_1()
-                    .border_color(t.keycap_border())
+                    .rounded(px(5.0))
                     .shadow(t.keycap_shadow())
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(10.0))
-                    .line_height(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.muted)
-                    .child(k),
+                    .child(squircle_surface(
+                        5.0,
+                        t.keycap_fill(),
+                        t.keycap_border(),
+                        None,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .line_height(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.muted)
+                            .child(k),
+                    ),
             )
     };
 
@@ -1723,22 +1749,29 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                     )
                     .child(
                         div()
+                            .relative()
                             .w(px(88.0))
                             .h(px(26.0))
                             .px_2p5()
                             .rounded(px(8.0))
-                            .bg(t.keycap_fill())
-                            .border_1()
-                            .border_color(t.keycap_border())
                             .shadow(t.keycap_shadow())
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(11.5))
-                            .line_height(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_bright)
-                            .child(*key),
+                            .child(squircle_surface(
+                                8.0,
+                                t.keycap_fill(),
+                                t.keycap_border(),
+                                None,
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .line_height(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.text_bright)
+                                    .child(*key),
+                            ),
                     ),
             );
         }

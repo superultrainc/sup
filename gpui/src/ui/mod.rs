@@ -3320,9 +3320,8 @@ impl SupApp {
                     self.select_row(self.filtered.len() - 1, cx);
                 }
             }
-            Some("/") if !self.preview_on => {
+            Some("/") => {
                 self.filter_mode = true;
-                self.filter.filter_text.clear();
                 cx.notify();
             }
             Some("?") => {

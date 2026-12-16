@@ -16,6 +16,7 @@ use crate::assets::{check_icon, comment_icon};
 use crate::diffparse::{DiffFile, DiffLine, DiffLineKind};
 use crate::model::{PrDetail, ReviewThread, login};
 use crate::theme::{TRANSPARENT, current_theme};
+use crate::ui::squircle::squircle_surface;
 use crate::ui::SupApp;
 use crate::ui::pr_view::rel_time;
 
@@ -564,11 +565,14 @@ fn render_diff_toolbar(
         .left(px(thumb_left))
         .w(px(SEG_W))
         .h(px(24.0))
-        .rounded_full()
-        .bg(t.pill_active_bg())
-        .border_1()
-        .border_color(t.glass_rim)
-        .shadow(t.pill_shadow());
+        .rounded(px(12.0))
+        .shadow(t.pill_shadow())
+        .child(squircle_surface(
+            12.0,
+            t.pill_active_bg(),
+            t.glass_rim,
+            None,
+        ));
 
     let sliding_thumb = if animate {
         thumb_base
@@ -635,11 +639,17 @@ fn render_diff_toolbar(
                     div()
                         .relative()
                         .p(px(3.0))
-                        .rounded_full()
-                        .bg(t.chrome_surface())
-                        .when(!crate::theme::current_material().is_glass(), |s| {
-                            s.border_1().border_color(t.border)
-                        })
+                        .rounded(px(15.0))
+                        .child(squircle_surface(
+                            15.0,
+                            t.chrome_surface(),
+                            if crate::theme::current_material().is_glass() {
+                                TRANSPARENT
+                            } else {
+                                t.border
+                            },
+                            None,
+                        ))
                         .flex()
                         .items_center()
                         .gap(px(SEG_GAP))
@@ -773,27 +783,22 @@ fn render_file_tree(
                 .flex_none()
                 .cursor_pointer()
                 .h(px(30.0))
-                .when(is_glass, |s| {
-                    s.mx_2()
-                        .px_2()
-                        .rounded(px(8.0))
-                        .border_1()
-                        .border_color(if selected {
-                            t.row_selected_border()
-                        } else {
-                            TRANSPARENT
-                        })
-                })
+                .when(is_glass, |s| s.mx_2().px_2().rounded(px(8.0)))
                 .when(!is_glass, |s| s.pl_6().pr_3())
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .when(selected, |s| s.bg(t.row_selected_fill()))
-                .when(!selected, |s| s.bg(TRANSPARENT))
                 .when(selected && is_glass, |s| {
-                    s.shadow(t.row_selected_shadow())
+                    s.shadow(t.row_selected_shadow()).child(squircle_surface(
+                        8.0,
+                        t.row_selected_fill(),
+                        TRANSPARENT,
+                        Some(t.row_top_highlight()),
+                    ))
                 })
+                .when(selected && !is_glass, |s| s.bg(t.row_selected_fill()))
+                .when(!selected, |s| s.bg(TRANSPARENT))
                 .when(!selected, |s| s.hover(move |h| h.bg(t.row_hover_bg())))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(v) = this.detail.as_ref() {

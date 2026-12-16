@@ -146,8 +146,8 @@ pub fn sup_logo(height: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
-/// Tactile glass-embossed `sup` logo stamped directly into the frosted titlebar glass:
-/// recessed dark upper bevel + subtle bottom specular catch-light + translucent etched body.
+/// Crisp glass-etched `sup` logo in the frosted titlebar:
+/// razor-sharp 0.5px (1 physical Retina pixel) micro-bevel so thin shaka strokes never ghost.
 pub fn sup_logo_embossed(
     height: f32,
     is_dark: bool,
@@ -158,17 +158,27 @@ pub fn sup_logo_embossed(
         return sup_logo(height, fallback_color).into_any_element();
     }
     let width = height * (294.0 / 136.0);
-    let (top_shadow, bottom_hl, body) = if is_dark {
+    let (top_carve, bottom_hl, body) = if is_dark {
         (
-            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.58 },
-            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.22 },
-            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.34 },
+            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.34 },
+            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.14 },
+            Rgba {
+                r: fallback_color.r,
+                g: fallback_color.g,
+                b: fallback_color.b,
+                a: 0.62,
+            },
         )
     } else {
         (
-            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.16 },
-            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.88 },
-            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.30 },
+            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.10 },
+            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.68 },
+            Rgba {
+                r: fallback_color.r,
+                g: fallback_color.g,
+                b: fallback_color.b,
+                a: 0.56,
+            },
         )
     };
     div()
@@ -180,14 +190,14 @@ pub fn sup_logo_embossed(
             div()
                 .absolute()
                 .left_0()
-                .top(px(-0.85))
-                .child(sup_logo(height, top_shadow)),
+                .top(px(-0.5))
+                .child(sup_logo(height, top_carve)),
         )
         .child(
             div()
                 .absolute()
                 .left_0()
-                .top(px(0.9))
+                .top(px(0.5))
                 .child(sup_logo(height, bottom_hl)),
         )
         .child(

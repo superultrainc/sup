@@ -647,13 +647,14 @@ pub struct Theme {
     pub modal_surface: Rgba,
     pub modal_surface_alt: Rgba,
     pub glass_rim: Rgba,
+    pub pill: Rgba,
 }
 
 impl Theme {
     pub fn from_spec(s: &RexThemeSpec) -> Self {
         let bg = hex(s.bg);
         let fg = hex(s.fg);
-        let _pill = hex(s.pill);
+        let pill = hex(s.pill);
         let accent = hex(s.accent);
         let red = hex(s.red);
         let green = hex(s.green);
@@ -737,7 +738,8 @@ impl Theme {
                 keycap_bg: mix(bg, fg, 0.095),
                 modal_surface: surface,
                 modal_surface_alt: surface_alt,
-                glass_rim: with_alpha(white, 0.12),
+                glass_rim: with_alpha(fg, 0.14),
+                pill,
             }
         } else {
             let black = hex(0x000000);
@@ -815,6 +817,7 @@ impl Theme {
                 modal_surface: surface,
                 modal_surface_alt: surface_alt,
                 glass_rim: with_alpha(hex(0xffffff), 0.65),
+                pill,
             }
         }
     }
@@ -1060,20 +1063,22 @@ impl Theme {
         let white = hex(0xffffff);
         let black = hex(0x000000);
         if self.is_dark {
-            // 0.985 opacity eliminates any underlying list glyph ghosting through Command Palette rows
-            // while preserving cool neutral glass hue & crisp specular rim
-            self.modal_surface = with_alpha(mix(self.bg, white, 0.06), 0.985);
-            self.modal_surface_alt = with_alpha(white, 0.035);
-            self.surface = with_alpha(white, 0.035);
-            self.surface_alt = with_alpha(white, 0.14);
-            self.surface_hover = with_alpha(white, 0.055);
-            self.row_selected = with_alpha(mix(white, self.accent, 0.05), 0.105);
-            self.border = with_alpha(white, 0.10);
-            self.border_strong = with_alpha(white, 0.17);
-            self.divider = with_alpha(white, 0.065);
-            self.chip_bg = with_alpha(white, 0.08);
-            self.badge_bg = with_alpha(white, 0.08);
-            self.keycap_bg = with_alpha(white, 0.09);
+            // Harmonize glass surfaces with the active Rex theme's fg & pill tones (e.g. moss-tinted
+            // surfaces/dividers/rims in Moss Cathedral, never cold neutral gray).
+            let ink = self.text;
+            let tint_hi = mix(ink, self.pill, 0.30);
+            self.modal_surface = with_alpha(mix(self.bg, self.pill, 0.16), 0.985);
+            self.modal_surface_alt = with_alpha(ink, 0.04);
+            self.surface = with_alpha(tint_hi, 0.045);
+            self.surface_alt = with_alpha(tint_hi, 0.16);
+            self.surface_hover = with_alpha(tint_hi, 0.07);
+            self.row_selected = with_alpha(mix(self.pill, ink, 0.25), 0.30);
+            self.border = with_alpha(ink, 0.12);
+            self.border_strong = with_alpha(ink, 0.20);
+            self.divider = with_alpha(ink, 0.085);
+            self.chip_bg = with_alpha(tint_hi, 0.11);
+            self.badge_bg = with_alpha(tint_hi, 0.11);
+            self.keycap_bg = with_alpha(tint_hi, 0.11);
             self.accent_bg = with_alpha(self.accent, 0.20);
             self.amber_bg = with_alpha(self.amber, 0.17);
             self.purple_bg = with_alpha(self.purple, 0.17);
@@ -1083,23 +1088,23 @@ impl Theme {
             self.del_bg = with_alpha(self.red, 0.11);
             self.del_emph = with_alpha(self.red, 0.26);
             self.hunk_bg = with_alpha(self.blue, 0.11);
-            self.sep_bg = with_alpha(white, 0.045);
+            self.sep_bg = with_alpha(ink, 0.05);
             self.empty_bg = with_alpha(black, 0.12);
-            self.thread_bg = with_alpha(mix(self.bg, white, 0.05), 0.62);
-            self.glass_rim = with_alpha(white, 0.18);
+            self.thread_bg = with_alpha(mix(self.bg, self.pill, 0.22), 0.72);
+            self.glass_rim = with_alpha(ink, 0.19);
         } else {
-            self.modal_surface = with_alpha(mix(self.bg, white, 0.90), 0.985);
-            self.modal_surface_alt = with_alpha(black, 0.025);
-            self.surface = with_alpha(black, 0.025);
-            self.surface_alt = with_alpha(white, 0.90);
-            self.surface_hover = with_alpha(black, 0.04);
-            self.row_selected = with_alpha(white, 0.99);
-            self.border = with_alpha(black, 0.08);
-            self.border_strong = with_alpha(black, 0.14);
-            self.divider = with_alpha(black, 0.055);
-            self.chip_bg = with_alpha(black, 0.055);
-            self.badge_bg = with_alpha(black, 0.055);
-            self.keycap_bg = with_alpha(black, 0.06);
+            self.modal_surface = with_alpha(mix(self.bg, white, 0.55), 0.985);
+            self.modal_surface_alt = with_alpha(self.text, 0.03);
+            self.surface = with_alpha(self.text, 0.03);
+            self.surface_alt = with_alpha(mix(self.bg, white, 0.65), 0.92);
+            self.surface_hover = with_alpha(self.text, 0.045);
+            self.row_selected = with_alpha(mix(self.bg, white, 0.72), 0.98);
+            self.border = with_alpha(self.text, 0.09);
+            self.border_strong = with_alpha(self.text, 0.16);
+            self.divider = with_alpha(self.text, 0.06);
+            self.chip_bg = with_alpha(self.text, 0.06);
+            self.badge_bg = with_alpha(self.text, 0.06);
+            self.keycap_bg = with_alpha(self.text, 0.065);
             self.accent_bg = with_alpha(self.accent, 0.13);
             self.amber_bg = with_alpha(self.amber, 0.13);
             self.purple_bg = with_alpha(self.purple, 0.13);
@@ -1109,44 +1114,55 @@ impl Theme {
             self.del_bg = with_alpha(self.red, 0.09);
             self.del_emph = with_alpha(self.red, 0.21);
             self.hunk_bg = with_alpha(self.blue, 0.09);
-            self.sep_bg = with_alpha(black, 0.04);
-            self.empty_bg = with_alpha(black, 0.03);
-            self.thread_bg = with_alpha(white, 0.78);
+            self.sep_bg = with_alpha(self.text, 0.045);
+            self.empty_bg = with_alpha(self.text, 0.03);
+            self.thread_bg = with_alpha(mix(self.bg, white, 0.60), 0.80);
             self.glass_rim = with_alpha(white, 0.90);
         }
         self
     }
 
     /// Translucent theme wash color for the outer window shell (applied on native `sup-shell-tint`
-    /// beneath `NSGlassEffectView` panes when native pane glass is active, or on GPUI root otherwise).
+    /// beneath `NSGlassEffectView` panes — matches Rex's `[39, 44, 40]` Moss Cathedral shell!).
     pub fn shell_wash_color(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
             return self.bg;
         }
         if self.is_dark {
-            with_alpha(mix(self.bg, hex(0xffffff), 0.035), m.dark_wash_alpha)
+            let a = (m.dark_wash_alpha + 0.08).min(0.56);
+            with_alpha(mix(self.bg, self.pill, 0.24), a)
         } else {
-            // Translucent cool frosted shell (~#E3E8EE) so bright near-white inset panes float unmistakably
-            with_alpha(mix(self.bg, hex(0xeff2f6), 0.75), m.light_wash_alpha)
+            let a = (m.light_wash_alpha + 0.06).min(0.50);
+            with_alpha(mix(self.bg, hex(0xeef1f5), 0.25), a)
         }
     }
 
-    /// Native `NSGlassEffectView.tintColor` for floating Liquid Glass panes ("Glass panes blend the
-    /// theme background colors" — Rex).
+    /// Native `NSGlassEffectView.tintColor` for floating Liquid Glass panes (full alpha so Apple's
+    /// Liquid Glass shader genuinely tints the glass edge refraction & bevel with the active theme).
     pub fn pane_tint_color(&self) -> Rgba {
+        if self.is_dark {
+            with_alpha(mix(self.bg, self.pill, 0.26), 1.0)
+        } else {
+            with_alpha(mix(self.bg, hex(0xffffff), 0.15), 1.0)
+        }
+    }
+
+    /// Interior theme wash embedded inside `NSGlassEffectView.contentView` calibrated to match
+    /// Rex's live Moss Cathedral pane interior (`RGB ≈ [20, 26, 20]` over `#111610` theme bg).
+    pub fn pane_interior_tint(&self) -> Rgba {
         let m = current_material();
         let base = if self.is_dark {
             self.bg
         } else {
-            mix(self.bg, hex(0xf6f7fa), 0.85)
+            mix(self.bg, hex(0xffffff), 0.20)
         };
         let a = match m.kind {
             MaterialKind::LiquidGlassClear => {
-                if self.is_dark { 0.62 } else { 0.68 }
+                if self.is_dark { 0.56 } else { 0.56 }
             }
             _ => {
-                if self.is_dark { 0.84 } else { 0.88 }
+                if self.is_dark { 0.80 } else { 0.78 }
             }
         };
         with_alpha(base, a)
@@ -1217,7 +1233,7 @@ impl Theme {
             return self.border;
         }
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.076)
+            with_alpha(mix(hex(0xffffff), self.text, 0.45), 0.082)
         } else {
             with_alpha(hex(0xffffff), 0.65)
         }
@@ -1226,7 +1242,7 @@ impl Theme {
     /// Rex's 1pt top/bottom specular rim color (paired symmetrically on top & bottom continuous shoulders).
     pub fn pane_top_highlight(&self) -> Rgba {
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.175)
+            with_alpha(mix(hex(0xffffff), self.text, 0.45), 0.185)
         } else {
             with_alpha(hex(0xffffff), 0.94)
         }
@@ -1238,7 +1254,7 @@ impl Theme {
             return None;
         }
         if self.is_dark {
-            Some(with_alpha(hex(0xffffff), 0.072))
+            Some(with_alpha(mix(hex(0xffffff), self.text, 0.45), 0.075))
         } else {
             Some(with_alpha(hex(0xffffff), 0.78))
         }
@@ -1364,9 +1380,9 @@ impl Theme {
             return self.surface;
         }
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.065)
+            with_alpha(mix(self.text, self.pill, 0.35), 0.08)
         } else {
-            with_alpha(hex(0x000000), 0.05)
+            with_alpha(self.text, 0.055)
         }
     }
 
@@ -1377,9 +1393,9 @@ impl Theme {
             return self.surface_alt;
         }
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.16)
+            with_alpha(mix(self.pill, self.text, 0.28), 0.42)
         } else {
-            with_alpha(hex(0xffffff), 0.96)
+            with_alpha(mix(self.bg, hex(0xffffff), 0.75), 0.96)
         }
     }
 
@@ -1390,29 +1406,30 @@ impl Theme {
             return self.surface_alt;
         }
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.10)
+            with_alpha(mix(self.pill, self.text, 0.22), 0.30)
         } else {
-            with_alpha(hex(0xffffff), 0.86)
+            with_alpha(mix(self.bg, hex(0xffffff), 0.65), 0.88)
         }
     }
 
-    /// Rex-style directional gradient fill for lifted selected rows (brighter top -> softer bottom).
+    /// Rex-style directional gradient fill for lifted selected rows (theme-harmonized brighter top -> softer bottom).
     pub fn row_selected_fill(&self) -> gpui::Background {
         let m = current_material();
         if !m.is_glass() {
             return self.row_selected.into();
         }
         if self.is_dark {
-            let top = with_alpha(mix(hex(0xffffff), self.accent, 0.04), 0.125);
-            let bot = with_alpha(mix(hex(0xffffff), self.accent, 0.04), 0.072);
+            let base = mix(self.pill, self.text, 0.22);
+            let top = with_alpha(base, 0.36);
+            let bot = with_alpha(base, 0.22);
             gpui::linear_gradient(
                 180.0,
                 gpui::linear_color_stop(top, 0.0),
                 gpui::linear_color_stop(bot, 1.0),
             )
         } else {
-            let top = with_alpha(hex(0xffffff), 1.0);
-            let bot = with_alpha(hex(0xf8f9fb), 0.92);
+            let top = with_alpha(mix(self.bg, hex(0xffffff), 0.80), 1.0);
+            let bot = with_alpha(mix(self.bg, hex(0xf8f9fb), 0.65), 0.92);
             gpui::linear_gradient(
                 180.0,
                 gpui::linear_color_stop(top, 0.0),
@@ -1424,78 +1441,51 @@ impl Theme {
     /// Whisper-soft hairline border on the active selected row (top catch-light + shadow provide the lift).
     pub fn row_selected_border(&self) -> Rgba {
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.06)
+            with_alpha(self.text, 0.08)
         } else {
-            with_alpha(hex(0x000000), 0.06)
+            with_alpha(self.text, 0.06)
         }
     }
 
-    /// Directional top catch-light + gentle lift shadow on the active selected row card.
+    /// Gentle outer lift shadow on the active selected row card (continuous squircle handles the top rim).
     pub fn row_selected_shadow(&self) -> Vec<gpui::BoxShadow> {
         let m = current_material();
         if !m.is_glass() {
             return Vec::new();
         }
         if self.is_dark {
-            vec![
-                gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 1.0, 0.22),
-                    offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
-                    blur_radius: gpui::px(0.0),
-                    spread_radius: gpui::px(0.0),
-                    inset: true,
-                },
-                gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 0.0, 0.30),
-                    offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
-                    blur_radius: gpui::px(6.0),
-                    spread_radius: gpui::px(0.0),
-                    inset: false,
-                },
-            ]
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.26),
+                offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
+                blur_radius: gpui::px(5.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
         } else {
-            vec![
-                gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 1.0, 1.0),
-                    offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
-                    blur_radius: gpui::px(0.0),
-                    spread_radius: gpui::px(0.0),
-                    inset: true,
-                },
-                gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 0.0, 0.09),
-                    offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
-                    blur_radius: gpui::px(4.5),
-                    spread_radius: gpui::px(0.0),
-                    inset: false,
-                },
-            ]
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.08),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
+                blur_radius: gpui::px(4.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
         }
     }
 
-    /// Subtle lift shadow for active segmented pill (All/Mine/Reviews, Split/Unified).
+    /// Subtle lift shadow for active segmented pill (continuous squircle handles the specular rim — no circular double-outline).
     pub fn pill_shadow(&self) -> Vec<gpui::BoxShadow> {
         let m = current_material();
         if !m.is_glass() {
             return Vec::new();
         }
         if self.is_dark {
-            vec![
-                gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 1.0, 0.18),
-                    offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
-                    blur_radius: gpui::px(0.0),
-                    spread_radius: gpui::px(0.0),
-                    inset: true,
-                },
-                gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 0.0, 0.20),
-                    offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
-                    blur_radius: gpui::px(2.5),
-                    spread_radius: gpui::px(0.0),
-                    inset: false,
-                },
-            ]
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.22),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
+                blur_radius: gpui::px(3.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
         } else {
             vec![gpui::BoxShadow {
                 color: gpui::hsla(0.0, 0.0, 0.0, 0.08),

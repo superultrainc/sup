@@ -968,22 +968,29 @@ pub fn render_palette_modal(
                     .when(!it.shortcut.is_empty(), |s| {
                         s.child(
                             div()
+                                .relative()
                                 .h(px(19.0))
                                 .min_w(px(22.0))
                                 .px(px(5.0))
                                 .rounded(px(5.0))
-                                .bg(t.keycap_fill())
-                                .border_1()
-                                .border_color(t.keycap_border())
                                 .shadow(t.keycap_shadow())
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(10.5))
-                                .line_height(px(11.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(t.muted)
-                                .child(it.shortcut),
+                                .child(squircle_surface(
+                                    5.0,
+                                    t.keycap_fill(),
+                                    t.keycap_border(),
+                                    None,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .line_height(px(11.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(t.muted)
+                                        .child(it.shortcut),
+                                ),
                         )
                     }),
             );
@@ -1198,15 +1205,19 @@ pub fn render_merge_modal(
     // Status row
     body = body.child(
         div()
+            .relative()
             .px_3()
             .py_2p5()
-            .rounded_md()
-            .bg(current_theme().bg)
-            .border_1()
-            .border_color(current_theme().border)
+            .rounded(px(10.0))
             .flex()
             .items_center()
             .gap_2p5()
+            .child(squircle_surface(
+                10.0,
+                current_theme().bg,
+                current_theme().border,
+                None,
+            ))
             .child(div().w(px(8.0)).h(px(8.0)).rounded_full().flex_none().bg(accent))
             .child(div().text_xs().text_color(current_theme().text).child(state_text)),
     );
@@ -1234,16 +1245,28 @@ pub fn render_merge_modal(
             mcol = mcol.child(
                 div()
                     .id(SharedString::from(format!("merge-method-{id}")))
+                    .relative()
                     .cursor_pointer()
                     .px_3()
                     .py_2()
-                    .rounded_md()
-                    .bg(if is_sel { current_theme().row_selected } else { current_theme().bg })
-                    .border_1()
-                    .border_color(if is_sel { current_theme().accent } else { current_theme().border })
+                    .rounded(px(10.0))
                     .flex()
                     .items_center()
                     .gap_2p5()
+                    .child(squircle_surface(
+                        10.0,
+                        if is_sel {
+                            current_theme().row_selected
+                        } else {
+                            current_theme().bg
+                        },
+                        if is_sel {
+                            current_theme().accent
+                        } else {
+                            current_theme().border
+                        },
+                        None,
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(m) = this.merge_modal.as_mut() {
                             m.method = id.to_string();
@@ -1388,15 +1411,24 @@ pub fn render_merge_modal(
             .child(
                 div()
                     .id("merge-cancel-blocked")
+                    .relative()
                     .cursor_pointer()
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .bg(current_theme().surface_alt)
-                    .border_1()
-                    .border_color(current_theme().border)
+                    .h(px(30.0))
+                    .px_4()
+                    .rounded(px(15.0))
+                    .shadow(current_theme().pill_shadow())
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(current_theme().text_secondary)
+                    .child(squircle_surface(
+                        15.0,
+                        current_theme().control_bg(),
+                        current_theme().border,
+                        None,
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.merge_modal = None;
                         cx.notify();
@@ -1808,13 +1840,12 @@ pub fn render_comment_modal(
                 .flex_col()
                 .child(
                     div()
+                        .relative()
                         .min_h(px(140.0))
                         .max_h(px(260.0))
                         .p_3p5()
                         .rounded(px(12.0))
-                        .bg(t.chrome_surface())
-                        .border_1()
-                        .border_color(t.border)
+                        .child(squircle_surface(12.0, t.chrome_surface(), t.border, None))
                         .text_size(px(13.0))
                         .line_height(px(20.0))
                         .text_color(if cd.body.is_empty() {
@@ -1845,19 +1876,26 @@ pub fn render_comment_modal(
                         .child(div().text_size(px(11.5)).text_color(t.faint).child("Send"))
                         .child(
                             div()
+                                .relative()
                                 .h(px(17.0))
                                 .px(px(5.0))
-                                .rounded(px(4.5))
-                                .bg(t.keycap_fill())
-                                .border_1()
-                                .border_color(t.keycap_border())
+                                .rounded(px(5.0))
                                 .shadow(t.keycap_shadow())
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(10.0))
-                                .text_color(t.muted)
-                                .child("⌘↩"),
+                                .child(squircle_surface(
+                                    5.0,
+                                    t.keycap_fill(),
+                                    t.keycap_border(),
+                                    None,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(t.muted)
+                                        .child("⌘↩"),
+                                ),
                         ),
                 )
                 .child(

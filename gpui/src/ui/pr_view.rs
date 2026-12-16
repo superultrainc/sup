@@ -27,7 +27,7 @@ use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
 use crate::ui::diff_view::{DiffViewState, render_diff_tab};
 use crate::ui::modals::{ALL_MERGE_METHODS, MergeMethod, allowed_merge_methods};
-use crate::ui::squircle::{native_pane_glass, squircle_border, squircle_fill};
+use crate::ui::squircle::{native_pane_glass, squircle_border, squircle_fill, squircle_surface};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PrTab {
@@ -432,13 +432,11 @@ pub fn render_preview_pane(
                         .child(
                             div()
                                 .id("open-full-pr")
+                                .relative()
                                 .cursor_pointer()
                                 .h(px(28.0))
                                 .px_3p5()
-                                .rounded_full()
-                                .bg(t.control_bg())
-                                .border_1()
-                                .border_color(t.border_strong)
+                                .rounded(px(14.0))
                                 .shadow(t.pill_shadow())
                                 .flex()
                                 .items_center()
@@ -449,6 +447,7 @@ pub fn render_preview_pane(
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.open_selected_pr(false, cx);
                                 }))
+                                .child(squircle_surface(14.0, t.control_bg(), t.border_strong, None))
                                 .child("Open"),
                         )
                         .child(
@@ -531,17 +530,20 @@ fn render_merge_dropdown_overlay(
         .right(if is_glass { px(48.0) } else { px(60.0) })
         .w(px(292.0))
         .p_1p5()
-        .rounded_xl()
-        .bg(t.modal_surface)
-        .border_1()
-        .border_color(t.border_strong)
+        .rounded(px(16.0))
         .shadow(t.modal_shadow())
         .flex()
         .flex_col()
         .gap_0p5()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
             cx.stop_propagation();
-        });
+        })
+        .child(squircle_surface(
+            16.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ));
 
     for m in methods {
         let is_selected = m.id == active.id;
@@ -549,11 +551,14 @@ fn render_merge_dropdown_overlay(
         menu = menu.child(
             div()
                 .id(SharedString::from(format!("merge-opt-{}", m.id)))
+                .relative()
                 .cursor_pointer()
                 .px_2p5()
                 .py_2()
-                .rounded_md()
-                .bg(if is_selected { t.surface_alt } else { t.surface })
+                .rounded(px(10.0))
+                .when(is_selected, |s| {
+                    s.child(squircle_surface(10.0, t.surface_alt, crate::theme::TRANSPARENT, None))
+                })
                 .hover(move |s| s.bg(t.surface_hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(v) = this.detail.as_mut() {
@@ -741,16 +746,15 @@ fn render_pr_header(
         )
     };
 
-    // Apple Liquid Glass split merge capsule: directional tinted gradient + specular rim + lift shadow
+    // Apple Liquid Glass split merge capsule: directional tinted gradient + continuous squircle rim + lift shadow
     let merge_btn = div()
+        .relative()
         .h(px(30.0))
-        .rounded_full()
-        .bg(btn_bg)
-        .border_1()
-        .border_color(btn_border)
+        .rounded(px(15.0))
         .shadow(btn_shadow)
         .flex()
         .items_center()
+        .child(squircle_surface(15.0, btn_bg, btn_border, None))
         .child(
             div()
                 .id("pr-merge-btn")
@@ -1475,16 +1479,20 @@ fn render_comment_card(
             .gap_3()
     } else {
         div()
+            .relative()
             .w_full()
             .px_4()
             .py(px(12.0))
-            .rounded_lg()
-            .bg(th.surface)
-            .border_1()
-            .border_color(if highlighted { th.accent } else { th.divider })
+            .rounded(px(12.0))
             .flex()
             .flex_col()
             .gap(px(6.0))
+            .child(squircle_surface(
+                12.0,
+                th.surface,
+                if highlighted { th.accent } else { th.divider },
+                None,
+            ))
     };
 
     card = card
@@ -1695,15 +1703,18 @@ fn render_thread_item(
     let mut card = div()
         .w_full()
         .relative()
-        .rounded_lg()
-        .bg(current_theme().surface)
-        .border_1()
-        .border_color(if highlighted {
-            current_theme().accent
-        } else {
-            current_theme().divider
-        })
+        .rounded(px(12.0))
         .overflow_hidden()
+        .child(squircle_surface(
+            12.0,
+            current_theme().surface,
+            if highlighted {
+                current_theme().accent
+            } else {
+                current_theme().divider
+            },
+            None,
+        ))
         .child(
             div()
                 .px_4()
@@ -3075,16 +3086,20 @@ fn render_gallery_modal(
         .child(
             div()
                 .id("gallery-card")
+                .relative()
                 .on_click(|_, _, _| {})
                 .p_4()
-                .rounded_xl()
-                .bg(current_theme().modal_surface)
-                .border_1()
-                .border_color(current_theme().border_strong)
+                .rounded(px(20.0))
                 .shadow(current_theme().modal_shadow())
                 .flex()
                 .flex_col()
                 .gap_3()
+                .child(squircle_surface(
+                    20.0,
+                    current_theme().modal_surface,
+                    current_theme().border_strong,
+                    Some(current_theme().pane_top_highlight()),
+                ))
                 .child(
                     div()
                         .flex()
@@ -3195,22 +3210,29 @@ fn render_pr_footer(
                 )
                 .child(
                     div()
+                        .relative()
                         .h(px(17.0))
                         .min_w(px(17.0))
                         .px(px(4.5))
-                        .rounded(px(4.5))
-                        .bg(t.keycap_fill())
-                        .border_1()
-                        .border_color(t.keycap_border())
+                        .rounded(px(5.0))
                         .shadow(t.keycap_shadow())
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(10.0))
-                        .line_height(px(11.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(t.muted)
-                        .child(k),
+                        .child(squircle_surface(
+                            5.0,
+                            t.keycap_fill(),
+                            t.keycap_border(),
+                            None,
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .line_height(px(11.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.muted)
+                                .child(k),
+                        ),
                 ),
         );
     }

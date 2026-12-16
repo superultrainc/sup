@@ -100,21 +100,90 @@ const BACKDROP_ID: &str = "sup-material-backdrop";
 #[cfg(target_os = "macos")]
 const SHELL_TINT_ID: &str = "sup-shell-tint";
 #[cfg(target_os = "macos")]
+const PANE_HOST_IDS: [&str; 2] = ["sup-pane-host-0", "sup-pane-host-1"];
+#[cfg(target_os = "macos")]
+const PANE_CLIP_IDS: [&str; 2] = ["sup-pane-clip-0", "sup-pane-clip-1"];
+#[cfg(target_os = "macos")]
 const PANE_GLASS_IDS: [&str; 2] = ["sup-pane-glass-0", "sup-pane-glass-1"];
+#[cfg(target_os = "macos")]
+const PANE_BODY_IDS: [&str; 2] = ["sup-pane-body-0", "sup-pane-body-1"];
 
 #[cfg(target_os = "macos")]
 fn find_subview_by_id(
-    content_view: &objc2_app_kit::NSView,
+    parent: &objc2_app_kit::NSView,
     id: &str,
 ) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
     use objc2::msg_send;
     use objc2::rc::Retained;
     use objc2_foundation::NSString;
 
-    content_view.subviews().iter().find(|v| {
+    parent.subviews().iter().find(|v| {
         let cur: Option<Retained<NSString>> = unsafe { msg_send![&*v, identifier] };
         cur.is_some_and(|s| s.to_string() == id)
     })
+}
+
+#[cfg(target_os = "macos")]
+fn set_layer_bg(view: &objc2_app_kit::NSView, c: gpui::Rgba) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSColor;
+
+    let ns = NSColor::colorWithSRGBRed_green_blue_alpha(
+        c.r as f64, c.g as f64, c.b as f64, c.a as f64,
+    );
+    view.setWantsLayer(true);
+    unsafe {
+        let cg: *mut AnyObject = msg_send![&*ns, CGColor];
+        let layer: *mut AnyObject = msg_send![view, layer];
+        if !layer.is_null() {
+            let _: () = msg_send![layer, setBackgroundColor: cg];
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn configure_pane_host_shadow(host: &objc2_app_kit::NSView, is_dark: bool) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSColor;
+    use objc2_foundation::NSSize;
+
+    host.setWantsLayer(true);
+    let black = NSColor::colorWithSRGBRed_green_blue_alpha(0.0, 0.0, 0.0, 1.0);
+    let opacity: f32 = if is_dark { 0.22 } else { 0.06 };
+    let radius: f64 = if is_dark { 4.5 } else { 5.0 };
+    // Negative Y in non-flipped AppKit CALayer casts strictly downward (zero upward shadow halo).
+    let offset = NSSize::new(0.0, -2.0);
+    unsafe {
+        let cg_black: *mut AnyObject = msg_send![&*black, CGColor];
+        let layer: *mut AnyObject = msg_send![host, layer];
+        if !layer.is_null() {
+            let _: () = msg_send![layer, setMasksToBounds: false];
+            let _: () = msg_send![layer, setShadowColor: cg_black];
+            let _: () = msg_send![layer, setShadowOpacity: opacity];
+            let _: () = msg_send![layer, setShadowRadius: radius];
+            let _: () = msg_send![layer, setShadowOffset: offset];
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn configure_continuous_clip(clip: &objc2_app_kit::NSView, radius: f64) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSString;
+
+    clip.setWantsLayer(true);
+    let curve = NSString::from_str("continuous");
+    unsafe {
+        let layer: *mut AnyObject = msg_send![clip, layer];
+        if !layer.is_null() {
+            let _: () = msg_send![layer, setMasksToBounds: true];
+            let _: () = msg_send![layer, setCornerRadius: radius];
+            let _: () = msg_send![layer, setCornerCurve: &*curve];
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -153,10 +222,15 @@ fn sync_window_material_views(
         }
     };
 
+    // Clean up any legacy unhosted glass views from earlier builds.
+    for id in PANE_GLASS_IDS {
+        remove_id(id);
+    }
+
     if !mat.is_glass() {
         remove_id(BACKDROP_ID);
         remove_id(SHELL_TINT_ID);
-        for id in PANE_GLASS_IDS {
+        for id in PANE_HOST_IDS {
             remove_id(id);
         }
         return;
@@ -172,8 +246,6 @@ fn sync_window_material_views(
     };
 
     // 1. Bottom-most behind-window blur backdrop (frosted outer window shell, matching Rex).
-    // When native pane glass is active, keep the outer window as clean NSVisualEffectView blur
-    // so the floating NSGlassEffectView panes render full-strength refraction & lensing above it.
     let backdrop = if let Some(existing) = find_subview_by_id(&content_view, BACKDROP_ID) {
         let is_vfx = existing
             .class()
@@ -217,7 +289,7 @@ fn sync_window_material_views(
 
     if !use_native_pane {
         remove_id(SHELL_TINT_ID);
-        for id in PANE_GLASS_IDS {
+        for id in PANE_HOST_IDS {
             remove_id(id);
         }
         return;
@@ -225,19 +297,11 @@ fn sync_window_material_views(
 
     // 2. Translucent Rex theme wash for the outer window shell — positioned ABOVE backdrop
     // and BELOW the floating NSGlassEffectView panes so it never dulls the glass panes' bevels.
-    let shell_c = theme.shell_wash_color();
-    let shell_ns = NSColor::colorWithSRGBRed_green_blue_alpha(
-        shell_c.r as f64,
-        shell_c.g as f64,
-        shell_c.b as f64,
-        shell_c.a as f64,
-    );
     let shell_tint = if let Some(existing) = find_subview_by_id(&content_view, SHELL_TINT_ID) {
         existing
     } else {
         let view = NSView::initWithFrame(NSView::alloc(mtm), bounds);
         view.setAutoresizingMask(mask);
-        view.setWantsLayer(true);
         let tag = NSString::from_str(SHELL_TINT_ID);
         unsafe {
             let _: () = msg_send![&*view, setIdentifier: &*tag];
@@ -249,18 +313,14 @@ fn sync_window_material_views(
         );
         view
     };
-    shell_tint.setWantsLayer(true);
-    unsafe {
-        let cg: *mut AnyObject = msg_send![&*shell_ns, CGColor];
-        let layer: *mut AnyObject = msg_send![&*shell_tint, layer];
-        if !layer.is_null() {
-            let _: () = msg_send![layer, setBackgroundColor: cg];
-        }
-    }
+    set_layer_bg(&shell_tint, theme.shell_wash_color());
 
-    // 3. Genuine macOS NSGlassEffectView floating panes — positioned ABOVE shell_tint and BELOW
-    // GPUIView so macOS renders authentic Liquid Glass refraction, corner lensing, double-hairline
-    // specular bevels, and ambient cast shadows in lockstep with GPUI's layout.
+    // 3. Genuine macOS NSGlassEffectView floating panes inside continuous-squircle clip hosts:
+    //    - `sup-pane-host-i`: casts ONLY Rex's subtle downward grounding shadow (zero upward halo)
+    //    - `sup-pane-clip-i`: clips NSGlassEffectView's oversized default halo shadow cleanly at 20pt
+    //    - `sup-pane-glass-i`: NSGlassEffectView with full-alpha theme tintColor + theme-tinted
+    //      `contentView` so the pane clearly blends the active Rex theme while preserving 100%
+    //      of Apple's Liquid Glass specular rim, dark groove, and corner refraction!
     let glass_style: isize = match mat.kind {
         MaterialKind::LiquidGlassClear => 1,
         _ => 0,
@@ -272,15 +332,32 @@ fn sync_window_material_views(
         pane_c.b as f64,
         pane_c.a as f64,
     );
+    let body_c = theme.pane_interior_tint();
 
     let mut anchor = shell_tint;
     if let Some(cls) = glass_cls {
-        for id in PANE_GLASS_IDS {
-            let pane_view = if let Some(existing) = find_subview_by_id(&content_view, id) {
+        for idx in 0..PANE_HOST_IDS.len() {
+            let host = if let Some(existing) = find_subview_by_id(&content_view, PANE_HOST_IDS[idx])
+            {
                 existing
             } else {
                 let zero = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0));
-                let created: Option<Retained<NSView>> = unsafe {
+                let host = NSView::initWithFrame(NSView::alloc(mtm), zero);
+                let host_tag = NSString::from_str(PANE_HOST_IDS[idx]);
+                unsafe {
+                    let _: () = msg_send![&*host, setIdentifier: &*host_tag];
+                }
+                host.setHidden(true);
+
+                let clip = NSView::initWithFrame(NSView::alloc(mtm), zero);
+                clip.setAutoresizingMask(mask);
+                let clip_tag = NSString::from_str(PANE_CLIP_IDS[idx]);
+                unsafe {
+                    let _: () = msg_send![&*clip, setIdentifier: &*clip_tag];
+                }
+                configure_continuous_clip(&clip, 20.0);
+
+                let glass_opt: Option<Retained<NSView>> = unsafe {
                     let raw: *mut AnyObject = msg_send![cls, alloc];
                     let raw: *mut AnyObject = msg_send![raw, initWithFrame: zero];
                     if raw.is_null() {
@@ -289,26 +366,48 @@ fn sync_window_material_views(
                         Some(Retained::from_raw(raw.cast::<NSView>()).unwrap())
                     }
                 };
-                let Some(view) = created else {
+                let Some(glass) = glass_opt else {
                     continue;
                 };
-                let tag = NSString::from_str(id);
+                glass.setAutoresizingMask(mask);
+                let glass_tag = NSString::from_str(PANE_GLASS_IDS[idx]);
                 unsafe {
-                    let _: () = msg_send![&*view, setIdentifier: &*tag];
+                    let _: () = msg_send![&*glass, setIdentifier: &*glass_tag];
                 }
-                view.setHidden(true);
+
+                // Embed theme-tinted contentView inside NSGlassEffectView per Apple's NSGlassEffectView.h
+                let body = NSView::initWithFrame(NSView::alloc(mtm), zero);
+                body.setAutoresizingMask(mask);
+                let body_tag = NSString::from_str(PANE_BODY_IDS[idx]);
+                unsafe {
+                    let _: () = msg_send![&*body, setIdentifier: &*body_tag];
+                    let _: () = msg_send![&*glass, setContentView: &*body];
+                }
+
+                clip.addSubview(&glass);
+                host.addSubview(&clip);
                 content_view.addSubview_positioned_relativeTo(
-                    &view,
+                    &host,
                     NSWindowOrderingMode::Above,
                     Some(&anchor),
                 );
-                view
+                host
             };
-            unsafe {
-                let _: () = msg_send![&*pane_view, setStyle: glass_style];
-                let _: () = msg_send![&*pane_view, setTintColor: &*pane_tint];
+
+            configure_pane_host_shadow(&host, theme.is_dark);
+            if let Some(clip) = find_subview_by_id(&host, PANE_CLIP_IDS[idx])
+                && let Some(glass) = find_subview_by_id(&clip, PANE_GLASS_IDS[idx])
+            {
+                unsafe {
+                    let _: () = msg_send![&*glass, setStyle: glass_style];
+                    let _: () = msg_send![&*glass, setTintColor: &*pane_tint];
+                    let body: Option<Retained<NSView>> = msg_send![&*glass, contentView];
+                    if let Some(body) = body {
+                        set_layer_bg(&body, body_c);
+                    }
+                }
             }
-            anchor = pane_view;
+            anchor = host;
         }
     }
 }
@@ -349,7 +448,7 @@ pub fn update_native_pane_glass(
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    if slot >= PANE_GLASS_IDS.len() || !has_native_pane_glass() {
+    if slot >= PANE_HOST_IDS.len() || !has_native_pane_glass() {
         return;
     }
     let Some(mtm) = MainThreadMarker::new() else {
@@ -370,11 +469,11 @@ pub fn update_native_pane_glass(
     };
 
     // Lazily ensure native material subviews exist even on Frame 0 before async startup completes.
-    if find_subview_by_id(&content_view, PANE_GLASS_IDS[slot]).is_none() {
+    if find_subview_by_id(&content_view, PANE_HOST_IDS[slot]).is_none() {
         sync_window_material_views(&win, mtm);
     }
 
-    let Some(pane_view) = find_subview_by_id(&content_view, PANE_GLASS_IDS[slot]) else {
+    let Some(host) = find_subview_by_id(&content_view, PANE_HOST_IDS[slot]) else {
         return;
     };
 
@@ -389,6 +488,7 @@ pub fn update_native_pane_glass(
         cb.size.height - (by + bh)
     };
     let rect = NSRect::new(NSPoint::new(bx, ns_y), NSSize::new(bw, bh));
+    let local = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(bw, bh));
     let alpha = opacity.clamp(0.0, 1.0) as f64;
     let hidden = alpha <= 0.005 || bw < 2.0 || bh < 2.0;
 
@@ -398,14 +498,21 @@ pub fn update_native_pane_glass(
             let _: () = msg_send![cat, begin];
             let _: () = msg_send![cat, setDisableActions: true];
         }
-        pane_view.setHidden(hidden);
+        host.setHidden(hidden);
         if !hidden {
-            pane_view.setFrame(rect);
-            pane_view.setAlphaValue(alpha);
-            let _: () = msg_send![&*pane_view, setCornerRadius: radius as f64];
+            host.setFrame(rect);
+            host.setAlphaValue(alpha);
+            if let Some(clip) = find_subview_by_id(&host, PANE_CLIP_IDS[slot]) {
+                clip.setFrame(local);
+                configure_continuous_clip(&clip, radius as f64);
+                if let Some(glass) = find_subview_by_id(&clip, PANE_GLASS_IDS[slot]) {
+                    glass.setFrame(local);
+                    let _: () = msg_send![&*glass, setCornerRadius: radius as f64];
+                }
+            }
         }
         if active_count <= 1 && slot == 0 {
-            if let Some(other) = find_subview_by_id(&content_view, PANE_GLASS_IDS[1]) {
+            if let Some(other) = find_subview_by_id(&content_view, PANE_HOST_IDS[1]) {
                 other.setHidden(true);
             }
         }

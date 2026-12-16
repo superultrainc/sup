@@ -12,3 +12,4 @@ sup
 
 # Local config
 .claude/
+/target

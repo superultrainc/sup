@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["gpui"]
+
+[profile.dev]
+# gpui is slow unoptimized; keep our crate fast to rebuild and deps fast to run.
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+# Size-optimize all third-party crates while keeping sup-gpui & gpui core at full opt-level = 3.
+[profile.release.package."*"]
+opt-level = "z"
+[profile.release.package.gpui]
+opt-level = 3

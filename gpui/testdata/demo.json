@@ -31,7 +31,7 @@
           "nodes": [
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "state": "APPROVED"
             },
@@ -256,7 +256,7 @@
             },
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "body": "just tried this on slack + obsidian, feels way snappier than the clipboard path. one tiny thing: if I hit Cmd+C *immediately* after releasing hotkey does the 120ms restore still win?",
               "bodyHTML": "",
@@ -276,7 +276,7 @@
           "nodes": [
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "state": "APPROVED",
               "body": "Tested on macOS 26.2 with Safari, Slack, Cursor, and Linear. The `changeCount` check before restoring NSPasteboard fixes the clipboard clobber we saw last week. Ship it.",
@@ -308,7 +308,7 @@
                 "nodes": [
                   {
                     "author": {
-                      "login": "asutherland"
+                      "login": "aparker"
                     },
                     "body": "Should we also verify `ourChangeCount != changeCountBefore` in case `clearContents()` somehow failed on a locked pasteboard?",
                     "bodyHTML": "",
@@ -1385,7 +1385,7 @@
         "additions": 3,
         "deletions": 1,
         "author": {
-          "login": "asutherland"
+          "login": "aparker"
         },
         "repository": {
           "name": "kestrel-desktop",
@@ -1422,7 +1422,7 @@
         "isDraft": false,
         "createdAt": "2026-12-15T09:04:00-05:00",
         "author": {
-          "login": "asutherland"
+          "login": "aparker"
         },
         "baseRefName": "main",
         "headRefName": "hotfix/excel-utf8-panic",
@@ -1458,7 +1458,7 @@
         "assignees": {
           "nodes": [
             {
-              "login": "asutherland"
+              "login": "aparker"
             }
           ]
         },
@@ -1470,9 +1470,9 @@
                 "messageHeadline": "use String::from_utf8_lossy instead of from_utf8().unwrap()",
                 "committedDate": "2026-12-15T20:50:00-05:00",
                 "author": {
-                  "name": "asutherland",
+                  "name": "aparker",
                   "user": {
-                    "login": "asutherland"
+                    "login": "aparker"
                   }
                 },
                 "statusCheckRollup": {
@@ -2233,7 +2233,7 @@
           "nodes": [
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             }
           ]
@@ -2242,7 +2242,7 @@
           "nodes": [
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "state": "CHANGES_REQUESTED"
             }
@@ -2340,7 +2340,7 @@
           "nodes": [
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             }
           ]
@@ -2434,7 +2434,7 @@
           "nodes": [
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "state": "CHANGES_REQUESTED",
               "body": "Needs rebase onto `main` after #1421, and the NSStatusItem redraws at 60Hz even when idle \u2014 please gate on `isRecording`.",
@@ -2904,7 +2904,7 @@
             },
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             }
           ]
@@ -3005,7 +3005,7 @@
             },
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             }
           ]
@@ -3506,14 +3506,14 @@
       "pr": {
         "number": 1405,
         "title": "fix(sparkle): don't prompt for restart while a recording is active",
-        "headRefName": "asutherland/defer-sparkle-update",
+        "headRefName": "aparker/defer-sparkle-update",
         "headRefOid": "b2122e1",
         "updatedAt": "2026-12-15T13:05:00-05:00",
         "isDraft": false,
         "additions": 64,
         "deletions": 18,
         "author": {
-          "login": "asutherland"
+          "login": "aparker"
         },
         "repository": {
           "name": "kestrel-desktop",
@@ -3548,10 +3548,10 @@
         "isDraft": false,
         "createdAt": "2026-12-15T01:40:00-05:00",
         "author": {
-          "login": "asutherland"
+          "login": "aparker"
         },
         "baseRefName": "main",
-        "headRefName": "asutherland/defer-sparkle-update",
+        "headRefName": "aparker/defer-sparkle-update",
         "additions": 64,
         "deletions": 18,
         "changedFiles": 3,
@@ -3582,7 +3582,7 @@
         "assignees": {
           "nodes": [
             {
-              "login": "asutherland"
+              "login": "aparker"
             }
           ]
         },
@@ -3594,9 +3594,9 @@
                 "messageHeadline": "don't prompt for restart while a recording is active",
                 "committedDate": "2026-12-15T12:25:00-05:00",
                 "author": {
-                  "name": "asutherland",
+                  "name": "aparker",
                   "user": {
-                    "login": "asutherland"
+                    "login": "aparker"
                   }
                 },
                 "statusCheckRollup": {
@@ -3610,9 +3610,9 @@
                 "messageHeadline": "address feedback + fmt",
                 "committedDate": "2026-12-15T12:57:00-05:00",
                 "author": {
-                  "name": "asutherland",
+                  "name": "aparker",
                   "user": {
-                    "login": "asutherland"
+                    "login": "aparker"
                   }
                 },
                 "statusCheckRollup": {
@@ -3753,7 +3753,7 @@
           "nodes": [
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             }
           ]
@@ -3849,7 +3849,7 @@
           "nodes": [
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             }
           ]
@@ -4841,7 +4841,7 @@
           "nodes": [
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             },
             {
@@ -4942,7 +4942,7 @@
           "nodes": [
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             },
             {
@@ -11337,7 +11337,7 @@
           "nodes": [
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "state": "APPROVED"
             }
@@ -11511,7 +11511,7 @@
           "nodes": [
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "state": "APPROVED",
               "body": "lgtm",
@@ -11553,7 +11553,7 @@
           "nodes": [
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             },
             {
@@ -11567,7 +11567,7 @@
           "nodes": [
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "state": "COMMENTED"
             }
@@ -11661,7 +11661,7 @@
           "nodes": [
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             },
             {
@@ -11752,7 +11752,7 @@
           "nodes": [
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "state": "COMMENTED",
               "body": "Tested on my 38k-row DB \u2014 search went from 920ms to 4ms!! One question on migration time on first launch.",
@@ -11771,14 +11771,14 @@
       "pr": {
         "number": 1381,
         "title": "fix(shortcuts): don't swallow Cmd+Space when Spotlight remapped to Option+Space",
-        "headRefName": "asutherland/fix-opt-space-conflict",
+        "headRefName": "aparker/fix-opt-space-conflict",
         "headRefOid": "b211e0f",
         "updatedAt": "2026-12-11T16:19:00-05:00",
         "isDraft": false,
         "additions": 45,
         "deletions": 16,
         "author": {
-          "login": "asutherland"
+          "login": "aparker"
         },
         "repository": {
           "name": "kestrel-desktop",
@@ -11812,10 +11812,10 @@
         "isDraft": false,
         "createdAt": "2026-12-11T05:18:00-05:00",
         "author": {
-          "login": "asutherland"
+          "login": "aparker"
         },
         "baseRefName": "main",
-        "headRefName": "asutherland/fix-opt-space-conflict",
+        "headRefName": "aparker/fix-opt-space-conflict",
         "additions": 45,
         "deletions": 16,
         "changedFiles": 1,
@@ -11846,7 +11846,7 @@
         "assignees": {
           "nodes": [
             {
-              "login": "asutherland"
+              "login": "aparker"
             }
           ]
         },
@@ -11858,9 +11858,9 @@
                 "messageHeadline": "don't swallow Cmd+Space when Spotlight remapped to Option+Space",
                 "committedDate": "2026-12-11T15:39:00-05:00",
                 "author": {
-                  "name": "asutherland",
+                  "name": "aparker",
                   "user": {
-                    "login": "asutherland"
+                    "login": "aparker"
                   }
                 },
                 "statusCheckRollup": {
@@ -11874,9 +11874,9 @@
                 "messageHeadline": "add regression test",
                 "committedDate": "2026-12-11T16:11:00-05:00",
                 "author": {
-                  "name": "asutherland",
+                  "name": "aparker",
                   "user": {
-                    "login": "asutherland"
+                    "login": "aparker"
                   }
                 },
                 "statusCheckRollup": {
@@ -12641,7 +12641,7 @@
           "nodes": [
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "state": "APPROVED"
             }
@@ -12820,7 +12820,7 @@
           "nodes": [
             {
               "author": {
-                "login": "asutherland"
+                "login": "aparker"
               },
               "state": "APPROVED",
               "body": "nice catch",
@@ -13300,7 +13300,7 @@
           "nodes": [
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             }
           ]
@@ -13396,7 +13396,7 @@
           "nodes": [
             {
               "requestedReviewer": {
-                "login": "asutherland"
+                "login": "aparker"
               }
             }
           ]

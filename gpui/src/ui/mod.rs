@@ -742,7 +742,7 @@ impl SupApp {
                 }
             }
             if let Some(id) = preview_id {
-                self.apply_rex_theme(id, false, cx);
+                self.apply_theme(id, false, cx);
             } else if changed {
                 cx.notify();
             }
@@ -2927,7 +2927,7 @@ impl SupApp {
             PaletteAction::OpenGallery => self.open_gallery(cx),
             PaletteAction::OpenThemePicker => self.open_theme_modal(cx),
             PaletteAction::OpenFontPicker(target) => self.open_font_modal(target, cx),
-            PaletteAction::SelectTheme(id) => self.apply_rex_theme(id, true, cx),
+            PaletteAction::SelectTheme(id) => self.apply_theme(id, true, cx),
             PaletteAction::SelectMaterial(id) => {
                 if let Some(mat) = crate::theme::set_material_by_id(id) {
                     crate::macos_app::apply_material_to_windows(cx);
@@ -2993,12 +2993,12 @@ impl SupApp {
         cx.notify();
     }
 
-    pub fn apply_rex_theme(&mut self, id: &str, close_modal: bool, cx: &mut Context<Self>) {
+    pub fn apply_theme(&mut self, id: &str, close_modal: bool, cx: &mut Context<Self>) {
         let was_dark = current_theme().is_dark;
         if let Some(next) = set_theme_by_id(id) {
             if next.is_dark != was_dark {
                 crate::macos_app::sync_macos_appearance(next.is_dark);
-                // Re-highlight diffs when switching between Dark and Light Rex themes
+                // Re-highlight diffs when switching between Dark and Light themes
                 self.patch_cache.clear();
                 for entry in self.pr_cache.values_mut() {
                     entry.files = None;
@@ -3033,7 +3033,7 @@ impl SupApp {
 
     pub fn cancel_theme_modal(&mut self, cx: &mut Context<Self>) {
         if let Some(tm) = self.theme_modal.take() {
-            self.apply_rex_theme(&tm.previous_id, false, cx);
+            self.apply_theme(&tm.previous_id, false, cx);
             crate::app_icon::sync_app_icon_to_theme(true);
         }
         cx.notify();
@@ -3056,17 +3056,17 @@ impl SupApp {
                     // If filtered while browsing, Esc clears the filter before reverting/closing
                     tm.input.clear();
                     let cur = current_theme();
-                    tm.cursor = crate::theme::REX_THEMES
+                    tm.cursor = crate::theme::THEMES
                         .iter()
                         .position(|s| s.id == cur.id)
                         .unwrap_or(0);
-                    preview_id = Some(crate::theme::REX_THEMES[tm.cursor].id);
+                    preview_id = Some(crate::theme::THEMES[tm.cursor].id);
                     handled_locally = true;
                 }
             }
             if handled_locally {
                 if let Some(id) = preview_id {
-                    self.apply_rex_theme(id, false, cx);
+                    self.apply_theme(id, false, cx);
                 } else {
                     cx.notify();
                 }
@@ -3082,7 +3082,7 @@ impl SupApp {
                     .map(|s| s.id)
             });
             if let Some(id) = pick {
-                self.apply_rex_theme(id, true, cx);
+                self.apply_theme(id, true, cx);
             } else {
                 self.theme_modal = None;
                 cx.notify();
@@ -3191,7 +3191,7 @@ impl SupApp {
             }
         }
         if let Some(id) = preview_id {
-            self.apply_rex_theme(id, false, cx);
+            self.apply_theme(id, false, cx);
         } else {
             cx.notify();
         }
@@ -4284,8 +4284,8 @@ impl Render for SupApp {
 fn demo_candidates() -> Vec<ReviewerCandidate> {
     vec![
         ReviewerCandidate {
-            id: "asutherland".into(),
-            name: "Austen Sutherland".into(),
+            id: "aparker".into(),
+            name: "Alex Parker".into(),
             team: false,
             suggested: true,
         },

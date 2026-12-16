@@ -1,4 +1,4 @@
-//! Complete Rex theme system: all 34 built-in Rex themes (21 Dark + 13 Light),
+//! Built-in theme system: 34 themes (21 Dark + 13 Light),
 //! defaulting to Cinder Peak with runtime switching and `~/.cache/sup/theme` persistence.
 
 use std::fs;
@@ -39,7 +39,7 @@ pub fn with_alpha(c: Rgba, a: f32) -> Rgba {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct RexThemeSpec {
+pub struct ThemeSpec {
     pub id: &'static str,
     pub name: &'static str,
     pub is_dark: bool,
@@ -55,7 +55,7 @@ pub struct RexThemeSpec {
     pub cyan: u32,
 }
 
-impl RexThemeSpec {
+impl ThemeSpec {
     /// Preview swatch palette dots for the Theme Picker modal.
     pub fn swatch_dots(&self) -> [Rgba; 6] {
         [
@@ -69,10 +69,10 @@ impl RexThemeSpec {
     }
 }
 
-/// All 34 built-in Rex themes (21 Dark + 13 Light), sampled directly from Rex's palette cards.
-pub const REX_THEMES: &[RexThemeSpec] = &[
+/// All 34 built-in themes (21 Dark + 13 Light).
+pub const THEMES: &[ThemeSpec] = &[
     // --- Dark Mode (21) ---
-    RexThemeSpec {
+    ThemeSpec {
         id: "cinder-peak",
         name: "Cinder Peak",
         is_dark: true,
@@ -87,7 +87,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xc56c88,
         cyan: 0x8ba79e,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "cobalt-foundry",
         name: "Cobalt Foundry",
         is_dark: true,
@@ -102,7 +102,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x8f7ac7,
         cyan: 0x5caac2,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "ember-hollow",
         name: "Ember Hollow",
         is_dark: true,
@@ -117,7 +117,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xba7d85,
         cyan: 0x8ba696,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "heliotrope-haze",
         name: "Heliotrope Haze",
         is_dark: true,
@@ -132,7 +132,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xb973f5,
         cyan: 0x68cae5,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "ink-meridian",
         name: "Ink Meridian",
         is_dark: true,
@@ -147,7 +147,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x987adc,
         cyan: 0x6aaccb,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "midnight-tundra",
         name: "Midnight Tundra",
         is_dark: true,
@@ -162,7 +162,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x9580be,
         cyan: 0x73abaf,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "misty-forest",
         name: "Misty Forest",
         is_dark: true,
@@ -177,7 +177,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x9988af,
         cyan: 0x7caa96,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "moss-cathedral",
         name: "Moss Cathedral",
         is_dark: true,
@@ -192,7 +192,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x947cb3,
         cyan: 0x6db095,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "neon-arcade",
         name: "Neon Arcade",
         is_dark: true,
@@ -207,7 +207,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xb568f6,
         cyan: 0x45d2e1,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "nocturne-rose",
         name: "Nocturne Rose",
         is_dark: true,
@@ -222,7 +222,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xbb79b7,
         cyan: 0x83ada8,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "oxblood-library",
         name: "Oxblood Library",
         is_dark: true,
@@ -237,7 +237,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xad7387,
         cyan: 0x87a495,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "petrol-lagoon",
         name: "Petrol Lagoon",
         is_dark: true,
@@ -252,7 +252,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x9080c4,
         cyan: 0x4bbdb2,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "phosphor-archive",
         name: "Phosphor Archive",
         is_dark: true,
@@ -267,7 +267,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x90c865,
         cyan: 0x65d8a4,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "polar-aurora",
         name: "Polar Aurora",
         is_dark: true,
@@ -282,7 +282,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x9a7ce9,
         cyan: 0x54cdd4,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "roasted-umber",
         name: "Roasted Umber",
         is_dark: true,
@@ -297,7 +297,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xa77f88,
         cyan: 0x89a086,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "saffron-nightfall",
         name: "Saffron Nightfall",
         is_dark: true,
@@ -312,7 +312,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xa97cb5,
         cyan: 0x74aca3,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "silver-point-dark",
         name: "Silver Point Dark",
         is_dark: true,
@@ -327,7 +327,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xb0b0b0,
         cyan: 0x9e9e9e,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "sonoran-dusk",
         name: "Sonoran Dusk",
         is_dark: true,
@@ -342,7 +342,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xad7e97,
         cyan: 0x89a992,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "static-noir",
         name: "Static Noir",
         is_dark: true,
@@ -357,7 +357,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xbc8cc7,
         cyan: 0x7ac8cd,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "velvet-dusk",
         name: "Velvet Dusk",
         is_dark: true,
@@ -372,7 +372,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0xa67fe0,
         cyan: 0x7eafbd,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "whitby-bay",
         name: "Whitby Bay",
         is_dark: true,
@@ -388,7 +388,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         cyan: 0x9bdeed,
     },
     // --- Light Mode (13) ---
-    RexThemeSpec {
+    ThemeSpec {
         id: "merino-light",
         name: "Merino Light",
         is_dark: false,
@@ -403,7 +403,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x6e46db,
         cyan: 0x316e7e,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "alpine-milk",
         name: "Alpine Milk",
         is_dark: false,
@@ -418,7 +418,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x7856a3,
         cyan: 0x3f869e,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "buttercream-diner",
         name: "Buttercream Diner",
         is_dark: false,
@@ -433,7 +433,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x8b4c81,
         cyan: 0x397e72,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "coastal-linen",
         name: "Coastal Linen",
         is_dark: false,
@@ -448,7 +448,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x7a508d,
         cyan: 0x3f86a6,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "glacier-mint",
         name: "Glacier Mint",
         is_dark: false,
@@ -463,7 +463,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x724f9f,
         cyan: 0x328b87,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "lavender-postcard",
         name: "Lavender Postcard",
         is_dark: false,
@@ -478,7 +478,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x764dab,
         cyan: 0x447792,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "newsprint-fog",
         name: "Newsprint Fog",
         is_dark: false,
@@ -493,7 +493,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x755773,
         cyan: 0x4a7470,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "orchard-breeze",
         name: "Orchard Breeze",
         is_dark: false,
@@ -508,7 +508,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x7f4c92,
         cyan: 0x3c816e,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "peach-veranda",
         name: "Peach Veranda",
         is_dark: false,
@@ -523,7 +523,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x894a84,
         cyan: 0x3a816c,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "porcelain-morning",
         name: "Porcelain Morning",
         is_dark: false,
@@ -538,7 +538,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x744a9e,
         cyan: 0x3a7683,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "silver-point-light",
         name: "Silver Point Light",
         is_dark: false,
@@ -553,7 +553,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x5e5e5e,
         cyan: 0x525252,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "sunlit-parchment",
         name: "Sunlit Parchment",
         is_dark: false,
@@ -568,7 +568,7 @@ pub const REX_THEMES: &[RexThemeSpec] = &[
         magenta: 0x804d82,
         cyan: 0x367266,
     },
-    RexThemeSpec {
+    ThemeSpec {
         id: "terracotta-noon",
         name: "Terracotta Noon",
         is_dark: false,
@@ -651,7 +651,7 @@ pub struct Theme {
 }
 
 impl Theme {
-    pub fn from_spec(s: &RexThemeSpec) -> Self {
+    pub fn from_spec(s: &ThemeSpec) -> Self {
         let bg = hex(s.bg);
         let fg = hex(s.fg);
         let pill = hex(s.pill);
@@ -856,20 +856,20 @@ impl Theme {
     }
 }
 
-pub fn find_theme_spec(query: &str) -> Option<&'static RexThemeSpec> {
+pub fn find_theme_spec(query: &str) -> Option<&'static ThemeSpec> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return None;
     }
-    REX_THEMES
+    THEMES
         .iter()
         .find(|s| s.id == q || s.name.to_lowercase() == q)
         .or_else(|| {
             let slug = q.replace(' ', "-");
-            REX_THEMES.iter().find(|s| s.id == slug)
+            THEMES.iter().find(|s| s.id == slug)
         })
         .or_else(|| {
-            REX_THEMES
+            THEMES
                 .iter()
                 .find(|s| s.name.to_lowercase().contains(&q) || s.id.contains(&q))
         })
@@ -890,7 +890,7 @@ fn load_saved_theme() -> Theme {
     {
         return Theme::from_spec(spec);
     }
-    Theme::from_spec(&REX_THEMES[0])
+    Theme::from_spec(&THEMES[0])
 }
 
 /// Cached check for `SUP_SCREENSHOT` headless capture mode (avoids per-frame `getenv` scans).
@@ -920,13 +920,13 @@ fn active_theme_state() -> &'static RwLock<ActiveThemeState> {
     })
 }
 
-/// Returns the currently active Rex theme, pre-calibrated for the active macOS window material.
+/// Returns the currently active theme, pre-calibrated for the active macOS window material.
 #[inline]
 pub fn current_theme() -> Theme {
     active_theme_state().read().unwrap().calibrated
 }
 
-/// Switches the active Rex theme and persists the choice to `~/.cache/sup/theme`.
+/// Switches the active theme and persists the choice to `~/.cache/sup/theme`.
 pub fn set_theme_by_id(id: &str) -> Option<Theme> {
     let spec = find_theme_spec(id)?;
     let base = Theme::from_spec(spec);
@@ -943,7 +943,7 @@ pub fn set_theme_by_id(id: &str) -> Option<Theme> {
 }
 
 // ---------------------------------------------------------------------------
-// macOS Window Material (Rex-style Liquid Glass + Sequoia Frosted Glass)
+// macOS Window Material (Liquid Glass + Sequoia Frosted Glass)
 // ---------------------------------------------------------------------------
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -954,7 +954,7 @@ pub enum MaterialKind {
     LiquidGlassClear,
     /// Un-neutered macOS `NSVisualEffectView` (Sequoia frosted vibrancy + theme blend)
     FrostedGlass,
-    /// Fully opaque solid Rex theme
+    /// Fully opaque solid theme
     Opaque,
 }
 
@@ -963,7 +963,7 @@ pub struct WindowMaterialSpec {
     pub id: &'static str,
     pub name: &'static str,
     pub kind: MaterialKind,
-    /// Alpha of the Rex theme color wash drawn on top of the native macOS material.
+    /// Alpha of the theme color wash drawn on top of the native macOS material.
     pub dark_wash_alpha: f32,
     pub light_wash_alpha: f32,
     /// Alpha of the `NSGlassEffectView.tintColor` blended natively inside Apple's Liquid Glass.
@@ -1052,7 +1052,7 @@ fn load_saved_material() -> &'static WindowMaterialSpec {
     {
         return spec;
     }
-    &WINDOW_MATERIALS[0] // Default: Liquid Glass (Rex blendTheme + usesPaneGlass)
+    &WINDOW_MATERIALS[0] // Default: Liquid Glass
 }
 
 #[inline]
@@ -1082,7 +1082,7 @@ pub const TRANSPARENT: Rgba = Rgba {
 
 impl Theme {
     /// Adapts opaque surface & border tokens to luminous translucent glass surfaces
-    /// and etched hairlines whenever a macOS glass material is active (matching Rex).
+    /// and etched hairlines whenever a macOS glass material is active.
     pub fn calibrated_for_material(mut self, m: &WindowMaterialSpec) -> Self {
         if !m.is_glass() {
             return self;
@@ -1090,7 +1090,7 @@ impl Theme {
         let white = hex(0xffffff);
         let black = hex(0x000000);
         if self.is_dark {
-            // Harmonize glass surfaces with the active Rex theme's fg & pill tones (e.g. moss-tinted
+            // Harmonize glass surfaces with the active theme's fg & pill tones (e.g. moss-tinted
             // surfaces/dividers/rims in Moss Cathedral, never cold neutral gray).
             let ink = self.text;
             let tint_hi = mix(ink, self.pill, 0.30);
@@ -1149,9 +1149,7 @@ impl Theme {
         self
     }
 
-    /// Translucent theme wash color for the outer window shell — calibrated directly against Rex's
-    /// live Moss Cathedral side-by-side (`[29, 40, 42]` over blue sky, `[31, 42, 38]` over beach)
-    /// and Rex Light (`lum 225`) over macOS `NSVisualEffectMaterial::Sidebar`.
+    /// Translucent theme wash color for the outer window shell over macOS `NSVisualEffectMaterial::Sidebar`.
     pub fn shell_wash_color(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
@@ -1212,8 +1210,7 @@ impl Theme {
         self.shell_wash_color()
     }
 
-    /// Floating inset content pane background — calibrated directly against Rex's live Moss Cathedral
-    /// side-by-side (`[17..20, 26..27, 20..21]`) and Rex Light (`lum 245.6`).
+    /// Floating inset content pane background.
     pub fn pane_bg(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
@@ -1241,7 +1238,7 @@ impl Theme {
         with_alpha(base, a)
     }
 
-    /// Rex's crisp 1pt dark outer hairline groove immediately outside the bright glass bevel rim.
+    /// Crisp 1pt dark outer hairline groove immediately outside the bright glass bevel rim.
     pub fn pane_outer_groove(&self) -> Rgba {
         if !current_material().is_glass() {
             return TRANSPARENT;
@@ -1253,7 +1250,7 @@ impl Theme {
         }
     }
 
-    /// Rex's 1pt vertical side rim color (immediately inside the dark outer groove).
+    /// 1pt vertical side rim color (immediately inside the dark outer groove).
     pub fn pane_border(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
@@ -1266,7 +1263,7 @@ impl Theme {
         }
     }
 
-    /// Rex's 1pt top/bottom specular rim color (paired symmetrically on top & bottom continuous shoulders).
+    /// 1pt top/bottom specular rim color (paired symmetrically on top & bottom continuous shoulders).
     pub fn pane_top_highlight(&self) -> Rgba {
         if self.is_dark {
             with_alpha(mix(hex(0xffffff), self.text, 0.45), 0.165)
@@ -1275,7 +1272,7 @@ impl Theme {
         }
     }
 
-    /// Rex's calibrated 8pt symmetric top + bottom optical glass inner bevel glow intensity.
+    /// Calibrated 8pt symmetric top + bottom optical glass inner bevel glow intensity.
     pub fn pane_top_sheen(&self) -> Option<Rgba> {
         if !current_material().is_glass() || crate::macos_app::has_native_pane_glass() {
             return None;
@@ -1430,7 +1427,7 @@ impl Theme {
         }
     }
 
-    /// Rex-style directional gradient fill for lifted selected rows (theme-harmonized brighter top -> softer bottom).
+    /// Directional gradient fill for lifted selected rows (theme-harmonized brighter top -> softer bottom).
     pub fn row_selected_fill(&self) -> gpui::Background {
         let m = current_material();
         if !m.is_glass() {
@@ -1570,7 +1567,7 @@ impl Theme {
         self.glass_tinted_pill(base)
     }
 
-    /// Short-throw modal elevation (Superwhisper macOS reference) + top glass catch-light.
+    /// Short-throw modal elevation + top glass catch-light.
     pub fn modal_shadow(&self) -> Vec<gpui::BoxShadow> {
         let (a_main, a_tight, a_rim) = if self.is_dark {
             (0.50, 0.36, 0.22)
@@ -1675,7 +1672,7 @@ pub fn label_colors(hex_str: &str) -> (Rgba, Rgba) {
         return (t.badge_bg, t.text_secondary);
     };
     let raw = hex(v);
-    // Harmonize raw GitHub label colors softly toward the active Rex palette so labels never clash
+    // Harmonize raw GitHub label colors softly toward the active palette so labels never clash
     let c = mix(raw, t.purple, 0.35);
     if t.is_dark {
         let fg = mix(c, t.text_bright, 0.42);
@@ -1693,15 +1690,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_all_34_rex_themes_present_and_unique() {
-        assert_eq!(REX_THEMES.len(), 34);
-        let dark_count = REX_THEMES.iter().filter(|t| t.is_dark).count();
-        let light_count = REX_THEMES.iter().filter(|t| !t.is_dark).count();
+    fn test_all_34_themes_present_and_unique() {
+        assert_eq!(THEMES.len(), 34);
+        let dark_count = THEMES.iter().filter(|t| t.is_dark).count();
+        let light_count = THEMES.iter().filter(|t| !t.is_dark).count();
         assert_eq!(dark_count, 21);
         assert_eq!(light_count, 13);
 
         let mut ids = std::collections::HashSet::new();
-        for spec in REX_THEMES {
+        for spec in THEMES {
             assert!(ids.insert(spec.id), "duplicate theme id: {}", spec.id);
             let t = Theme::from_spec(spec);
             assert_eq!(t.name, spec.name);

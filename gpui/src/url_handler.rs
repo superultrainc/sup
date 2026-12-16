@@ -437,51 +437,51 @@ mod tests {
 
     #[test]
     fn test_parse_github_pr_urls_and_tabs() {
-        let link = parse_github_link("https://github.com/superultrainc/superwhisper-macos/pull/1289")
+        let link = parse_github_link("https://github.com/acme/desktop/pull/42")
             .expect("should parse PR url");
         match link {
             GithubLink::Pr { pr, tab } => {
-                assert_eq!(pr.slug(), "superultrainc/superwhisper-macos");
-                assert_eq!(pr.number, 1289);
+                assert_eq!(pr.slug(), "acme/desktop");
+                assert_eq!(pr.number, 42);
                 assert_eq!(tab, PrTab::Conversation);
             }
             other => panic!("unexpected {other:?}"),
         }
 
         let files = parse_github_link(
-            "https://github.com/superultrainc/superwhisper-macos/pull/1289/files?w=1#diff-abc",
+            "https://github.com/acme/desktop/pull/42/files?w=1#diff-abc",
         )
         .expect("should parse /files");
         assert!(matches!(files, GithubLink::Pr { tab: PrTab::Files, .. }));
 
         let changes = parse_github_link(
-            "https://www.github.com/superultrainc/sup/pull/51/changes",
+            "https://www.github.com/acme/sup/pull/51/changes",
         )
         .expect("should parse /changes");
         assert!(matches!(changes, GithubLink::Pr { tab: PrTab::Files, .. }));
 
-        let commits = parse_github_link("https://github.com/superultrainc/sup/pull/51/commits")
+        let commits = parse_github_link("https://github.com/acme/sup/pull/51/commits")
             .expect("should parse /commits");
         assert!(matches!(commits, GithubLink::Pr { tab: PrTab::Commits, .. }));
 
-        let checks = parse_github_link("https://github.com/superultrainc/sup/pull/51/checks")
+        let checks = parse_github_link("https://github.com/acme/sup/pull/51/checks")
             .expect("should parse /checks");
         assert!(matches!(checks, GithubLink::Pr { tab: PrTab::Checks, .. }));
 
         let sup_scheme =
-            parse_github_link("sup://superultrainc/sup/pull/51/files").expect("sup:// should work");
+            parse_github_link("sup://acme/sup/pull/51/files").expect("sup:// should work");
         assert!(matches!(
             sup_scheme,
             GithubLink::Pr { tab: PrTab::Files, .. }
         ));
 
         let repo_pulls =
-            parse_github_link("https://github.com/superultrainc/superwhisper-macos/pulls")
+            parse_github_link("https://github.com/acme/desktop/pulls")
                 .expect("should parse /pulls");
         assert_eq!(
             repo_pulls,
             GithubLink::PrList {
-                repo_filter: Some("superwhisper-macos".into())
+                repo_filter: Some("desktop".into())
             }
         );
 
@@ -492,11 +492,11 @@ mod tests {
     #[test]
     fn test_non_pr_urls_forward_to_browser() {
         assert!(parse_github_link("https://google.com").is_none());
-        assert!(parse_github_link("https://linear.app/superultra/issue/SUP-1").is_none());
-        assert!(parse_github_link("https://github.com/superultrainc/sup").is_none());
-        assert!(parse_github_link("https://github.com/superultrainc/sup/issues/12").is_none());
-        assert!(parse_github_link("https://github.com/superultrainc/sup/blob/main/README.md").is_none());
+        assert!(parse_github_link("https://linear.app/acme/issue/ENG-1").is_none());
+        assert!(parse_github_link("https://github.com/acme/sup").is_none());
+        assert!(parse_github_link("https://github.com/acme/sup/issues/12").is_none());
+        assert!(parse_github_link("https://github.com/acme/sup/blob/main/README.md").is_none());
         assert!(parse_github_link("https://github.com/settings/profile").is_none());
-        assert!(parse_github_link("https://github.com/superultrainc/sup/pull/51/conflicts").is_none());
+        assert!(parse_github_link("https://github.com/acme/sup/pull/51/conflicts").is_none());
     }
 }

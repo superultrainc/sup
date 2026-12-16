@@ -381,7 +381,7 @@ mod tests {
             repository: Repository {
                 name: repo.to_string(),
                 owner: Owner {
-                    login: "superultrainc".to_string(),
+                    login: "acme".to_string(),
                 },
             },
             ..Default::default()
@@ -400,10 +400,10 @@ mod tests {
 
     fn sample() -> (Vec<PR>, FilterState) {
         let prs = vec![
-            test_pr("superwhisper-ios", "neil", 1, false, "", &["max"]),
-            test_pr("superwhisper-ios", "max", 2, true, "", &[]),
-            test_pr("sup", "neil", 3, false, "APPROVED", &["ben"]),
-            test_pr("superwhisper-api", "ben", 4, false, "", &["neil"]),
+            test_pr("acme-ios", "alice", 1, false, "", &["bob"]),
+            test_pr("acme-ios", "bob", 2, true, "", &[]),
+            test_pr("sup", "alice", 3, false, "APPROVED", &["carol"]),
+            test_pr("acme-api", "carol", 4, false, "", &["alice"]),
         ];
         let fs = FilterState::new(&prs);
         (prs, fs)
@@ -416,18 +416,18 @@ mod tests {
     #[test]
     fn test_build_repo_list_sorted_unique() {
         let (_, fs) = sample();
-        assert_eq!(fs.repos, vec!["sup", "superwhisper-api", "superwhisper-ios"]);
+        assert_eq!(fs.repos, vec!["acme-api", "acme-ios", "sup"]);
     }
 
     #[test]
     fn test_repo_cycle_visits_every_repo_then_clears() {
         let (prs, mut fs) = sample();
         fs.cycle_repo(1);
-        assert_eq!(nums(&fs.apply(&prs)), vec![3]);
-        fs.cycle_repo(1);
         assert_eq!(nums(&fs.apply(&prs)), vec![4]);
         fs.cycle_repo(1);
         assert_eq!(nums(&fs.apply(&prs)), vec![1, 2]);
+        fs.cycle_repo(1);
+        assert_eq!(nums(&fs.apply(&prs)), vec![3]);
         fs.cycle_repo(1);
         assert_eq!(fs.repo_filter_index, None);
         assert_eq!(nums(&fs.apply(&prs)), vec![1, 2, 3, 4]);
@@ -437,9 +437,9 @@ mod tests {
     fn test_repo_cycle_backwards() {
         let (_, mut fs) = sample();
         fs.cycle_repo(-1);
-        assert_eq!(fs.current_repo(), Some("superwhisper-ios"));
+        assert_eq!(fs.current_repo(), Some("sup"));
         fs.cycle_repo(-1);
-        assert_eq!(fs.current_repo(), Some("superwhisper-api"));
+        assert_eq!(fs.current_repo(), Some("acme-ios"));
     }
 
     #[test]
@@ -452,18 +452,18 @@ mod tests {
     #[test]
     fn test_hash_prefix_exact_repo() {
         let (prs, mut fs) = sample();
-        fs.filter_text = "#superwhisper-ios".into();
+        fs.filter_text = "#acme-ios".into();
         assert_eq!(nums(&fs.apply(&prs)), vec![1, 2]);
 
-        fs.filter_text = "#superwhisper".into();
+        fs.filter_text = "#acme".into();
         assert!(fs.apply(&prs).is_empty());
     }
 
     #[test]
     fn test_repo_composes_with_author_and_status() {
         let (prs, mut fs) = sample();
-        fs.repo_filter_index = Some(2);
-        fs.author_filter = "!max".into();
+        fs.repo_filter_index = Some(1);
+        fs.author_filter = "!bob".into();
         fs.status_filter_index = index_of_status("draft");
         assert_eq!(nums(&fs.apply(&prs)), vec![2]);
 
@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn test_author_status_reviewer_alone() {
         let (prs, mut fs) = sample();
-        fs.author_filter = "!neil".into();
+        fs.author_filter = "!alice".into();
         assert_eq!(nums(&fs.apply(&prs)), vec![1, 3]);
 
         let mut fs = FilterState::new(&prs);
@@ -482,7 +482,7 @@ mod tests {
         assert_eq!(nums(&fs.apply(&prs)), vec![2]);
 
         let mut fs = FilterState::new(&prs);
-        fs.author_filter = "@neil".into();
+        fs.author_filter = "@alice".into();
         assert_eq!(nums(&fs.apply(&prs)), vec![4]);
     }
 
@@ -519,24 +519,24 @@ mod tests {
     #[test]
     fn test_free_text_searches_all_fields() {
         let (prs, mut fs) = sample();
-        fs.filter_text = "superwhisper-api".into();
+        fs.filter_text = "acme-api".into();
         assert_eq!(nums(&fs.apply(&prs)), vec![4]);
     }
 
     #[test]
     fn test_sync_repo_list_keeps_or_clears_pinned() {
         let (_, mut fs) = sample();
-        fs.repo_filter_index = Some(2); // superwhisper-ios
+        fs.repo_filter_index = Some(1); // acme-ios
         let next_prs = vec![
-            test_pr("superwhisper-api", "ben", 4, false, "", &[]),
-            test_pr("superwhisper-ios", "neil", 1, false, "", &[]),
+            test_pr("acme-api", "carol", 4, false, "", &[]),
+            test_pr("acme-ios", "alice", 1, false, "", &[]),
         ];
         fs.sync_repo_list(&next_prs);
-        assert_eq!(fs.current_repo(), Some("superwhisper-ios"));
+        assert_eq!(fs.current_repo(), Some("acme-ios"));
 
         let (_, mut fs2) = sample();
-        fs2.repo_filter_index = Some(0); // sup
-        fs2.sync_repo_list(&[test_pr("superwhisper-ios", "neil", 1, false, "", &[])]);
+        fs2.repo_filter_index = Some(2); // sup
+        fs2.sync_repo_list(&[test_pr("acme-ios", "alice", 1, false, "", &[])]);
         assert_eq!(fs2.repo_filter_index, None);
     }
 }

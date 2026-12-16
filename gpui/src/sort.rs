@@ -188,7 +188,7 @@ mod tests {
             repository: Repository {
                 name: repo.to_string(),
                 owner: Owner {
-                    login: "superultrainc".to_string(),
+                    login: "acme".to_string(),
                 },
             },
             ..Default::default()

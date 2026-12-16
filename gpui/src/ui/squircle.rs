@@ -497,7 +497,7 @@ pub fn build_clipped_squircle_paths(
     (fill_path, stroke_path)
 }
 
-/// Paints Rex's exact double-hairline glass bevel:
+/// Paints a double-hairline glass bevel:
 /// 1. `1pt` dark outer groove (`inset = 0.5pt`) framing all 4 edges & continuous corners.
 /// 2. `1pt` symmetric top + bottom specular bright inner rim (`inset = 1.5pt`), bright on top
 ///    and bottom edges & continuous corner arcs, half-intensity on vertical left/right sides.
@@ -658,7 +658,7 @@ pub fn native_pane_glass(
 }
 
 /// Renders ONLY the continuous squircle vector fill (behind children), optionally layered with
-/// Rex's symmetric top + bottom internal optical glass sheen clipped to the exact squircle.
+/// a symmetric top + bottom internal optical glass sheen clipped to the exact squircle.
 pub fn squircle_fill(
     radius: f32,
     fill: impl Into<Background>,
@@ -687,7 +687,7 @@ pub fn squircle_fill(
         .into_any_element()
 }
 
-/// Renders Rex's double-hairline continuous squircle rim (`1pt` dark outer groove + `1pt` symmetric
+/// Renders a double-hairline continuous squircle rim (`1pt` dark outer groove + `1pt` symmetric
 /// top/bottom specular inner rim), painted cleanly over clipped scroll content.
 pub fn squircle_border(
     radius: f32,

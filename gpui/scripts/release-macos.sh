@@ -13,8 +13,8 @@ set -euo pipefail
 #   --tag <tag>               GitHub release tag (default: gpui-v<version>)
 #   --target <branch|sha>     Git target for GitHub release (default: feat/gpui)
 #   --repo <owner/name>       GitHub repo (default: superultrainc/sup)
-#   --identity <name>         Codesign identity (default: Developer ID Application: SuperUltra, Inc. (XDP69BYUP9))
-#   --notary-profile <name>   xcrun notarytool keychain profile (default: superwhisper-notary)
+#   --identity <name>         Codesign identity (or env SIGN_IDENTITY; required)
+#   --notary-profile <name>   xcrun notarytool keychain profile (or env NOTARY_PROFILE; required)
 #   --out-dir <dir>           Output directory for artifacts (default: ./dist)
 #   --publish                 Upload artifacts to GitHub Releases via gh
 #   --latest                  Mark GitHub release as Latest instead of prerelease
@@ -25,8 +25,8 @@ VERSION=""
 TAG=""
 TARGET="feat/gpui"
 REPO="superultrainc/sup"
-IDENTITY="${SIGN_IDENTITY:-Developer ID Application: SuperUltra, Inc. (XDP69BYUP9)}"
-NOTARY_PROFILE="${NOTARY_PROFILE:-superwhisper-notary}"
+IDENTITY="${SIGN_IDENTITY:-}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 OUT_DIR=""
 PUBLISH=0
 PRERELEASE=1
@@ -52,6 +52,15 @@ while [[ $# -gt 0 ]]; do
 done
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+
+if [[ -z "$IDENTITY" ]]; then
+  echo "ERROR: signing identity required. Pass --identity <Developer ID Application: ...> or set SIGN_IDENTITY." >&2
+  exit 2
+fi
+if [[ -z "$NOTARY_PROFILE" ]]; then
+  echo "ERROR: notarytool keychain profile required. Pass --notary-profile <name> or set NOTARY_PROFILE." >&2
+  exit 2
+fi
 
 WORK_DIR="$(mktemp -d -t sup-macos-release.XXXXXX)"
 cleanup() {
@@ -199,7 +208,7 @@ if [[ "$PUBLISH" -eq 1 ]]; then
 
 Native Rust/GPUI macOS desktop client for reviewing GitHub pull requests.
 
-- **Signed & notarized** with Developer ID Application (SuperUltra, Inc.) and stapled for macOS Gatekeeper
+- **Signed & notarized** with Developer ID Application and stapled for macOS Gatekeeper
 - **Architecture**: Apple Silicon (\`${ARCH_LABEL}\`), macOS 13+
 - **Install**: Open \`$(basename "$DMG_PATH")\` and drag **Sup** to **Applications**, or unzip \`$(basename "$ZIP_PATH")\`
 EOF

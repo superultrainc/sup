@@ -1,5 +1,5 @@
 //! Dynamic theme-matched Machined Titanium app icon:
-//! color-grades the neutral Machined Titanium icon live to the active Rex theme (all 34 Dark & Light
+//! color-grades the neutral Machined Titanium icon live to the active theme (all 34 Dark & Light
 //! themes) and applies it via `NSApplication.setApplicationIconImage` without mutating the signed
 //! `.app` bundle on disk. Persists the user's toggle in `~/.cache/sup/match-icon-theme` (default: on).
 
@@ -79,11 +79,11 @@ pub fn init_app_icon() {
     sync_app_icon_to_theme(true);
 }
 
-/// Updates the live macOS Dock icon to match the active Rex theme (or restores neutral Machined
+/// Updates the live macOS Dock icon to match the active theme (or restores neutral Machined
 /// Titanium when theme matching is turned off). When `sync_bundle` is `true` (on launch, theme
 /// commit, or toggle — skipped during rapid Theme Picker arrow previews), also syncs the `.app`
-/// bundle's Finder/Spotlight/Cmd+Tab icon via `NSWorkspace.setIcon` so third-party switchers
-/// like Ultra stay 100% in sync with the Dock icon.
+/// bundle's Finder/Spotlight/Cmd+Tab icon via `NSWorkspace.setIcon` so third-party app switchers
+/// stay in sync with the Dock icon.
 pub fn sync_app_icon_to_theme(sync_bundle: bool) {
     let enabled = match_theme_enabled();
     let theme = current_theme();
@@ -333,7 +333,7 @@ fn apply_platform_icon_png(png_bytes: &[u8], themed: bool, sync_bundle: bool) {
         app.dockTile().display();
 
         // Sync the `.app` bundle's Finder/Spotlight icon on launch & theme commit so Cmd+Tab
-        // switchers like Ultra (which read `NSWorkspace.iconForFile:` / watch `Icon\r`) show
+        // switchers (which read `NSWorkspace.iconForFile:` / watch `Icon\r`) show
         // the exact same themed icon as the Dock.
         if sync_bundle && in_bundle {
             let ws = NSWorkspace::sharedWorkspace();
@@ -353,7 +353,7 @@ fn apply_platform_icon_png(_png_bytes: &[u8], _themed: bool, _sync_bundle: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::REX_THEMES;
+    use crate::theme::THEMES;
 
     #[test]
     fn machined_titanium_icon_png_is_valid() {
@@ -361,9 +361,9 @@ mod tests {
     }
 
     #[test]
-    fn themed_icon_renders_for_dark_and_light_rex_themes() {
-        let moss = REX_THEMES.iter().find(|s| s.id == "moss-cathedral").unwrap();
-        let light = REX_THEMES.iter().find(|s| s.id == "merino-light").unwrap();
+    fn themed_icon_renders_for_dark_and_light_themes() {
+        let moss = THEMES.iter().find(|s| s.id == "moss-cathedral").unwrap();
+        let light = THEMES.iter().find(|s| s.id == "merino-light").unwrap();
 
         let dark_png = render_themed_icon_png(&Theme::from_spec(moss));
         let light_png = render_themed_icon_png(&Theme::from_spec(light));
@@ -393,7 +393,7 @@ mod tests {
                 image::Rgba([24, 24, 28, 255]),
             );
             for (idx, id) in sample_ids.iter().enumerate() {
-                let spec = REX_THEMES.iter().find(|s| s.id == *id).unwrap();
+                let spec = THEMES.iter().find(|s| s.id == *id).unwrap();
                 let rendered = render_themed_icon_rgba(&Theme::from_spec(spec));
                 let resized = image::imageops::resize(
                     &rendered,

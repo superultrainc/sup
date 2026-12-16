@@ -1,4 +1,4 @@
-//! PR list view: calm, breathable typography-first desktop UI supporting all 34 Rex themes (Dark & Light)
+//! PR list view: calm, breathable typography-first desktop UI supporting all 34 built-in themes (Dark & Light)
 //! with virtualized `uniform_list`, official `sup` SVG logo, GPU spinning loader, and top-right filter.
 
 use std::sync::OnceLock;
@@ -1773,7 +1773,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
         (
             "App & Appearance",
             &[
-                ("Switch Rex Theme", "t", "theme dark light color"),
+                ("Switch Theme", "t", "theme dark light color"),
                 ("Shortcuts", "?", "help keys keyboard"),
                 ("Hide Sup", "⌘H", "cmd+h hide"),
                 ("Hide Others", "⌥⌘H", "alt+cmd+h hide others"),
@@ -1912,7 +1912,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
         );
     }
 
-    // Superwhisper macOS modal grammar: symmetric 16px outer inset on all 4 sides,
+    // Native macOS modal grammar: symmetric 16px outer inset on all 4 sides,
     // 24px continuous squircle shell, 16px continuous SettingsCards, 8px concentric keycaps.
     let card = div()
         .id("help-card")

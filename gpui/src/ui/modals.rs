@@ -12,7 +12,7 @@ use gpui::{
 use crate::github::ReviewerCandidate;
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::sort::SortColumn;
-use crate::theme::{REX_THEMES, RexThemeSpec, TRANSPARENT, current_theme, hex, with_alpha};
+use crate::theme::{THEMES, ThemeSpec, TRANSPARENT, current_theme, hex, with_alpha};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
 use crate::ui::squircle::{squircle_border, squircle_fill, squircle_surface};
@@ -603,7 +603,7 @@ pub struct ThemeModalState {
 impl ThemeModalState {
     pub fn new() -> Self {
         let cur = current_theme();
-        let idx = REX_THEMES
+        let idx = THEMES
             .iter()
             .position(|s| s.id == cur.id)
             .unwrap_or(0);
@@ -615,12 +615,12 @@ impl ThemeModalState {
         }
     }
 
-    pub fn filtered(&self) -> Vec<&'static RexThemeSpec> {
+    pub fn filtered(&self) -> Vec<&'static ThemeSpec> {
         let q = self.input.as_str().trim().to_lowercase();
         if q.is_empty() {
-            return REX_THEMES.iter().collect();
+            return THEMES.iter().collect();
         }
-        REX_THEMES
+        THEMES
             .iter()
             .filter(|s| {
                 let mode = if s.is_dark { "dark" } else { "light" };
@@ -860,7 +860,7 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
         });
     }
     if !q.is_empty() {
-        for spec in REX_THEMES {
+        for spec in THEMES {
             actions.push(PaletteItem {
                 section: if spec.is_dark {
                     "Themes · Dark"
@@ -2381,7 +2381,7 @@ pub fn render_picker_modal(
 }
 
 // ---------------------------------------------------------------------------
-// Rex Theme Picker Modal (all 34 Dark + Light themes with live preview swatches)
+// Theme Picker Modal (all 34 Dark + Light themes with live preview swatches)
 // ---------------------------------------------------------------------------
 
 pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
@@ -2410,7 +2410,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                 .py_6()
                 .text_xs()
                 .text_color(t.muted)
-                .child("No matching Rex themes"),
+                .child("No matching themes"),
         );
     } else {
         for (i, spec) in list.iter().enumerate().skip(start).take(end - start) {
@@ -2476,7 +2476,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                     .when(!selected, |s| s.bg(TRANSPARENT))
                     .when(!selected, |s| s.hover(move |h| h.bg(t.row_hover_bg())))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.apply_rex_theme(theme_id, true, cx);
+                        this.apply_theme(theme_id, true, cx);
                     }))
                     .child(
                         div()
@@ -2500,7 +2500,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
         render_single_line_input(
             &tm.input,
             "theme-caret",
-            "Filter Rex themes (dark, light, name)…",
+            "Filter themes (dark, light, name)…",
             px(14.0),
             15.5,
             t.text_bright,
@@ -2527,7 +2527,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
             .text_ellipsis()
             .text_size(px(14.0))
             .text_color(t.faint)
-            .child("Press / to filter Rex themes…")
+            .child("Press / to filter themes…")
             .into_any_element()
     };
 

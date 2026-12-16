@@ -240,10 +240,10 @@ fn sync_window_material_views(
     let bounds = content_view.bounds();
     let mask = NSAutoresizingMaskOptions::ViewWidthSizable
         | NSAutoresizingMaskOptions::ViewHeightSizable;
-    // Sidebar material matches Rex's deep, even behind-window vibrancy without HUDWindow's bright sky bleed.
+    // Sidebar material gives deep, even behind-window vibrancy without HUDWindow's bright sky bleed.
     let vfx_material = NSVisualEffectMaterial::Sidebar;
 
-    // 1. Bottom-most behind-window blur backdrop (frosted outer window shell, matching Rex).
+    // 1. Bottom-most behind-window blur backdrop (frosted outer window shell).
     let backdrop = if let Some(existing) = find_subview_by_id(&content_view, BACKDROP_ID) {
         let is_vfx = existing
             .class()
@@ -293,7 +293,7 @@ fn sync_window_material_views(
         return;
     }
 
-    // 2. Translucent Rex theme wash for the outer window shell — positioned ABOVE backdrop
+    // 2. Translucent theme wash for the outer window shell — positioned ABOVE backdrop
     // and BELOW the floating NSGlassEffectView panes so it never dulls the glass panes' bevels.
     let shell_tint = if let Some(existing) = find_subview_by_id(&content_view, SHELL_TINT_ID) {
         existing
@@ -314,11 +314,11 @@ fn sync_window_material_views(
     set_layer_bg(&shell_tint, theme.shell_wash_color());
 
     // 3. Genuine macOS NSGlassEffectView floating panes inside continuous-squircle clip hosts:
-    //    - `sup-pane-host-i`: casts ONLY Rex's subtle downward grounding shadow (zero upward halo)
+    //    - `sup-pane-host-i`: casts only a subtle downward grounding shadow (zero upward halo)
     //    - `sup-pane-clip-i`: clips NSGlassEffectView's oversized default halo shadow cleanly at 20pt
     //    - `sup-pane-glass-i`: NSGlassEffectView with full-alpha theme tintColor + theme-tinted
-    //      `contentView` so the pane clearly blends the active Rex theme while preserving 100%
-    //      of Apple's Liquid Glass specular rim, dark groove, and corner refraction!
+    //      `contentView` so the pane blends the active theme while preserving 100%
+    //      of Apple's Liquid Glass specular rim, dark groove, and corner refraction.
     let glass_style: isize = match mat.kind {
         MaterialKind::LiquidGlassClear => 1,
         _ => 0,
@@ -531,7 +531,7 @@ pub fn update_native_pane_glass(
 ) {
 }
 
-/// Syncs macOS NSApplication appearance (DarkAqua / Aqua) to match the active Rex theme
+/// Syncs macOS NSApplication appearance (DarkAqua / Aqua) to match the active theme
 /// so behind-window vibrancy, traffic lights, menus, and About panel harmonize with the theme.
 #[cfg(target_os = "macos")]
 pub fn sync_macos_appearance(is_dark: bool) {

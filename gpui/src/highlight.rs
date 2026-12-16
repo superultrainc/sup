@@ -1,5 +1,5 @@
 //! Syntax highlighting for parsed diff files using `syntect`, run in parallel off the UI thread.
-//! Automatically adapts between dark and light syntax themes based on the active Rex theme.
+//! Automatically adapts between dark and light syntax themes based on the active theme.
 
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};

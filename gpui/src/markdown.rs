@@ -685,19 +685,19 @@ mod tests {
     }
 
     #[test]
-    fn test_greptile_pr1289_html_and_inline_badges() {
+    fn test_greptile_summary_html_and_inline_badges() {
         let raw = r#"<!-- greptile_summary -->
-<h2>Confidence Score: 0/5<a href="https://app.greptile.com/api/retrigger?id=1"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/RetriggerDark.svg?v=2"><source media="(prefers-color-scheme: light)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2"><img alt="Retrigger" src="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2" align="right"></picture></a><a href="https://app.greptile.com/-/switch-tenant?tenant=superultra"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptileDark.svg?v=2"><img alt="View in Greptile" src="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptile.svg?v=2" align="right"></picture></a></h2>
+<h2>Confidence Score: 0/5<a href="https://app.greptile.com/api/retrigger?id=1"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/RetriggerDark.svg?v=2"><source media="(prefers-color-scheme: light)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2"><img alt="Retrigger" src="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2" align="right"></picture></a><a href="https://app.greptile.com/-/switch-tenant?tenant=acme"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptileDark.svg?v=2"><img alt="View in Greptile" src="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptile.svg?v=2" align="right"></picture></a></h2>
 
 <h2>Findings<a href="https://app.greptile.com/ide/claude-code?prompt=abc"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/FixAllInClaudeDark.svg?v=7"><img alt="Fix All in Claude Code" src="https://greptile-static-assets.s3.amazonaws.com/badges/FixAllInClaude.svg?v=7" align="right"></picture></a></h2>
 
 [![Fix in Cursor](https://cursor.com/open-in-cursor.svg)](https://cursor.com/open?data=xyz)
 
-1. <img alt="P1" src="https://greptile-static-assets.s3.amazonaws.com/badges/p1.svg?v=9" align="top">&nbsp;<img alt="Security" src="https://greptile-static-assets.s3.amazonaws.com/badges/Security.svg?v=2" align="top">&nbsp;**Fallback restarts failed writes** <a href="https://github.com/superultrainc/superwhisper-macos/pull/1289#discussion_r4938958091">▶</a>
+1. <img alt="P1" src="https://greptile-static-assets.s3.amazonaws.com/badges/p1.svg?v=9" align="top">&nbsp;<img alt="Security" src="https://greptile-static-assets.s3.amazonaws.com/badges/Security.svg?v=2" align="top">&nbsp;**Retry skips error check** <a href="https://github.com/acme/app/pull/42#discussion_r123456">▶</a>
 
 <details open><summary><h3>Summary</h3></summary>
 
-Adds opt-in Debug live dictation.
+Adds opt-in streaming preview.
 </details>"#;
         let blocks = parse_markdown_with_theme(raw, true);
         // Bot action control buttons (Retrigger, View in Greptile, Fix All in Claude Code, Fix in Cursor) are stripped
@@ -718,12 +718,12 @@ Adds opt-in Debug live dictation.
             let spans = parse_inline(text);
             assert!(spans.iter().any(|s| matches!(s, InlineSpan::Image { alt, url, .. } if alt == "P1" && url.contains("p1.svg?v=9"))));
             assert!(spans.iter().any(|s| matches!(s, InlineSpan::Image { alt, url, .. } if alt == "Security" && url.contains("Security.svg?v=2"))));
-            assert!(spans.iter().any(|s| matches!(s, InlineSpan::Bold(b) if b == "Fallback restarts failed writes")));
+            assert!(spans.iter().any(|s| matches!(s, InlineSpan::Bold(b) if b == "Retry skips error check")));
             assert!(spans.iter().any(|s| matches!(s, InlineSpan::Link { label, .. } if label == "▶")));
         } else {
             panic!("expected numbered block at index 2, got {:?}", blocks);
         }
         assert!(matches!(&blocks[3], MdBlock::Heading { level: 3, text } if text == "Summary"));
-        assert!(matches!(&blocks[4], MdBlock::Paragraph(p) if p == "Adds opt-in Debug live dictation."));
+        assert!(matches!(&blocks[4], MdBlock::Paragraph(p) if p == "Adds opt-in streaming preview."));
     }
 }

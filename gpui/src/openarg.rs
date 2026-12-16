@@ -264,22 +264,22 @@ mod tests {
         assert_eq!(pr.repository.owner.login, "acme");
         assert_eq!(pr.repository.name, "other");
 
-        let sw = vec![
+        let apps = vec![
             repo_pr("s", "homerow-macos", 5, ""),
-            repo_pr("s", "superwhisper-macos", 1111, ""),
-            repo_pr("s", "superwhisper-ios", 6, ""),
+            repo_pr("s", "kestrel-macos", 112, ""),
+            repo_pr("s", "kestrel-ios", 6, ""),
         ];
         for args in [
-            vec!["macos", "1111"],
-            vec!["whispermacos", "1111"],
-            vec!["whisper", "macos", "1111"],
-            vec!["supermac", "1111"],
-            vec!["superwhisper-macos#9"],
+            vec!["macos", "112"],
+            vec!["kestrelmacos", "112"],
+            vec!["kestrel", "macos", "112"],
+            vec!["kesmac", "112"],
+            vec!["kestrel-macos#9"],
         ] {
-            let pr = parse_pr_args(&s(&args), &sw, &[]).unwrap();
-            assert_eq!(pr.repository.name, "superwhisper-macos");
+            let pr = parse_pr_args(&s(&args), &apps, &[]).unwrap();
+            assert_eq!(pr.repository.name, "kestrel-macos");
         }
-        assert!(parse_pr_args(&s(&["macos", "9"]), &sw, &[]).is_err());
+        assert!(parse_pr_args(&s(&["macos", "9"]), &apps, &[]).is_err());
 
         for args in [
             vec!["acme/web#x"],

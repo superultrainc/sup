@@ -542,17 +542,18 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .child(label)
     };
 
-    // Left: official sup SVG logo with balanced breathing room + sliding capsule glass scope picker
+    // Left: official dark-debossed sup logo optically centered vertically & horizontally
+    // between the macOS traffic lights and the sliding capsule glass scope picker
     let left = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_6()
+        .gap(px(20.0))
         .min_w_0()
         .flex_none()
         .child(
             div()
-                .mt(px(-0.5))
+                .mt(px(1.5))
                 .child(sup_logo_embossed(31.0, t.is_dark, is_glass, t.text_bright)),
         )
         .child(
@@ -876,7 +877,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
     div()
         .w_full()
         .h(px(50.0))
-        .pl(px(94.0))
+        .pl(px(100.0))
         .pr(if is_glass { px(12.0) } else { px(24.0) })
         .window_control_area(WindowControlArea::Drag)
         .flex()

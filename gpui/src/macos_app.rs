@@ -62,7 +62,8 @@ pub fn main_window_options(interactive: bool, cx: &mut App) -> WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: None,
             appears_transparent: true,
-            traffic_light_position: Some(point(px(16.0), px(19.0))),
+            // macOS 26/27 traffic lights are 14pt tall: y=18.0 centers them dead-on at y=25.0pt (50pt titlebar midline)
+            traffic_light_position: Some(point(px(16.0), px(18.0))),
         }),
         ..Default::default()
     }

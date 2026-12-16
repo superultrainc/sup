@@ -4,8 +4,8 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AssetSource, IntoElement, ParentElement, Result, Rgba, SharedString,
-    Styled, div, px, svg,
+    Animation, AnimationExt, AnyElement, AssetSource, IntoElement, ParentElement, Result, Rgba,
+    SharedString, Styled, div, px, svg,
 };
 
 const SUP_LOGO_SVG: &[u8] = include_bytes!("../../sup-negative.svg");
@@ -144,6 +144,60 @@ pub fn sup_logo(height: f32, color: Rgba) -> impl IntoElement {
         .h(px(height))
         .flex_none()
         .text_color(color)
+}
+
+/// Tactile glass-embossed `sup` logo stamped directly into the frosted titlebar glass:
+/// recessed dark upper bevel + subtle bottom specular catch-light + translucent etched body.
+pub fn sup_logo_embossed(
+    height: f32,
+    is_dark: bool,
+    is_glass: bool,
+    fallback_color: Rgba,
+) -> AnyElement {
+    if !is_glass {
+        return sup_logo(height, fallback_color).into_any_element();
+    }
+    let width = height * (294.0 / 136.0);
+    let (top_shadow, bottom_hl, body) = if is_dark {
+        (
+            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.58 },
+            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.22 },
+            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.34 },
+        )
+    } else {
+        (
+            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.16 },
+            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.88 },
+            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.30 },
+        )
+    };
+    div()
+        .relative()
+        .w(px(width))
+        .h(px(height))
+        .flex_none()
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top(px(-0.85))
+                .child(sup_logo(height, top_shadow)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top(px(0.9))
+                .child(sup_logo(height, bottom_hl)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .child(sup_logo(height, body)),
+        )
+        .into_any_element()
 }
 
 /// Crisp 2×4 8-dot Braille rotating loader (`⣾⣽⣻⢿⡿⣟⣯⣷`): 7 lit dots with 1 gap travelling

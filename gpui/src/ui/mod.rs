@@ -129,13 +129,14 @@ pub struct SupApp {
 
     // Stage b & c: PR detail view, diff view, split preview, and inline image cache
     pub detail: Option<PrDetailViewState>,
+    pub detail_open: bool,
     pub detail_cache: HashMap<String, PrDetail>,
     pub patch_cache: HashMap<String, Arc<Vec<DiffFile>>>,
     pub image_cache: HashMap<String, ImageEntry>,
     pub preview_on: bool,
-    pub preview_progress: f32,
-    pub preview_velocity: f32,
-    pub preview_last_tick: Option<Instant>,
+    pub stage_progress: f32,
+    pub stage_velocity: f32,
+    pub stage_last_tick: Option<Instant>,
     pub preview_scroll: ScrollHandle,
 
     // Stage d: modals & unsent comment drafts
@@ -288,13 +289,14 @@ impl SupApp {
             help_scroll: ScrollHandle::new(),
             merging: HashMap::new(),
             detail: None,
+            detail_open: false,
             detail_cache: HashMap::new(),
             patch_cache: HashMap::new(),
             image_cache: HashMap::new(),
             preview_on: cfg.initial_preview,
-            preview_progress: if cfg.initial_preview { 1.0 } else { 0.0 },
-            preview_velocity: 0.0,
-            preview_last_tick: None,
+            stage_progress: if cfg.initial_preview { 1.0 } else { 0.0 },
+            stage_velocity: 0.0,
+            stage_last_tick: None,
             preview_scroll: ScrollHandle::new(),
             palette: None,
             merge_modal: None,
@@ -323,10 +325,16 @@ impl SupApp {
                 .cloned()
                 .unwrap_or(pr);
             app.open_detail(full, cfg.initial_tab, cx);
+            app.stage_progress = 2.0;
+            app.stage_velocity = 0.0;
+            app.stage_last_tick = None;
         } else if let Some(num) = cfg.initial_open_pr_number
             && let Some(pr) = app.prs.iter().find(|p| p.number == num).cloned()
         {
             app.open_detail(pr, cfg.initial_tab, cx);
+            app.stage_progress = 2.0;
+            app.stage_velocity = 0.0;
+            app.stage_last_tick = None;
         }
 
         if app.preview_on {
@@ -393,7 +401,9 @@ impl SupApp {
     }
 
     pub fn current_pr(&self) -> Option<PR> {
-        if let Some(v) = &self.detail {
+        if self.detail_open
+            && let Some(v) = &self.detail
+        {
             return Some(v.pr.clone());
         }
         self.filtered.get(self.cursor).cloned()
@@ -508,7 +518,7 @@ impl SupApp {
             return;
         }
         self.preview_on = open;
-        self.preview_last_tick = Some(Instant::now());
+        self.stage_last_tick = Some(Instant::now());
         if open {
             self.preview_scroll
                 .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
@@ -517,53 +527,74 @@ impl SupApp {
         cx.notify();
     }
 
-    /// Advances the unified 120Hz preview spring (single source of truth for preview drawer,
-    /// sliding `+/-` diff column, fading `Reviewer`/`Branch` columns, and smoothly gliding `Author` column).
-    pub fn step_preview_spring(&mut self, window: &Window) -> f32 {
-        let target: f32 = if self.preview_on { 1.0 } else { 0.0 };
+    pub fn stage_target(&self) -> f32 {
+        if self.detail_open {
+            2.0
+        } else if self.preview_on {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// Advances the unified 120Hz 3-stage spring (`0.0` = Full List, `1.0` = Split Preview,
+    /// `2.0` = Full PR Detail) so List → Preview → Full PR and List → Full PR follow the exact
+    /// same smooth, interruptible continuous pathway.
+    pub fn step_stage_spring(&mut self, window: &Window) -> f32 {
+        let target = self.stage_target();
         if std::env::var_os("SUP_SCREENSHOT").is_some() {
-            self.preview_progress = target;
-            self.preview_velocity = 0.0;
-            self.preview_last_tick = None;
+            self.stage_progress = target;
+            self.stage_velocity = 0.0;
+            self.stage_last_tick = None;
+            if !self.detail_open {
+                self.detail = None;
+            }
             return target;
         }
 
-        if (self.preview_progress - target).abs() < 0.0015 && self.preview_velocity.abs() < 0.015 {
-            self.preview_progress = target;
-            self.preview_velocity = 0.0;
-            self.preview_last_tick = None;
+        if (self.stage_progress - target).abs() < 0.0015 && self.stage_velocity.abs() < 0.015 {
+            self.stage_progress = target;
+            self.stage_velocity = 0.0;
+            self.stage_last_tick = None;
+            if !self.detail_open {
+                self.detail = None;
+            }
             return target;
         }
 
         let now = Instant::now();
         let dt = self
-            .preview_last_tick
+            .stage_last_tick
             .map(|prev| (now - prev).as_secs_f32().clamp(0.001, 0.032))
             .unwrap_or(1.0 / 120.0);
 
-        let (stiffness, damping) = if self.preview_on {
-            (340.0_f32, 32.0_f32)
+        let advancing = target > self.stage_progress;
+        let (stiffness, damping) = if advancing {
+            (320.0_f32, 32.0_f32)
         } else {
-            (640.0_f32, 44.0_f32)
+            (600.0_f32, 44.0_f32)
         };
 
         let sub_dt = dt * 0.25;
         for _ in 0..4 {
             let force =
-                -stiffness * (self.preview_progress - target) - damping * self.preview_velocity;
-            self.preview_velocity += force * sub_dt;
-            self.preview_progress += self.preview_velocity * sub_dt;
+                -stiffness * (self.stage_progress - target) - damping * self.stage_velocity;
+            self.stage_velocity += force * sub_dt;
+            self.stage_progress += self.stage_velocity * sub_dt;
         }
 
-        if (self.preview_progress - target).abs() < 0.0015 && self.preview_velocity.abs() < 0.015 {
-            self.preview_progress = target;
-            self.preview_velocity = 0.0;
-            self.preview_last_tick = None;
+        if (self.stage_progress - target).abs() < 0.0015 && self.stage_velocity.abs() < 0.015 {
+            self.stage_progress = target;
+            self.stage_velocity = 0.0;
+            self.stage_last_tick = None;
+            if !self.detail_open {
+                self.detail = None;
+            }
         } else {
-            self.preview_last_tick = Some(now);
+            self.stage_last_tick = Some(now);
             window.request_animation_frame();
         }
-        self.preview_progress.clamp(0.0, 1.0)
+        self.stage_progress.clamp(0.0, 2.0)
     }
 
     pub fn toggle_preview(&mut self, cx: &mut Context<Self>) {
@@ -720,6 +751,8 @@ impl SupApp {
             }
         }
         self.detail = Some(view);
+        self.detail_open = true;
+        self.stage_last_tick = Some(Instant::now());
         self.action_status = None;
         cx.notify();
 
@@ -756,7 +789,7 @@ impl SupApp {
 
     /// Prefetches the hovered PR once the cursor rests for `HOVER_DELAY` (150ms).
     pub fn schedule_hover_prefetch(&mut self, cx: &mut Context<Self>) {
-        if self.demo_mode || self.detail.is_some() {
+        if self.demo_mode || self.detail_open {
             return;
         }
         let Some(pr) = self.filtered.get(self.cursor).cloned() else {
@@ -767,7 +800,7 @@ impl SupApp {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(HOVER_DELAY).await;
             let _ = this.update(cx, |app, cx| {
-                if app.hover_seq != seq || app.detail.is_some() {
+                if app.hover_seq != seq || app.detail_open {
                     return;
                 }
                 let key = pr.key();
@@ -1123,7 +1156,16 @@ impl SupApp {
     }
 
     pub fn close_detail(&mut self, cx: &mut Context<Self>) {
-        self.detail = None;
+        if !self.detail_open {
+            return;
+        }
+        self.detail_open = false;
+        self.stage_last_tick = Some(Instant::now());
+        if let Some(v) = self.detail.as_mut() {
+            v.merge_menu_open = false;
+            v.gallery = None;
+            v.search = None;
+        }
         self.action_status = None;
         cx.notify();
     }
@@ -2447,7 +2489,7 @@ impl SupApp {
         match action {
             PaletteAction::OpenPr => self.open_selected_pr(false, cx),
             PaletteAction::OpenDiff => {
-                if self.detail.is_some() {
+                if self.detail_open {
                     self.set_detail_tab(PrTab::Files, cx);
                 } else {
                     self.open_selected_pr(true, cx);
@@ -2508,7 +2550,7 @@ impl SupApp {
             }
             PaletteAction::CopyLink => self.copy_current_pr_link(cx),
             PaletteAction::Refresh => {
-                if self.detail.is_some() {
+                if self.detail_open {
                     self.reload_detail(cx);
                 } else {
                     self.start_refresh(cx);
@@ -3144,7 +3186,7 @@ impl SupApp {
             return;
         }
 
-        if self.detail.is_some() {
+        if self.detail_open {
             self.handle_detail_key_down(event, cx);
             return;
         }
@@ -3373,10 +3415,11 @@ impl Render for SupApp {
         }
         self.was_window_active = active_now;
 
-        let main_view = if self.detail.is_some() {
+        let stage = self.step_stage_spring(window);
+        let main_view = if stage >= 1.999 && self.detail_open && self.detail.is_some() {
             pr_view::render_pr_view(self, window, cx)
         } else {
-            list_view::render_list_screen(self, window, cx)
+            list_view::render_list_screen(self, stage, window, cx)
         };
 
         let mut root = div()
@@ -3397,7 +3440,7 @@ impl Render for SupApp {
                 window.toggle_fullscreen();
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::RefreshPrs, _, cx| {
-                if this.detail.is_some() {
+                if this.detail_open {
                     this.reload_detail(cx);
                 } else {
                     this.start_refresh(cx);
@@ -3419,7 +3462,9 @@ impl Render for SupApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::FocusSearch, _, cx| {
-                if let Some(v) = this.detail.as_mut() {
+                if this.detail_open
+                    && let Some(v) = this.detail.as_mut()
+                {
                     let existing = v.search.as_ref().map(|s| s.query.clone()).unwrap_or_default();
                     v.search = Some(DetailSearch {
                         query: existing,
@@ -3433,24 +3478,24 @@ impl Render for SupApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::TogglePreview, _, cx| {
-                if this.detail.is_none() {
+                if !this.detail_open {
                     this.toggle_preview(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::FilterAll, _, cx| {
-                if this.detail.is_none() {
+                if !this.detail_open {
                     this.filter.author_filter.clear();
                     this.apply_filter(true);
                     cx.notify();
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::FilterMine, _, cx| {
-                if this.detail.is_none() {
+                if !this.detail_open {
                     this.toggle_my_prs(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::FilterReviews, _, cx| {
-                if this.detail.is_none() {
+                if !this.detail_open {
                     this.toggle_my_reviews(cx);
                 }
             }))

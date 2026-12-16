@@ -1159,25 +1159,37 @@ impl Theme {
         with_alpha(base, a)
     }
 
-    /// Crisp 1px bottom rim color around floating glass content panes.
+    /// Crisp 1px side/bottom rim color around floating glass content panes.
     pub fn pane_border(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
             return self.border;
         }
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.085)
+            with_alpha(hex(0xffffff), 0.07)
         } else {
             with_alpha(hex(0x000000), 0.08)
         }
     }
 
-    /// Crisp 1px top rim color for the single continuous gradient stroke on floating glass panes.
+    /// Crisp 1px specular top rim color (concentrated over top edge & upper continuous corners, Rex style).
     pub fn pane_top_highlight(&self) -> Rgba {
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.17)
+            with_alpha(hex(0xffffff), 0.23)
         } else {
             with_alpha(hex(0x000000), 0.055)
+        }
+    }
+
+    /// Rex's silky top-edge internal glass luminance bloom fading smoothly down from the top rim.
+    pub fn pane_top_sheen(&self) -> Option<Rgba> {
+        if !current_material().is_glass() {
+            return None;
+        }
+        if self.is_dark {
+            Some(with_alpha(hex(0xffffff), 0.068))
+        } else {
+            Some(with_alpha(hex(0xffffff), 0.42))
         }
     }
 

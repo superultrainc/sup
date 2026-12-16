@@ -12,7 +12,7 @@ use gpui::{
 
 use crate::assets::{
     chevron_down_icon, chevron_up_icon, search_icon, slash_key_icon, sort_arrows_icon,
-    spinner_icon, sup_logo, x_icon,
+    spinner_icon, sup_logo_embossed, x_icon,
 };
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
@@ -96,15 +96,20 @@ const COL_SIZE: f32 = 112.0;
 
 pub fn render_list_screen(
     app: &mut SupApp,
+    stage: f32,
     window: &mut Window,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let t = current_theme();
     let is_glass = crate::theme::current_material().is_glass();
     let win_w = window.viewport_size().width.as_f32();
-    let preview_w = (win_w * 0.45).clamp(440.0, 640.0);
-    let prog = app.step_preview_spring(window);
-    let open_frac = (1.0 - prog).clamp(0.0, 1.0);
+    let outer_px = if is_glass { 10.0 } else { 0.0 };
+    let inner_w = (win_w - outer_px * 2.0).max(460.0);
+    let preview_w = (win_w * 0.45).clamp(440.0, 640.0).min(inner_w);
+
+    let p1 = stage.clamp(0.0, 1.0);
+    let p2 = (stage - 1.0).clamp(0.0, 1.0);
+    let open_frac = (1.0 - p1).clamp(0.0, 1.0);
 
     // Keep the original AUTHOR column continuously mounted across full-width <-> Preview so it
     // glides smoothly in place; REVIEWER & BRANCH fade softly as their slots collapse; +/- slides.
@@ -119,10 +124,7 @@ pub fn render_list_screen(
     let table_header = render_table_header(app, t, cols, cx);
     let table_body = render_table_body(app, t, cols, cx);
 
-    let left_col = if is_glass {
-        // Column headers float cleanly ABOVE the Apple continuous-squircle glass card.
-        // Outer card paints unclipped 20px continuous squircle fill + top rim; inner body clips
-        // scrolled rows at 18.5px so scrolling never touches or notches the 20px squircle border.
+    let left_inner = if is_glass {
         let table_card = div()
             .relative()
             .flex_1()
@@ -132,7 +134,7 @@ pub fn render_list_screen(
             .flex_col()
             .rounded(px(20.0))
             .shadow(t.pane_drop_shadow())
-            .child(squircle_fill(20.0, t.pane_bg()))
+            .child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
             .child(
                 div()
                     .flex_1()
@@ -151,22 +153,51 @@ pub fn render_list_screen(
             ));
 
         div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
             .child(table_header)
             .child(table_card)
     } else {
         div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
             .child(table_header)
             .child(table_body)
+    };
+
+    let gap_w = if is_glass { 10.0 * p1 * (1.0 - p2) } else { 0.0 };
+    let right_w = preview_w * p1 + (inner_w - preview_w) * p2;
+    let left_w = (inner_w - right_w - gap_w).max(0.0);
+    let preview_list_w = (inner_w - preview_w - if is_glass { 10.0 } else { 0.0 }).max(400.0);
+
+    let left_col: AnyElement = if p2 <= 0.001 {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(left_inner)
+            .into_any_element()
+    } else {
+        // As Preview continues expanding to Full PR (stage 1.0 -> 2.0), the list pane glides
+        // cleanly off to the left without compressing its columns.
+        div()
+            .w(px(left_w))
+            .flex_none()
+            .h_full()
+            .overflow_hidden()
+            .opacity((1.0 - p2 * 1.15).clamp(0.0, 1.0))
+            .child(div().w(px(preview_list_w)).h_full().child(left_inner))
+            .into_any_element()
+    };
+
+    // Prepare PR detail parts whenever transitioning to/from Full PR (both 0 <-> 2 and 1 <-> 2)
+    let want_detail = app.detail.is_some() && (p2 > 0.001 || (!app.preview_on && stage > 0.001));
+    let detail_parts = if want_detail {
+        crate::ui::pr_view::render_pr_detail_parts(app, window, cx)
+    } else {
+        None
     };
 
     let mut body = div()
@@ -178,13 +209,99 @@ pub fn render_list_screen(
         .when(is_glass, |s| s.px_2p5())
         .child(left_col);
 
-    // Unified 120Hz spring drives both the preview drawer and table columns in exact pixel lockstep.
-    if prog > 0.001 || app.preview_on {
-        let gap_w: f32 = if is_glass { 10.0 } else { 0.0 };
+    let mut merge_menu_overlay: Option<AnyElement> = None;
+    let mut gallery_overlay: Option<AnyElement> = None;
+    let mut detail_top_bar: Option<AnyElement> = None;
+    let mut detail_footer: Option<AnyElement> = None;
+
+    if let Some(parts) = detail_parts {
+        detail_top_bar = Some(parts.top_bar);
+        detail_footer = Some(parts.footer);
+        merge_menu_overlay = parts.merge_menu;
+        gallery_overlay = parts.gallery;
+
+        let card_w = preview_w.max(right_w);
+        let right_content: AnyElement = if app.preview_on {
+            // Preview (1.0) <-> Full PR (2.0): smooth crossfade inside the exact same expanding glass card
+            let prev_a = (1.0 - p2 * 2.2).clamp(0.0, 1.0);
+            let det_a = ((p2 - 0.12) / 0.88).clamp(0.0, 1.0);
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .when(is_glass, |s| s.rounded(px(18.5)).overflow_hidden())
+                .when(prev_a > 0.01, |s| {
+                    s.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .opacity(prev_a)
+                            .child(crate::ui::pr_view::render_preview_pane(app, cx)),
+                    )
+                })
+                .child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .opacity(det_a)
+                        .child(parts.pane_inner),
+                )
+                .into_any_element()
+        } else {
+            // Direct List (0.0) <-> Full PR (2.0): full PR glides cleanly in along the exact same slide pathway
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .when(is_glass, |s| s.rounded(px(18.5)).overflow_hidden())
+                .child(parts.pane_inner)
+                .into_any_element()
+        };
+
+        let right_col = div()
+            .w(px(right_w))
+            .ml(px(gap_w))
+            .opacity(p1)
+            .flex_none()
+            .h_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .when(is_glass, |s| s.pt(px(28.0 * (1.0 - p2))))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w(px(card_w))
+                    .flex()
+                    .flex_col()
+                    .when(is_glass, |s| {
+                        s.rounded(px(20.0))
+                            .shadow(t.pane_drop_shadow())
+                            .child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
+                    })
+                    .when(!is_glass, |s| s.border_l_1().border_color(t.border))
+                    .child(right_content)
+                    .when(is_glass, |s| {
+                        s.child(squircle_border(
+                            20.0,
+                            t.pane_border(),
+                            Some(t.pane_top_highlight()),
+                        ))
+                    }),
+            );
+        body = body.child(right_col);
+    } else if p1 > 0.001 || app.preview_on {
         let preview_col = div()
-            .w(px(preview_w * prog))
-            .ml(px(gap_w * prog))
-            .opacity(prog)
+            .w(px(right_w))
+            .ml(px(gap_w))
+            .opacity(p1)
             .flex_none()
             .h_full()
             .overflow_hidden()
@@ -202,7 +319,7 @@ pub fn render_list_screen(
                     .when(is_glass, |s| {
                         s.rounded(px(20.0))
                             .shadow(t.pane_drop_shadow())
-                            .child(squircle_fill(20.0, t.pane_bg()))
+                            .child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
                     })
                     .when(!is_glass, |s| s.border_l_1().border_color(t.border))
                     .child(
@@ -226,16 +343,85 @@ pub fn render_list_screen(
         body = body.child(preview_col);
     }
 
-    div()
+    let bar_t = if detail_top_bar.is_some() {
+        if app.preview_on {
+            p2
+        } else {
+            (stage * 0.5).clamp(0.0, 1.0)
+        }
+    } else {
+        0.0
+    };
+
+    let top_bar: AnyElement = if let Some(det_top) = detail_top_bar {
+        div()
+            .relative()
+            .w_full()
+            .h(px(50.0))
+            .flex_none()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity((1.0 - bar_t).clamp(0.0, 1.0))
+                    .child(render_top_bar(app, t, cx)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(bar_t)
+                    .child(det_top),
+            )
+            .into_any_element()
+    } else {
+        render_top_bar(app, t, cx)
+    };
+
+    let footer: AnyElement = if let Some(det_ftr) = detail_footer {
+        div()
+            .relative()
+            .w_full()
+            .h(px(32.0))
+            .flex_none()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity((1.0 - bar_t).clamp(0.0, 1.0))
+                    .child(render_footer(app, t, cx)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(bar_t)
+                    .child(det_ftr),
+            )
+            .into_any_element()
+    } else {
+        render_footer(app, t, cx)
+    };
+
+    let mut page = div()
         .size_full()
+        .relative()
         .flex()
         .flex_col()
         .bg(t.window_bg())
         .text_color(t.text)
-        .child(render_top_bar(app, t, cx))
+        .child(top_bar)
         .child(body)
-        .child(render_footer(app, t, cx))
-        .into_any_element()
+        .child(footer);
+
+    if let Some(menu) = merge_menu_overlay {
+        page = page.child(menu);
+    }
+    if let Some(gal) = gallery_overlay {
+        page = page.child(gal);
+    }
+
+    page.into_any_element()
 }
 
 fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement {
@@ -326,7 +512,11 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .gap_6()
         .min_w_0()
         .flex_none()
-        .child(div().mt(px(-1.0)).child(sup_logo(25.0, t.text_bright)))
+        .child(
+            div()
+                .mt(px(-1.0))
+                .child(sup_logo_embossed(25.0, t.is_dark, is_glass, t.text_bright)),
+        )
         .child(
             div()
                 .relative()

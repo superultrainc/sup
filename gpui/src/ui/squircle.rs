@@ -448,17 +448,32 @@ fn border_gradient(border: Rgba, top_highlight: Option<Rgba>) -> Option<Backgrou
     match top_highlight {
         Some(top) if top.a > 0.001 || border.a > 0.001 => Some(linear_gradient(
             180.0,
+            // Concentrate specular glass catch-light along the top edge & continuous upper shoulders
+            // (matching Rex's top-lit glass rim) while sides & bottom stay whisper-quiet.
             linear_color_stop(top, 0.0),
-            linear_color_stop(border, 1.0),
+            linear_color_stop(border, 0.18),
         )),
         _ if border.a > 0.001 => Some(border.into()),
         _ => None,
     }
 }
 
-/// Renders ONLY the continuous squircle vector fill (behind children).
-pub fn squircle_fill(radius: f32, fill: impl Into<Background>) -> AnyElement {
+/// Renders ONLY the continuous squircle vector fill (behind children), optionally layered with
+/// Rex's silky overhead top-surface glass sheen clipped to the exact continuous squircle.
+pub fn squircle_fill(
+    radius: f32,
+    fill: impl Into<Background>,
+    top_sheen: Option<Rgba>,
+) -> AnyElement {
     let fill_bg: Background = fill.into();
+    let sheen_bg = top_sheen.filter(|c| c.a > 0.001).map(|c| {
+        let clear = Rgba { a: 0.0, ..c };
+        linear_gradient(
+            180.0,
+            linear_color_stop(c, 0.0),
+            linear_color_stop(clear, 0.11),
+        )
+    });
     div()
         .absolute()
         .inset_0()
@@ -469,6 +484,11 @@ pub fn squircle_fill(radius: f32, fill: impl Into<Background>) -> AnyElement {
                 move |bounds, _, window, _cx| {
                     if let Some(fill_path) = build_squircle_path(bounds, radius, 0.0, None) {
                         window.paint_path(fill_path, fill_bg);
+                    }
+                    if let Some(sheen) = sheen_bg
+                        && let Some(sheen_path) = build_squircle_path(bounds, radius, 0.0, None)
+                    {
+                        window.paint_path(sheen_path, sheen);
                     }
                 },
             )

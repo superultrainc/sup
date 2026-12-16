@@ -561,7 +561,7 @@ pub struct PaletteState {
 
 pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
     let q = query.trim().to_lowercase();
-    let in_detail = app.detail.is_some();
+    let in_detail = app.detail_open;
     let cur_pr = app.current_pr();
     let draft_label = if cur_pr.as_ref().is_some_and(|p| p.is_draft) {
         "Mark ready for review"

@@ -188,14 +188,20 @@ pub fn rel_time(t: Option<DateTime<Utc>>) -> String {
     }
 }
 
-pub fn render_pr_view(
+pub struct PrDetailParts {
+    pub top_bar: AnyElement,
+    pub pane_inner: AnyElement,
+    pub footer: AnyElement,
+    pub merge_menu: Option<AnyElement>,
+    pub gallery: Option<AnyElement>,
+}
+
+pub fn render_pr_detail_parts(
     app: &mut SupApp,
     window: &mut Window,
     cx: &mut Context<SupApp>,
-) -> AnyElement {
-    let Some(view) = app.detail.as_ref() else {
-        return div().into_any_element();
-    };
+) -> Option<PrDetailParts> {
+    let view = app.detail.as_ref()?;
 
     let pr = view.pr.clone();
     let detail = view.detail.clone();
@@ -225,7 +231,6 @@ pub fn render_pr_view(
         PrTab::Checks => render_checks_tab(app, detail.as_ref(), loading, err.as_deref()),
     };
 
-    let t = current_theme();
     let is_glass = crate::theme::current_material().is_glass();
     let (pr_top_bar, pr_title_block) = render_pr_header(
         &pr,
@@ -251,8 +256,45 @@ pub fn render_pr_view(
             search.as_ref(),
             cx,
         ))
-        .child(body);
+        .child(body)
+        .into_any_element();
 
+    let footer = render_pr_footer(app, tab, search.as_ref());
+    let merge_menu = if merge_menu_open {
+        Some(render_merge_dropdown_overlay(
+            detail.as_ref(),
+            preferred_merge_method,
+            cx,
+        ))
+    } else {
+        None
+    };
+    let gallery = app
+        .detail
+        .as_ref()
+        .and_then(|v| v.gallery.clone())
+        .map(|g| render_gallery_modal(app, &g, cx));
+
+    Some(PrDetailParts {
+        top_bar: pr_top_bar,
+        pane_inner,
+        footer,
+        merge_menu,
+        gallery,
+    })
+}
+
+pub fn render_pr_view(
+    app: &mut SupApp,
+    window: &mut Window,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let Some(parts) = render_pr_detail_parts(app, window, cx) else {
+        return div().into_any_element();
+    };
+
+    let t = current_theme();
+    let is_glass = crate::theme::current_material().is_glass();
     let content_pane = div()
         .relative()
         .flex_1()
@@ -263,9 +305,9 @@ pub fn render_pr_view(
             s.mx_2p5()
                 .rounded(px(20.0))
                 .shadow(t.pane_drop_shadow())
-                .child(squircle_fill(20.0, t.pane_bg()))
+                .child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
         })
-        .child(pane_inner)
+        .child(parts.pane_inner)
         .when(is_glass, |s| {
             s.child(squircle_border(
                 20.0,
@@ -281,20 +323,15 @@ pub fn render_pr_view(
         .flex_col()
         .bg(t.window_bg())
         .text_color(t.text)
-        .child(pr_top_bar)
+        .child(parts.top_bar)
         .child(content_pane)
-        .child(render_pr_footer(app, tab, search.as_ref()));
+        .child(parts.footer);
 
-    if merge_menu_open {
-        page = page.child(render_merge_dropdown_overlay(
-            detail.as_ref(),
-            preferred_merge_method,
-            cx,
-        ));
+    if let Some(menu) = parts.merge_menu {
+        page = page.child(menu);
     }
-
-    if let Some(gallery) = app.detail.as_ref().and_then(|v| v.gallery.clone()) {
-        page = page.child(render_gallery_modal(app, &gallery, cx));
+    if let Some(gal) = parts.gallery {
+        page = page.child(gal);
     }
 
     page.into_any_element()

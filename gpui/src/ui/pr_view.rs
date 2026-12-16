@@ -898,13 +898,16 @@ fn render_pr_header(
                 .items_center()
                 .gap_2()
                 .flex_none()
+                .when(loading, |s| {
+                    s.child(div().mr_0p5().child(spinner_icon("pr-hdr-spin", 13.5, t.amber)))
+                })
                 .child(merge_btn)
                 .child(
                     div()
                         .id("pr-open-browser-btn")
                         .cursor_pointer()
-                        .w(px(28.0))
-                        .h(px(28.0))
+                        .w(px(32.0))
+                        .h(px(32.0))
                         .rounded_full()
                         .flex()
                         .items_center()
@@ -918,11 +921,8 @@ fn render_pr_header(
                                 cx.notify();
                             }
                         }))
-                        .child(github_icon(14.5, t.muted)),
-                )
-                .when(loading, |s| {
-                    s.child(div().ml_0p5().child(spinner_icon("pr-hdr-spin", 13.5, t.amber)))
-                }),
+                        .child(github_icon(19.0, t.muted)),
+                ),
         );
 
     // Concise meta row — aligns status with list view, eliminates duplicate commit/file counts

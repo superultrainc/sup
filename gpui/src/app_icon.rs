@@ -172,11 +172,11 @@ pub fn render_themed_icon_rgba(theme: &Theme) -> RgbaImage {
         let shadow = scale3(bg, 0.42);
         let plate_dark = scale3(bg, 0.86);
         let plate_mid = lerp3(lerp3(bg, surface, 0.36), accent, 0.04);
-        // Keep the Liquid Glass hand crisp, high-contrast frosted white with just a subtle
-        // ambient whisper of the theme's color bleeding through the translucent lower palm.
-        let glass_trans = lerp3([0.52, 0.54, 0.57], lerp3(text_sec, accent, 0.25), 0.22);
-        let glass_mid = lerp3([0.85, 0.87, 0.89], text_bright, 0.14);
-        let glass_spec = lerp3([0.97, 0.98, 0.99], text_bright, 0.08);
+        // High-contrast frosted white Liquid Glass hand with balanced theme influence
+        // bleeding up through the translucent lower palm while keeping upper highlights crisp.
+        let glass_trans = lerp3([0.52, 0.54, 0.57], lerp3(text_sec, accent, 0.32), 0.50);
+        let glass_mid = lerp3([0.85, 0.87, 0.89], lerp3(text_bright, accent, 0.16), 0.34);
+        let glass_spec = lerp3([0.97, 0.98, 0.99], text_bright, 0.22);
 
         for (src, dst) in base.pixels().zip(out.pixels_mut()) {
             let [r, g, b, a] = src.0;

@@ -508,11 +508,85 @@ pub enum PaletteAction {
     ToggleWrap,
     OpenGallery,
     OpenThemePicker,
+    OpenFontPicker(FontTarget),
     SelectTheme(&'static str),
     SelectAppIcon(&'static str),
     SelectMaterial(&'static str),
     ToggleHelp,
     Quit,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum FontTarget {
+    Code,
+    Ui,
+}
+
+#[derive(Clone, Debug)]
+pub struct FontModalState {
+    pub target: FontTarget,
+    pub input: TextInputState,
+    pub search_focused: bool,
+    pub cursor: usize,
+    pub previous_code_id: String,
+    pub previous_ui_id: String,
+    pub code_options: Vec<crate::fonts::FontOption>,
+    pub ui_options: Vec<crate::fonts::FontOption>,
+}
+
+impl FontModalState {
+    pub fn new(target: FontTarget) -> Self {
+        let code_options = crate::fonts::code_font_options();
+        let ui_options = crate::fonts::ui_font_options();
+        let previous_code_id = crate::fonts::current_code_font_id();
+        let previous_ui_id = crate::fonts::current_ui_font_id();
+        let mut st = Self {
+            target,
+            input: TextInputState::single_line(),
+            search_focused: false,
+            cursor: 0,
+            previous_code_id,
+            previous_ui_id,
+            code_options,
+            ui_options,
+        };
+        st.sync_cursor_to_active();
+        st
+    }
+
+    pub fn active_options(&self) -> &[crate::fonts::FontOption] {
+        match self.target {
+            FontTarget::Code => &self.code_options,
+            FontTarget::Ui => &self.ui_options,
+        }
+    }
+
+    pub fn sync_cursor_to_active(&mut self) {
+        let active_id = match self.target {
+            FontTarget::Code => crate::fonts::current_code_font_id(),
+            FontTarget::Ui => crate::fonts::current_ui_font_id(),
+        };
+        let list = self.filtered();
+        self.cursor = list
+            .iter()
+            .position(|o| o.id == active_id)
+            .unwrap_or(0);
+    }
+
+    pub fn filtered(&self) -> Vec<&crate::fonts::FontOption> {
+        let q = self.input.as_str().trim().to_ascii_lowercase();
+        let opts = self.active_options();
+        if q.is_empty() {
+            return opts.iter().collect();
+        }
+        opts.iter()
+            .filter(|o| {
+                o.name.to_ascii_lowercase().contains(&q)
+                    || o.id.contains(&q)
+                    || o.family.as_ref().to_ascii_lowercase().contains(&q)
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -752,6 +826,21 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
         label: format!("Switch theme… ({})", current_theme().name),
         shortcut: "t",
         action: PaletteAction::OpenThemePicker,
+    });
+    actions.push(PaletteItem {
+        section: "Appearance",
+        label: format!("Change code font… ({})", crate::fonts::current_code_font_name()),
+        shortcut: "",
+        action: PaletteAction::OpenFontPicker(FontTarget::Code),
+    });
+    actions.push(PaletteItem {
+        section: "Appearance",
+        label: format!(
+            "Change interface font… ({})",
+            crate::fonts::current_ui_font_name()
+        ),
+        shortcut: "",
+        action: PaletteAction::OpenFontPicker(FontTarget::Ui),
     });
     for spec in crate::app_icon::APP_ICONS {
         actions.push(PaletteItem {
@@ -1314,7 +1403,7 @@ pub fn render_merge_modal(
                     )
                     .child(div().text_xs().text_color(current_theme().text).child(label)),
             )
-            .child(div().text_xs().font_family("Menlo").text_color(current_theme().faint).child(shortcut))
+            .child(div().text_xs().font_family(crate::fonts::code_font_family()).text_color(current_theme().faint).child(shortcut))
     };
 
     let mut opts = div()
@@ -2586,6 +2675,395 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
         .pt(px(84.0))
         .on_click(cx.listener(|this, _, _, cx| {
             this.cancel_theme_modal(cx);
+        }))
+        .child(card_el)
+        .into_any_element()
+}
+
+pub fn render_font_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
+    let Some(fm) = &app.font_modal else {
+        return div().into_any_element();
+    };
+    let t = current_theme();
+    let target = fm.target;
+    let total_count = fm.active_options().len();
+    let list = fm.filtered();
+    let cur_cursor = fm.cursor.min(list.len().saturating_sub(1));
+
+    let max_vis = 12usize;
+    let start = if cur_cursor >= max_vis {
+        cur_cursor + 1 - max_vis
+    } else {
+        0
+    };
+    let end = (start + max_vis).min(list.len());
+
+    let mut rows_col = div().flex().flex_col().py_1().min_h(px(300.0));
+    let mut last_rec: Option<bool> = None;
+
+    if list.is_empty() {
+        rows_col = rows_col.child(
+            div()
+                .px_4()
+                .py_6()
+                .text_xs()
+                .text_color(t.muted)
+                .child("No matching fonts installed"),
+        );
+    } else {
+        let sample = match target {
+            FontTarget::Code => "fn diff() +42 -7",
+            FontTarget::Ui => "Palette IM · #1289",
+        };
+        for (i, opt) in list.iter().enumerate().skip(start).take(end - start) {
+            if last_rec != Some(opt.is_recommended) {
+                last_rec = Some(opt.is_recommended);
+                let heading = if opt.is_recommended {
+                    "RECOMMENDED"
+                } else {
+                    "ALL INSTALLED FONTS"
+                };
+                rows_col = rows_col.child(
+                    div()
+                        .px_4()
+                        .pt_2()
+                        .pb_1()
+                        .text_size(px(10.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.faint)
+                        .child(heading),
+                );
+            }
+            let selected = i == cur_cursor;
+            let opt_id = opt.id.clone();
+            let opt_family = opt.family.clone();
+
+            rows_col = rows_col.child(
+                div()
+                    .id(SharedString::from(format!("font-row-{i}")))
+                    .relative()
+                    .cursor_pointer()
+                    .mx(px(10.0))
+                    .px_3()
+                    .h(px(34.0))
+                    .rounded(px(12.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .when(selected, |s| {
+                        s.child(squircle_surface(
+                            12.0,
+                            t.row_selected_fill(),
+                            t.row_selected_border(),
+                            Some(t.row_top_highlight()),
+                        ))
+                    })
+                    .when(!selected, |s| s.bg(TRANSPARENT))
+                    .when(!selected, |s| s.hover(move |h| h.bg(t.row_hover_bg())))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.apply_font_selection(target, &opt_id, true, cx);
+                    }))
+                    .child(
+                        div()
+                            .relative()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if selected {
+                                t.text_bright
+                            } else {
+                                t.text_secondary
+                            })
+                            .child(opt.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .text_size(px(11.5))
+                            .font_family(opt_family)
+                            .text_color(if selected { t.text_secondary } else { t.muted })
+                            .child(sample),
+                    ),
+            );
+        }
+    }
+
+    let search_focused = fm.search_focused;
+    let search_row_body: AnyElement = if search_focused {
+        render_single_line_input(
+            &fm.input,
+            "font-caret",
+            "Filter installed fonts…",
+            px(13.5),
+            15.0,
+            t.text_bright,
+            t.faint,
+            t.accent,
+        )
+    } else if !fm.input.is_empty() {
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(px(13.5))
+            .text_color(t.text_bright)
+            .child(fm.input.text.clone())
+            .into_any_element()
+    } else {
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(px(13.5))
+            .text_color(t.faint)
+            .child("Press / to filter installed fonts…")
+            .into_any_element()
+    };
+
+    let seg_btn = |id: &'static str, label: &'static str, tgt: FontTarget| {
+        let active = target == tgt;
+        div()
+            .id(id)
+            .relative()
+            .cursor_pointer()
+            .h(px(24.0))
+            .px_3()
+            .rounded(px(10.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(if active { t.text_bright } else { t.muted })
+            .when(active, |s| {
+                s.child(squircle_surface(
+                    10.0,
+                    t.row_selected_fill(),
+                    t.row_selected_border(),
+                    Some(t.row_top_highlight()),
+                ))
+            })
+            .when(!active, |s| s.hover(move |h| h.text_color(t.text_secondary)))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.switch_font_modal_target(tgt, cx);
+            }))
+            .child(div().relative().child(label))
+    };
+
+    let target_picker = div()
+        .relative()
+        .p(px(2.5))
+        .rounded(px(12.5))
+        .flex()
+        .items_center()
+        .gap_0p5()
+        .child(squircle_surface(
+            12.5,
+            t.chrome_surface(),
+            t.border,
+            None,
+        ))
+        .child(seg_btn("font-tab-code", "Code", FontTarget::Code))
+        .child(seg_btn("font-tab-ui", "Interface", FontTarget::Ui));
+
+    let is_glass = crate::theme::current_material().is_glass();
+    let glass_modal_bg = if is_glass {
+        with_alpha(t.modal_surface, if t.is_dark { 0.90 } else { 0.92 })
+    } else {
+        t.modal_surface
+    };
+
+    let active_label = match target {
+        FontTarget::Code => crate::fonts::current_code_font_name(),
+        FontTarget::Ui => crate::fonts::current_ui_font_name(),
+    };
+
+    let card = div()
+        .id("font-modal-card")
+        .relative()
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            if let Some(fm) = this.font_modal.as_mut()
+                && fm.search_focused
+            {
+                fm.search_focused = false;
+                cx.notify();
+            }
+        }))
+        .on_click(|_, _, _| {})
+        .w(px(500.0))
+        .rounded(px(22.0))
+        .shadow(modal_shadow())
+        .flex()
+        .flex_col()
+        .child(squircle_fill(
+            22.0,
+            glass_modal_bg,
+            if is_glass { t.pane_top_sheen() } else { None },
+        ))
+        .child(
+            div()
+                .relative()
+                .m(px(2.0))
+                .rounded(px(20.0))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .pl_5()
+                        .pr_4()
+                        .pt_3p5()
+                        .pb_2()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.text_bright)
+                                .child("Fonts"),
+                        )
+                        .child(target_picker),
+                )
+                .child(
+                    div()
+                        .id("font-search-row")
+                        .pl_5()
+                        .pr_4()
+                        .pt_1()
+                        .pb_2()
+                        .cursor(if search_focused {
+                            gpui::CursorStyle::IBeam
+                        } else {
+                            gpui::CursorStyle::PointingHand
+                        })
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(fm) = this.font_modal.as_mut()
+                                && !fm.search_focused
+                            {
+                                fm.search_focused = true;
+                                fm.input.move_to_end();
+                                cx.notify();
+                            }
+                        }))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(search_row_body)
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .when(!search_focused, |d| {
+                                    d.child(
+                                        div()
+                                            .relative()
+                                            .h(px(18.0))
+                                            .px(px(5.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(t.muted)
+                                            .child(squircle_surface(
+                                                5.0,
+                                                t.keycap_fill(),
+                                                t.keycap_border(),
+                                                None,
+                                            ))
+                                            .child("/"),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(t.faint)
+                                        .child(format!("{}/{}", list.len(), total_count)),
+                                ),
+                        ),
+                )
+                .child(rows_col)
+                .child(
+                    div()
+                        .px_4()
+                        .pt_2()
+                        .pb_3()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(11.0))
+                        .text_color(t.faint)
+                        .child(if search_focused {
+                            "↑/↓ preview · ↩ apply · Esc done searching"
+                        } else {
+                            "j/k preview · Tab switch · / search · ↩ apply · Esc revert"
+                        })
+                        .child(div().text_color(t.muted).child(active_label)),
+                ),
+        )
+        .child(squircle_border(
+            22.0,
+            if is_glass {
+                Some(t.pane_outer_groove())
+            } else {
+                None
+            },
+            if is_glass {
+                t.pane_border()
+            } else {
+                t.border_strong
+            },
+            Some(t.pane_top_highlight()),
+        ));
+
+    let animate = !crate::theme::is_screenshot_mode();
+    let card_el: AnyElement = if animate {
+        card.with_spring(
+            "font-card-spring",
+            SpringAnimation::new(SpringConfig::new(420.0, 32.0, 1.0))
+                .to(1.0_f32)
+                .from(0.0_f32)
+                .with_epsilon(0.005),
+            |this, p| {
+                let prog = p.clamp(0.0, 1.0);
+                this.mt(px(-10.0 * (1.0 - prog))).opacity(prog)
+            },
+        )
+        .into_any_element()
+    } else {
+        card.into_any_element()
+    };
+
+    div()
+        .id("font-modal-backdrop")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .bg(t.modal_backdrop())
+        .flex()
+        .items_start()
+        .justify_center()
+        .pt(px(84.0))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.cancel_font_modal(cx);
         }))
         .child(card_el)
         .into_any_element()

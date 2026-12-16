@@ -4,6 +4,7 @@ mod cache;
 mod demo;
 mod diffparse;
 mod filter;
+mod fonts;
 mod github;
 mod highlight;
 mod images;
@@ -182,6 +183,7 @@ fn main() {
         });
     }
     app.run(move |cx: &mut App| {
+        fonts::init_fonts(cx);
         if interactive {
             app_icon::init_app_icon();
             macos_app::setup_native_app(cfg.clone(), cx);

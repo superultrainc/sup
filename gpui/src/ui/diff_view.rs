@@ -624,10 +624,10 @@ fn render_diff_toolbar(
                 .text_size(px(11.0))
                 .when(is_split, |s| {
                     s.child(div().text_color(t.muted).child("Before"))
-                        .child(div().font_family("Menlo").text_color(t.text_secondary).child(base_ref.to_string()))
+                        .child(div().font_family(crate::fonts::code_font_family()).text_color(t.text_secondary).child(base_ref.to_string()))
                         .child(div().text_color(t.faint).child("·"))
                         .child(div().text_color(t.muted).child("After"))
-                        .child(div().font_family("Menlo").text_color(t.text_secondary).child(head_ref.to_string()))
+                        .child(div().font_family(crate::fonts::code_font_family()).text_color(t.text_secondary).child(head_ref.to_string()))
                 }),
         )
         .child(
@@ -815,7 +815,7 @@ fn render_file_tree(
                         .child(
                             div()
                                 .text_size(px(10.5))
-                                .font_family("Menlo")
+                                .font_family(crate::fonts::code_font_family())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(sc)
                                 .child(f.status_letter()),
@@ -844,7 +844,7 @@ fn render_file_tree(
                         .gap_1()
                         .flex_none()
                         .text_size(px(10.5))
-                        .font_family("Menlo")
+                        .font_family(crate::fonts::code_font_family())
                         .when(tcount > 0, |s| {
                             s.child(
                                 div()
@@ -976,7 +976,7 @@ fn render_diff_row(
                                 .px_1()
                                 .bg(current_theme().chip_bg)
                                 .text_size(px(10.5))
-                                .font_family("Menlo")
+                                .font_family(crate::fonts::code_font_family())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(sc)
                                 .child(f.status_letter()),
@@ -989,7 +989,7 @@ fn render_diff_row(
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .text_size(px(12.0))
-                                .font_family("Menlo")
+                                .font_family(crate::fonts::code_font_family())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(current_theme().text_bright)
                                 .child(path_label),
@@ -1022,7 +1022,7 @@ fn render_diff_row(
                                 .items_center()
                                 .gap_1p5()
                                 .text_xs()
-                                .font_family("Menlo")
+                                .font_family(crate::fonts::code_font_family())
                                 .when(f.additions > 0, |s| {
                                     s.child(
                                         div()
@@ -1084,7 +1084,7 @@ fn render_diff_row(
                 .border_b_1()
                 .border_color(current_theme().divider)
                 .text_size(px(11.0))
-                .font_family("Menlo")
+                .font_family(crate::fonts::code_font_family())
                 .text_color(current_theme().sep_fg)
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -1233,7 +1233,7 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
         .min_w_0()
         .text_size(px(13.0))
         .line_height(px(21.0))
-        .font_family("Menlo")
+        .font_family(crate::fonts::code_font_family())
         .text_color(current_theme().text);
 
     if !wrap {
@@ -1278,7 +1278,7 @@ fn render_unified_line(line: &DiffLine, single_side: bool, wrap: bool) -> AnyEle
                 .justify_end()
                 .text_size(px(11.0))
                 .line_height(px(19.0))
-                .font_family("Menlo")
+                .font_family(crate::fonts::code_font_family())
                 .text_color(num_fg)
                 .child(fmt_lineno(no)),
         );
@@ -1294,7 +1294,7 @@ fn render_unified_line(line: &DiffLine, single_side: bool, wrap: bool) -> AnyEle
                     .justify_end()
                     .text_size(px(11.0))
                     .line_height(px(19.0))
-                    .font_family("Menlo")
+                    .font_family(crate::fonts::code_font_family())
                     .text_color(num_fg)
                     .child(fmt_lineno(line.old_no)),
             )
@@ -1307,7 +1307,7 @@ fn render_unified_line(line: &DiffLine, single_side: bool, wrap: bool) -> AnyEle
                     .justify_end()
                     .text_size(px(11.0))
                     .line_height(px(19.0))
-                    .font_family("Menlo")
+                    .font_family(crate::fonts::code_font_family())
                     .text_color(num_fg)
                     .child(fmt_lineno(line.new_no)),
             );
@@ -1319,7 +1319,7 @@ fn render_unified_line(line: &DiffLine, single_side: bool, wrap: bool) -> AnyEle
             .flex_none()
             .text_size(px(12.0))
             .line_height(px(19.0))
-            .font_family("Menlo")
+            .font_family(crate::fonts::code_font_family())
             .text_color(num_fg)
             .child(sign),
     )
@@ -1376,7 +1376,7 @@ fn render_split_side(
                 .justify_end()
                 .text_size(px(11.0))
                 .line_height(px(19.0))
-                .font_family("Menlo")
+                .font_family(crate::fonts::code_font_family())
                 .text_color(num_fg)
                 .child(fmt_lineno(no)),
         )
@@ -1386,7 +1386,7 @@ fn render_split_side(
                 .flex_none()
                 .text_size(px(12.0))
                 .line_height(px(19.0))
-                .font_family("Menlo")
+                .font_family(crate::fonts::code_font_family())
                 .text_color(num_fg)
                 .child(sign),
         )
@@ -1539,7 +1539,7 @@ fn render_inline_diff_thread(
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
-                                                .font_family("Menlo")
+                                                .font_family(crate::fonts::code_font_family())
                                                 .text_color(th.muted)
                                                 .child(side_tag.clone()),
                                         )

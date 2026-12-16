@@ -26,6 +26,7 @@ actions!(
         RefreshPrs,
         OpenCommandPalette,
         OpenThemePicker,
+        OpenFontPicker,
         FocusSearch,
         TogglePreview,
         FilterAll,
@@ -54,7 +55,20 @@ pub fn window_background_for_current_material(interactive: bool) -> WindowBackgr
 }
 
 pub fn main_window_options(interactive: bool, cx: &mut App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
+    let (w, h) = if !interactive {
+        let w = std::env::var("SUP_WINDOW_W")
+            .ok()
+            .and_then(|s| s.parse::<f32>().ok())
+            .unwrap_or(1360.0);
+        let h = std::env::var("SUP_WINDOW_H")
+            .ok()
+            .and_then(|s| s.parse::<f32>().ok())
+            .unwrap_or(860.0);
+        (w, h)
+    } else {
+        (1360.0, 860.0)
+    };
+    let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         focus: interactive,
@@ -658,6 +672,7 @@ pub fn setup_native_app(default_cfg: LaunchConfig, cx: &mut App) {
                 MenuItem::action("About Sup", About),
                 MenuItem::separator(),
                 MenuItem::action("Switch Theme…", OpenThemePicker),
+                MenuItem::action("Change Font…", OpenFontPicker),
                 MenuItem::action("Command Palette…", OpenCommandPalette),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
@@ -701,6 +716,7 @@ pub fn setup_native_app(default_cfg: LaunchConfig, cx: &mut App) {
                 MenuItem::action("Command Palette…", OpenCommandPalette),
                 MenuItem::action("Toggle Preview Pane", TogglePreview),
                 MenuItem::action("Switch Theme…", OpenThemePicker),
+                MenuItem::action("Change Font…", OpenFontPicker),
                 MenuItem::separator(),
                 MenuItem::action("All Pull Requests", FilterAll),
                 MenuItem::action("My Pull Requests", FilterMine),

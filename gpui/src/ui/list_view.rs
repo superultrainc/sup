@@ -1446,7 +1446,7 @@ fn render_pr_row(
                 .text_ellipsis()
                 .text_size(px(11.5))
                 .line_height(px(20.0))
-                .font_family("Menlo")
+                .font_family(crate::fonts::code_font_family())
                 .text_color(if selected { t.muted } else { t.faint })
                 .child(pr.head_ref_name.clone()),
         ));
@@ -1630,7 +1630,7 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
                 .child(
                     div()
                         .text_size(px(11.0))
-                        .font_family("Menlo")
+                        .font_family(crate::fonts::code_font_family())
                         .text_color(t.faint)
                         .child(format!(
                             "{}/{}",

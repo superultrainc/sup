@@ -84,8 +84,9 @@ use crate::sort::{SortColumn, SortState, sort_prs};
 use crate::theme::{current_theme, set_theme_by_id};
 use crate::ui::diff_view::DiffLayout;
 use crate::ui::modals::{
-    CommentModalState, ConfirmModalState, MergeModalState, PaletteAction, PaletteState,
-    PickerModalState, ThemeModalState, allowed_merge_methods, build_palette_items,
+    CommentModalState, ConfirmModalState, FontModalState, FontTarget, MergeModalState,
+    PaletteAction, PaletteState, PickerModalState, ThemeModalState, allowed_merge_methods,
+    build_palette_items,
 };
 use crate::ui::pr_view::{DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states};
 use crate::ui::text_input::{KeyOutcome, TextInputState};
@@ -151,6 +152,7 @@ pub struct SupApp {
     pub comment_modal: Option<CommentModalState>,
     pub picker_modal: Option<PickerModalState>,
     pub theme_modal: Option<ThemeModalState>,
+    pub font_modal: Option<FontModalState>,
     pub drafts: HashMap<String, String>,
 
     // Stage e: per-PR disk/memory cache, hover prefetch, warm-up queue, coalesced saves
@@ -259,6 +261,7 @@ impl SupApp {
             comment_modal: None,
             picker_modal: None,
             theme_modal: None,
+            font_modal: None,
             drafts: HashMap::new(),
             pr_cache: HashMap::new(),
             hover_seq: 0,
@@ -315,6 +318,7 @@ impl SupApp {
                     }
                 }
                 "theme" => app.open_theme_modal(cx),
+                "font" | "fonts" => app.open_font_modal(FontTarget::Code, cx),
                 _ => {}
             }
         }
@@ -651,6 +655,10 @@ impl SupApp {
             && tm.search_focused
         {
             Some(&tm.input)
+        } else if let Some(fm) = self.font_modal.as_ref()
+            && fm.search_focused
+        {
+            Some(&fm.input)
         } else if let Some(pk) = self.picker_modal.as_ref() {
             Some(&pk.input)
         } else if let Some(cm) = self.comment_modal.as_ref() {
@@ -676,6 +684,10 @@ impl SupApp {
             && tm.search_focused
         {
             Some(&mut tm.input)
+        } else if let Some(fm) = self.font_modal.as_mut()
+            && fm.search_focused
+        {
+            Some(&mut fm.input)
         } else if let Some(pk) = self.picker_modal.as_mut() {
             Some(&mut pk.input)
         } else if let Some(cm) = self.comment_modal.as_mut() {
@@ -728,6 +740,26 @@ impl SupApp {
             }
             if let Some(id) = preview_id {
                 self.apply_rex_theme(id, false, cx);
+            } else if changed {
+                cx.notify();
+            }
+            return changed;
+        }
+        if let Some(fm) = self.font_modal.as_mut()
+            && fm.search_focused
+        {
+            let target = fm.target;
+            let mut preview_id: Option<String> = None;
+            let changed = f(&mut fm.input);
+            if changed {
+                fm.cursor = 0;
+                let list = fm.filtered();
+                if let Some(first) = list.first() {
+                    preview_id = Some(first.id.clone());
+                }
+            }
+            if let Some(id) = preview_id {
+                self.apply_font_selection(target, &id, false, cx);
             } else if changed {
                 cx.notify();
             }
@@ -2751,6 +2783,7 @@ impl SupApp {
             PaletteAction::ToggleWrap => self.toggle_diff_wrap(cx),
             PaletteAction::OpenGallery => self.open_gallery(cx),
             PaletteAction::OpenThemePicker => self.open_theme_modal(cx),
+            PaletteAction::OpenFontPicker(target) => self.open_font_modal(target, cx),
             PaletteAction::SelectTheme(id) => self.apply_rex_theme(id, true, cx),
             PaletteAction::SelectAppIcon(id) => {
                 if let Some(spec) = crate::app_icon::select_app_icon(id) {
@@ -2977,6 +3010,252 @@ impl SupApp {
         }
         if let Some(id) = preview_id {
             self.apply_rex_theme(id, false, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub fn open_font_modal(&mut self, target: FontTarget, cx: &mut Context<Self>) {
+        self.help_mode = false;
+        self.palette = None;
+        self.theme_modal = None;
+        self.font_modal = Some(FontModalState::new(target));
+        cx.notify();
+    }
+
+    pub fn switch_font_modal_target(&mut self, target: FontTarget, cx: &mut Context<Self>) {
+        if let Some(fm) = self.font_modal.as_mut() {
+            if fm.target == target {
+                return;
+            }
+            fm.target = target;
+            fm.input.clear();
+            fm.search_focused = false;
+            fm.sync_cursor_to_active();
+            cx.notify();
+        }
+    }
+
+    pub fn apply_font_selection(
+        &mut self,
+        target: FontTarget,
+        id: &str,
+        commit_and_close: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let applied = match target {
+            FontTarget::Code => crate::fonts::set_code_font(id, commit_and_close),
+            FontTarget::Ui => crate::fonts::set_ui_font(id, commit_and_close),
+        };
+        if let Some(opt) = applied {
+            if commit_and_close {
+                let kind_label = match target {
+                    FontTarget::Code => "Code font",
+                    FontTarget::Ui => "Interface font",
+                };
+                self.action_status = Some(format!("{kind_label}: {}", opt.name));
+                self.font_modal = None;
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn cancel_font_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(fm) = self.font_modal.take() {
+            let _ = crate::fonts::set_code_font(&fm.previous_code_id, false);
+            let _ = crate::fonts::set_ui_font(&fm.previous_ui_id, false);
+        }
+        cx.notify();
+    }
+
+    fn handle_font_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        let key_char = event.keystroke.key_char.as_deref();
+
+        if key == "escape" {
+            let mut handled_locally = false;
+            let mut preview: Option<(FontTarget, String)> = None;
+            if let Some(fm) = self.font_modal.as_mut() {
+                if fm.search_focused {
+                    fm.search_focused = false;
+                    handled_locally = true;
+                } else if !fm.input.is_empty() {
+                    fm.input.clear();
+                    fm.sync_cursor_to_active();
+                    let list = fm.filtered();
+                    if let Some(cur) = list.get(fm.cursor) {
+                        preview = Some((fm.target, cur.id.clone()));
+                    }
+                    handled_locally = true;
+                }
+            }
+            if handled_locally {
+                if let Some((target, id)) = preview {
+                    self.apply_font_selection(target, &id, false, cx);
+                } else {
+                    cx.notify();
+                }
+            } else {
+                self.cancel_font_modal(cx);
+            }
+            return;
+        }
+
+        if key == "tab" {
+            let next = self.font_modal.as_ref().map(|fm| match fm.target {
+                FontTarget::Code => FontTarget::Ui,
+                FontTarget::Ui => FontTarget::Code,
+            });
+            if let Some(tgt) = next {
+                self.switch_font_modal_target(tgt, cx);
+            }
+            return;
+        }
+
+        if key == "enter" {
+            let pick = self.font_modal.as_ref().and_then(|fm| {
+                let list = fm.filtered();
+                list.get(fm.cursor.min(list.len().saturating_sub(1)))
+                    .map(|o| (fm.target, o.id.clone()))
+            });
+            if let Some((target, id)) = pick {
+                // Persist both targets in case user previewed the other tab too
+                if let Some(fm) = self.font_modal.as_ref() {
+                    match target {
+                        FontTarget::Code => {
+                            let cur_ui = crate::fonts::current_ui_font_id();
+                            if cur_ui != fm.previous_ui_id {
+                                let _ = crate::fonts::set_ui_font(&cur_ui, true);
+                            }
+                        }
+                        FontTarget::Ui => {
+                            let cur_code = crate::fonts::current_code_font_id();
+                            if cur_code != fm.previous_code_id {
+                                let _ = crate::fonts::set_code_font(&cur_code, true);
+                            }
+                        }
+                    }
+                }
+                self.apply_font_selection(target, &id, true, cx);
+            } else {
+                self.font_modal = None;
+                cx.notify();
+            }
+            return;
+        }
+
+        let mut preview: Option<(FontTarget, String)> = None;
+        if let Some(fm) = self.font_modal.as_mut() {
+            let len = fm.filtered().len();
+            let mut should_preview = false;
+            if !fm.search_focused {
+                match key {
+                    "up" if !mods.platform => {
+                        fm.cursor = fm.cursor.saturating_sub(1);
+                        should_preview = true;
+                    }
+                    "down" if !mods.platform => {
+                        if len > 0 {
+                            fm.cursor = (fm.cursor + 1).min(len - 1);
+                        }
+                        should_preview = true;
+                    }
+                    "k" | "p" if mods.control => {
+                        fm.cursor = fm.cursor.saturating_sub(1);
+                        should_preview = true;
+                    }
+                    "j" | "n" if mods.control => {
+                        if len > 0 {
+                            fm.cursor = (fm.cursor + 1).min(len - 1);
+                        }
+                        should_preview = true;
+                    }
+                    _ if !mods.control && !mods.platform && !mods.alt => match key_char {
+                        Some("j") => {
+                            if len > 0 {
+                                fm.cursor = (fm.cursor + 1).min(len - 1);
+                            }
+                            should_preview = true;
+                        }
+                        Some("k") => {
+                            fm.cursor = fm.cursor.saturating_sub(1);
+                            should_preview = true;
+                        }
+                        Some("g") => {
+                            fm.cursor = 0;
+                            should_preview = true;
+                        }
+                        Some("G") => {
+                            if len > 0 {
+                                fm.cursor = len - 1;
+                            }
+                            should_preview = true;
+                        }
+                        Some("/") => {
+                            fm.search_focused = true;
+                            fm.input.move_to_end();
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            } else {
+                match key {
+                    "up" if !mods.platform => {
+                        fm.cursor = fm.cursor.saturating_sub(1);
+                        should_preview = true;
+                    }
+                    "down" if !mods.platform => {
+                        if len > 0 {
+                            fm.cursor = (fm.cursor + 1).min(len - 1);
+                        }
+                        should_preview = true;
+                    }
+                    "k" | "p" if mods.control => {
+                        fm.cursor = fm.cursor.saturating_sub(1);
+                        should_preview = true;
+                    }
+                    "j" | "n" if mods.control => {
+                        if len > 0 {
+                            fm.cursor = (fm.cursor + 1).min(len - 1);
+                        }
+                        should_preview = true;
+                    }
+                    _ => {
+                        let outcome = fm.input.handle_key(
+                            key,
+                            key_char,
+                            mods,
+                            || cx.read_from_clipboard().and_then(|c| c.text()),
+                            |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                        );
+                        if outcome == KeyOutcome::Changed {
+                            fm.cursor = 0;
+                            should_preview = true;
+                        }
+                    }
+                }
+            }
+            if should_preview {
+                let target = fm.target;
+                let picked = {
+                    let list = fm.filtered();
+                    if list.is_empty() {
+                        None
+                    } else {
+                        let idx = fm.cursor.min(list.len() - 1);
+                        Some((idx, list[idx].id.clone()))
+                    }
+                };
+                if let Some((idx, id)) = picked {
+                    fm.cursor = idx;
+                    preview = Some((target, id));
+                }
+            }
+        }
+        if let Some((target, id)) = preview {
+            self.apply_font_selection(target, &id, false, cx);
         } else {
             cx.notify();
         }
@@ -3286,6 +3565,7 @@ impl SupApp {
         }
         let any_text_input_active = self.palette.is_some()
             || self.theme_modal.as_ref().is_some_and(|tm| tm.search_focused)
+            || self.font_modal.as_ref().is_some_and(|fm| fm.search_focused)
             || self.comment_modal.is_some()
             || self.picker_modal.is_some()
             || self.help_mode
@@ -3336,6 +3616,10 @@ impl SupApp {
         }
         if self.theme_modal.is_some() {
             self.handle_theme_key(event, cx);
+            return;
+        }
+        if self.font_modal.is_some() {
+            self.handle_font_key(event, cx);
             return;
         }
 
@@ -3612,6 +3896,7 @@ impl Render for SupApp {
             .id("sup-root")
             .size_full()
             .relative()
+            .font_family(crate::fonts::ui_font_family())
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &crate::macos_app::CloseWindow, window, _| {
                 window.remove_window();
@@ -3647,10 +3932,21 @@ impl Render for SupApp {
                     this.open_theme_modal(cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::OpenFontPicker, _, cx| {
+                if this.font_modal.is_some() {
+                    this.cancel_font_modal(cx);
+                } else {
+                    this.open_font_modal(FontTarget::Code, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::macos_app::FocusSearch, _, cx| {
                 if let Some(tm) = this.theme_modal.as_mut() {
                     tm.search_focused = true;
                     tm.input.move_to_end();
+                    cx.notify();
+                } else if let Some(fm) = this.font_modal.as_mut() {
+                    fm.search_focused = true;
+                    fm.input.move_to_end();
                     cx.notify();
                 } else if this.detail_open
                     && let Some(v) = this.detail.as_mut()
@@ -3772,6 +4068,9 @@ impl Render for SupApp {
         }
         if self.theme_modal.is_some() {
             root = root.child(modals::render_theme_modal(self, cx));
+        }
+        if self.font_modal.is_some() {
+            root = root.child(modals::render_font_modal(self, cx));
         }
 
         root

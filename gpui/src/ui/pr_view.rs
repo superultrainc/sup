@@ -188,6 +188,11 @@ pub fn rel_time(t: Option<DateTime<Utc>>) -> String {
     }
 }
 
+/// GitHub's `.container-xl` max width — keeps PR Conversation, header, tabs, Commits, and Checks
+/// comfortably centered on wide/ultrawide monitors with zero dead void between prose and sidebar,
+/// while the Files changed diff tab expands full-bleed across the entire viewport.
+const PR_CONTAINER_MAX_W: f32 = 1280.0;
+
 pub struct PrDetailParts {
     pub top_bar: AnyElement,
     pub pane_inner: AnyElement,
@@ -232,6 +237,7 @@ pub fn render_pr_detail_parts(
     };
 
     let is_glass = crate::theme::current_material().is_glass();
+    let centered_rail = tab != PrTab::Files;
     let (pr_top_bar, pr_title_block) = render_pr_header(
         &pr,
         detail.as_deref(),
@@ -239,6 +245,7 @@ pub fn render_pr_detail_parts(
         loading,
         preferred_merge_method,
         merge_menu_open,
+        centered_rail,
         cx,
     );
     let pane_inner = div()
@@ -254,6 +261,7 @@ pub fn render_pr_detail_parts(
             detail.as_deref(),
             tab,
             search.as_ref(),
+            centered_rail,
             cx,
         ))
         .child(body)
@@ -651,6 +659,7 @@ fn render_merge_dropdown_overlay(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_pr_header(
     pr: &PR,
     detail: Option<&PrDetail>,
@@ -658,6 +667,7 @@ fn render_pr_header(
     loading: bool,
     preferred_merge_method: Option<&'static str>,
     merge_menu_open: bool,
+    centered_rail: bool,
     cx: &mut Context<SupApp>,
 ) -> (AnyElement, AnyElement) {
     let title = detail
@@ -855,7 +865,7 @@ fn render_pr_header(
                         .child(
                             div()
                                 .text_size(px(14.5))
-                                .font_family("Menlo")
+                                .font_family(crate::fonts::code_font_family())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(t.text_bright)
                                 .child(format!("#{}", pr.number)),
@@ -928,44 +938,50 @@ fn render_pr_header(
                 .items_center()
                 .gap_1p5()
                 .text_xs()
-                .font_family("Menlo")
+                .font_family(crate::fonts::code_font_family())
                 .child(div().text_color(current_theme().green_bright).child(format!("+{adds}")))
                 .child(div().text_color(current_theme().red_bright).child(format!("−{dels}"))),
         );
 
     let title_block = div()
         .w_full()
-        .px_6()
-        .pt(px(14.0))
-        .pb(px(10.0))
-        .flex()
-        .flex_col()
-        .gap(px(5.0))
+        .when(centered_rail, |s| s.flex().justify_center())
         .child(
             div()
+                .w_full()
+                .when(centered_rail, |s| s.max_w(px(PR_CONTAINER_MAX_W)))
+                .px_6()
+                .pt(px(14.0))
+                .pb(px(10.0))
                 .flex()
-                .flex_row()
-                .items_baseline()
-                .flex_wrap()
-                .gap_2()
+                .flex_col()
+                .gap(px(5.0))
                 .child(
                     div()
-                        .text_size(px(18.0))
-                        .line_height(px(23.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(t.text_bright)
-                        .child(title),
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(18.0))
+                                .line_height(px(23.0))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(t.text_bright)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(21.0))
+                                .line_height(px(23.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
+                                .child(format!("#{}", pr.number)),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_size(px(21.0))
-                        .line_height(px(23.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(t.text_secondary)
-                        .child(format!("#{}", pr.number)),
-                ),
+                .child(meta_row),
         )
-        .child(meta_row)
         .into_any_element();
 
     (top_row.into_any_element(), title_block)
@@ -975,7 +991,7 @@ fn branch_chip(name: &str) -> impl IntoElement {
     let t = current_theme();
     div()
         .text_size(px(12.0))
-        .font_family("Menlo")
+        .font_family(crate::fonts::code_font_family())
         .text_color(t.text_secondary)
         .child(name.to_string())
 }
@@ -985,6 +1001,7 @@ fn render_tab_bar(
     detail: Option<&PrDetail>,
     active_tab: PrTab,
     search: Option<&DetailSearch>,
+    centered_rail: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let tab_h = 34.0;
@@ -1092,16 +1109,15 @@ fn render_tab_bar(
         tabs = tabs.child(btn);
     }
 
-    let mut bar = div()
+    let mut inner_bar = div()
         .w_full()
-        .h(px(tab_h))
+        .when(centered_rail, |s| s.max_w(px(PR_CONTAINER_MAX_W)))
+        .h_full()
         .px_6()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
-        .border_b_1()
-        .border_color(current_theme().border)
         .child(tabs);
 
     if let Some(s) = search {
@@ -1136,7 +1152,7 @@ fn render_tab_bar(
                 })
                 .into_any_element()
         };
-        bar = bar.child(
+        inner_bar = inner_bar.child(
             div()
                 .relative()
                 .min_w(px(160.0))
@@ -1164,7 +1180,15 @@ fn render_tab_bar(
         );
     }
 
-    bar.into_any_element()
+    div()
+        .w_full()
+        .h(px(tab_h))
+        .border_b_1()
+        .border_color(current_theme().border)
+        .flex()
+        .justify_center()
+        .child(inner_bar)
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1386,35 +1410,50 @@ fn render_conversation_tab(
             .unwrap_or_default()
     };
 
-    let main_col = div()
-        .id(if is_preview {
-            "preview-conv-scroll"
-        } else {
-            "pr-conv-scroll"
-        })
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .overflow_y_scroll()
-        .track_scroll(&scroll_handle)
+    if is_preview {
+        return div()
+            .id("preview-conv-scroll")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .overflow_y_scroll()
+            .track_scroll(&scroll_handle)
+            .px_6()
+            .pt_5()
+            .pb_8()
+            .child(div().w_full().child(timeline))
+            .into_any_element();
+    }
+
+    // GitHub wide-screen layout: full-width scroll canvas (so wheel scrolling works in outer margins)
+    // wrapping a centered 1280px container where the ~920px conversation column and 280px right
+    // sidebar sit comfortably side-by-side with a clean 32px gutter.
+    let mut container = div()
+        .w_full()
+        .max_w(px(PR_CONTAINER_MAX_W))
         .px_6()
         .pt_5()
         .pb_8()
-        .child(div().w_full().child(timeline));
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(32.0))
+        .child(div().flex_1().min_w_0().child(timeline));
 
     if show_sidebar {
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_row()
-            .child(main_col)
-            .child(render_right_sidebar(pr, d))
-            .into_any_element()
-    } else {
-        main_col.into_any_element()
+        container = container.child(render_right_sidebar(pr, d));
     }
+
+    div()
+        .id("pr-conv-scroll")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scroll()
+        .track_scroll(&scroll_handle)
+        .child(div().w_full().flex().justify_center().child(container))
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1480,7 +1519,7 @@ fn render_comment_card(
             .into_any_element()
     } else {
         div()
-            .max_w(px(680.0))
+            .w_full()
             .child(render_markdown_blocks(app, blocks, None, cx))
             .into_any_element()
     };
@@ -1697,7 +1736,7 @@ fn render_thread_item(
                     .child(
                         div()
                             .text_xs()
-                            .font_family("Menlo")
+                            .font_family(crate::fonts::code_font_family())
                             .text_color(current_theme().cyan)
                             .child(loc),
                     ),
@@ -1747,7 +1786,7 @@ fn render_thread_item(
                 .child(
                     div()
                         .text_xs()
-                        .font_family("Menlo")
+                        .font_family(crate::fonts::code_font_family())
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(current_theme().text_secondary)
                         .child(loc),
@@ -1801,7 +1840,7 @@ fn render_thread_item(
                     .py_0p5()
                     .bg(bg)
                     .text_size(px(11.5))
-                    .font_family("Menlo")
+                    .font_family(crate::fonts::code_font_family())
                     .text_color(fg)
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -1929,7 +1968,7 @@ fn render_commit_group(commits: &[&PrCommit]) -> AnyElement {
                         .py_0p5()
                         .bg(current_theme().chip_bg)
                         .text_size(px(11.0))
-                        .font_family("Menlo")
+                        .font_family(crate::fonts::code_font_family())
                         .text_color(current_theme().muted)
                         .child(c.commit.abbreviated_oid.clone()),
                 )
@@ -2283,15 +2322,11 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
         label_sec = label_sec.child(wrap);
     }
 
-    // Right sidebar sits directly on the window glass (no elevated card panel)
+    // Right sidebar sits directly beside the conversation column inside the 1280px GitHub rail
     div()
         .w(px(280.0))
         .flex_none()
-        .h_full()
-        .border_l_1()
-        .border_color(current_theme().border)
-        .px_5()
-        .py_5()
+        .pt_0p5()
         .flex()
         .flex_col()
         .gap_3()
@@ -2482,7 +2517,7 @@ fn render_markdown_blocks(
                                     .border_b_1()
                                     .border_color(current_theme().divider)
                                     .text_size(px(10.5))
-                                    .font_family("Menlo")
+                                    .font_family(crate::fonts::code_font_family())
                                     .text_color(current_theme().muted)
                                     .child(lang.clone()),
                             )
@@ -2493,7 +2528,7 @@ fn render_markdown_blocks(
                                 .py_2p5()
                                 .text_size(px(12.0))
                                 .line_height(px(18.0))
-                                .font_family("Menlo")
+                                .font_family(crate::fonts::code_font_family())
                                 .text_color(current_theme().text)
                                 .child(code.clone()),
                         ),
@@ -2996,7 +3031,7 @@ fn render_commits_tab(
                             .border_1()
                             .border_color(current_theme().border)
                             .text_xs()
-                            .font_family("Menlo")
+                            .font_family(crate::fonts::code_font_family())
                             .text_color(current_theme().text_secondary)
                             .child(c.commit.abbreviated_oid.clone()),
                     ),
@@ -3027,9 +3062,16 @@ fn render_commits_tab(
         .w_full()
         .overflow_y_scroll()
         .track_scroll(&scroll_handle)
-        .px_6()
-        .py_5()
-        .child(content)
+        .child(
+            div().w_full().flex().justify_center().child(
+                div()
+                    .w_full()
+                    .max_w(px(PR_CONTAINER_MAX_W))
+                    .px_6()
+                    .py_5()
+                    .child(content),
+            ),
+        )
         .into_any_element()
 }
 
@@ -3195,9 +3237,16 @@ fn render_checks_tab(
         .w_full()
         .overflow_y_scroll()
         .track_scroll(&scroll_handle)
-        .px_6()
-        .py_5()
-        .child(card)
+        .child(
+            div().w_full().flex().justify_center().child(
+                div()
+                    .w_full()
+                    .max_w(px(PR_CONTAINER_MAX_W))
+                    .px_6()
+                    .py_5()
+                    .child(card),
+            ),
+        )
         .into_any_element()
 }
 

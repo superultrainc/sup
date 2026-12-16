@@ -383,7 +383,7 @@ pub fn render_list_screen(
                     .absolute()
                     .inset_0()
                     .opacity((1.0 - bar_t).clamp(0.0, 1.0))
-                    .child(render_top_bar(app, t, cx)),
+                    .child(render_top_bar(app, t, win_w, cx)),
             )
             .child(
                 div()
@@ -394,7 +394,7 @@ pub fn render_list_screen(
             )
             .into_any_element()
     } else {
-        render_top_bar(app, t, cx)
+        render_top_bar(app, t, win_w, cx)
     };
 
     let footer: AnyElement = if let Some(det_ftr) = detail_footer {
@@ -443,7 +443,7 @@ pub fn render_list_screen(
     page.into_any_element()
 }
 
-fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement {
+fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) -> AnyElement {
     let my_prs_on = !app.current_user.is_empty()
         && app.filter.author_filter == format!("!{}", app.current_user);
     let my_rev_on = !app.current_user.is_empty()
@@ -570,10 +570,22 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
 
     // Filter bar (anchored at top right — ONE persistent continuous-squircle spring capsule so
     // clicking, pressing `/`, and pressing `⌘F` all react identically with smooth spring width!)
+    // Cap cleanly short of the centered Sup logo (`win_w / 2 - 72pt`).
+    let max_search_w = ((win_w * 0.5) - 76.0).clamp(240.0, 520.0);
     let search_target_w: f32 = if app.filter_mode {
-        276.0
+        let typed_w = app.filter_input.text.chars().count() as f32 * 7.6 + 98.0;
+        typed_w.clamp(276.0, max_search_w)
     } else if !extra_filters.is_empty() {
-        286.0
+        // Dynamically size capsule to fit all active filter chips cleanly with zero cutoff
+        let mut chips_w = 0.0_f32;
+        for (idx, label) in extra_filters.iter().enumerate() {
+            if idx > 0 {
+                chips_w += 6.0; // gap_1p5
+            }
+            let has_count = label.rsplit_once(" (").is_some_and(|(_, c)| c.ends_with(')'));
+            chips_w += 22.0 + label.chars().count() as f32 * 7.5 + if has_count { 4.0 } else { 0.0 };
+        }
+        (chips_w + 72.0).clamp(228.0, max_search_w)
     } else {
         228.0
     };
@@ -639,6 +651,8 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             let mut chip = div()
                 .relative()
                 .h(px(22.0))
+                .min_w_0()
+                .flex_shrink(1.0)
                 .px_2p5()
                 .rounded(px(11.0))
                 .child(squircle_surface(
@@ -658,16 +672,33 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 && count.ends_with(')')
             {
                 chip = chip
-                    .child(div().text_color(t.text_bright).child(main.to_string()))
                     .child(
                         div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_color(t.text_bright)
+                            .child(main.to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
                             .text_color(t.muted)
                             .font_weight(FontWeight::NORMAL)
                             .font_features(tabular_nums())
                             .child(format!("({count}")),
                     );
             } else {
-                chip = chip.text_color(t.text_bright).child(label);
+                chip = chip.child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_color(t.text_bright)
+                        .child(label),
+                );
             }
             pills = pills.child(chip);
         }

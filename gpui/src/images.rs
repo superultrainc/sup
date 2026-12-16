@@ -32,6 +32,8 @@ pub struct LoadedImage {
     pub height: u32,
     /// Pixel density scale (`2.0` for 2x-rasterized SVGs, `1.0` for raster images).
     pub scale: f32,
+    /// Uncompressed decoded BGRA byte size (used for LRU cache byte budgeting).
+    pub pixel_bytes: usize,
 }
 
 #[derive(Clone)]
@@ -739,18 +741,46 @@ fn is_svg_bytes(bytes: &[u8]) -> bool {
         || (t.starts_with("<?xml") && (t.contains("<svg") || t.contains("<SVG")))
 }
 
+const MAX_DECODE_DIM: u32 = 1920;
+
+fn empty_fontdb() -> &'static Arc<resvg::usvg::fontdb::Database> {
+    static EMPTY: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
+    EMPTY.get_or_init(|| Arc::new(resvg::usvg::fontdb::Database::new()))
+}
+
 fn svg_fontdb() -> &'static Arc<resvg::usvg::fontdb::Database> {
     static DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = resvg::usvg::fontdb::Database::new();
-        db.load_system_fonts();
+        for path in [
+            "/System/Library/Fonts/Helvetica.ttc",
+            "/System/Library/Fonts/SFNS.ttf",
+            "/System/Library/Fonts/SFNSMono.ttf",
+            "/System/Library/Fonts/Supplemental/Verdana.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+        ] {
+            if std::path::Path::new(path).exists() {
+                let _ = db.load_font_file(path);
+            }
+        }
+        db.set_sans_serif_family("Helvetica");
+        db.set_monospace_family("SF Mono");
         Arc::new(db)
     })
 }
 
+fn svg_has_text(bytes: &[u8]) -> bool {
+    bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"<text"))
+}
+
 fn decode_svg_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
+    let fontdb = if svg_has_text(bytes) {
+        svg_fontdb().clone()
+    } else {
+        empty_fontdb().clone()
+    };
     let opt = resvg::usvg::Options {
-        fontdb: svg_fontdb().clone(),
+        fontdb,
         ..Default::default()
     };
     let tree = resvg::usvg::Tree::from_data(bytes, &opt)
@@ -759,8 +789,8 @@ fn decode_svg_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
     let nat_w = sz.width().max(1.0);
     let nat_h = sz.height().max(1.0);
     let scale = 2.0_f32;
-    let w = (nat_w * scale).round().clamp(1.0, 2048.0) as u32;
-    let h = (nat_h * scale).round().clamp(1.0, 2048.0) as u32;
+    let w = (nat_w * scale).round().clamp(1.0, MAX_DECODE_DIM as f32) as u32;
+    let h = (nat_h * scale).round().clamp(1.0, MAX_DECODE_DIM as f32) as u32;
     let sx = w as f32 / nat_w;
     let sy = h as f32 / nat_h;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)
@@ -790,6 +820,7 @@ fn decode_svg_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
             px.swap(0, 2);
         }
     }
+    let pixel_bytes = bgra.len();
     let img = image::RgbaImage::from_raw(w, h, bgra)
         .ok_or_else(|| anyhow!("svg bgra buffer mismatch"))?;
     let frames = SmallVec::from_elem(Frame::new(img), 1);
@@ -798,6 +829,7 @@ fn decode_svg_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
         width: w,
         height: h,
         scale: sx,
+        pixel_bytes,
     })
 }
 
@@ -806,11 +838,23 @@ pub fn decode_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
         return decode_svg_to_render_image(bytes);
     }
     let img = image::load_from_memory(bytes).map_err(|e| anyhow!("image decode failed: {e}"))?;
-    let mut rgba = img.into_rgba8();
-    let (width, height) = rgba.dimensions();
-    if width == 0 || height == 0 {
+    let orig_w = img.width();
+    let orig_h = img.height();
+    if orig_w == 0 || orig_h == 0 {
         bail!("empty image");
     }
+    let mut rgba = if orig_w > MAX_DECODE_DIM || orig_h > MAX_DECODE_DIM {
+        let resized = img.resize(
+            MAX_DECODE_DIM,
+            MAX_DECODE_DIM,
+            image::imageops::FilterType::Triangle,
+        );
+        resized.into_rgba8()
+    } else {
+        img.into_rgba8()
+    };
+    let (dec_w, dec_h) = rgba.dimensions();
+    let pixel_bytes = (dec_w as usize) * (dec_h as usize) * 4;
     // GPUI's Metal atlas expects BGRA pixels.
     for px in rgba.chunks_exact_mut(4) {
         px.swap(0, 2);
@@ -818,9 +862,10 @@ pub fn decode_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
     let frames = SmallVec::from_elem(Frame::new(rgba), 1);
     Ok(LoadedImage {
         render: Arc::new(RenderImage::new(frames)),
-        width,
-        height,
+        width: orig_w,
+        height: orig_h,
         scale: 1.0,
+        pixel_bytes,
     })
 }
 

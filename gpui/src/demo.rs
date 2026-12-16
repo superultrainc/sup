@@ -1,13 +1,15 @@
 //! Embedded demo dataset (`testdata/demo.json` + `testdata/images/*.png`) for offline testing & screenshots.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::sync::OnceLock;
 
+use flate2::read::DeflateDecoder;
 use serde::Deserialize;
 
 use crate::model::{PR, PrDetail};
 
-const DEMO_JSON: &str = include_str!("../testdata/demo.json");
+const DEMO_JSON_DEFLATE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/demo.json.deflate"));
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct DemoEntry {
@@ -29,7 +31,12 @@ static DEMO_CACHE: OnceLock<DemoData> = OnceLock::new();
 
 pub fn load_demo() -> &'static DemoData {
     DEMO_CACHE.get_or_init(|| {
-        serde_json::from_str(DEMO_JSON).expect("embedded testdata/demo.json must be valid JSON")
+        let mut decoder = DeflateDecoder::new(DEMO_JSON_DEFLATE);
+        let mut json = String::new();
+        decoder
+            .read_to_string(&mut json)
+            .expect("embedded demo.json.deflate must decompress");
+        serde_json::from_str(&json).expect("embedded testdata/demo.json must be valid JSON")
     })
 }
 

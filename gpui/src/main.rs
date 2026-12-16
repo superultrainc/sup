@@ -239,7 +239,6 @@ fn main() {
                         window.activate_window();
                     });
                 }
-                highlight::prewarm_async();
                 let _ = cx.update(|_| {
                     macos_app::sync_native_window_materials();
                 });

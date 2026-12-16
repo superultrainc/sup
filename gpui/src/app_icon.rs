@@ -17,13 +17,10 @@ use crate::theme::{Theme, current_theme};
 
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icons/machined-titanium.png");
 
-fn base_icon_rgba() -> &'static RgbaImage {
-    static BASE: OnceLock<RgbaImage> = OnceLock::new();
-    BASE.get_or_init(|| {
-        image::load_from_memory(APP_ICON_PNG)
-            .expect("embedded machined-titanium.png must decode")
-            .into_rgba8()
-    })
+fn decode_base_icon_rgba() -> RgbaImage {
+    image::load_from_memory(APP_ICON_PNG)
+        .expect("embedded machined-titanium.png must decode")
+        .into_rgba8()
 }
 
 fn match_theme_pref_path() -> PathBuf {
@@ -150,7 +147,7 @@ fn to_u8(v: f32) -> u8 {
 /// tuned for `theme` (deep anodized theme titanium for Dark themes; bead-blasted light theme
 /// aluminum with sculpted dark ink hand for Light themes).
 pub fn render_themed_icon_rgba(theme: &Theme) -> RgbaImage {
-    let base = base_icon_rgba();
+    let base = decode_base_icon_rgba();
     let (w, h) = base.dimensions();
     let mut out = RgbaImage::new(w, h);
 

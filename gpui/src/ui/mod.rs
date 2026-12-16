@@ -7,7 +7,7 @@ pub mod pr_view;
 pub mod squircle;
 pub mod text_input;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -67,8 +67,8 @@ use gpui::{
 use crate::cache::{
     AUTO_REFRESH_EVERY, FOCUS_REFRESH_AFTER, HOVER_DELAY, PrCacheEntry, WARM_CONCURRENCY,
     build_warm_queue, detail_fingerprint, load_cached_meta, load_cached_people, load_cached_prs,
-    prune_disk_caches, read_pr_disk_cache, save_cached_meta, save_cached_people, save_cached_prs,
-    save_pr_disk_cache,
+    prune_disk_caches, read_pr_disk_cache, read_pr_disk_meta, read_pr_disk_patch,
+    save_cached_meta, save_cached_people, save_cached_prs, str_hash, update_pr_disk_cache,
 };
 use crate::demo;
 use crate::diffparse::{DiffFile, parse_unified_diff};
@@ -133,14 +133,21 @@ pub struct SupApp {
     pub help_scroll: ScrollHandle,
     pub merging: HashMap<String, i64>,
 
-    // Stage b & c: PR detail view, diff view, split preview, and inline image cache
+    // Stage b & c: PR detail view, diff view, split preview, and bounded LRU caches
     pub detail: Option<PrDetailViewState>,
     pub detail_open: bool,
     pub detail_cache: HashMap<String, Arc<PrDetail>>,
+    pub detail_cache_order: VecDeque<String>,
     pub patch_cache: HashMap<String, Arc<Vec<DiffFile>>>,
+    pub patch_cache_order: VecDeque<String>,
     pub binary_sizes: HashMap<String, HashMap<String, github::FileByteSizes>>,
     pub binary_sizes_pending: HashSet<String>,
     pub image_cache: HashMap<String, ImageEntry>,
+    pub image_cache_order: VecDeque<String>,
+    pub image_cache_bytes: usize,
+    pub image_queue: VecDeque<ImageJob>,
+    pub images_in_flight: usize,
+    pub dropped_images: Vec<Arc<gpui::RenderImage>>,
     pub preview_on: bool,
     pub stage_progress: f32,
     pub stage_velocity: f32,
@@ -250,10 +257,17 @@ impl SupApp {
             detail: None,
             detail_open: false,
             detail_cache: HashMap::new(),
+            detail_cache_order: VecDeque::new(),
             patch_cache: HashMap::new(),
+            patch_cache_order: VecDeque::new(),
             binary_sizes: HashMap::new(),
             binary_sizes_pending: HashSet::new(),
             image_cache: HashMap::new(),
+            image_cache_order: VecDeque::new(),
+            image_cache_bytes: 0,
+            image_queue: VecDeque::new(),
+            images_in_flight: 0,
+            dropped_images: Vec::new(),
             preview_on: cfg.initial_preview,
             stage_progress: if cfg.initial_preview { 1.0 } else { 0.0 },
             stage_velocity: 0.0,
@@ -824,6 +838,101 @@ impl SupApp {
         }
     }
 
+    const MAX_DETAIL_CACHE: usize = 12;
+    const MAX_PATCH_CACHE: usize = 4;
+    const MAX_IMAGE_CACHE_BYTES: usize = 32 * 1024 * 1024;
+    const MAX_IMAGE_CONCURRENCY: usize = 4;
+
+    fn touch_lru(order: &mut VecDeque<String>, key: &str) {
+        if let Some(pos) = order.iter().position(|k| k == key) {
+            order.remove(pos);
+        }
+        order.push_back(key.to_string());
+    }
+
+    fn pinned_pr_keys(&self) -> (Option<String>, Option<String>) {
+        let open = self.detail.as_ref().map(|v| v.pr.key());
+        let cursor = self.filtered.get(self.cursor).map(|p| p.key());
+        (open, cursor)
+    }
+
+    fn cache_detail(&mut self, key: String, detail: Arc<PrDetail>) {
+        Self::touch_lru(&mut self.detail_cache_order, &key);
+        self.detail_cache.insert(key, detail);
+        if self.detail_cache.len() > Self::MAX_DETAIL_CACHE {
+            let (open_k, cursor_k) = self.pinned_pr_keys();
+            let mut checked = 0;
+            let max_checks = self.detail_cache_order.len();
+            while self.detail_cache.len() > Self::MAX_DETAIL_CACHE && checked < max_checks {
+                checked += 1;
+                let Some(cand) = self.detail_cache_order.pop_front() else {
+                    break;
+                };
+                if open_k.as_deref() == Some(cand.as_str())
+                    || cursor_k.as_deref() == Some(cand.as_str())
+                {
+                    self.detail_cache_order.push_back(cand);
+                    continue;
+                }
+                self.detail_cache.remove(&cand);
+            }
+        }
+    }
+
+    fn cache_patch(&mut self, key: String, files: Arc<Vec<DiffFile>>) {
+        Self::touch_lru(&mut self.patch_cache_order, &key);
+        self.patch_cache.insert(key, files);
+        if self.patch_cache.len() > Self::MAX_PATCH_CACHE {
+            let open_k = self.detail.as_ref().map(|v| v.pr.key());
+            let mut checked = 0;
+            let max_checks = self.patch_cache_order.len();
+            while self.patch_cache.len() > Self::MAX_PATCH_CACHE && checked < max_checks {
+                checked += 1;
+                let Some(cand) = self.patch_cache_order.pop_front() else {
+                    break;
+                };
+                if open_k.as_deref() == Some(cand.as_str()) {
+                    self.patch_cache_order.push_back(cand);
+                    continue;
+                }
+                self.patch_cache.remove(&cand);
+                self.binary_sizes.remove(&cand);
+            }
+        }
+    }
+
+    fn cache_image(&mut self, key: String, entry: ImageEntry) {
+        if let Some(ImageEntry::Ready(old)) = self.image_cache.get(&key) {
+            self.image_cache_bytes = self.image_cache_bytes.saturating_sub(old.pixel_bytes);
+            self.dropped_images.push(old.render.clone());
+        }
+        if let ImageEntry::Ready(ref loaded) = entry {
+            self.image_cache_bytes = self.image_cache_bytes.saturating_add(loaded.pixel_bytes);
+            Self::touch_lru(&mut self.image_cache_order, &key);
+        }
+        self.image_cache.insert(key.clone(), entry);
+
+        // Evict oldest images once total decoded pixel memory exceeds 32 MB.
+        // Keep at least the just-inserted image so large images aren't immediately self-evicted.
+        while self.image_cache_bytes > Self::MAX_IMAGE_CACHE_BYTES
+            && self.image_cache_order.len() > 1
+        {
+            let Some(oldest) = self.image_cache_order.pop_front() else {
+                break;
+            };
+            if oldest == key {
+                self.image_cache_order.push_back(oldest);
+                break;
+            }
+            if let Some(evicted) = self.image_cache.remove(&oldest)
+                && let ImageEntry::Ready(loaded) = evicted
+            {
+                self.image_cache_bytes = self.image_cache_bytes.saturating_sub(loaded.pixel_bytes);
+                self.dropped_images.push(loaded.render);
+            }
+        }
+    }
+
     pub fn open_detail(&mut self, pr: PR, tab: PrTab, cx: &mut Context<Self>) {
         let key = pr.key();
         let mut detail = self.detail_cache.get(&key).cloned();
@@ -836,45 +945,44 @@ impl SupApp {
                 if detail.is_none() {
                     let d = Arc::new(entry.detail.clone());
                     detail = Some(d.clone());
-                    self.detail_cache.insert(key.clone(), d);
+                    self.cache_detail(key.clone(), d);
                 }
                 if files.is_none() {
                     let mut parsed = parse_unified_diff(&entry.patch);
                     highlight_files(&mut parsed);
                     let arc = Arc::new(parsed);
-                    self.patch_cache.insert(key.clone(), arc.clone());
+                    self.cache_patch(key.clone(), arc.clone());
                     files = Some(arc);
                 }
             }
         } else {
-            let in_memory = self.pr_cache.contains_key(&key);
-            if !in_memory {
-                // Synchronous fast path: load cached detail/patch from ~/.cache/sup/prs/
+            let need_disk = detail.is_none() || !self.pr_cache.contains_key(&key);
+            if need_disk {
+                // Synchronous fast path: load cached detail/meta from SSD ~/.cache/sup/prs/ (<2ms)
                 if let Some(disk) = read_pr_disk_cache(&key) {
-                    let entry = self.pr_cache.entry(key.clone()).or_default();
-                    if let Some(d) = disk.detail {
-                        entry.detail = Some(d.clone());
-                        entry.detail_raw = disk.raw;
-                        entry.detail_fp = disk.fp;
-                        entry.detail_at = disk.detail_at;
-                        self.detail_cache.insert(key.clone(), d.clone());
-                        detail = Some(d);
+                    let mut loaded_d = None;
+                    {
+                        let entry = self.pr_cache.entry(key.clone()).or_default();
+                        if let Some(d) = disk.detail {
+                            entry.has_detail = true;
+                            entry.detail_updated_at = d.updated_at;
+                            entry.detail_fp = disk.fp;
+                            entry.detail_at = disk.detail_at;
+                            detail = Some(d.clone());
+                            loaded_d = Some(d);
+                        }
+                        if disk.has_patch {
+                            entry.head = disk.head;
+                            entry.has_patch = true;
+                        }
                     }
-                    if !disk.head.is_empty() || !disk.patch.is_empty() {
-                        entry.patch = disk.patch;
-                        entry.head = disk.head;
-                        entry.has_patch = true;
+                    if let Some(d) = loaded_d {
+                        self.cache_detail(key.clone(), d);
                     }
                 }
             }
             let entry = self.pr_cache.entry(key.clone()).or_default();
-            if detail.is_none() {
-                detail = entry.detail.clone();
-            }
-            if files.is_none() {
-                files = entry.files.clone();
-            }
-            let need_detail = !entry.detail_fresh(&pr);
+            let need_detail = detail.is_none() || !entry.detail_fresh(&pr);
             let need_patch = !entry.patch_fresh(&pr);
             loading = entry.detail_pending || need_detail;
             diff_loading = entry.patch_pending || need_patch || files.is_none();
@@ -901,9 +1009,13 @@ impl SupApp {
         if !self.demo_mode {
             self.ensure_patch_parsed(&key, cx);
             self.fetch_missing_for_pr(pr.clone(), true, cx);
-            self.ensure_binary_sizes_loaded(&key, cx);
+            if tab == PrTab::Files {
+                self.ensure_binary_sizes_loaded(&key, cx);
+            }
         }
-        self.queue_diff_images(&key, cx);
+        if tab == PrTab::Files {
+            self.queue_diff_images(&key, cx);
+        }
     }
 
     pub fn ensure_binary_sizes_loaded(&mut self, pr_key: &str, cx: &mut Context<Self>) {
@@ -1019,7 +1131,7 @@ impl SupApp {
             let _ = this.update(cx, |app, _| {
                 if app.hover_seq == seq && !app.detail_open {
                     still_active = true;
-                    need_disk = !app.pr_cache.contains_key(&key);
+                    need_disk = !app.detail_cache.contains_key(&key);
                 }
             });
             if !still_active {
@@ -1035,25 +1147,25 @@ impl SupApp {
                 if app.hover_seq != seq || app.detail_open {
                     return;
                 }
-                if !app.pr_cache.contains_key(&key)
+                if !app.detail_cache.contains_key(&key)
                     && let Some(disk) = disk
                 {
                     let mut loaded_detail = None;
-                    {
-                        let entry = app.pr_cache.entry(key.clone()).or_default();
-                        if let Some(d) = disk.detail {
-                            entry.detail = Some(d.clone());
-                            entry.detail_raw = disk.raw;
+                    if let Some(d) = disk.detail {
+                        {
+                            let entry = app.pr_cache.entry(key.clone()).or_default();
+                            entry.has_detail = true;
+                            entry.detail_updated_at = d.updated_at;
                             entry.detail_fp = disk.fp;
                             entry.detail_at = disk.detail_at;
-                            app.detail_cache.insert(key.clone(), d.clone());
-                            loaded_detail = Some(d);
                         }
-                        if !disk.head.is_empty() {
-                            entry.patch = disk.patch;
-                            entry.head = disk.head;
-                            entry.has_patch = true;
-                        }
+                        app.cache_detail(key.clone(), d.clone());
+                        loaded_detail = Some(d);
+                    }
+                    if disk.has_patch {
+                        let entry = app.pr_cache.entry(key.clone()).or_default();
+                        entry.head = disk.head;
+                        entry.has_patch = true;
                     }
                     if app.preview_on
                         && let Some(d) = loaded_detail
@@ -1063,50 +1175,71 @@ impl SupApp {
                     cx.notify();
                 }
                 let want_img = app.preview_on;
-                app.ensure_patch_parsed(&key, cx);
                 app.fetch_missing_for_pr(pr, want_img, cx);
             });
         })
         .detach();
     }
 
-    /// Parses and highlights a raw cached patch off the UI thread.
+    /// Reads the cached unified diff from SSD and parses/highlights it off the UI thread.
     pub fn ensure_patch_parsed(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.patch_cache.contains_key(key) {
+            return;
+        }
         let Some(entry) = self.pr_cache.get_mut(key) else {
             return;
         };
-        if entry.files.is_some() || !entry.has_patch || entry.parsing {
+        if !entry.has_patch || entry.parsing {
             return;
         }
         entry.parsing = true;
-        let patch = entry.patch.clone();
+        let expected_hash = entry.patch_hash;
         let key_owned = key.to_string();
         cx.spawn(async move |this, cx| {
-            let patch_for_bg = patch.clone();
-            let arc = run_blocking(move || {
-                let mut parsed = parse_unified_diff(&patch_for_bg);
-                highlight_files(&mut parsed);
-                Arc::new(parsed)
+            let key_bg = key_owned.clone();
+            let parsed = run_blocking(move || {
+                let (patch, _head, hash) = read_pr_disk_patch(&key_bg)?;
+                let mut files = parse_unified_diff(&patch);
+                highlight_files(&mut files);
+                Some((Arc::new(files), hash))
             })
             .await;
             let _ = this.update(cx, |app, cx| {
-                let entry = app.pr_cache.entry(key_owned.clone()).or_default();
-                entry.parsing = false;
-                if entry.patch != patch {
+                let (still_pending, needs_reparse) = {
+                    let entry = app.pr_cache.entry(key_owned.clone()).or_default();
+                    entry.parsing = false;
+                    let Some((_, hash)) = parsed.as_ref() else {
+                        entry.has_patch = false;
+                        return;
+                    };
+                    if expected_hash != 0 && entry.patch_hash != 0 && entry.patch_hash != *hash {
+                        (false, true)
+                    } else {
+                        entry.patch_hash = *hash;
+                        (entry.patch_pending, false)
+                    }
+                };
+                if needs_reparse {
                     app.ensure_patch_parsed(&key_owned, cx);
                     return;
                 }
-                entry.files = Some(arc.clone());
-                app.patch_cache.insert(key_owned.clone(), arc.clone());
+                let Some((arc, _)) = parsed else {
+                    return;
+                };
+                app.cache_patch(key_owned.clone(), arc.clone());
+                let mut on_files_tab = false;
                 if let Some(v) = app.detail.as_mut()
                     && v.pr.key() == key_owned
                 {
                     v.diff.files = arc;
-                    v.diff.loading = entry.patch_pending;
+                    v.diff.loading = still_pending;
                     v.diff.rows.clear();
+                    on_files_tab = v.tab == PrTab::Files;
                 }
-                app.ensure_binary_sizes_loaded(&key_owned, cx);
-                app.queue_diff_images(&key_owned, cx);
+                if on_files_tab {
+                    app.ensure_binary_sizes_loaded(&key_owned, cx);
+                    app.queue_diff_images(&key_owned, cx);
+                }
                 cx.notify();
             });
         })
@@ -1148,13 +1281,16 @@ impl SupApp {
             let pr = self.warm_queue.remove(0);
             let key = pr.key();
             let in_memory = self.pr_cache.contains_key(&key);
-            let (mut detail_updated, mut head) = (None, String::new());
+            let (mut detail_updated, mut head, mut known_fp, mut known_patch_hash) =
+                (None, String::new(), 0u64, 0u64);
             if let Some(e) = self.pr_cache.get(&key) {
                 if e.detail_pending || e.patch_pending {
                     self.warm_done += 1;
                     continue;
                 }
-                detail_updated = e.detail.as_ref().and_then(|d| d.updated_at);
+                detail_updated = e.detail_updated_at;
+                known_fp = e.detail_fp;
+                known_patch_hash = e.patch_hash;
                 if e.has_patch {
                     head = e.head.clone();
                 }
@@ -1174,18 +1310,21 @@ impl SupApp {
             let pr_bg = pr.clone();
             let key_bg = key.clone();
             cx.spawn(async move |this, cx| {
+                // Warm refreshes straight to the SSD disk cache and returns ONLY lightweight
+                // metadata (+ optional Arc<PrDetail> if newly fetched), keeping RAM flat.
                 let res = run_blocking(move || {
-                    let disk = if !in_memory {
-                        read_pr_disk_cache(&key_bg)
+                    let disk_meta = if !in_memory {
+                        read_pr_disk_meta(&key_bg)
                     } else {
                         None
                     };
-                    if let Some(ref d) = disk {
-                        if let Some(ref det) = d.detail {
-                            detail_updated = det.updated_at;
+                    if let Some(ref m) = disk_meta {
+                        if m.has_detail {
+                            detail_updated = m.detail_updated_at;
+                            known_fp = m.detail_fp;
                         }
-                        if !d.head.is_empty() {
-                            head = d.head.clone();
+                        if m.has_patch {
+                            head = m.head.clone();
                         }
                     }
                     let need_d = detail_updated.is_none() || detail_updated != pr_bg.updated_at;
@@ -1199,16 +1338,60 @@ impl SupApp {
                             hp.map(|h| h.join().unwrap()),
                         )
                     });
-                    (disk, fetched_detail, fetched_patch)
+
+                    let mut new_detail: Option<(Arc<PrDetail>, u64, chrono::DateTime<Utc>)> = None;
+                    let mut raw_to_save: Option<Vec<u8>> = None;
+                    let mut at_to_save = None;
+                    if let Some(Ok((det, raw))) = fetched_detail {
+                        let fp = detail_fingerprint(&raw);
+                        let now = Utc::now();
+                        if fp != known_fp {
+                            raw_to_save = Some(raw);
+                            at_to_save = Some(now);
+                        }
+                        new_detail = Some((Arc::new(det), fp, now));
+                    }
+
+                    let mut new_patch_meta: Option<(u64, String)> = None;
+                    let mut patch_to_save: Option<String> = None;
+                    if let Some(Ok(patch)) = fetched_patch {
+                        let ph = str_hash(&patch);
+                        if ph != known_patch_hash || head != pr_bg.head_ref_oid {
+                            patch_to_save = Some(patch);
+                        }
+                        new_patch_meta = Some((ph, pr_bg.head_ref_oid.clone()));
+                    }
+
+                    if raw_to_save.is_some() || patch_to_save.is_some() {
+                        let head_for_save = new_patch_meta
+                            .as_ref()
+                            .map(|(_, h)| h.as_str())
+                            .filter(|h| !h.is_empty());
+                        update_pr_disk_cache(
+                            &key_bg,
+                            raw_to_save.as_deref(),
+                            at_to_save,
+                            patch_to_save.as_deref(),
+                            head_for_save,
+                        );
+                    }
+                    // Explicitly drop raw payloads on the worker thread before crossing back to UI.
+                    drop(raw_to_save);
+                    drop(patch_to_save);
+
+                    (disk_meta, new_detail, new_patch_meta)
                 })
                 .await;
 
-                let (disk, fetched_detail, fetched_patch) = res;
+                let (disk_meta, new_detail, new_patch_meta) = res;
                 let _ = this.update(cx, |app, cx| {
                     app.warm_in_flight = app.warm_in_flight.saturating_sub(1);
                     app.warm_done += 1;
                     let is_open = app.detail.as_ref().is_some_and(|v| v.pr.key() == key);
-                    let mut should_save_disk = false;
+                    let is_cursor = app
+                        .filtered
+                        .get(app.cursor)
+                        .is_some_and(|p| p.key() == key);
 
                     let mut open_fetched_detail = None;
                     {
@@ -1216,76 +1399,59 @@ impl SupApp {
                         entry.detail_pending = false;
                         entry.patch_pending = false;
 
-                        if let Some(d) = disk {
-                            if entry.detail.is_none()
-                                && let Some(det) = d.detail
-                            {
-                                entry.detail = Some(det.clone());
-                                entry.detail_raw = d.raw;
-                                entry.detail_fp = d.fp;
-                                entry.detail_at = d.detail_at;
-                                app.detail_cache.insert(key.clone(), det);
+                        if let Some(m) = disk_meta {
+                            if !entry.has_detail && m.has_detail {
+                                entry.has_detail = true;
+                                entry.detail_updated_at = m.detail_updated_at;
+                                entry.detail_fp = m.detail_fp;
+                                entry.detail_at = m.detail_at;
                             }
-                            if !entry.has_patch && !d.head.is_empty() {
-                                entry.patch = d.patch;
-                                entry.head = d.head;
+                            if !entry.has_patch && m.has_patch {
                                 entry.has_patch = true;
+                                entry.head = m.head;
                             }
                         }
-                        if let Some(Ok((det, raw))) = fetched_detail {
-                            let det = Arc::new(det);
-                            let fp = detail_fingerprint(&raw);
-                            if fp != entry.detail_fp {
-                                should_save_disk = true;
-                            }
-                            entry.detail = Some(det.clone());
-                            entry.detail_raw = raw;
+                        if let Some((det, fp, now)) = new_detail {
+                            entry.has_detail = true;
+                            entry.detail_updated_at = det.updated_at;
                             entry.detail_fp = fp;
-                            entry.detail_at = Some(Utc::now());
+                            entry.detail_at = Some(now);
                             entry.detail_fetched_instant = Some(Instant::now());
-                            app.detail_cache.insert(key.clone(), det.clone());
-                            if is_open {
+                            if is_open || is_cursor {
                                 open_fetched_detail = Some(det);
                             }
                         }
-                        if let Some(Ok(patch)) = fetched_patch {
-                            if !entry.has_patch || entry.patch != patch {
-                                entry.patch = patch;
-                                entry.files = None;
-                                should_save_disk = true;
+                        if let Some((ph, new_head)) = new_patch_meta {
+                            if entry.patch_hash != ph {
+                                app.patch_cache.remove(&key);
                             }
-                            entry.head = pr.head_ref_oid.clone();
+                            entry.patch_hash = ph;
+                            entry.head = new_head;
                             entry.has_patch = true;
-                        }
-                        if should_save_disk {
-                            let raw_c = entry.detail_raw.clone();
-                            let at_c = entry.detail_at;
-                            let patch_c = entry.patch.clone();
-                            let head_c = entry.head.clone();
-                            let key_c = key.clone();
-                            std::thread::spawn(move || {
-                                save_pr_disk_cache(&key_c, &raw_c, at_c, &patch_c, &head_c);
-                            });
                         }
                     }
                     if let Some(det) = open_fetched_detail {
-                        app.queue_images(&det, true, cx);
+                        app.cache_detail(key.clone(), det.clone());
+                        if is_open || app.preview_on {
+                            app.queue_images(&det, true, cx);
+                        }
+                        if is_open
+                            && let Some(v) = app.detail.as_mut()
+                            && v.pr.key() == key
+                        {
+                            v.detail = Some(det);
+                            v.loading = false;
+                        }
                     }
 
                     if is_open {
-                        let cached_det = app.detail_cache.get(&key).cloned();
-                        if let Some(v) = app.detail.as_mut()
-                            && v.pr.key() == key
-                        {
-                            if let Some(det) = cached_det {
-                                v.detail = Some(det);
-                                v.loading = false;
-                            }
-                        }
                         app.ensure_patch_parsed(&key, cx);
                     }
 
                     app.pump_warm(cx);
+                    if app.warm_queue.is_empty() && app.warm_in_flight == 0 {
+                        crate::cache::release_unused_memory();
+                    }
                     cx.notify();
                 });
             })
@@ -1325,42 +1491,45 @@ impl SupApp {
     fn fetch_patch_async(&mut self, pr: PR, cx: &mut Context<Self>) {
         let key = pr.key();
         let head_oid = pr.head_ref_oid.clone();
+        let demo_mode = self.demo_mode;
+        let key_bg = key.clone();
+        let head_bg = head_oid.clone();
         cx.spawn(async move |this, cx| {
             let res = run_blocking(move || {
                 let patch = github::fetch_pr_patch(&pr)?;
+                let hash = str_hash(&patch);
+                if !demo_mode {
+                    update_pr_disk_cache(
+                        &key_bg,
+                        None,
+                        None,
+                        Some(&patch),
+                        (!head_bg.is_empty()).then_some(head_bg.as_str()),
+                    );
+                }
                 let mut parsed = parse_unified_diff(&patch);
                 highlight_files(&mut parsed);
-                Ok::<(String, Arc<Vec<DiffFile>>), anyhow::Error>((patch, Arc::new(parsed)))
+                Ok::<(u64, Arc<Vec<DiffFile>>), anyhow::Error>((hash, Arc::new(parsed)))
             })
             .await;
             let _ = this.update(cx, |app, cx| match res {
-                Ok((patch, arc)) => {
-                    app.patch_cache.insert(key.clone(), arc.clone());
+                Ok((hash, arc)) => {
+                    app.cache_patch(key.clone(), arc.clone());
+                    let fallback_head = app
+                        .detail_cache
+                        .get(&key)
+                        .map(|d| d.head_ref_oid.clone())
+                        .unwrap_or_default();
                     let entry = app.pr_cache.entry(key.clone()).or_default();
                     entry.patch_pending = false;
-                    let changed = !entry.has_patch || entry.patch != patch;
-                    entry.patch = patch;
+                    entry.patch_hash = hash;
                     entry.head = if !head_oid.is_empty() {
                         head_oid
                     } else {
-                        entry
-                            .detail
-                            .as_ref()
-                            .map(|d| d.head_ref_oid.clone())
-                            .unwrap_or_default()
+                        fallback_head
                     };
                     entry.has_patch = true;
-                    entry.files = Some(arc.clone());
-                    if changed && !app.demo_mode {
-                        let raw_c = entry.detail_raw.clone();
-                        let at_c = entry.detail_at;
-                        let patch_c = entry.patch.clone();
-                        let head_c = entry.head.clone();
-                        let key_c = key.clone();
-                        std::thread::spawn(move || {
-                            save_pr_disk_cache(&key_c, &raw_c, at_c, &patch_c, &head_c);
-                        });
-                    }
+                    let mut on_files_tab = false;
                     if let Some(v) = app.detail.as_mut()
                         && v.pr.key() == key
                     {
@@ -1368,9 +1537,12 @@ impl SupApp {
                         v.diff.loading = false;
                         v.diff.err = None;
                         v.diff.rows.clear();
+                        on_files_tab = v.tab == PrTab::Files;
                     }
-                    app.ensure_binary_sizes_loaded(&key, cx);
-                    app.queue_diff_images(&key, cx);
+                    if on_files_tab {
+                        app.ensure_binary_sizes_loaded(&key, cx);
+                        app.queue_diff_images(&key, cx);
+                    }
                     cx.notify();
                 }
                 Err(e) => {
@@ -1402,6 +1574,7 @@ impl SupApp {
             v.search = None;
         }
         self.action_status = None;
+        crate::cache::release_unused_memory();
         cx.notify();
     }
 
@@ -1446,13 +1619,14 @@ impl SupApp {
         };
         let key = pr.key();
         if let Some(d) = self.detail_cache.get(&key).cloned() {
+            Self::touch_lru(&mut self.detail_cache_order, &key);
             self.queue_images(&d, false, cx);
             return;
         }
         if self.demo_mode {
             if let Some(entry) = demo::demo_entry_map().get(&key) {
                 let d = Arc::new(entry.detail.clone());
-                self.detail_cache.insert(key, d.clone());
+                self.cache_detail(key, d.clone());
                 self.queue_images(&d, false, cx);
                 cx.notify();
             }
@@ -1460,50 +1634,43 @@ impl SupApp {
         }
         // Instant background disk-cache hydration for Preview (avoids waiting for 150ms hover timer
         // or network RTT when arrowing through cached PRs).
-        if !self.pr_cache.contains_key(&key) {
-            let key_bg = key.clone();
-            let pr_bg = pr.clone();
-            cx.spawn(async move |this, cx| {
-                let disk = run_blocking(move || read_pr_disk_cache(&key_bg)).await;
-                let _ = this.update(cx, |app, cx| {
-                    let mut need_fetch = true;
-                    let mut loaded_detail = None;
-                    if let Some(disk) = disk {
+        let key_bg = key.clone();
+        let pr_bg = pr.clone();
+        cx.spawn(async move |this, cx| {
+            let disk = run_blocking(move || read_pr_disk_cache(&key_bg)).await;
+            let _ = this.update(cx, |app, cx| {
+                let mut need_fetch = true;
+                let mut loaded_detail = None;
+                if let Some(disk) = disk {
+                    if let Some(d) = disk.detail {
                         {
                             let entry = app.pr_cache.entry(key.clone()).or_default();
-                            if entry.detail.is_none()
-                                && let Some(d) = disk.detail
-                            {
-                                entry.detail = Some(d.clone());
-                                entry.detail_raw = disk.raw;
-                                entry.detail_fp = disk.fp;
-                                entry.detail_at = disk.detail_at;
-                                app.detail_cache.insert(key.clone(), d.clone());
-                                loaded_detail = Some(d);
-                            }
-                            if !entry.has_patch && !disk.head.is_empty() {
-                                entry.patch = disk.patch;
+                            entry.has_detail = true;
+                            entry.detail_updated_at = d.updated_at;
+                            entry.detail_fp = disk.fp;
+                            entry.detail_at = disk.detail_at;
+                            if !entry.has_patch && disk.has_patch {
                                 entry.head = disk.head;
                                 entry.has_patch = true;
                             }
                             need_fetch = !entry.detail_fresh(&pr_bg);
                         }
-                        if app.preview_on
-                            && let Some(d) = loaded_detail
-                        {
-                            app.queue_images(&d, false, cx);
-                        }
-                        cx.notify();
+                        app.cache_detail(key.clone(), d.clone());
+                        loaded_detail = Some(d);
                     }
-                    if need_fetch {
-                        app.fetch_detail_async(pr_bg, cx);
+                    if app.preview_on
+                        && let Some(d) = loaded_detail
+                    {
+                        app.queue_images(&d, false, cx);
                     }
-                });
-            })
-            .detach();
-            return;
-        }
-        self.fetch_detail_async(pr, cx);
+                    cx.notify();
+                }
+                if need_fetch {
+                    app.fetch_detail_async(pr_bg, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn fetch_detail_async(&mut self, pr: PR, cx: &mut Context<Self>) {
@@ -1512,34 +1679,47 @@ impl SupApp {
 
     fn fetch_detail_with_opts(&mut self, pr: PR, want_images: bool, cx: &mut Context<Self>) {
         let key = pr.key();
+        let demo_mode = self.demo_mode;
+        let prev_fp = self.pr_cache.get(&key).map(|e| e.detail_fp).unwrap_or(0);
+        let key_bg = key.clone();
         cx.spawn(async move |this, cx| {
-            let res = run_blocking(move || github::fetch_pr_detail(&pr)).await;
+            let res = run_blocking(move || {
+                let (detail, raw) = github::fetch_pr_detail(&pr)?;
+                let fp = detail_fingerprint(&raw);
+                let now = Utc::now();
+                if fp != prev_fp && !demo_mode {
+                    update_pr_disk_cache(&key_bg, Some(&raw), Some(now), None, None);
+                }
+                Ok::<(Arc<PrDetail>, u64, chrono::DateTime<Utc>), anyhow::Error>((
+                    Arc::new(detail),
+                    fp,
+                    now,
+                ))
+            })
+            .await;
             let _ = this.update(cx, |app, cx| match res {
-                Ok((detail, raw)) => {
-                    let detail = Arc::new(detail);
-                    let fp = detail_fingerprint(&raw);
-                    let entry = app.pr_cache.entry(key.clone()).or_default();
-                    entry.detail_pending = false;
-                    let changed = fp != entry.detail_fp;
-                    entry.detail = Some(detail.clone());
-                    entry.detail_raw = raw;
-                    entry.detail_fp = fp;
-                    entry.detail_at = Some(Utc::now());
-                    entry.detail_fetched_instant = Some(Instant::now());
-                    if changed && !app.demo_mode {
-                        let raw_c = entry.detail_raw.clone();
-                        let at_c = entry.detail_at;
-                        let patch_c = entry.patch.clone();
-                        let head_c = entry.head.clone();
-                        let key_c = key.clone();
-                        std::thread::spawn(move || {
-                            save_pr_disk_cache(&key_c, &raw_c, at_c, &patch_c, &head_c);
-                        });
-                    }
-                    app.detail_cache.insert(key.clone(), detail.clone());
+                Ok((detail, fp, now)) => {
+                    let changed = {
+                        let entry = app.pr_cache.entry(key.clone()).or_default();
+                        entry.detail_pending = false;
+                        let changed = fp != entry.detail_fp;
+                        entry.has_detail = true;
+                        entry.detail_updated_at = detail.updated_at;
+                        entry.detail_fp = fp;
+                        entry.detail_at = Some(now);
+                        entry.detail_fetched_instant = Some(Instant::now());
+                        changed
+                    };
+                    app.cache_detail(key.clone(), detail.clone());
+                    let on_files_tab = app
+                        .detail
+                        .as_ref()
+                        .is_some_and(|v| v.pr.key() == key && v.tab == PrTab::Files);
                     if want_images {
                         app.queue_images(&detail, true, cx);
-                        app.queue_diff_images(&key, cx);
+                        if on_files_tab {
+                            app.queue_diff_images(&key, cx);
+                        }
                     }
                     if let Some(v) = app.detail.as_mut()
                         && v.pr.key() == key
@@ -1619,7 +1799,11 @@ impl SupApp {
         for job in jobs {
             if let Some(entry) = self.image_cache.get(&job.key) {
                 match entry {
-                    ImageEntry::Ready(_) | ImageEntry::Loading => continue,
+                    ImageEntry::Ready(_) => {
+                        Self::touch_lru(&mut self.image_cache_order, &job.key);
+                        continue;
+                    }
+                    ImageEntry::Loading => continue,
                     ImageEntry::Failed(_) if !retry_failed => continue,
                     ImageEntry::Failed(_) => {}
                 }
@@ -1629,22 +1813,34 @@ impl SupApp {
                     Ok(loaded) => ImageEntry::Ready(loaded),
                     Err(e) => ImageEntry::Failed(e.to_string()),
                 };
-                self.image_cache.insert(job.key, entry);
+                self.cache_image(job.key, entry);
                 continue;
             }
             self.image_cache
                 .insert(job.key.clone(), ImageEntry::Loading);
+            self.image_queue.push_back(job);
+        }
+        self.pump_image_queue(cx);
+    }
+
+    fn pump_image_queue(&mut self, cx: &mut Context<Self>) {
+        while self.images_in_flight < Self::MAX_IMAGE_CONCURRENCY {
+            let Some(job) = self.image_queue.pop_front() else {
+                break;
+            };
+            self.images_in_flight += 1;
             let key = job.key.clone();
             let dl = job.download_url.clone();
             cx.spawn(async move |this, cx| {
                 let res = run_blocking(move || load_render_image(&key, &dl)).await;
                 let _ = this.update(cx, |app, cx| {
+                    app.images_in_flight = app.images_in_flight.saturating_sub(1);
                     let entry = match res {
                         Ok(loaded) => ImageEntry::Ready(loaded),
                         Err(e) => ImageEntry::Failed(e.to_string()),
                     };
                     let loaded_key = job.key.clone();
-                    app.image_cache.insert(job.key, entry);
+                    app.cache_image(job.key, entry);
                     // Re-measure any visible/cached diff ImagePreview row whose height just changed
                     // from loading placeholder to decoded image, without losing scroll position.
                     let demo_mode = app.demo_mode;
@@ -1671,6 +1867,7 @@ impl SupApp {
                             }
                         }
                     }
+                    app.pump_image_queue(cx);
                     cx.notify();
                 });
             })
@@ -3066,19 +3263,19 @@ impl SupApp {
                 crate::macos_app::sync_macos_appearance(next.is_dark);
                 // Re-highlight diffs when switching between Dark and Light themes
                 self.patch_cache.clear();
-                for entry in self.pr_cache.values_mut() {
-                    entry.files = None;
-                }
-                if let Some(v) = self.detail.as_mut() {
-                    let key = v.pr.key();
+                self.patch_cache_order.clear();
+                let open_key = self.detail.as_ref().map(|v| v.pr.key());
+                if let Some(key) = open_key {
                     if self.demo_mode {
                         if let Some(entry) = demo::demo_entry_map().get(&key) {
                             let mut parsed = parse_unified_diff(&entry.patch);
                             highlight_files(&mut parsed);
                             let arc = Arc::new(parsed);
-                            self.patch_cache.insert(key, arc.clone());
-                            v.diff.files = arc;
-                            v.diff.rows.clear();
+                            self.cache_patch(key, arc.clone());
+                            if let Some(v) = self.detail.as_mut() {
+                                v.diff.files = arc;
+                                v.diff.rows.clear();
+                            }
                         }
                     } else {
                         self.ensure_patch_parsed(&key, cx);
@@ -4115,6 +4312,11 @@ impl Focusable for SupApp {
 
 impl Render for SupApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.dropped_images.is_empty() {
+            for img in self.dropped_images.drain(..) {
+                let _ = window.drop_image(img);
+            }
+        }
         if !self.focus_handle.is_focused(window) {
             window.focus(&self.focus_handle, cx);
         }

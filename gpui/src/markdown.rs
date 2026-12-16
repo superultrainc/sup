@@ -71,7 +71,7 @@ pub fn parse_markdown_cached(raw: &str) -> Arc<ParsedMarkdown> {
         is_dark,
     });
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= 256 {
+        if guard.len() >= 64 {
             guard.clear();
         }
         guard.insert(key, entry.clone());
@@ -99,7 +99,7 @@ pub fn parse_inline_cached(raw: &str) -> Arc<Vec<InlineSpan>> {
     }
     let spans = Arc::new(parse_inline(raw));
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= 1024 {
+        if guard.len() >= 256 {
             guard.clear();
         }
         guard.insert(

@@ -15,16 +15,6 @@ use crate::theme::{Theme, current_theme};
 const MAX_HIGHLIGHT_LINES: usize = 2500;
 const MAX_HIGHLIGHT_LINE_BYTES: usize = 1000;
 
-/// Pre-loads syntect's syntax definitions & highlight themes on a background thread at startup
-/// so opening the very first diff skips the ~100ms cold-initialization stall.
-pub fn prewarm_async() {
-    let is_dark = current_theme().is_dark;
-    std::thread::spawn(move || {
-        let _ = syntax_set();
-        let _ = highlight_theme(is_dark);
-    });
-}
-
 fn syntax_set() -> &'static SyntaxSet {
     static SS: OnceLock<SyntaxSet> = OnceLock::new();
     SS.get_or_init(SyntaxSet::load_defaults_newlines)
@@ -120,7 +110,7 @@ pub fn highlight_file(file: &mut DiffFile) {
 }
 
 fn highlight_file_with_theme(file: &mut DiffFile, ui_theme: Theme) {
-    if file.binary || file.line_count() > MAX_HIGHLIGHT_LINES {
+    if file.binary || file.is_generated() || file.line_count() > MAX_HIGHLIGHT_LINES {
         return;
     }
     let Some(syntax) = syntax_for_path(file.path()) else {
@@ -131,31 +121,35 @@ fn highlight_file_with_theme(file: &mut DiffFile, ui_theme: Theme) {
 
     let mut line_buf = String::with_capacity(128);
 
-    let mut old_hl = HighlightLines::new(syntax, theme);
-    for h in &mut file.hunks {
-        for l in &mut h.lines {
-            if l.kind != DiffLineKind::Add && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
-                line_buf.clear();
-                line_buf.push_str(&l.text);
-                line_buf.push('\n');
-                if let Ok(ranges) = old_hl.highlight_line(&line_buf, ss)
-                    && l.kind == DiffLineKind::Del
-                {
-                    l.spans = to_spans(&l.text, &ranges, ui_theme);
+    if file.deletions > 0 {
+        let mut old_hl = HighlightLines::new(syntax, theme);
+        for h in &mut file.hunks {
+            for l in &mut h.lines {
+                if l.kind != DiffLineKind::Add && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
+                    line_buf.clear();
+                    line_buf.push_str(&l.text);
+                    line_buf.push('\n');
+                    if let Ok(ranges) = old_hl.highlight_line(&line_buf, ss)
+                        && l.kind == DiffLineKind::Del
+                    {
+                        l.spans = to_spans(&l.text, &ranges, ui_theme);
+                    }
                 }
             }
         }
     }
 
-    let mut new_hl = HighlightLines::new(syntax, theme);
-    for h in &mut file.hunks {
-        for l in &mut h.lines {
-            if l.kind != DiffLineKind::Del && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
-                line_buf.clear();
-                line_buf.push_str(&l.text);
-                line_buf.push('\n');
-                if let Ok(ranges) = new_hl.highlight_line(&line_buf, ss) {
-                    l.spans = to_spans(&l.text, &ranges, ui_theme);
+    if file.status != "deleted" {
+        let mut new_hl = HighlightLines::new(syntax, theme);
+        for h in &mut file.hunks {
+            for l in &mut h.lines {
+                if l.kind != DiffLineKind::Del && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
+                    line_buf.clear();
+                    line_buf.push_str(&l.text);
+                    line_buf.push('\n');
+                    if let Ok(ranges) = new_hl.highlight_line(&line_buf, ss) {
+                        l.spans = to_spans(&l.text, &ranges, ui_theme);
+                    }
                 }
             }
         }

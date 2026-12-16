@@ -68,7 +68,11 @@ static TOKEN: OnceLock<Mutex<String>> = OnceLock::new();
 
 fn agent() -> &'static ureq::Agent {
     HTTP_AGENT.get_or_init(|| {
+        let tls = std::sync::Arc::new(
+            ureq::native_tls::TlsConnector::new().expect("macOS native TLS connector"),
+        );
         ureq::AgentBuilder::new()
+            .tls_connector(tls)
             .timeout(Duration::from_secs(30))
             .max_idle_connections(16)
             .max_idle_connections_per_host(12)

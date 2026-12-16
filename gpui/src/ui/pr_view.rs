@@ -237,7 +237,6 @@ pub fn render_pr_detail_parts(
     };
 
     let is_glass = crate::theme::current_material().is_glass();
-    let centered_rail = tab != PrTab::Files;
     let (pr_top_bar, pr_title_block) = render_pr_header(
         &pr,
         detail.as_deref(),
@@ -245,7 +244,6 @@ pub fn render_pr_detail_parts(
         loading,
         preferred_merge_method,
         merge_menu_open,
-        centered_rail,
         cx,
     );
     let pane_inner = div()
@@ -261,7 +259,6 @@ pub fn render_pr_detail_parts(
             detail.as_deref(),
             tab,
             search.as_ref(),
-            centered_rail,
             cx,
         ))
         .child(body)
@@ -659,7 +656,6 @@ fn render_merge_dropdown_overlay(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_pr_header(
     pr: &PR,
     detail: Option<&PrDetail>,
@@ -667,7 +663,6 @@ fn render_pr_header(
     loading: bool,
     preferred_merge_method: Option<&'static str>,
     merge_menu_open: bool,
-    centered_rail: bool,
     cx: &mut Context<SupApp>,
 ) -> (AnyElement, AnyElement) {
     let title = detail
@@ -970,11 +965,12 @@ fn render_pr_header(
 
     let title_block = div()
         .w_full()
-        .when(centered_rail, |s| s.flex().justify_center())
+        .flex()
+        .justify_center()
         .child(
             div()
                 .w_full()
-                .when(centered_rail, |s| s.max_w(px(PR_CONTAINER_MAX_W)))
+                .max_w(px(PR_CONTAINER_MAX_W))
                 .px_6()
                 .pt(px(14.0))
                 .pb(px(10.0))
@@ -1026,7 +1022,6 @@ fn render_tab_bar(
     detail: Option<&PrDetail>,
     active_tab: PrTab,
     search: Option<&DetailSearch>,
-    centered_rail: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let tab_h = 34.0;
@@ -1136,7 +1131,7 @@ fn render_tab_bar(
 
     let mut inner_bar = div()
         .w_full()
-        .when(centered_rail, |s| s.max_w(px(PR_CONTAINER_MAX_W)))
+        .max_w(px(PR_CONTAINER_MAX_W))
         .h_full()
         .px_6()
         .flex()

@@ -22,42 +22,25 @@ use crate::ui::squircle::{
 };
 use crate::ui::text_input::render_single_line_input;
 
-const COL_GAP: f32 = 20.0;
+const COL_GAP: f32 = 16.0;
 
 #[derive(Clone, Copy)]
 struct ColumnVis {
-    /// Original AUTHOR column — stays mounted continuously in both full-width and Preview
-    /// so it glides gracefully in place without jumping or recreating.
-    show_author: bool,
+    /// Original AUTHOR column — stays continuously mounted in Preview on wide windows (>= 1320pt),
+    /// or fades gracefully via `fade_slot` on narrower windows so Title + diff stats stay readable.
+    keep_author: bool,
+    full_author: bool,
     /// Full-width secondary columns animated in lockstep with the unified preview spring.
     full_reviewer: bool,
     full_branch: bool,
-    full_size: bool,
+    /// Diff `+/-` column — stays continuously mounted in both full-width and Preview mode.
+    show_size: bool,
     /// `1.0` at full width, `0.0` in Preview (`1.0 - preview_progress`).
     open_frac: f32,
 }
 
 fn fade_slot(col_w: f32, open_frac: f32, child: impl IntoElement) -> AnyElement {
     let alpha = ((open_frac - 0.55) / 0.45).clamp(0.0, 1.0);
-    div()
-        .w(px((col_w + COL_GAP) * open_frac))
-        .flex_none()
-        .overflow_hidden()
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .pl(px(COL_GAP))
-                .w(px(col_w + COL_GAP))
-                .flex_none()
-                .opacity(alpha)
-                .child(child),
-        )
-        .into_any_element()
-}
-
-fn slide_slot(col_w: f32, open_frac: f32, child: impl IntoElement) -> AnyElement {
-    let alpha = (open_frac * 2.5).clamp(0.0, 1.0);
     div()
         .w(px((col_w + COL_GAP) * open_frac))
         .flex_none()
@@ -86,13 +69,13 @@ fn tabular_nums() -> FontFeatures {
     .clone()
 }
 
-const COL_STATUS: f32 = 100.0;
-const COL_REPO: f32 = 136.0;
-const COL_NUM: f32 = 60.0;
-const COL_AUTHOR: f32 = 132.0;
-const COL_REVIEWER: f32 = 132.0;
-const COL_BRANCH: f32 = 180.0;
-const COL_SIZE: f32 = 112.0;
+const COL_STATUS: f32 = 94.0;
+const COL_REPO: f32 = 132.0;
+const COL_NUM: f32 = 56.0;
+const COL_AUTHOR: f32 = 112.0;
+const COL_REVIEWER: f32 = 128.0;
+const COL_BRANCH: f32 = 176.0;
+const COL_SIZE: f32 = 98.0;
 
 pub fn render_list_screen(
     app: &mut SupApp,
@@ -105,19 +88,20 @@ pub fn render_list_screen(
     let win_w = window.viewport_size().width.as_f32();
     let outer_px = if is_glass { 10.0 } else { 0.0 };
     let inner_w = (win_w - outer_px * 2.0).max(460.0);
-    let preview_w = (win_w * 0.45).clamp(440.0, 640.0).min(inner_w);
+    let preview_w = (win_w * 0.42).clamp(420.0, 620.0).min(inner_w);
 
     let p1 = stage.clamp(0.0, 1.0);
     let p2 = (stage - 1.0).clamp(0.0, 1.0);
     let open_frac = (1.0 - p1).clamp(0.0, 1.0);
 
-    // Keep the original AUTHOR column continuously mounted across full-width <-> Preview so it
-    // glides smoothly in place; REVIEWER & BRANCH fade softly as their slots collapse; +/- slides.
+    // Keep +/- diff numbers continuously mounted across full-width <-> Preview (and AUTHOR too on
+    // wide windows >= 1320pt) while REVIEWER & BRANCH fade softly as their slots collapse.
     let cols = ColumnVis {
-        show_author: win_w >= 1060.0 || (win_w >= 860.0 && open_frac > 0.5),
+        keep_author: win_w >= 1320.0,
+        full_author: win_w >= 860.0,
         full_reviewer: win_w >= 1020.0,
         full_branch: win_w >= 1480.0,
-        full_size: win_w >= 780.0,
+        show_size: win_w >= 760.0,
         open_frac,
     };
 
@@ -991,10 +975,16 @@ fn render_table_header(
         .child(hdr_btn(SortColumn::Number, Some(COL_NUM), true, cx).ml(px(COL_GAP)))
         .child(hdr_btn(SortColumn::Title, None, false, cx).ml(px(COL_GAP)));
 
-    if cols.show_author {
+    if cols.keep_author {
         row = row.child(
             hdr_btn(SortColumn::Author, Some(COL_AUTHOR), false, cx).ml(px(COL_GAP)),
         );
+    } else if cols.full_author && cols.open_frac > 0.002 {
+        row = row.child(fade_slot(
+            COL_AUTHOR,
+            cols.open_frac,
+            hdr_btn(SortColumn::Author, Some(COL_AUTHOR), false, cx),
+        ));
     }
     if cols.full_reviewer && cols.open_frac > 0.002 {
         row = row.child(fade_slot(
@@ -1010,8 +1000,8 @@ fn render_table_header(
             hdr_btn(SortColumn::Branch, Some(COL_BRANCH), false, cx),
         ));
     }
-    if cols.full_size && cols.open_frac > 0.002 {
-        row = row.child(slide_slot(COL_SIZE, cols.open_frac, size_hdr));
+    if cols.show_size {
+        row = row.child(size_hdr.ml(px(COL_GAP)));
     }
 
     row.into_any_element()
@@ -1272,7 +1262,7 @@ fn render_pr_row(
                 .child(pr.title.clone()),
         );
 
-    if cols.show_author {
+    if cols.keep_author {
         row = row.child(
             div()
                 .ml(px(COL_GAP))
@@ -1286,6 +1276,21 @@ fn render_pr_row(
                 .text_color(if selected { t.text_secondary } else { t.muted })
                 .child(pr.author_login().to_string()),
         );
+    } else if cols.full_author && cols.open_frac > 0.002 {
+        row = row.child(fade_slot(
+            COL_AUTHOR,
+            cols.open_frac,
+            div()
+                .w(px(COL_AUTHOR))
+                .flex_none()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(12.5))
+                .line_height(px(20.0))
+                .text_color(if selected { t.text_secondary } else { t.muted })
+                .child(pr.author_login().to_string()),
+        ));
     }
 
     if cols.full_reviewer && cols.open_frac > 0.002 {
@@ -1373,14 +1378,14 @@ fn render_pr_row(
             .flex_row()
             .items_center()
             .justify_end()
-            .gap_2()
+            .gap(px(6.0))
             .text_size(px(12.0))
             .line_height(px(20.0))
             .font_features(tabular_nums())
             .font_weight(FontWeight::NORMAL)
             .child(
                 div()
-                    .w(px(54.0))
+                    .w(px(48.0))
                     .flex()
                     .justify_end()
                     .text_color(add_col)
@@ -1388,15 +1393,15 @@ fn render_pr_row(
             )
             .child(
                 div()
-                    .w(px(46.0))
+                    .w(px(44.0))
                     .flex()
                     .justify_end()
                     .text_color(del_col)
                     .child(del_txt),
             )
     };
-    if cols.full_size && cols.open_frac > 0.002 {
-        row = row.child(slide_slot(COL_SIZE, cols.open_frac, stats_el));
+    if cols.show_size {
+        row = row.child(stats_el.ml(px(COL_GAP)));
     }
 
     // Outer scroll container is inset 2px inside the 2px double-hairline glass bevel;

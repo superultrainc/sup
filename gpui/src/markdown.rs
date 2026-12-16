@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use regex::Regex;
 
-use crate::images::{clean_body, find_images, resolve_picture_tags};
+use crate::images::{
+    clean_body, find_images, is_bot_action_href, is_bot_action_image, resolve_picture_tags,
+};
 
 #[derive(Clone, Debug)]
 pub struct ParsedMarkdown {
@@ -156,6 +158,16 @@ fn html_anchor_re() -> &'static Regex {
     })
 }
 
+fn md_linked_image_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#"\[\s*!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)\s*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)"#,
+        )
+        .unwrap()
+    })
+}
+
 fn html_heading_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?is)<h([1-6])\b[^>]*>(.*?)</h[1-6]>").unwrap())
@@ -214,12 +226,55 @@ fn decode_html_entities(s: &str) -> String {
 }
 
 /// Normalizes common GitHub/bot HTML (`<picture>`, `<h2>`, `<details>`, `<summary>`,
-/// `<a href>`, `<sub>`, `&nbsp;`) outside fenced code blocks into clean markdown + `<img>`.
+/// `<a href>`, `<sub>`, `&nbsp;`) outside fenced code blocks into clean markdown + `<img>`,
+/// and strips web-only bot action buttons (e.g. Greptile Retrigger / Fix in Claude / Fix in Cursor).
 fn normalize_github_html_segment(seg: &str, is_dark: bool) -> String {
-    if !seg.contains('<') && !seg.contains('&') {
+    if !seg.contains('<') && !seg.contains('&') && !seg.contains("![") {
         return seg.to_string();
     }
     let s = resolve_picture_tags(seg, is_dark);
+    let s = if s.contains("![") {
+        md_linked_image_re()
+            .replace_all(&s, |c: &regex::Captures| {
+                let alt = c.get(1).map(|m| m.as_str()).unwrap_or("");
+                let img_url = c.get(2).map(|m| m.as_str()).unwrap_or("");
+                let href = c.get(3).map(|m| m.as_str()).unwrap_or("");
+                if is_bot_action_image(alt, img_url) || is_bot_action_href(href) {
+                    String::new()
+                } else {
+                    format!("![{alt}]({img_url})")
+                }
+            })
+            .into_owned()
+    } else {
+        s
+    };
+    if !s.contains('<') && !s.contains('&') {
+        return s;
+    }
+    let s = html_anchor_re().replace_all(&s, |c: &regex::Captures| {
+        let href = c.get(1).map(|m| m.as_str()).unwrap_or("").trim();
+        let inner = c.get(2).map(|m| m.as_str()).unwrap_or("").trim();
+        if inner.is_empty() {
+            return String::new();
+        }
+        // Linked image/badge: drop web-only bot control buttons, keep real screenshots/badges
+        if inner.contains("<img") || inner.contains("<IMG") || inner.contains("![") {
+            let imgs = find_images(inner);
+            if !imgs.is_empty()
+                && (is_bot_action_href(href)
+                    || imgs.iter().all(|r| is_bot_action_image(&r.alt, &r.url)))
+            {
+                return String::new();
+            }
+            return format!(" {inner} ");
+        }
+        if href.is_empty() {
+            inner.to_string()
+        } else {
+            format!("[{inner}]({href})")
+        }
+    });
     let s = html_details_re().replace_all(&s, "\n\n");
     let s = html_summary_re().replace_all(&s, |c: &regex::Captures| {
         let inner = c.get(1).map(|m| m.as_str()).unwrap_or("").trim();
@@ -238,24 +293,11 @@ fn normalize_github_html_segment(seg: &str, is_dark: bool) -> String {
             .unwrap_or(2)
             .clamp(1, 6);
         let inner = c.get(2).map(|m| m.as_str()).unwrap_or("").trim();
-        let hashes = "#".repeat(lvl);
-        format!("\n\n{hashes} {inner}\n\n")
-    });
-    let s = html_anchor_re().replace_all(&s, |c: &regex::Captures| {
-        let href = c.get(1).map(|m| m.as_str()).unwrap_or("").trim();
-        let inner = c.get(2).map(|m| m.as_str()).unwrap_or("").trim();
         if inner.is_empty() {
             return String::new();
         }
-        // Linked image/badge: keep the image directly (don't dump giant href URLs)
-        if inner.contains("<img") || inner.contains("<IMG") || inner.contains("![") {
-            return format!(" {inner} ");
-        }
-        if href.is_empty() {
-            inner.to_string()
-        } else {
-            format!("[{inner}]({href})")
-        }
+        let hashes = "#".repeat(lvl);
+        format!("\n\n{hashes} {inner}\n\n")
     });
     let s = html_bold_re().replace_all(&s, "**$1**");
     let s = html_italic_re().replace_all(&s, "*$1*");
@@ -266,7 +308,7 @@ fn normalize_github_html_segment(seg: &str, is_dark: bool) -> String {
 }
 
 fn normalize_github_html(raw: &str, is_dark: bool) -> String {
-    if !raw.contains('<') && !raw.contains('&') {
+    if !raw.contains('<') && !raw.contains('&') && !raw.contains("![") {
         return raw.to_string();
     }
     let mut out = String::with_capacity(raw.len());
@@ -442,6 +484,9 @@ fn is_image_only_line(line: &str) -> bool {
 
 fn push_image_blocks(blocks: &mut Vec<MdBlock>, line: &str) {
     for r in find_images(line) {
+        if is_bot_action_image(&r.alt, &r.url) {
+            continue;
+        }
         blocks.push(MdBlock::Image {
             url: r.url,
             alt: r.alt,
@@ -504,11 +549,13 @@ pub fn parse_inline(text: &str) -> Vec<InlineSpan> {
             if r.start > pos {
                 out.extend(parse_inline_no_images(&text[pos..r.start]));
             }
-            out.push(InlineSpan::Image {
-                url: r.url,
-                alt: r.alt,
-                width: r.width,
-            });
+            if !is_bot_action_image(&r.alt, &r.url) {
+                out.push(InlineSpan::Image {
+                    url: r.url,
+                    alt: r.alt,
+                    width: r.width,
+                });
+            }
             pos = r.end;
         }
         if pos < text.len() {
@@ -640,29 +687,43 @@ mod tests {
     #[test]
     fn test_greptile_pr1289_html_and_inline_badges() {
         let raw = r#"<!-- greptile_summary -->
-<h2>Confidence Score: 0/5<a href="https://app.greptile.com/retrigger"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/RetriggerDark.svg?v=2"><source media="(prefers-color-scheme: light)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2"><img alt="Retrigger" src="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2" align="right"></picture></a></h2>
+<h2>Confidence Score: 0/5<a href="https://app.greptile.com/api/retrigger?id=1"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/RetriggerDark.svg?v=2"><source media="(prefers-color-scheme: light)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2"><img alt="Retrigger" src="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2" align="right"></picture></a><a href="https://app.greptile.com/-/switch-tenant?tenant=superultra"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptileDark.svg?v=2"><img alt="View in Greptile" src="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptile.svg?v=2" align="right"></picture></a></h2>
 
-2. <img alt="P1" src="https://greptile-static-assets.s3.amazonaws.com/badges/p1.svg?v=9" align="top">&nbsp;**Fallback restarts failed writes** <a href="https://github.com/superultrainc/superwhisper-macos/pull/1289#discussion_r4938958091">▶</a>
+<h2>Findings<a href="https://app.greptile.com/ide/claude-code?prompt=abc"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/FixAllInClaudeDark.svg?v=7"><img alt="Fix All in Claude Code" src="https://greptile-static-assets.s3.amazonaws.com/badges/FixAllInClaude.svg?v=7" align="right"></picture></a></h2>
+
+[![Fix in Cursor](https://cursor.com/open-in-cursor.svg)](https://cursor.com/open?data=xyz)
+
+1. <img alt="P1" src="https://greptile-static-assets.s3.amazonaws.com/badges/p1.svg?v=9" align="top">&nbsp;<img alt="Security" src="https://greptile-static-assets.s3.amazonaws.com/badges/Security.svg?v=2" align="top">&nbsp;**Fallback restarts failed writes** <a href="https://github.com/superultrainc/superwhisper-macos/pull/1289#discussion_r4938958091">▶</a>
 
 <details open><summary><h3>Summary</h3></summary>
 
 Adds opt-in Debug live dictation.
 </details>"#;
         let blocks = parse_markdown_with_theme(raw, true);
-        // Zero raw HTML tags should leak into rendered blocks
-        assert!(matches!(&blocks[0], MdBlock::Heading { level: 2, text } if text.contains("Confidence Score: 0/5") && text.contains("RetriggerDark.svg?v=2")));
-        if let MdBlock::Numbered { marker, text } = &blocks[1] {
-            assert_eq!(marker, "2.");
+        // Bot action control buttons (Retrigger, View in Greptile, Fix All in Claude Code, Fix in Cursor) are stripped
+        assert!(
+            matches!(&blocks[0], MdBlock::Heading { level: 2, text } if text == "Confidence Score: 0/5"),
+            "got {:?}",
+            blocks[0]
+        );
+        assert!(
+            matches!(&blocks[1], MdBlock::Heading { level: 2, text } if text == "Findings"),
+            "got {:?}",
+            blocks[1]
+        );
+        if let MdBlock::Numbered { marker, text } = &blocks[2] {
+            assert_eq!(marker, "1.");
             assert!(!text.contains("&nbsp;"));
             assert!(!text.contains("<a "));
             let spans = parse_inline(text);
             assert!(spans.iter().any(|s| matches!(s, InlineSpan::Image { alt, url, .. } if alt == "P1" && url.contains("p1.svg?v=9"))));
+            assert!(spans.iter().any(|s| matches!(s, InlineSpan::Image { alt, url, .. } if alt == "Security" && url.contains("Security.svg?v=2"))));
             assert!(spans.iter().any(|s| matches!(s, InlineSpan::Bold(b) if b == "Fallback restarts failed writes")));
             assert!(spans.iter().any(|s| matches!(s, InlineSpan::Link { label, .. } if label == "▶")));
         } else {
-            panic!("expected numbered block at index 1, got {:?}", blocks);
+            panic!("expected numbered block at index 2, got {:?}", blocks);
         }
-        assert!(matches!(&blocks[2], MdBlock::Heading { level: 3, text } if text == "Summary"));
-        assert!(matches!(&blocks[3], MdBlock::Paragraph(p) if p == "Adds opt-in Debug live dictation."));
+        assert!(matches!(&blocks[3], MdBlock::Heading { level: 3, text } if text == "Summary"));
+        assert!(matches!(&blocks[4], MdBlock::Paragraph(p) if p == "Adds opt-in Debug live dictation."));
     }
 }

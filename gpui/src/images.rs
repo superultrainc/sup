@@ -239,6 +239,250 @@ pub fn html_image_srcs(html: &str) -> Vec<String> {
     out
 }
 
+/// Returns `true` when an image is a web-only interactive bot control/action button
+/// (e.g. Greptile "Retrigger" / "View in Greptile" / "Fix All in Claude Code",
+/// Cursor "Fix in Cursor", "Deploy with Vercel", tracking pixels, etc.) rather than
+/// a real screenshot, diagram, or informational severity/category badge (`P0`-`P3`, `Security`).
+pub fn is_bot_action_image(alt: &str, url: &str) -> bool {
+    let url_l = url.trim().to_ascii_lowercase();
+    let alt_l = alt.trim().to_ascii_lowercase();
+
+    // Never drop demo images or real GitHub user-uploaded attachments.
+    if url_l.starts_with("demo:")
+        || url_l.contains("user-attachments/assets/")
+        || url_l.contains("private-user-images")
+        || url_l.contains("github-production-user-asset")
+    {
+        return false;
+    }
+
+    let url_path = url_l.split(['?', '#']).next().unwrap_or(&url_l);
+    let filename = url_path.rsplit('/').next().unwrap_or(url_path);
+
+    // 1x1 tracking pixels & spacer beacons
+    if matches!(
+        filename,
+        "spacer.gif" | "pixel.gif" | "1x1.gif" | "1x1.png" | "blank.gif"
+    ) || url_l.contains("/track?")
+        || url_l.contains("/beacon")
+    {
+        return true;
+    }
+
+    // Greptile action buttons (keep severity/category badges like p0/p1/p2/p3/security/performance/logic)
+    if url_l.contains("greptile-static-assets") || url_l.contains("greptile.com") {
+        let is_action = [
+            "retrigger",
+            "viewin",
+            "fixall",
+            "fixin",
+            "fix-",
+            "fix_",
+            "openin",
+            "claude",
+            "cursor",
+            "codex",
+            "windsurf",
+            "ask",
+            "button",
+            "thumbs",
+            "feedback",
+            "upvote",
+            "downvote",
+            "resolve",
+            "dismiss",
+            "copy",
+        ]
+        .iter()
+        .any(|pat| filename.contains(pat));
+        if is_action {
+            return true;
+        }
+    }
+
+    // Known bot / IDE / deploy button URL patterns
+    if [
+        "cursor.com/open-in-cursor",
+        "cursor.com/fix-in-cursor",
+        "cursor.com/assets/fix",
+        "cursor.com/assets/open",
+        "cursor.sh/open",
+        "fix-in-cursor",
+        "open-in-cursor",
+        "fix-in-web",
+        "open-in-web",
+        "fix-in-claude",
+        "fix-in-codex",
+        "fix-in-windsurf",
+        "vercel.com/button",
+        "netlify.com/img/deploy/button",
+        "render.com/images/deploy",
+        "railway.app/button",
+        "heroku.com/deploy/button",
+        "stackblitz.com/img/open",
+        "codesandbox.io/static/img/play",
+        "gitpod.io/button",
+        "colab.research.google.com/assets/colab-badge",
+        "replit.com/badge",
+    ]
+    .iter()
+    .any(|pat| url_l.contains(pat))
+    {
+        return true;
+    }
+
+    // Bot-host action buttons (CodeRabbit, Ellipsis, Graphite, Devin, Qodo/Codium, Sourcery)
+    let is_bot_host = [
+        "coderabbit.ai",
+        "ellipsis.dev",
+        "graphite.dev",
+        "devin.ai",
+        "qodo.ai",
+        "codium.ai",
+        "sourcery.ai",
+        "anysphere",
+    ]
+    .iter()
+    .any(|host| url_l.contains(host));
+    if is_bot_host
+        && [
+            "button",
+            "action",
+            "retrigger",
+            "fix",
+            "open",
+            "view",
+            "ask",
+            "thumbs",
+            "feedback",
+            "upvote",
+            "downvote",
+            "resolve",
+            "dismiss",
+            "merge",
+            "copy",
+        ]
+        .iter()
+        .any(|pat| filename.contains(pat))
+    {
+        return true;
+    }
+
+    // Interactive action button alt text (web-only CTA buttons)
+    if matches!(
+        alt_l.as_str(),
+        "retrigger"
+            | "re-trigger"
+            | "rerun"
+            | "re-run"
+            | "retry"
+            | "retry review"
+            | "trigger review"
+            | "add to pr"
+            | "apply suggestion"
+            | "apply fix"
+            | "copy prompt"
+            | "resolve"
+            | "resolve thread"
+            | "dismiss"
+            | "dismiss finding"
+            | "thumbs up"
+            | "thumbs down"
+            | "upvote"
+            | "downvote"
+            | "helpful"
+            | "not helpful"
+            | "give feedback"
+            | "leave feedback"
+            | "edit on github"
+    ) {
+        return true;
+    }
+
+    [
+        "fix in ",
+        "fix all ",
+        "fix with ",
+        "auto-fix ",
+        "autofix ",
+        "open in ",
+        "view in ",
+        "view on ",
+        "edit in ",
+        "launch in ",
+        "try in ",
+        "run in ",
+        "chat in ",
+        "deploy with ",
+        "deploy to ",
+        "ask greptile",
+        "ask coderabbit",
+        "ask cursor",
+        "ask copilot",
+        "ask devin",
+        "ask claude",
+        "ask codex",
+        "ask ai",
+    ]
+    .iter()
+    .any(|prefix| alt_l.starts_with(prefix))
+}
+
+/// Returns `true` when an anchor `href` wrapping an image points to a web-only bot action endpoint.
+pub fn is_bot_action_href(href: &str) -> bool {
+    let h = href.trim().to_ascii_lowercase();
+    [
+        "app.greptile.com/api/retrigger",
+        "app.greptile.com/ide/",
+        "app.greptile.com/-/switch-tenant",
+        "cursor.com/open?",
+        "cursor.com/link/",
+        "cursor.sh/open",
+        "claude.ai/code",
+        "claude.ai/new?",
+        "chatgpt.com/codex",
+        "windsurf.com/open",
+        "codeium.com/open",
+        "vercel.com/new/clone",
+        "app.netlify.com/start/deploy",
+        "app.ellipsis.dev/api/",
+    ]
+    .iter()
+    .any(|pat| h.contains(pat))
+}
+
+/// Returns `true` for tiny inline status/severity/shield badges that should render inline in markdown
+/// (unless stripped as a bot action) but should NOT clutter the `g` Image Gallery lightbox.
+pub fn is_inline_badge_image(alt: &str, url: &str) -> bool {
+    if is_bot_action_image(alt, url) {
+        return true;
+    }
+    let url_l = url.trim().to_ascii_lowercase();
+    let alt_l = alt.trim().to_ascii_lowercase();
+    if url_l.starts_with("demo:")
+        || url_l.contains("user-attachments/assets/")
+        || url_l.contains("private-user-images")
+        || url_l.contains("github-production-user-asset")
+    {
+        return false;
+    }
+    if (url_l.contains("greptile-static-assets") && url_l.contains("/badges/"))
+        || url_l.contains("img.shields.io/")
+        || url_l.contains("badgen.net/")
+        || url_l.contains("badgen.org/")
+        || (url_l.contains("codecov.io/") && url_l.contains("badge"))
+        || (url_l.contains("/workflows/") && url_l.contains("badge.svg"))
+    {
+        return true;
+    }
+    let url_path = url_l.split(['?', '#']).next().unwrap_or(&url_l);
+    url_path.ends_with(".svg")
+        && matches!(
+            alt_l.as_str(),
+            "p0" | "p1" | "p2" | "p3" | "p4" | "security" | "performance" | "logic" | "style" | "bug"
+        )
+}
+
 #[derive(Clone, Debug)]
 pub struct ImageJob {
     pub key: String,
@@ -256,6 +500,9 @@ pub fn collect_detail_images(detail: &PrDetail) -> Vec<ImageJob> {
         let srcs = html_image_srcs(html);
         for (i, r) in refs.iter().enumerate() {
             let clean_url = r.url.replace("&amp;", "&");
+            if is_bot_action_image(&r.alt, &clean_url) {
+                continue;
+            }
             let dl = if srcs.len() == refs.len() {
                 // Only use bodyHTML src when it points to the same asset (e.g. GitHub signed attachment)
                 // rather than overriding a theme-picked dark SVG badge with the light fallback!
@@ -470,5 +717,68 @@ mod tests {
     fn test_decode_demo_image() {
         let loaded = load_render_image("demo:memory", "demo:memory").unwrap();
         assert!(loaded.width > 0 && loaded.height > 0);
+    }
+
+    #[test]
+    fn test_bot_action_image_filtering() {
+        // Greptile interactive action buttons -> ignored
+        assert!(is_bot_action_image(
+            "Retrigger",
+            "https://greptile-static-assets.s3.amazonaws.com/badges/RetriggerDark.svg?v=2"
+        ));
+        assert!(is_bot_action_image(
+            "View in Greptile",
+            "https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptileDark.svg?v=2"
+        ));
+        assert!(is_bot_action_image(
+            "Fix All in Claude Code",
+            "https://greptile-static-assets.s3.amazonaws.com/badges/FixAllInClaudeDark.svg?v=7"
+        ));
+        // Cursor / Vercel / generic bot buttons -> ignored
+        assert!(is_bot_action_image(
+            "Fix in Cursor",
+            "https://cursor.com/open-in-cursor.svg"
+        ));
+        assert!(is_bot_action_image(
+            "Deploy with Vercel",
+            "https://vercel.com/button"
+        ));
+        assert!(is_bot_action_href(
+            "https://app.greptile.com/api/retrigger?id=123"
+        ));
+        assert!(is_bot_action_href(
+            "https://app.greptile.com/ide/claude-code?prompt=foo"
+        ));
+        assert!(is_bot_action_href("https://cursor.com/open?data=abc"));
+
+        // Informational severity/category badges -> kept inline, excluded from gallery
+        assert!(!is_bot_action_image(
+            "P1",
+            "https://greptile-static-assets.s3.amazonaws.com/badges/p1.svg?v=9"
+        ));
+        assert!(!is_bot_action_image(
+            "P2",
+            "https://greptile-static-assets.s3.amazonaws.com/badges/p2.svg?v=9"
+        ));
+        assert!(!is_bot_action_image(
+            "Security",
+            "https://greptile-static-assets.s3.amazonaws.com/badges/Security.svg?v=2"
+        ));
+        assert!(is_inline_badge_image(
+            "P1",
+            "https://greptile-static-assets.s3.amazonaws.com/badges/p1.svg?v=9"
+        ));
+
+        // Real screenshots & demo images -> always kept inline AND in gallery
+        assert!(!is_bot_action_image(
+            "Open in app screenshot",
+            "https://github.com/user-attachments/assets/1234-5678"
+        ));
+        assert!(!is_inline_badge_image(
+            "Open in app screenshot",
+            "https://github.com/user-attachments/assets/1234-5678"
+        ));
+        assert!(!is_bot_action_image("chart", "demo:memory"));
+        assert!(!is_inline_badge_image("chart", "demo:memory"));
     }
 }

@@ -76,7 +76,9 @@ use crate::diffparse::{DiffFile, parse_unified_diff};
 use crate::filter::FilterState;
 use crate::github::{self, MetaCache, PR_REFRESH_BATCH, PrStub, ReviewerCandidate};
 use crate::highlight::highlight_files;
-use crate::images::{ImageEntry, collect_detail_images, load_render_image};
+use crate::images::{
+    ImageEntry, collect_detail_images, is_inline_badge_image, load_render_image,
+};
 use crate::model::{PR, PrDetail, RequestedReviewer, ReviewRequest, StatusKind, status_kind};
 use crate::sort::{SortColumn, SortState, sort_prs};
 use crate::theme::{current_theme, set_theme_by_id};
@@ -1490,10 +1492,19 @@ impl SupApp {
             return;
         };
         let jobs = collect_detail_images(detail);
-        if jobs.is_empty() {
+        let mut seen = HashSet::new();
+        let images: Vec<(String, String)> = jobs
+            .into_iter()
+            .filter(|j| {
+                (!target_url.is_empty() && j.key == target_url)
+                    || !is_inline_badge_image(&j.alt, &j.key)
+            })
+            .filter(|j| seen.insert(j.key.clone()))
+            .map(|j| (j.key, j.alt))
+            .collect();
+        if images.is_empty() {
             return;
         }
-        let images: Vec<(String, String)> = jobs.into_iter().map(|j| (j.key, j.alt)).collect();
         let index = images
             .iter()
             .position(|(k, _)| k == target_url)

@@ -552,8 +552,8 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .flex_none()
         .child(
             div()
-                .mt(px(-1.0))
-                .child(sup_logo_embossed(25.0, t.is_dark, is_glass, t.text_bright)),
+                .mt(px(-0.5))
+                .child(sup_logo_embossed(31.0, t.is_dark, is_glass, t.text_bright)),
         )
         .child(
             div()

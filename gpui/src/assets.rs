@@ -299,10 +299,12 @@ pub fn sup_logo_embossed(
     if !is_glass {
         return sup_logo(height, fallback_color).into_any_element();
     }
-    // Mask has 1pt transparent pad on all 4 sides around the 25pt glyph (113 × 54 @2x => 56.5 × 27pt)
-    let scale = height / 25.0;
-    let img_w = 56.5 * scale;
-    let img_h = 27.0 * scale;
+    // Mask has 2px (1pt @2x) transparent pad on all 4 sides around the exact @2x glyph
+    let m = sup_logo_mask();
+    let base_glyph_h = (m.h.saturating_sub(4)).max(1) as f32 / 2.0;
+    let scale = height / base_glyph_h;
+    let img_w = (m.w as f32 / 2.0) * scale;
+    let img_h = (m.h as f32 / 2.0) * scale;
     let pad = 1.0 * scale;
     div()
         .w(px(img_w - pad * 2.0))

@@ -133,9 +133,9 @@ pub struct SupApp {
     pub patch_cache: HashMap<String, Arc<Vec<DiffFile>>>,
     pub image_cache: HashMap<String, ImageEntry>,
     pub preview_on: bool,
-    pub extra_cols_visible: bool,
-    pub cols_fade_gen: usize,
-    pub preview_reveal_epoch: u64,
+    pub preview_progress: f32,
+    pub preview_velocity: f32,
+    pub preview_last_tick: Option<Instant>,
     pub preview_scroll: ScrollHandle,
 
     // Stage d: modals & unsent comment drafts
@@ -292,9 +292,9 @@ impl SupApp {
             patch_cache: HashMap::new(),
             image_cache: HashMap::new(),
             preview_on: cfg.initial_preview,
-            extra_cols_visible: !cfg.initial_preview,
-            cols_fade_gen: 0,
-            preview_reveal_epoch: 0,
+            preview_progress: if cfg.initial_preview { 1.0 } else { 0.0 },
+            preview_velocity: 0.0,
+            preview_last_tick: None,
             preview_scroll: ScrollHandle::new(),
             palette: None,
             merge_modal: None,
@@ -508,32 +508,62 @@ impl SupApp {
             return;
         }
         self.preview_on = open;
-        self.preview_reveal_epoch = self.preview_reveal_epoch.wrapping_add(1);
-        let epoch = self.preview_reveal_epoch;
+        self.preview_last_tick = Some(Instant::now());
         if open {
-            self.extra_cols_visible = false;
             self.preview_scroll
                 .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
             self.ensure_preview_loaded(cx);
-        } else {
-            // Keep secondary columns hidden while the fast preview exit spring snaps the list
-            // back to full width, then fade them smoothly into place (zero horizontal sliding!).
-            self.extra_cols_visible = false;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(185))
-                    .await;
-                let _ = this.update(cx, |app, cx| {
-                    if app.preview_reveal_epoch == epoch && !app.preview_on {
-                        app.extra_cols_visible = true;
-                        app.cols_fade_gen = app.cols_fade_gen.wrapping_add(1);
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
         }
         cx.notify();
+    }
+
+    /// Advances the unified 120Hz preview spring (single source of truth for preview drawer,
+    /// sliding `+/-` diff column, fading `Reviewer`/`Branch` columns, and smoothly gliding `Author` column).
+    pub fn step_preview_spring(&mut self, window: &Window) -> f32 {
+        let target: f32 = if self.preview_on { 1.0 } else { 0.0 };
+        if std::env::var_os("SUP_SCREENSHOT").is_some() {
+            self.preview_progress = target;
+            self.preview_velocity = 0.0;
+            self.preview_last_tick = None;
+            return target;
+        }
+
+        if (self.preview_progress - target).abs() < 0.0015 && self.preview_velocity.abs() < 0.015 {
+            self.preview_progress = target;
+            self.preview_velocity = 0.0;
+            self.preview_last_tick = None;
+            return target;
+        }
+
+        let now = Instant::now();
+        let dt = self
+            .preview_last_tick
+            .map(|prev| (now - prev).as_secs_f32().clamp(0.001, 0.032))
+            .unwrap_or(1.0 / 120.0);
+
+        let (stiffness, damping) = if self.preview_on {
+            (340.0_f32, 32.0_f32)
+        } else {
+            (640.0_f32, 44.0_f32)
+        };
+
+        let sub_dt = dt * 0.25;
+        for _ in 0..4 {
+            let force =
+                -stiffness * (self.preview_progress - target) - damping * self.preview_velocity;
+            self.preview_velocity += force * sub_dt;
+            self.preview_progress += self.preview_velocity * sub_dt;
+        }
+
+        if (self.preview_progress - target).abs() < 0.0015 && self.preview_velocity.abs() < 0.015 {
+            self.preview_progress = target;
+            self.preview_velocity = 0.0;
+            self.preview_last_tick = None;
+        } else {
+            self.preview_last_tick = Some(now);
+            window.request_animation_frame();
+        }
+        self.preview_progress.clamp(0.0, 1.0)
     }
 
     pub fn toggle_preview(&mut self, cx: &mut Context<Self>) {

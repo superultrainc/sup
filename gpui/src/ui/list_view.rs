@@ -22,34 +22,57 @@ use crate::ui::squircle::{
     squircle_border, squircle_fill, squircle_surface, squircle_surface_clipped,
 };
 
+const COL_GAP: f32 = 20.0;
+
 #[derive(Clone, Copy)]
 struct ColumnVis {
+    /// Original AUTHOR column — stays mounted continuously in both full-width and Preview
+    /// so it glides gracefully in place without jumping or recreating.
     show_author: bool,
-    show_reviewer: bool,
-    show_branch: bool,
-    show_size: bool,
-    fade_author: bool,
-    fade_reviewer: bool,
-    fade_branch: bool,
-    fade_size: bool,
-    fade_gen: usize,
+    /// Full-width secondary columns animated in lockstep with the unified preview spring.
+    full_reviewer: bool,
+    full_branch: bool,
+    full_size: bool,
+    /// `1.0` at full width, `0.0` in Preview (`1.0 - preview_progress`).
+    open_frac: f32,
 }
 
-fn maybe_fade_col(
-    el: gpui::Div,
-    should_fade: bool,
-    anim_id: (&'static str, usize),
-) -> AnyElement {
-    if should_fade && std::env::var_os("SUP_SCREENSHOT").is_none() {
-        el.with_animation(
-            anim_id,
-            Animation::new(Duration::from_millis(220)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
-            |this, delta| this.opacity(delta),
+fn fade_slot(col_w: f32, open_frac: f32, child: impl IntoElement) -> AnyElement {
+    let alpha = ((open_frac - 0.55) / 0.45).clamp(0.0, 1.0);
+    div()
+        .w(px((col_w + COL_GAP) * open_frac))
+        .flex_none()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .pl(px(COL_GAP))
+                .w(px(col_w + COL_GAP))
+                .flex_none()
+                .opacity(alpha)
+                .child(child),
         )
         .into_any_element()
-    } else {
-        el.into_any_element()
-    }
+}
+
+fn slide_slot(col_w: f32, open_frac: f32, child: impl IntoElement) -> AnyElement {
+    let alpha = (open_frac * 2.5).clamp(0.0, 1.0);
+    div()
+        .w(px((col_w + COL_GAP) * open_frac))
+        .flex_none()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .pl(px(COL_GAP))
+                .w(px(col_w + COL_GAP))
+                .flex_none()
+                .opacity(alpha)
+                .child(child),
+        )
+        .into_any_element()
 }
 
 fn tabular_nums() -> FontFeatures {
@@ -80,30 +103,17 @@ pub fn render_list_screen(
     let is_glass = crate::theme::current_material().is_glass();
     let win_w = window.viewport_size().width.as_f32();
     let preview_w = (win_w * 0.45).clamp(440.0, 640.0);
-    let preview_list_w = (win_w - preview_w).max(460.0);
-    let full_branch = win_w >= 1480.0;
-    let full_reviewer = win_w >= 1020.0;
-    let full_author = win_w >= 860.0;
-    let full_size = win_w >= 780.0;
-    let prev_branch = preview_list_w >= 1480.0;
-    let prev_reviewer = preview_list_w >= 1020.0;
-    let prev_author = preview_list_w >= 860.0;
-    let prev_size = preview_list_w >= 780.0;
+    let prog = app.step_preview_spring(window);
+    let open_frac = (1.0 - prog).clamp(0.0, 1.0);
 
-    // While preview is open OR collapsing back to full width, keep preview-hidden columns off
-    // so they never slide horizontally; once the list reaches full width, fade them cleanly in!
-    let showing_full_cols = !app.preview_on && app.extra_cols_visible;
-    let fade_active = showing_full_cols && app.cols_fade_gen > 0;
+    // Keep the original AUTHOR column continuously mounted across full-width <-> Preview so it
+    // glides smoothly in place; REVIEWER & BRANCH fade softly as their slots collapse; +/- slides.
     let cols = ColumnVis {
-        show_author: if showing_full_cols { full_author } else { prev_author },
-        show_reviewer: if showing_full_cols { full_reviewer } else { prev_reviewer },
-        show_branch: if showing_full_cols { full_branch } else { prev_branch },
-        show_size: if showing_full_cols { full_size } else { prev_size },
-        fade_author: fade_active && full_author && !prev_author,
-        fade_reviewer: fade_active && full_reviewer && !prev_reviewer,
-        fade_branch: fade_active && full_branch && !prev_branch,
-        fade_size: fade_active && full_size && !prev_size,
-        fade_gen: app.cols_fade_gen,
+        show_author: win_w >= 1060.0 || (win_w >= 860.0 && open_frac > 0.5),
+        full_reviewer: win_w >= 1020.0,
+        full_branch: win_w >= 1480.0,
+        full_size: win_w >= 780.0,
+        open_frac,
     };
 
     let table_header = render_table_header(app, t, cols, cx);
@@ -168,20 +178,13 @@ pub fn render_list_screen(
         .when(is_glass, |s| s.px_2p5())
         .child(left_col);
 
-    // Keep the preview drawer mounted so both appear (340/32) and faster disappear (640/44)
-    // share the exact same smooth interruptible spring physics!
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
-    if animate || app.preview_on {
-        let target: f32 = if app.preview_on { 1.0 } else { 0.0 };
-        let spring = if app.preview_on {
-            SpringConfig::new(340.0, 32.0, 1.0)
-        } else {
-            SpringConfig::new(640.0, 44.0, 1.0)
-        };
+    // Unified 120Hz spring drives both the preview drawer and table columns in exact pixel lockstep.
+    if prog > 0.001 || app.preview_on {
         let gap_w: f32 = if is_glass { 10.0 } else { 0.0 };
-
         let preview_col = div()
-            .w(px(if app.preview_on { preview_w } else { 0.0 }))
+            .w(px(preview_w * prog))
+            .ml(px(gap_w * prog))
+            .opacity(prog)
             .flex_none()
             .h_full()
             .overflow_hidden()
@@ -220,23 +223,7 @@ pub fn render_list_screen(
                         ))
                     }),
             );
-
-        if animate {
-            body = body.child(preview_col.with_spring(
-                "preview-drawer-spring",
-                SpringAnimation::new(spring)
-                    .to(target)
-                    .with_epsilon(0.004),
-                move |this, p| {
-                    let prog = p.clamp(0.0, 1.0);
-                    this.w(px(preview_w * prog))
-                        .ml(px(gap_w * prog))
-                        .opacity(prog)
-                },
-            ));
-        } else {
-            body = body.child(preview_col.ml(px(gap_w)));
-        }
+        body = body.child(preview_col);
     }
 
     div()
@@ -725,7 +712,7 @@ fn render_table_header(
             if let Some(w) = width {
                 el = el.w(px(w)).flex_none();
             } else {
-                el = el.flex_1().min_w(px(140.0));
+                el = el.flex_1().min_w(px(120.0));
             }
             el
         };
@@ -786,55 +773,33 @@ fn render_table_header(
         .flex()
         .flex_row()
         .items_center()
-        .gap_5()
         .when(!is_glass, |s| s.border_b_1().border_color(t.border))
         .child(hdr_btn(SortColumn::Status, Some(COL_STATUS), false, cx))
-        .child(hdr_btn(SortColumn::Repo, Some(COL_REPO), false, cx))
-        .child(hdr_btn(SortColumn::Number, Some(COL_NUM), true, cx))
-        .child(hdr_btn(SortColumn::Title, None, false, cx));
+        .child(hdr_btn(SortColumn::Repo, Some(COL_REPO), false, cx).ml(px(COL_GAP)))
+        .child(hdr_btn(SortColumn::Number, Some(COL_NUM), true, cx).ml(px(COL_GAP)))
+        .child(hdr_btn(SortColumn::Title, None, false, cx).ml(px(COL_GAP)));
 
     if cols.show_author {
-        row = row.child(maybe_fade_col(
-            div().flex_none().child(hdr_btn(
-                SortColumn::Author,
-                Some(COL_AUTHOR),
-                false,
-                cx,
-            )),
-            cols.fade_author,
-            ("hdr-fade-author", cols.fade_gen),
+        row = row.child(
+            hdr_btn(SortColumn::Author, Some(COL_AUTHOR), false, cx).ml(px(COL_GAP)),
+        );
+    }
+    if cols.full_reviewer && cols.open_frac > 0.002 {
+        row = row.child(fade_slot(
+            COL_REVIEWER,
+            cols.open_frac,
+            hdr_btn(SortColumn::Reviewer, Some(COL_REVIEWER), false, cx),
         ));
     }
-    if cols.show_reviewer {
-        row = row.child(maybe_fade_col(
-            div().flex_none().child(hdr_btn(
-                SortColumn::Reviewer,
-                Some(COL_REVIEWER),
-                false,
-                cx,
-            )),
-            cols.fade_reviewer,
-            ("hdr-fade-reviewer", cols.fade_gen),
+    if cols.full_branch && cols.open_frac > 0.002 {
+        row = row.child(fade_slot(
+            COL_BRANCH,
+            cols.open_frac,
+            hdr_btn(SortColumn::Branch, Some(COL_BRANCH), false, cx),
         ));
     }
-    if cols.show_branch {
-        row = row.child(maybe_fade_col(
-            div().flex_none().child(hdr_btn(
-                SortColumn::Branch,
-                Some(COL_BRANCH),
-                false,
-                cx,
-            )),
-            cols.fade_branch,
-            ("hdr-fade-branch", cols.fade_gen),
-        ));
-    }
-    if cols.show_size {
-        row = row.child(maybe_fade_col(
-            div().flex_none().child(size_hdr),
-            cols.fade_size,
-            ("hdr-fade-size", cols.fade_gen),
-        ));
+    if cols.full_size && cols.open_frac > 0.002 {
+        row = row.child(slide_slot(COL_SIZE, cols.open_frac, size_hdr));
     }
 
     row.into_any_element()
@@ -996,7 +961,6 @@ fn render_pr_row(
         .flex()
         .flex_row()
         .items_center()
-        .gap_5()
         .cursor_pointer()
         .when(selected && !is_glass, |s| s.bg(t.row_selected))
         .when(!selected, |s| s.bg(TRANSPARENT))
@@ -1053,6 +1017,7 @@ fn render_pr_row(
         // Repository
         .child(
             div()
+                .ml(px(COL_GAP))
                 .w(px(COL_REPO))
                 .flex_none()
                 .overflow_hidden()
@@ -1067,6 +1032,7 @@ fn render_pr_row(
         // PR number (directly left of title, tabular UI numerals for exact baseline lock)
         .child(
             div()
+                .ml(px(COL_GAP))
                 .w(px(COL_NUM))
                 .flex_none()
                 .flex()
@@ -1080,8 +1046,9 @@ fn render_pr_row(
         // Title (primary typographic anchor — identical weight on selection so text never shifts)
         .child(
             div()
+                .ml(px(COL_GAP))
                 .flex_1()
-                .min_w(px(140.0))
+                .min_w(px(120.0))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -1093,8 +1060,9 @@ fn render_pr_row(
         );
 
     if cols.show_author {
-        row = row.child(maybe_fade_col(
+        row = row.child(
             div()
+                .ml(px(COL_GAP))
                 .w(px(COL_AUTHOR))
                 .flex_none()
                 .overflow_hidden()
@@ -1104,13 +1072,13 @@ fn render_pr_row(
                 .line_height(px(20.0))
                 .text_color(if selected { t.text_secondary } else { t.muted })
                 .child(pr.author_login().to_string()),
-            cols.fade_author,
-            ("row-fade-author", ix * 1024 + cols.fade_gen),
-        ));
+        );
     }
 
-    if cols.show_reviewer {
-        row = row.child(maybe_fade_col(
+    if cols.full_reviewer && cols.open_frac > 0.002 {
+        row = row.child(fade_slot(
+            COL_REVIEWER,
+            cols.open_frac,
             div()
                 .w(px(COL_REVIEWER))
                 .flex_none()
@@ -1127,13 +1095,13 @@ fn render_pr_row(
                     t.muted
                 })
                 .child(reviewer),
-            cols.fade_reviewer,
-            ("row-fade-reviewer", ix * 1024 + cols.fade_gen),
         ));
     }
 
-    if cols.show_branch {
-        row = row.child(maybe_fade_col(
+    if cols.full_branch && cols.open_frac > 0.002 {
+        row = row.child(fade_slot(
+            COL_BRANCH,
+            cols.open_frac,
             div()
                 .w(px(COL_BRANCH))
                 .flex_none()
@@ -1145,8 +1113,6 @@ fn render_pr_row(
                 .font_family("Menlo")
                 .text_color(if selected { t.muted } else { t.faint })
                 .child(pr.head_ref_name.clone()),
-            cols.fade_branch,
-            ("row-fade-branch", ix * 1024 + cols.fade_gen),
         ));
     }
 
@@ -1216,12 +1182,8 @@ fn render_pr_row(
                     .child(del_txt),
             )
     };
-    if cols.show_size {
-        row = row.child(maybe_fade_col(
-            stats_el,
-            cols.fade_size,
-            ("row-fade-size", ix * 1024 + cols.fade_gen),
-        ));
+    if cols.full_size && cols.open_frac > 0.002 {
+        row = row.child(slide_slot(COL_SIZE, cols.open_frac, stats_el));
     }
 
     let pt = if ix == 0 { 8.0 } else { 2.0 };

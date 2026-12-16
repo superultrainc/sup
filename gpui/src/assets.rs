@@ -1,14 +1,18 @@
 //! Embedded SVG assets (official `sup` logo & minimal 16px-grid vector icons) and GPU-animated loader.
 
 use std::borrow::Cow;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, AssetSource, IntoElement, ParentElement, Result, Rgba,
-    SharedString, Styled, div, px, svg,
+    Animation, AnimationExt, AnyElement, AssetSource, IntoElement, ParentElement, RenderImage,
+    Result, Rgba, SharedString, Styled, div, img, px, svg,
 };
+use image::{Frame, RgbaImage};
+use smallvec::SmallVec;
 
 const SUP_LOGO_SVG: &[u8] = include_bytes!("../../sup-negative.svg");
+const SUP_LOGO_MASK_2X: &[u8] = include_bytes!("../assets/sup-logo-mask-2x.png");
 
 const LOADER_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
 <path d="M8 2.25A5.75 5.75 0 1 1 2.25 8" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round"/>
@@ -146,66 +150,172 @@ pub fn sup_logo(height: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
-/// Crisp glass-etched `sup` logo in the frosted titlebar:
-/// razor-sharp 0.5px (1 physical Retina pixel) micro-bevel so thin shaka strokes never ghost.
+/// Decoded normalized 2× Retina alpha mask of `sup-negative.svg` (`113 × 54` with `2px` pad = `25pt` glyph).
+struct LogoMask {
+    w: usize,
+    h: usize,
+    alpha: Vec<f32>,
+}
+
+fn sup_logo_mask() -> &'static LogoMask {
+    static MASK: OnceLock<LogoMask> = OnceLock::new();
+    MASK.get_or_init(|| {
+        let gray = image::load_from_memory(SUP_LOGO_MASK_2X)
+            .expect("embedded sup-logo-mask-2x.png must decode")
+            .to_luma8();
+        let (w, h) = (gray.width() as usize, gray.height() as usize);
+        let alpha = gray.as_raw().iter().map(|&v| v as f32 / 255.0).collect();
+        LogoMask { w, h, alpha }
+    })
+}
+
+/// Builds a theme-calibrated, 1:1 Retina physical dark-debossed glass `RenderImage` for the `Sup`
+/// titlebar mark: single upper-left light source (azimuth ~327°), razor-sharp `0.5pt` (`1px @2x`)
+/// directional inner top-left wall shadow, deep recessed cavity floor, and strictly directional
+/// `0.5pt` lower-right refractive bevel lip with zero blur and zero shaka-finger ghosting.
+fn build_debossed_logo_image(
+    is_dark: bool,
+    bg: Rgba,
+    fg: Rgba,
+) -> Arc<RenderImage> {
+    let m = sup_logo_mask();
+    let (w, h) = (m.w, m.h);
+    let sample = |x: isize, y: isize| -> f32 {
+        if x < 0 || y < 0 || x >= w as isize || y >= h as isize {
+            0.0
+        } else {
+            m.alpha[y as usize * w + x as usize]
+        }
+    };
+
+    // Light vector from upper-left pointing down-right (~33° left of vertical)
+    let (lx, ly) = (0.52_f32, 0.854_f32);
+    let bg_rgb = [bg.r * 255.0, bg.g * 255.0, bg.b * 255.0];
+    let fg_rgb = [fg.r * 255.0, fg.g * 255.0, fg.b * 255.0];
+
+    let mut rgba = RgbaImage::new(w as u32, h as u32);
+    let raw = rgba.as_mut();
+
+    for y in 0..h {
+        let yi = y as isize;
+        let y_norm = y as f32 / (h.saturating_sub(1).max(1) as f32);
+        for x in 0..w {
+            let xi = x as isize;
+            let a = sample(xi, yi);
+
+            // Inward boundary normal via central difference at exact 1px (= 0.5pt)
+            let gx = 0.5 * (sample(xi + 1, yi) - sample(xi - 1, yi));
+            let gy = 0.5 * (sample(xi, yi + 1) - sample(xi, yi - 1));
+            let mag = (gx * gx + gy * gy).sqrt() + 1e-6;
+            let (nx, ny) = (gx / mag, gy / mag);
+
+            let dot = nx * lx + ny * ly;
+            let dir_ul = dot.clamp(0.0, 1.0);
+            let dir_br = (-dot).clamp(0.0, 1.0);
+
+            // Upper-left 0.5pt (1 Retina px) inner wall shadow, strictly inside glyph mask
+            let ul_neighbor = 0.65 * sample(xi, yi - 1) + 0.35 * sample(xi - 1, yi);
+            let inner_shadow = a * (1.0 - ul_neighbor).clamp(0.0, 1.0) * dir_ul.powf(0.85);
+
+            // Single 0.5pt (1 Retina px) directional lower-right refractive bevel lip — never 2px thick,
+            // fades smoothly to zero on top/left/perpendicular edges so thin shaka fingers stay crisp!
+            let edge_br_out = (1.0 - a) * (0.70 * sample(xi, yi - 1) + 0.30 * sample(xi - 1, yi));
+            let br_bevel = edge_br_out * dir_br.powf(1.35);
+
+            let (mut or, mut og, mut ob, mut oa) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+            let mut over = |rgb: [f32; 3], sa: f32| {
+                let sa = sa.clamp(0.0, 1.0);
+                if sa <= 0.0 {
+                    return;
+                }
+                let na = sa + oa * (1.0 - sa);
+                let inv = 1.0 / na.max(1e-6);
+                or = (rgb[0] * sa + or * oa * (1.0 - sa)) * inv;
+                og = (rgb[1] * sa + og * oa * (1.0 - sa)) * inv;
+                ob = (rgb[2] * sa + ob * oa * (1.0 - sa)) * inv;
+                oa = na;
+            };
+
+            if is_dark {
+                // Deep dark recessed cavity floor (#0F1716 over Moss Cathedral) + crisp 0.5pt upper-left
+                // inner shadow + single 0.5pt directional lower-right sage-glass catch-light (~46%)
+                let floor_rgb = [bg_rgb[0] * 0.44, bg_rgb[1] * 0.50, bg_rgb[2] * 0.48];
+                let hi_rgb = [
+                    0.48 * 255.0 + 0.52 * fg_rgb[0],
+                    0.48 * 255.0 + 0.52 * fg_rgb[1],
+                    0.48 * 255.0 + 0.52 * fg_rgb[2],
+                ];
+                over(hi_rgb, br_bevel * 0.46);
+                over(floor_rgb, a * (0.76 - 0.02 * y_norm));
+                over([0.0, 0.0, 0.0], inner_shadow * 0.65);
+            } else {
+                // Matte slate recessed cavity floor (~#868E93) + crisp 0.5pt dark upper-left inner wall
+                // + single 0.5pt directional lower-right bright glass catch-light (~74%)
+                let floor_rgb = [fg_rgb[0] * 0.85, fg_rgb[1] * 0.88, fg_rgb[2] * 0.90];
+                let hi_rgb = [248.0, 250.0, 251.0];
+                over(hi_rgb, br_bevel * 0.74);
+                over(floor_rgb, a * (0.48 - 0.02 * y_norm));
+                over([24.0, 30.0, 34.0], inner_shadow * 0.68);
+            }
+
+            // GPUI Metal atlas expects BGRA pixel order
+            let idx = (y * w + x) * 4;
+            raw[idx] = ob.clamp(0.0, 255.0).round() as u8;
+            raw[idx + 1] = og.clamp(0.0, 255.0).round() as u8;
+            raw[idx + 2] = or.clamp(0.0, 255.0).round() as u8;
+            raw[idx + 3] = (oa * 255.0).clamp(0.0, 255.0).round() as u8;
+        }
+    }
+
+    let frames = SmallVec::from_elem(Frame::new(rgba), 1);
+    Arc::new(RenderImage::new(frames))
+}
+
+fn cached_debossed_logo() -> Arc<RenderImage> {
+    static CACHE: OnceLock<Mutex<Option<(&'static str, bool, Arc<RenderImage>)>>> = OnceLock::new();
+    let t = crate::theme::current_theme();
+    let mu = CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = mu.lock().unwrap();
+    if let Some((id, dark, img_arc)) = guard.as_ref()
+        && *id == t.id
+        && *dark == t.is_dark
+    {
+        return img_arc.clone();
+    }
+    let rendered = build_debossed_logo_image(t.is_dark, t.bg, t.text);
+    *guard = Some((t.id, t.is_dark, rendered.clone()));
+    rendered
+}
+
+/// Tactile dark-debossed `sup` logo stamped directly into the frosted titlebar glass:
+/// cached theme-aware 2× Retina physical cavity shading (0.5pt upper-left inner wall shadow +
+/// deep recessed floor + directional 0.5pt lower-right glass catch-light, zero finger ghosting).
 pub fn sup_logo_embossed(
     height: f32,
-    is_dark: bool,
+    _is_dark: bool,
     is_glass: bool,
     fallback_color: Rgba,
 ) -> AnyElement {
     if !is_glass {
         return sup_logo(height, fallback_color).into_any_element();
     }
-    let width = height * (294.0 / 136.0);
-    let (top_carve, bottom_hl, body) = if is_dark {
-        (
-            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.34 },
-            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.14 },
-            Rgba {
-                r: fallback_color.r,
-                g: fallback_color.g,
-                b: fallback_color.b,
-                a: 0.62,
-            },
-        )
-    } else {
-        (
-            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.10 },
-            Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.68 },
-            Rgba {
-                r: fallback_color.r,
-                g: fallback_color.g,
-                b: fallback_color.b,
-                a: 0.56,
-            },
-        )
-    };
+    // Mask has 1pt transparent pad on all 4 sides around the 25pt glyph (113 × 54 @2x => 56.5 × 27pt)
+    let scale = height / 25.0;
+    let img_w = 56.5 * scale;
+    let img_h = 27.0 * scale;
+    let pad = 1.0 * scale;
     div()
-        .relative()
-        .w(px(width))
+        .w(px(img_w - pad * 2.0))
         .h(px(height))
         .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
         .child(
-            div()
-                .absolute()
-                .left_0()
-                .top(px(-0.5))
-                .child(sup_logo(height, top_carve)),
-        )
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .top(px(0.5))
-                .child(sup_logo(height, bottom_hl)),
-        )
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .top_0()
-                .child(sup_logo(height, body)),
+            img(cached_debossed_logo())
+                .w(px(img_w))
+                .h(px(img_h))
+                .flex_none(),
         )
         .into_any_element()
 }

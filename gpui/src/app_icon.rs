@@ -160,18 +160,17 @@ pub fn render_themed_icon_rgba(theme: &Theme) -> RgbaImage {
     let white = [1.0_f32, 1.0, 1.0];
 
     if theme.is_dark {
-        // Dark anodized titanium palette:
-        // - Recessed hand pocket & dark corner shadow preserve strong 3D depth
-        // - Brushed plate carries the theme's signature dark hue (lifted slightly for Dock legibility)
-        // - Chamfered bevel rim catches a refined anodized whisper of the theme accent
-        // - Brushed silver shaka hand stays ultra-crisp with gentle theme warmth/coolness
-        let groove = scale3(bg, 0.34);
-        let plate_dark = lerp3(scale3(bg, 0.82), surface, 0.20);
-        let plate_mid = lerp3(lerp3(bg, surface, 0.78), accent, 0.09);
-        let rim_sheen = lerp3(lerp3(border, text_sec, 0.38), accent, 0.34);
-        let hand_shadow = lerp3(lerp3(text_sec, text_bright, 0.25), accent, 0.14);
-        let hand_mid = lerp3(lerp3(text_bright, white, 0.30), accent, 0.08);
-        let hand_spec = lerp3(text_bright, white, 0.72);
+        // Restrained anodized dark titanium closely matched to the app's actual pane luminance:
+        // - Deep grounded plate matching `bg` → `surface` (calm, never washed out)
+        // - Subtle satin metallic bevel rim with a quiet whisper of theme accent
+        // - Brushed satin hand modeled on Machined Titanium's true midtone (~0.60–0.76), not blown-out white
+        let groove = scale3(bg, 0.40);
+        let plate_dark = scale3(bg, 0.84);
+        let plate_mid = lerp3(lerp3(bg, surface, 0.38), accent, 0.04);
+        let rim_sheen = lerp3(lerp3(border, text_sec, 0.18), accent, 0.16);
+        let hand_shadow = lerp3(lerp3(border, text_sec, 0.56), accent, 0.08);
+        let hand_mid = lerp3(lerp3(text_sec, text_bright, 0.34), accent, 0.06);
+        let hand_spec = lerp3(text_bright, white, 0.12);
 
         for (src, dst) in base.pixels().zip(out.pixels_mut()) {
             let [r, g, b, a] = src.0;
@@ -217,17 +216,14 @@ pub fn render_themed_icon_rgba(theme: &Theme) -> RgbaImage {
             ]);
         }
     } else {
-        // Light bead-blasted anodized aluminum palette:
-        // - Soft sculpted light theme aluminum plate with gentle top-left→bottom-right sheen
-        // - Crisp recessed pocket around the hand and subtle anodized accent rim
-        // - Sculpted dark theme-ink shaka hand with brushed metallic highlights
-        let plate_groove = lerp3(bg, border, 0.42);
-        let plate_shadow = lerp3(bg, border, 0.22);
-        let plate_light = lerp3(bg, surface, 0.82);
-        let rim_sheen = lerp3(lerp3(border, accent, 0.28), white, 0.18);
-        let hand_deep = lerp3(text_bright, accent, 0.14);
-        let hand_mid = lerp3(text_sec, accent, 0.24);
-        let hand_spec = lerp3(lerp3(text_sec, accent, 0.30), white, 0.26);
+        // Light bead-blasted anodized aluminum matched closely to the app's calm light background:
+        let plate_groove = lerp3(bg, border, 0.48);
+        let plate_shadow = lerp3(bg, border, 0.28);
+        let plate_light = lerp3(bg, surface, 0.52);
+        let rim_sheen = lerp3(border, accent, 0.20);
+        let hand_deep = lerp3(text_bright, accent, 0.10);
+        let hand_mid = lerp3(text_sec, accent, 0.16);
+        let hand_spec = lerp3(text_sec, border, 0.32);
 
         for (src, dst) in base.pixels().zip(out.pixels_mut()) {
             let [r, g, b, a] = src.0;

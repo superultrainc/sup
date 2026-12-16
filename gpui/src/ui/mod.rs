@@ -471,23 +471,24 @@ impl SupApp {
             return;
         }
 
-        // Exact glass row heights: row 0 = 46px (8+36+2), middle = 40px (2+36+2), last = 46px (2+36+8).
+        // Exact glass row heights inside the 2px-inset scroll viewport:
+        // row 0 = 44px (6+36+2), middle = 40px (2+36+2), last = 44px (2+36+6).
         let y_of_item = |i: usize| -> f32 {
             if i == 0 {
                 0.0
             } else {
-                46.0 + (i - 1) as f32 * 40.0
+                44.0 + (i - 1) as f32 * 40.0
             }
         };
         let offset_for_y = |y: f32| -> gpui::ListOffset {
             let y = y.max(0.0);
-            if y < 46.0 || count <= 1 {
+            if y < 44.0 || count <= 1 {
                 gpui::ListOffset {
                     item_ix: 0,
                     offset_in_item: gpui::px(y),
                 }
             } else {
-                let rem = y - 46.0;
+                let rem = y - 44.0;
                 let k = (rem / 40.0).floor() as usize;
                 let item_ix = (1 + k).min(count - 1);
                 let off = rem - (item_ix - 1) as f32 * 40.0;
@@ -502,9 +503,9 @@ impl SupApp {
         let cur_y = y_of_item(top.item_ix) + top.offset_in_item.as_f32();
         let row_top = y_of_item(ix);
         let row_bot = row_top + 40.0;
-        // Row already has 2px top/bottom padding; +6px gives exact 8px concentric inset top & bottom.
-        let want_top = (row_top - 6.0).max(0.0);
-        let want_bot = row_bot + 6.0;
+        // 2px bevel inset + 2px row py + 4px margin = exact 8px concentric inset top & bottom.
+        let want_top = (row_top - 4.0).max(0.0);
+        let want_bot = row_bot + 4.0;
 
         if want_top < cur_y {
             self.list_state.scroll_to(offset_for_y(want_top));

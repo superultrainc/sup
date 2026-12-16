@@ -139,15 +139,16 @@ pub fn render_list_screen(
                 div()
                     .flex_1()
                     .min_h_0()
-                    .w_full()
+                    .m(px(2.0))
                     .flex()
                     .flex_col()
-                    .rounded(px(18.5))
+                    .rounded(px(18.0))
                     .overflow_hidden()
                     .child(table_body),
             )
             .child(squircle_border(
                 20.0,
+                Some(t.pane_outer_groove()),
                 t.pane_border(),
                 Some(t.pane_top_highlight()),
             ));
@@ -230,13 +231,15 @@ pub fn render_list_screen(
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .when(is_glass, |s| s.rounded(px(18.5)).overflow_hidden())
+                .when(is_glass, |s| s.rounded(px(20.0)).overflow_hidden())
                 .when(prev_a > 0.01, |s| {
                     s.child(
                         div()
                             .absolute()
-                            .inset_0()
-                            .size_full()
+                            .when(is_glass, |p| {
+                                p.inset(px(2.0)).rounded(px(18.0)).overflow_hidden()
+                            })
+                            .when(!is_glass, |p| p.inset_0())
                             .opacity(prev_a)
                             .child(crate::ui::pr_view::render_preview_pane(app, cx)),
                     )
@@ -258,7 +261,7 @@ pub fn render_list_screen(
                 .w_full()
                 .flex()
                 .flex_col()
-                .when(is_glass, |s| s.rounded(px(18.5)).overflow_hidden())
+                .when(is_glass, |s| s.rounded(px(20.0)).overflow_hidden())
                 .child(parts.pane_inner)
                 .into_any_element()
         };
@@ -291,6 +294,7 @@ pub fn render_list_screen(
                     .when(is_glass, |s| {
                         s.child(squircle_border(
                             20.0,
+                            Some(t.pane_outer_groove()),
                             t.pane_border(),
                             Some(t.pane_top_highlight()),
                         ))
@@ -326,15 +330,18 @@ pub fn render_list_screen(
                         div()
                             .flex_1()
                             .min_h_0()
-                            .w_full()
                             .flex()
                             .flex_col()
-                            .when(is_glass, |s| s.rounded(px(18.5)).overflow_hidden())
+                            .when(is_glass, |s| {
+                                s.m(px(2.0)).rounded(px(18.0)).overflow_hidden()
+                            })
+                            .when(!is_glass, |s| s.w_full())
                             .child(crate::ui::pr_view::render_preview_pane(app, cx)),
                     )
                     .when(is_glass, |s| {
                         s.child(squircle_border(
                             20.0,
+                            Some(t.pane_outer_groove()),
                             t.pane_border(),
                             Some(t.pane_top_highlight()),
                         ))
@@ -1157,7 +1164,7 @@ fn render_pr_row(
         .when(selected && is_glass, |s| {
             s.child(squircle_surface_clipped(
                 12.0,
-                20.0,
+                18.0,
                 t.row_selected_fill(),
                 t.row_selected_border(),
                 Some(t.row_top_highlight()),
@@ -1166,7 +1173,7 @@ fn render_pr_row(
         .when(!selected && hovered && is_glass, |s| {
             s.child(squircle_surface_clipped(
                 12.0,
-                20.0,
+                18.0,
                 t.row_hover_bg(),
                 TRANSPARENT,
                 None,
@@ -1376,8 +1383,10 @@ fn render_pr_row(
         row = row.child(slide_slot(COL_SIZE, cols.open_frac, stats_el));
     }
 
-    let pt = if ix == 0 { 8.0 } else { 2.0 };
-    let pb = if ix + 1 == total { 8.0 } else { 2.0 };
+    // Outer scroll container is inset 2px inside the 2px double-hairline glass bevel;
+    // +6px row inset gives exact 8px concentric padding on all 4 sides (20px - 8px = 12px)!
+    let pt = if ix == 0 { 6.0 } else { 2.0 };
+    let pb = if ix + 1 == total { 6.0 } else { 2.0 };
     div()
         .w_full()
         .h(if is_glass {
@@ -1385,7 +1394,7 @@ fn render_pr_row(
         } else {
             px(38.0)
         })
-        .when(is_glass, |s| s.px(px(8.0)).pt(px(pt)).pb(px(pb)))
+        .when(is_glass, |s| s.px(px(6.0)).pt(px(pt)).pb(px(pb)))
         .child(row)
         .into_any_element()
 }

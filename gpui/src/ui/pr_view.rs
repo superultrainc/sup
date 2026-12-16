@@ -244,10 +244,10 @@ pub fn render_pr_detail_parts(
     let pane_inner = div()
         .flex_1()
         .min_h_0()
-        .w_full()
         .flex()
         .flex_col()
-        .when(is_glass, |s| s.rounded(px(18.5)).overflow_hidden())
+        .when(is_glass, |s| s.m(px(2.0)).rounded(px(18.0)).overflow_hidden())
+        .when(!is_glass, |s| s.w_full())
         .child(pr_title_block)
         .child(render_tab_bar(
             &pr,
@@ -311,6 +311,7 @@ pub fn render_pr_view(
         .when(is_glass, |s| {
             s.child(squircle_border(
                 20.0,
+                Some(t.pane_outer_groove()),
                 t.pane_border(),
                 Some(t.pane_top_highlight()),
             ))

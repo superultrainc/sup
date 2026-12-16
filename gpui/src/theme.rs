@@ -1159,37 +1159,49 @@ impl Theme {
         with_alpha(base, a)
     }
 
-    /// Crisp 1px side/bottom rim color around floating glass content panes.
+    /// Rex's crisp 1pt dark outer hairline groove immediately outside the bright glass bevel rim.
+    pub fn pane_outer_groove(&self) -> Rgba {
+        if !current_material().is_glass() {
+            return TRANSPARENT;
+        }
+        if self.is_dark {
+            with_alpha(hex(0x000000), 0.44)
+        } else {
+            with_alpha(hex(0x000000), 0.075)
+        }
+    }
+
+    /// Rex's 1pt vertical side rim color (immediately inside the dark outer groove).
     pub fn pane_border(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
             return self.border;
         }
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.07)
+            with_alpha(hex(0xffffff), 0.076)
         } else {
-            with_alpha(hex(0x000000), 0.08)
+            with_alpha(hex(0xffffff), 0.65)
         }
     }
 
-    /// Crisp 1px specular top rim color (concentrated over top edge & upper continuous corners, Rex style).
+    /// Rex's 1pt top/bottom specular rim color (paired symmetrically on top & bottom continuous shoulders).
     pub fn pane_top_highlight(&self) -> Rgba {
         if self.is_dark {
-            with_alpha(hex(0xffffff), 0.23)
+            with_alpha(hex(0xffffff), 0.175)
         } else {
-            with_alpha(hex(0x000000), 0.055)
+            with_alpha(hex(0xffffff), 0.94)
         }
     }
 
-    /// Rex's silky top-edge internal glass luminance bloom fading smoothly down from the top rim.
+    /// Rex's calibrated 8pt symmetric top + bottom optical glass inner bevel glow intensity.
     pub fn pane_top_sheen(&self) -> Option<Rgba> {
         if !current_material().is_glass() {
             return None;
         }
         if self.is_dark {
-            Some(with_alpha(hex(0xffffff), 0.068))
+            Some(with_alpha(hex(0xffffff), 0.072))
         } else {
-            Some(with_alpha(hex(0xffffff), 0.42))
+            Some(with_alpha(hex(0xffffff), 0.78))
         }
     }
 

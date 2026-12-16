@@ -5,7 +5,7 @@
 //! floating glass card, selected row, and modal has true continuous curvature with zero circular kink.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use gpui::{
     AnyElement, Background, Bounds, Path, PathBuilder, Pixels, Point, Rgba, Styled, canvas, div,
@@ -23,9 +23,16 @@ struct SquirclePathKey {
     stroke_q: i32, // -1 for fill, >= 0 for stroke width * 16
 }
 
+struct SquircleCache {
+    map: HashMap<SquirclePathKey, Path>,
+    order: VecDeque<SquirclePathKey>,
+}
+
 thread_local! {
-    static SQUIRCLE_PATH_CACHE: RefCell<HashMap<SquirclePathKey, Path>> =
-        RefCell::new(HashMap::with_capacity(256));
+    static SQUIRCLE_PATH_CACHE: RefCell<SquircleCache> = RefCell::new(SquircleCache {
+        map: HashMap::with_capacity(256),
+        order: VecDeque::with_capacity(256),
+    });
 }
 
 #[inline]
@@ -231,7 +238,7 @@ pub fn build_squircle_path(
         stroke_q: stroke_width.map(quant16).unwrap_or(-1),
     };
 
-    if let Some(hit) = SQUIRCLE_PATH_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+    if let Some(hit) = SQUIRCLE_PATH_CACHE.with(|c| c.borrow().map.get(&key).cloned()) {
         return Some(hit);
     }
 
@@ -265,11 +272,17 @@ pub fn build_squircle_path(
     pb.close();
     let built = pb.build().ok()?;
     SQUIRCLE_PATH_CACHE.with(|c| {
-        let mut map = c.borrow_mut();
-        if map.len() >= 512 {
-            map.clear();
+        let mut cache = c.borrow_mut();
+        if !cache.map.contains_key(&key) {
+            while cache.map.len() >= 256 {
+                let Some(oldest) = cache.order.pop_front() else {
+                    break;
+                };
+                cache.map.remove(&oldest);
+            }
+            cache.order.push_back(key);
         }
-        map.insert(key, built.clone());
+        cache.map.insert(key, built.clone());
     });
     Some(built)
 }

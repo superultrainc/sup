@@ -12,8 +12,8 @@ use gpui::{
 };
 
 use crate::assets::{
-    arrow_left_icon, check_icon, chevron_down_icon, expand_icon, github_icon, spinner_icon,
-    sup_logo_embossed, x_icon,
+    arrow_left_icon, check_icon, chevron_down_icon, comment_icon, draft_icon, expand_icon,
+    github_icon, spinner_icon, sup_logo_embossed, x_icon,
 };
 use crate::diffparse::DiffFile;
 use crate::images::{ImageEntry, clean_body, find_images, is_bot_action_image, is_inline_badge_image};
@@ -269,6 +269,7 @@ pub fn render_pr_detail_parts(
     let footer = render_pr_footer(app, tab, search.as_ref());
     let merge_menu = if merge_menu_open {
         Some(render_merge_dropdown_overlay(
+            &pr,
             detail.as_deref(),
             preferred_merge_method,
             cx,
@@ -524,6 +525,7 @@ fn merge_method_description(id: &str) -> &'static str {
 }
 
 fn render_merge_dropdown_overlay(
+    pr: &PR,
     detail: Option<&PrDetail>,
     preferred: Option<&'static str>,
     cx: &mut Context<SupApp>,
@@ -534,6 +536,7 @@ fn render_merge_dropdown_overlay(
         .map(allowed_merge_methods)
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| ALL_MERGE_METHODS.to_vec());
+    let is_draft = detail.map(|d| d.is_draft).unwrap_or(pr.is_draft);
 
     let is_glass = crate::theme::current_material().is_glass();
     let mut menu = div()
@@ -621,6 +624,141 @@ fn render_merge_dropdown_overlay(
                 ),
         );
     }
+
+    let action_row = |id: &'static str,
+                      icon: AnyElement,
+                      title: &'static str,
+                      desc: &'static str,
+                      shortcut: &'static str,
+                      title_color: gpui::Rgba,
+                      on_click: Box<dyn Fn(&mut SupApp, &mut Context<SupApp>) + 'static>| {
+        div()
+            .id(id)
+            .relative()
+            .cursor_pointer()
+            .px_2p5()
+            .py_2()
+            .rounded(px(10.0))
+            .hover(move |s| s.bg(t.surface_hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(v) = this.detail.as_mut() {
+                    v.merge_menu_open = false;
+                }
+                on_click(this, cx);
+            }))
+            .flex()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(14.0))
+                    .pt(px(2.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(title_color)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_family(crate::fonts::code_font_family())
+                                    .text_color(t.faint)
+                                    .child(shortcut),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .line_height(px(15.0))
+                            .text_color(t.muted)
+                            .child(desc),
+                    ),
+            )
+    };
+
+    let (draft_title, draft_desc, draft_action): (&'static str, &'static str, &'static str) =
+        if is_draft {
+            (
+                "Mark ready for review",
+                "Move draft PR out of draft status",
+                "ready",
+            )
+        } else {
+            (
+                "Convert to draft",
+                "Switch PR back to draft status",
+                "draft",
+            )
+        };
+
+    menu = menu
+        .child(div().h(px(1.0)).mx_2().my_1().bg(t.border))
+        .child(action_row(
+            "merge-opt-comment",
+            comment_icon(12.5, t.muted).into_any_element(),
+            "Comment",
+            "Leave a comment on this pull request",
+            "M",
+            t.text_bright,
+            Box::new(|this, cx| {
+                if let Some(p) = this.current_pr() {
+                    this.open_comment_modal("comment", p, cx);
+                } else {
+                    cx.notify();
+                }
+            }),
+        ))
+        .child(action_row(
+            "merge-opt-draft",
+            draft_icon(12.5, t.muted).into_any_element(),
+            draft_title,
+            draft_desc,
+            "W",
+            t.text_bright,
+            Box::new(move |this, cx| {
+                if let Some(p) = this.current_pr() {
+                    this.open_confirm_modal(draft_action, p, cx);
+                } else {
+                    cx.notify();
+                }
+            }),
+        ))
+        .child(action_row(
+            "merge-opt-close",
+            x_icon(11.5, t.red).into_any_element(),
+            "Close pull request",
+            "Close without merging",
+            "X",
+            t.red,
+            Box::new(|this, cx| {
+                if let Some(p) = this.current_pr() {
+                    this.open_confirm_modal("close", p, cx);
+                } else {
+                    cx.notify();
+                }
+            }),
+        ));
 
     let menu_el: AnyElement = if !crate::theme::is_screenshot_mode() {
         menu.with_spring(

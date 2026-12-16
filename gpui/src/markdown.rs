@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use regex::Regex;
+use regex_lite::Regex;
 
 use crate::images::{
     clean_body, find_images, is_bot_action_href, is_bot_action_image, resolve_picture_tags,
@@ -291,7 +291,7 @@ fn convert_html_tables(s: &str) -> String {
         return s.to_string();
     }
     html_table_re()
-        .replace_all(s, |tbl_cap: &regex::Captures| {
+        .replace_all(s, |tbl_cap: &regex_lite::Captures| {
             let inner = tbl_cap.get(1).map(|m| m.as_str()).unwrap_or("");
             let mut rows: Vec<(bool, Vec<(String, TableAlign)>)> = Vec::new();
             for tr_cap in html_tr_re().captures_iter(inner) {
@@ -399,7 +399,7 @@ fn normalize_github_html_segment(seg: &str, is_dark: bool) -> String {
     let s = resolve_picture_tags(seg, is_dark);
     let s = if s.contains("![") {
         md_linked_image_re()
-            .replace_all(&s, |c: &regex::Captures| {
+            .replace_all(&s, |c: &regex_lite::Captures| {
                 let alt = c.get(1).map(|m| m.as_str()).unwrap_or("");
                 let img_url = c.get(2).map(|m| m.as_str()).unwrap_or("");
                 let href = c.get(3).map(|m| m.as_str()).unwrap_or("");
@@ -416,7 +416,7 @@ fn normalize_github_html_segment(seg: &str, is_dark: bool) -> String {
     if !s.contains('<') && !s.contains('&') {
         return s;
     }
-    let s = html_anchor_re().replace_all(&s, |c: &regex::Captures| {
+    let s = html_anchor_re().replace_all(&s, |c: &regex_lite::Captures| {
         let href = c.get(1).map(|m| m.as_str()).unwrap_or("").trim();
         let inner = c.get(2).map(|m| m.as_str()).unwrap_or("").trim();
         if inner.is_empty() {
@@ -440,7 +440,7 @@ fn normalize_github_html_segment(seg: &str, is_dark: bool) -> String {
         }
     });
     let s = html_details_re().replace_all(&s, "\n\n");
-    let s = html_summary_re().replace_all(&s, |c: &regex::Captures| {
+    let s = html_summary_re().replace_all(&s, |c: &regex_lite::Captures| {
         let inner = c.get(1).map(|m| m.as_str()).unwrap_or("").trim();
         if inner.is_empty() {
             String::new()
@@ -450,7 +450,7 @@ fn normalize_github_html_segment(seg: &str, is_dark: bool) -> String {
             format!("\n\n### {inner}\n\n")
         }
     });
-    let s = html_heading_re().replace_all(&s, |c: &regex::Captures| {
+    let s = html_heading_re().replace_all(&s, |c: &regex_lite::Captures| {
         let lvl = c
             .get(1)
             .and_then(|m| m.as_str().parse::<usize>().ok())

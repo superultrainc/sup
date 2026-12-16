@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use anyhow::{Result, anyhow, bail};
 use gpui::RenderImage;
 use image::Frame;
-use regex::Regex;
+use regex_lite::Regex;
 use sha1::{Digest, Sha1};
 use smallvec::SmallVec;
 
@@ -112,7 +112,7 @@ pub fn resolve_picture_tags(body: &str, is_dark: bool) -> String {
         return body.to_string();
     }
     html_picture_re()
-        .replace_all(body, |caps: &regex::Captures| {
+        .replace_all(body, |caps: &regex_lite::Captures| {
             let inner = caps.get(1).map(|m| m.as_str()).unwrap_or("");
             let mut chosen_src: Option<String> = None;
             for sm in html_source_re().find_iter(inner) {
@@ -188,47 +188,68 @@ pub fn clean_body(s: &str) -> String {
 }
 
 pub fn find_images(body: &str) -> Vec<ImageRef> {
+    let has_md = body.contains("![");
+    let has_html = body
+        .as_bytes()
+        .windows(4)
+        .any(|w| w.eq_ignore_ascii_case(b"<img"));
+    if !has_md && !has_html {
+        return Vec::new();
+    }
     let mut refs = Vec::new();
-    for cap in md_image_re().captures_iter(body) {
-        let m = cap.get(0).unwrap();
-        let alt = cap.get(1).map(|g| g.as_str()).unwrap_or("").to_string();
-        let url = cap.get(2).map(|g| g.as_str()).unwrap_or("").to_string();
-        refs.push(ImageRef {
-            start: m.start(),
-            end: m.end(),
-            url,
-            alt,
-            width: None,
-        });
+    if has_md {
+        for cap in md_image_re().captures_iter(body) {
+            let m = cap.get(0).unwrap();
+            let alt = cap.get(1).map(|g| g.as_str()).unwrap_or("").to_string();
+            let url = cap.get(2).map(|g| g.as_str()).unwrap_or("").to_string();
+            refs.push(ImageRef {
+                start: m.start(),
+                end: m.end(),
+                url,
+                alt,
+                width: None,
+            });
+        }
     }
-    for m in html_img_re().find_iter(body) {
-        let tag = m.as_str();
-        let Some(src) = img_src_re().captures(tag).and_then(|c| c.get(1)) else {
-            continue;
-        };
-        let alt = img_alt_re()
-            .captures(tag)
-            .and_then(|c| c.get(1))
-            .map(|g| g.as_str().to_string())
-            .unwrap_or_default();
-        let width = img_width_re()
-            .captures(tag)
-            .and_then(|c| c.get(1))
-            .and_then(|g| g.as_str().parse::<u32>().ok());
-        refs.push(ImageRef {
-            start: m.start(),
-            end: m.end(),
-            url: src.as_str().to_string(),
-            alt,
-            width,
-        });
+    if has_html {
+        for m in html_img_re().find_iter(body) {
+            let tag = m.as_str();
+            let Some(src) = img_src_re().captures(tag).and_then(|c| c.get(1)) else {
+                continue;
+            };
+            let alt = img_alt_re()
+                .captures(tag)
+                .and_then(|c| c.get(1))
+                .map(|g| g.as_str().to_string())
+                .unwrap_or_default();
+            let width = img_width_re()
+                .captures(tag)
+                .and_then(|c| c.get(1))
+                .and_then(|g| g.as_str().parse::<u32>().ok());
+            refs.push(ImageRef {
+                start: m.start(),
+                end: m.end(),
+                url: src.as_str().to_string(),
+                alt,
+                width,
+            });
+        }
     }
-    refs.sort_by_key(|r| r.start);
+    if refs.len() > 1 {
+        refs.sort_by_key(|r| r.start);
+    }
     refs
 }
 
 /// Lists non-emoji `<img src>` URLs from GitHub's `bodyHTML` (signed URLs for private repos).
 pub fn html_image_srcs(html: &str) -> Vec<String> {
+    if !html
+        .as_bytes()
+        .windows(4)
+        .any(|w| w.eq_ignore_ascii_case(b"<img"))
+    {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for m in html_img_re().find_iter(html) {
         let tag = m.as_str();
@@ -741,7 +762,7 @@ fn is_svg_bytes(bytes: &[u8]) -> bool {
         || (t.starts_with("<?xml") && (t.contains("<svg") || t.contains("<SVG")))
 }
 
-const MAX_DECODE_DIM: u32 = 1920;
+const MAX_DECODE_DIM: u32 = 1280;
 
 fn empty_fontdb() -> &'static Arc<resvg::usvg::fontdb::Database> {
     static EMPTY: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();

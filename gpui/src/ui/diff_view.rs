@@ -163,19 +163,30 @@ impl DiffViewState {
             .map(|d| d.review_threads.nodes.as_slice())
             .unwrap_or(&[]);
 
+        // Pre-index non-empty review threads by path once (O(files + threads) instead of O(files * threads)).
+        let mut threads_by_path: HashMap<&str, Vec<&ReviewThread>> = HashMap::new();
+        for t in all_threads {
+            if !t.comments.nodes.is_empty() {
+                threads_by_path.entry(t.path.as_str()).or_default().push(t);
+            }
+        }
+
         for (fi, f) in self.files.iter().enumerate() {
             if fi > 0 {
                 rows.push(DiffRow::Spacer);
             }
             file_marks.push(rows.len());
 
-            let file_threads: Vec<&ReviewThread> = all_threads
-                .iter()
-                .filter(|t| {
-                    !t.comments.nodes.is_empty()
-                        && (t.path == f.path() || (!f.old_path.is_empty() && t.path == f.old_path))
-                })
-                .collect();
+            let mut file_threads: Vec<&ReviewThread> = threads_by_path
+                .get(f.path())
+                .cloned()
+                .unwrap_or_default();
+            if !f.old_path.is_empty()
+                && f.old_path != f.path()
+                && let Some(old_ts) = threads_by_path.get(f.old_path.as_str())
+            {
+                file_threads.extend(old_ts.iter().copied());
+            }
             let collapsed = self.is_file_collapsed(f);
 
             rows.push(DiffRow::FileHeader {
@@ -273,7 +284,8 @@ impl DiffViewState {
                 .and_then(|s| s.to_str())
                 .unwrap_or(f.path())
                 .to_string();
-            let mut place_anchor = |left: bool, line_no: usize, rows: &mut Vec<DiffRow>, tmarks: &mut Vec<usize>| {
+            let mut place_anchor = |left: bool, line_no: u32, rows: &mut Vec<DiffRow>, tmarks: &mut Vec<usize>| {
+                let line_no = line_no as usize;
                 if line_no == 0 || !placed.insert((left, line_no)) {
                     return;
                 }
@@ -384,12 +396,6 @@ impl DiffViewState {
         }
 
         // Precompute flat virtualized file-tree rows + thread counts once (O(1) per scroll frame).
-        let mut threads_by_path: HashMap<&str, usize> = HashMap::new();
-        for t in all_threads {
-            if !t.comments.nodes.is_empty() {
-                *threads_by_path.entry(t.path.as_str()).or_default() += 1;
-            }
-        }
         let mut tree_rows = Vec::with_capacity(self.files.len() * 2);
         let mut file_to_tree_row = Vec::with_capacity(self.files.len());
         let mut prev_dir = String::new();
@@ -411,7 +417,7 @@ impl DiffViewState {
             }
             prev_dir = dir;
             file_to_tree_row.push(tree_rows.len());
-            let tcount = threads_by_path.get(f.path()).copied().unwrap_or(0);
+            let tcount = threads_by_path.get(f.path()).map_or(0, Vec::len);
             tree_rows.push(FileTreeRow::File {
                 file_idx: i,
                 name,
@@ -1317,8 +1323,8 @@ fn line_colors(kind: DiffLineKind) -> (Rgba, Option<Rgba>, Option<Rgba>, Rgba, &
 }
 
 fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> AnyElement {
-    let text = if line.text.is_empty() {
-        " ".to_string()
+    let text: gpui::SharedString = if line.text.is_empty() {
+        gpui::SharedString::new_static(" ")
     } else {
         line.text.clone()
     };
@@ -1365,12 +1371,14 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
                 boundaries.push(end);
             }
         }
-        for e in &line.emph {
-            if e.start <= len {
-                boundaries.push(e.start);
+        for e in line.emph.iter() {
+            let start = e.start as usize;
+            let end = e.end as usize;
+            if start <= len {
+                boundaries.push(start);
             }
-            if e.end <= len {
-                boundaries.push(e.end);
+            if end <= len {
+                boundaries.push(end);
             }
         }
         boundaries.sort_unstable();
@@ -1387,14 +1395,17 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
             while si < line.spans.len() && (line.spans[si].end as usize) <= a {
                 si += 1;
             }
-            while ei < line.emph.len() && line.emph[ei].end <= a {
+            while ei < line.emph.len() && (line.emph[ei].end as usize) <= a {
                 ei += 1;
             }
             let syn = line
                 .spans
                 .get(si)
                 .filter(|s| a >= s.start as usize && b <= s.end as usize);
-            let in_emph = line.emph.get(ei).is_some_and(|e| a >= e.start && b <= e.end);
+            let in_emph = line
+                .emph
+                .get(ei)
+                .is_some_and(|e| a >= e.start as usize && b <= e.end as usize);
             if syn.is_some() || in_emph {
                 let mut hs = HighlightStyle::default();
                 if let Some(s) = syn {
@@ -1436,7 +1447,7 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
     el.child(styled).into_any_element()
 }
 
-fn fmt_lineno(n: usize) -> String {
+fn fmt_lineno(n: u32) -> String {
     if n == 0 {
         String::new()
     } else {

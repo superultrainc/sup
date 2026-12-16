@@ -82,6 +82,10 @@ const SLASH_KEY_SVG: &[u8] = br##"<svg width="12" height="12" viewBox="0 0 12 12
 <path d="M7.35 2.4L4.65 9.6" stroke="#FFFFFF" stroke-width="1.25" stroke-linecap="round"/>
 </svg>"##;
 
+const DRAFT_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<circle cx="8" cy="8" r="5.5" stroke="#FFFFFF" stroke-width="1.4" stroke-dasharray="2.4 2.1" stroke-linecap="round"/>
+</svg>"##;
+
 pub struct SupAssets;
 
 impl AssetSource for SupAssets {
@@ -104,6 +108,7 @@ impl AssetSource for SupAssets {
             "icons/github.svg" => Some(GITHUB_SVG),
             "icons/arrow-left.svg" => Some(ARROW_LEFT_SVG),
             "icons/slash-key.svg" => Some(SLASH_KEY_SVG),
+            "icons/draft.svg" => Some(DRAFT_SVG),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
@@ -128,6 +133,7 @@ impl AssetSource for SupAssets {
             "icons/github.svg".into(),
             "icons/arrow-left.svg".into(),
             "icons/slash-key.svg".into(),
+            "icons/draft.svg".into(),
         ])
     }
 }
@@ -264,6 +270,18 @@ fn build_debossed_logo_image(
     Arc::new(RenderImage::new(frames))
 }
 
+fn dropped_logos() -> &'static Mutex<Vec<Arc<RenderImage>>> {
+    static DROPPED: OnceLock<Mutex<Vec<Arc<RenderImage>>>> = OnceLock::new();
+    DROPPED.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Drains previous theme-tinted debossed logo textures so `Window::drop_image` can release them
+/// from GPUI's Metal atlas (preventing atlas growth when cycling through themes).
+pub fn drain_dropped_logo_images() -> Vec<Arc<RenderImage>> {
+    let mut guard = dropped_logos().lock().unwrap();
+    std::mem::take(&mut *guard)
+}
+
 fn cached_debossed_logo() -> Arc<RenderImage> {
     static CACHE: OnceLock<Mutex<Option<(&'static str, bool, Arc<RenderImage>)>>> = OnceLock::new();
     let t = crate::theme::current_theme();
@@ -276,7 +294,9 @@ fn cached_debossed_logo() -> Arc<RenderImage> {
         return img_arc.clone();
     }
     let rendered = build_debossed_logo_image(t.is_dark, t.bg, t.text);
-    *guard = Some((t.id, t.is_dark, rendered.clone()));
+    if let Some((_, _, old)) = guard.replace((t.id, t.is_dark, rendered.clone())) {
+        dropped_logos().lock().unwrap().push(old);
+    }
     rendered
 }
 
@@ -504,6 +524,15 @@ pub fn arrow_left_icon(size_px: f32, color: Rgba) -> impl IntoElement {
 pub fn slash_key_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/slash-key.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn draft_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/draft.svg")
         .w(px(size_px))
         .h(px(size_px))
         .flex_none()

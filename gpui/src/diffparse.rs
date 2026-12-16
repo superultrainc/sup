@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui::Rgba;
+use gpui::{Rgba, SharedString};
 
 use crate::github::strip_controls;
 
@@ -15,8 +15,8 @@ pub enum DiffLineKind {
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Span {
-    pub start: usize,
-    pub end: usize,
+    pub start: u32,
+    pub end: u32,
 }
 
 /// Compact 16-byte syntax span (`u32` byte offsets + packed sRGB8 + style bitflags).
@@ -56,10 +56,10 @@ impl HighlightSpan {
 #[derive(Clone, Debug)]
 pub struct DiffLine {
     pub kind: DiffLineKind,
-    pub old_no: usize,
-    pub new_no: usize,
-    pub text: String,
-    pub emph: Vec<Span>,
+    pub old_no: u32,
+    pub new_no: u32,
+    pub text: SharedString,
+    pub emph: Box<[Span]>,
     pub spans: Box<[HighlightSpan]>,
 }
 
@@ -109,6 +109,27 @@ impl DiffFile {
     pub fn is_generated(&self) -> bool {
         is_generated_path(self.path())
     }
+
+    pub fn estimated_bytes(&self) -> usize {
+        let mut total = std::mem::size_of::<Self>()
+            + self.old_path.capacity()
+            + self.new_path.capacity()
+            + self.status.capacity()
+            + self.hunks.capacity() * std::mem::size_of::<DiffHunk>();
+        for h in &self.hunks {
+            total += h.header.capacity() + h.lines.capacity() * std::mem::size_of::<DiffLine>();
+            for l in &h.lines {
+                total += l.text.len()
+                    + l.emph.len() * std::mem::size_of::<Span>()
+                    + l.spans.len() * std::mem::size_of::<HighlightSpan>();
+            }
+        }
+        total
+    }
+}
+
+pub fn patch_estimated_bytes(files: &[DiffFile]) -> usize {
+    files.iter().map(DiffFile::estimated_bytes).sum()
 }
 
 pub fn is_generated_path(p: &str) -> bool {
@@ -159,8 +180,8 @@ pub fn expand_tabs(s: &str) -> String {
 }
 
 /// Parses `git diff` unified output. File headers are only recognized before a file's first hunk.
+/// Streams line-by-line without copying the entire patch buffer (avoiding 30-50 MB peaks on large PRs).
 pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
-    let cleaned = strip_controls(patch).replace("\r\n", "\n");
     let mut files: Vec<DiffFile> = Vec::new();
     let mut cur_file: Option<usize> = None;
     let mut cur_hunk: Option<usize> = None;
@@ -169,7 +190,18 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
     let mut old_left = 0isize;
     let mut new_left = 0isize;
 
-    for raw_line in cleaned.split('\n') {
+    for raw_piece in patch.split('\n') {
+        let trimmed_cr = raw_piece.strip_suffix('\r').unwrap_or(raw_piece);
+        let cleaned_owned;
+        let raw_line: &str = if trimmed_cr
+            .bytes()
+            .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
+        {
+            cleaned_owned = strip_controls(trimmed_cr);
+            &cleaned_owned
+        } else {
+            trimmed_cr
+        };
         if let Some(rest) = raw_line.strip_prefix("diff --git ") {
             let (old_p, new_p) = split_git_paths(rest);
             files.push(DiffFile {
@@ -243,16 +275,20 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
             let mut chars = line.chars();
             let prefix = chars.next().unwrap_or(' ');
             let rest = chars.as_str();
-            let text = expand_tabs(rest);
+            let text: SharedString = if rest.is_empty() {
+                SharedString::new_static("")
+            } else {
+                SharedString::from(expand_tabs(rest))
+            };
             let h = &mut f.hunks[hi];
             match prefix {
                 '+' => {
                     h.lines.push(DiffLine {
                         kind: DiffLineKind::Add,
                         old_no: 0,
-                        new_no,
+                        new_no: new_no as u32,
                         text,
-                        emph: Vec::new(),
+                        emph: Box::new([]),
                         spans: Box::new([]),
                     });
                     new_no += 1;
@@ -262,10 +298,10 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
                 '-' => {
                     h.lines.push(DiffLine {
                         kind: DiffLineKind::Del,
-                        old_no,
+                        old_no: old_no as u32,
                         new_no: 0,
                         text,
-                        emph: Vec::new(),
+                        emph: Box::new([]),
                         spans: Box::new([]),
                     });
                     old_no += 1;
@@ -275,10 +311,10 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
                 ' ' => {
                     h.lines.push(DiffLine {
                         kind: DiffLineKind::Context,
-                        old_no,
-                        new_no,
+                        old_no: old_no as u32,
+                        new_no: new_no as u32,
                         text,
-                        emph: Vec::new(),
+                        emph: Box::new([]),
                         spans: Box::new([]),
                     });
                     old_no += 1;
@@ -292,10 +328,16 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
     }
 
     for f in &mut files {
+        let run_word_diff = !f.is_generated() && f.line_count() <= 2500;
         for h in &mut f.hunks {
-            pair_word_diffs(&mut h.lines);
+            h.lines.shrink_to_fit();
+            if run_word_diff {
+                pair_word_diffs(&mut h.lines);
+            }
         }
+        f.hunks.shrink_to_fit();
     }
+    files.shrink_to_fit();
     files
 }
 
@@ -369,8 +411,8 @@ fn pair_word_diffs(lines: &mut [DiffLine]) {
         let pairs = (add_start - del_start).min(i - add_start);
         for k in 0..pairs {
             let (ae, be) = word_diff(&lines[del_start + k].text, &lines[add_start + k].text);
-            lines[del_start + k].emph = ae;
-            lines[add_start + k].emph = be;
+            lines[del_start + k].emph = ae.into_boxed_slice();
+            lines[add_start + k].emph = be.into_boxed_slice();
         }
     }
 }
@@ -496,16 +538,16 @@ fn changed_spans(toks: &[WordToken<'_>], keep: &[bool]) -> Vec<Span> {
             continue;
         }
         let mut s = Span {
-            start: toks[i].start,
-            end: toks[i].end,
+            start: toks[i].start as u32,
+            end: toks[i].end as u32,
         };
         while i + 1 < toks.len() {
             if !keep[i + 1] {
                 i += 1;
-                s.end = toks[i].end;
+                s.end = toks[i].end as u32;
             } else if i + 2 < toks.len() && !keep[i + 2] && toks[i + 1].text.len() <= 2 {
                 i += 2;
-                s.end = toks[i].end;
+                s.end = toks[i].end as u32;
             } else {
                 break;
             }
@@ -606,7 +648,7 @@ mod tests {
 
         let h = &f.hunks[1];
         let last = h.lines.last().unwrap();
-        assert_eq!(last.text, "}");
+        assert_eq!(&*last.text, "}");
         assert_eq!((last.old_no, last.new_no), (45, 48));
         for l in &h.lines {
             if l.new_no == 42 {
@@ -618,7 +660,7 @@ mod tests {
         assert_eq!(files[1].old_path, "");
         assert_eq!(files[1].additions, 12);
         assert_eq!(
-            files[1].hunks[0].lines[5].text,
+            &*files[1].hunks[0].lines[5].text,
             "    if _, err := NewThing(Config{}); err == nil {"
         );
     }
@@ -646,8 +688,14 @@ mod tests {
         let a = "\tmux.HandleFunc(\"/things\", legacyThings)";
         let b = "\tmux.HandleFunc(\"/things\", withTimeout(things, 5*time.Second))";
         let (as_spans, bs_spans) = word_diff(a, b);
-        let got_a: Vec<&str> = as_spans.iter().map(|s| &a[s.start..s.end]).collect();
-        let got_b: Vec<&str> = bs_spans.iter().map(|s| &b[s.start..s.end]).collect();
+        let got_a: Vec<&str> = as_spans
+            .iter()
+            .map(|s| &a[s.start as usize..s.end as usize])
+            .collect();
+        let got_b: Vec<&str> = bs_spans
+            .iter()
+            .map(|s| &b[s.start as usize..s.end as usize])
+            .collect();
         assert_eq!(got_a, vec!["legacyThings"]);
         assert_eq!(got_b, vec!["withTimeout(things, 5*time.Second)"]);
 

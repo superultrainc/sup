@@ -140,6 +140,8 @@ pub struct SupApp {
     pub detail_cache_order: VecDeque<String>,
     pub patch_cache: HashMap<String, Arc<Vec<DiffFile>>>,
     pub patch_cache_order: VecDeque<String>,
+    pub patch_cache_bytes: HashMap<String, usize>,
+    pub patch_cache_total_bytes: usize,
     pub binary_sizes: HashMap<String, HashMap<String, github::FileByteSizes>>,
     pub binary_sizes_pending: HashSet<String>,
     pub image_cache: HashMap<String, ImageEntry>,
@@ -260,6 +262,8 @@ impl SupApp {
             detail_cache_order: VecDeque::new(),
             patch_cache: HashMap::new(),
             patch_cache_order: VecDeque::new(),
+            patch_cache_bytes: HashMap::new(),
+            patch_cache_total_bytes: 0,
             binary_sizes: HashMap::new(),
             binary_sizes_pending: HashSet::new(),
             image_cache: HashMap::new(),
@@ -524,8 +528,9 @@ impl SupApp {
             self.stage_progress = target;
             self.stage_velocity = 0.0;
             self.stage_last_tick = None;
-            if !self.detail_open {
+            if !self.detail_open && self.detail.is_some() {
                 self.detail = None;
+                self.trim_caches_after_detail_close();
             }
             return target;
         }
@@ -534,8 +539,9 @@ impl SupApp {
             self.stage_progress = target;
             self.stage_velocity = 0.0;
             self.stage_last_tick = None;
-            if !self.detail_open {
+            if !self.detail_open && self.detail.is_some() {
                 self.detail = None;
+                self.trim_caches_after_detail_close();
             }
             return target;
         }
@@ -565,8 +571,9 @@ impl SupApp {
             self.stage_progress = target;
             self.stage_velocity = 0.0;
             self.stage_last_tick = None;
-            if !self.detail_open {
+            if !self.detail_open && self.detail.is_some() {
                 self.detail = None;
+                self.trim_caches_after_detail_close();
             }
         } else {
             self.stage_last_tick = Some(now);
@@ -840,7 +847,10 @@ impl SupApp {
 
     const MAX_DETAIL_CACHE: usize = 12;
     const MAX_PATCH_CACHE: usize = 4;
-    const MAX_IMAGE_CACHE_BYTES: usize = 32 * 1024 * 1024;
+    const MAX_PATCH_CACHE_BYTES: usize = 12 * 1024 * 1024;
+    const MAX_IMAGE_CACHE_BYTES: usize = 12 * 1024 * 1024;
+    const IDLE_IMAGE_CACHE_BYTES: usize = 4 * 1024 * 1024;
+    const IDLE_PATCH_MAX_BYTES: usize = 4 * 1024 * 1024;
     const MAX_IMAGE_CONCURRENCY: usize = 4;
 
     fn touch_lru(order: &mut VecDeque<String>, key: &str) {
@@ -879,14 +889,33 @@ impl SupApp {
         }
     }
 
+    fn remove_cached_patch(&mut self, key: &str) {
+        self.patch_cache.remove(key);
+        self.binary_sizes.remove(key);
+        if let Some(prev) = self.patch_cache_bytes.remove(key) {
+            self.patch_cache_total_bytes = self.patch_cache_total_bytes.saturating_sub(prev);
+        }
+    }
+
     fn cache_patch(&mut self, key: String, files: Arc<Vec<DiffFile>>) {
+        let bytes = crate::diffparse::patch_estimated_bytes(&files);
+        if let Some(prev) = self.patch_cache_bytes.insert(key.clone(), bytes) {
+            self.patch_cache_total_bytes = self.patch_cache_total_bytes.saturating_sub(prev);
+        }
+        self.patch_cache_total_bytes = self.patch_cache_total_bytes.saturating_add(bytes);
         Self::touch_lru(&mut self.patch_cache_order, &key);
         self.patch_cache.insert(key, files);
-        if self.patch_cache.len() > Self::MAX_PATCH_CACHE {
+        if self.patch_cache.len() > Self::MAX_PATCH_CACHE
+            || self.patch_cache_total_bytes > Self::MAX_PATCH_CACHE_BYTES
+        {
             let open_k = self.detail.as_ref().map(|v| v.pr.key());
             let mut checked = 0;
             let max_checks = self.patch_cache_order.len();
-            while self.patch_cache.len() > Self::MAX_PATCH_CACHE && checked < max_checks {
+            while (self.patch_cache.len() > Self::MAX_PATCH_CACHE
+                || (self.patch_cache_total_bytes > Self::MAX_PATCH_CACHE_BYTES
+                    && self.patch_cache.len() > 1))
+                && checked < max_checks
+            {
                 checked += 1;
                 let Some(cand) = self.patch_cache_order.pop_front() else {
                     break;
@@ -895,10 +924,41 @@ impl SupApp {
                     self.patch_cache_order.push_back(cand);
                     continue;
                 }
-                self.patch_cache.remove(&cand);
-                self.binary_sizes.remove(&cand);
+                self.remove_cached_patch(&cand);
             }
         }
+    }
+
+    fn trim_caches_after_detail_close(&mut self) {
+        // Evict oversized diffs (> 4 MB) once detail is closed; they reload from SSD in < 10 ms.
+        let mut kept_order = VecDeque::with_capacity(self.patch_cache_order.len());
+        while let Some(k) = self.patch_cache_order.pop_front() {
+            let sz = self.patch_cache_bytes.get(&k).copied().unwrap_or(0);
+            if sz > Self::IDLE_PATCH_MAX_BYTES {
+                self.remove_cached_patch(&k);
+            } else {
+                kept_order.push_back(k);
+            }
+        }
+        self.patch_cache_order = kept_order;
+
+        // Trim decoded images down to 4 MB when returning to the PR list, freeing both
+        // Malloc Large pixel buffers and GPUI Metal atlas textures on next paint.
+        while self.image_cache_bytes > Self::IDLE_IMAGE_CACHE_BYTES {
+            let Some(oldest) = self.image_cache_order.pop_front() else {
+                break;
+            };
+            if let Some(evicted) = self.image_cache.remove(&oldest)
+                && let ImageEntry::Ready(loaded) = evicted
+            {
+                self.image_cache_bytes = self.image_cache_bytes.saturating_sub(loaded.pixel_bytes);
+                self.dropped_images.push(loaded.render);
+            }
+        }
+        // Also clear accumulated failed-image tombstones so dead URLs don't linger forever.
+        self.image_cache
+            .retain(|_, v| !matches!(v, ImageEntry::Failed(_)));
+        crate::cache::release_unused_memory();
     }
 
     fn cache_image(&mut self, key: String, entry: ImageEntry) {
@@ -1203,7 +1263,7 @@ impl SupApp {
                 let (patch, _head, hash) = read_pr_disk_patch(&key_bg)?;
                 let mut files = parse_unified_diff(&patch);
                 let total_lines: usize = files.iter().map(|f| f.line_count()).sum();
-                let highlighted = total_lines <= 200;
+                let highlighted = total_lines <= 20_000;
                 if highlighted {
                     highlight_files(&mut files);
                 }
@@ -1558,7 +1618,7 @@ impl SupApp {
                 }
                 let mut parsed = parse_unified_diff(&patch);
                 let total_lines: usize = parsed.iter().map(|f| f.line_count()).sum();
-                let highlighted = total_lines <= 200;
+                let highlighted = total_lines <= 20_000;
                 if highlighted {
                     highlight_files(&mut parsed);
                 }
@@ -3357,6 +3417,8 @@ impl SupApp {
                 // Re-highlight diffs when switching between Dark and Light themes
                 self.patch_cache.clear();
                 self.patch_cache_order.clear();
+                self.patch_cache_bytes.clear();
+                self.patch_cache_total_bytes = 0;
                 let open_key = self.detail.as_ref().map(|v| v.pr.key());
                 if let Some(key) = open_key {
                     if self.demo_mode {
@@ -4410,6 +4472,9 @@ impl Render for SupApp {
             for img in self.dropped_images.drain(..) {
                 let _ = window.drop_image(img);
             }
+        }
+        for img in crate::assets::drain_dropped_logo_images() {
+            let _ = window.drop_image(img);
         }
         if !self.focus_handle.is_focused(window) {
             window.focus(&self.focus_handle, cx);

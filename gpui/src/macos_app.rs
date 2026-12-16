@@ -187,6 +187,51 @@ fn configure_continuous_clip(clip: &objc2_app_kit::NSView, radius: f64) {
     }
 }
 
+/// Configures GPUI's `CAMetalLayer` to double-buffered (`maximumDrawableCount = 2`),
+/// cutting full-window Retina IOSurface VRAM by 33% (e.g. −59 MB on a 5K Studio Display)
+/// while keeping input-to-photon latency lower.
+#[cfg(target_os = "macos")]
+fn tune_metal_layer_drawables(content_view: &objc2_app_kit::NSView) {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSArray;
+
+    let Some(metal_cls) = AnyClass::get(c"CAMetalLayer") else {
+        return;
+    };
+    unsafe {
+        for subview in content_view.subviews().iter() {
+            if !subview.class().name().to_string_lossy().contains("GPUIView") {
+                continue;
+            }
+            let layer: Option<Retained<AnyObject>> = msg_send![&*subview, layer];
+            if let Some(layer) = layer {
+                let is_metal: bool = msg_send![&*layer, isKindOfClass: metal_cls];
+                if is_metal {
+                    let cur: usize = msg_send![&*layer, maximumDrawableCount];
+                    if cur > 2 {
+                        let _: () = msg_send![&*layer, setMaximumDrawableCount: 2usize];
+                    }
+                }
+                let sublayers: Option<Retained<NSArray<AnyObject>>> =
+                    msg_send![&*layer, sublayers];
+                if let Some(subs) = sublayers {
+                    for sub in subs.iter() {
+                        let is_m: bool = msg_send![&*sub, isKindOfClass: metal_cls];
+                        if is_m {
+                            let cur: usize = msg_send![&*sub, maximumDrawableCount];
+                            if cur > 2 {
+                                let _: () = msg_send![&*sub, setMaximumDrawableCount: 2usize];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn sync_window_material_views(
     win: &objc2_app_kit::NSWindow,
@@ -211,6 +256,7 @@ fn sync_window_material_views(
     if !is_gpui_window {
         return;
     }
+    tune_metal_layer_drawables(&content_view);
 
     let mat = current_material();
     let theme = current_theme();
@@ -410,6 +456,34 @@ fn sync_window_material_views(
     }
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Copy, Clone, PartialEq, Eq)]
+struct PaneGlassSnap {
+    win_ptr: usize,
+    active_count: usize,
+    x_q: i32,
+    y_q: i32,
+    w_q: i32,
+    h_q: i32,
+    r_q: i32,
+    a_q: i32,
+    hidden: bool,
+    generation: u64,
+}
+
+#[cfg(target_os = "macos")]
+thread_local! {
+    static PANE_GLASS_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static PANE_GLASS_SNAP: std::cell::RefCell<[Option<PaneGlassSnap>; 2]> =
+        const { std::cell::RefCell::new([None, None]) };
+}
+
+#[cfg(target_os = "macos")]
+fn invalidate_pane_glass_cache() {
+    PANE_GLASS_GEN.with(|g| g.set(g.get().wrapping_add(1)));
+    PANE_GLASS_SNAP.with(|s| *s.borrow_mut() = [None, None]);
+}
+
 /// Installs or updates the genuine native macOS material views (`NSVisualEffectView` outer shell +
 /// `NSGlassEffectView` floating panes on macOS 26+) directly behind GPUI's transparent `GPUIView`.
 #[cfg(target_os = "macos")]
@@ -420,6 +494,7 @@ pub fn sync_native_window_materials() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    invalidate_pane_glass_cache();
     let app = NSApplication::sharedApplication(mtm);
     for win in app.windows().iter() {
         sync_window_material_views(&win, mtm);
@@ -489,6 +564,36 @@ pub fn update_native_pane_glass(
     let local = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(bw, bh));
     let alpha = opacity.clamp(0.0, 1.0) as f64;
     let hidden = alpha <= 0.005 || bw < 2.0 || bh < 2.0;
+
+    // Skip redundant CoreAnimation / WindowServer IPC on resting, hover, or scroll frames
+    // where pane geometry, corner radius, and opacity have not changed.
+    let snap = PaneGlassSnap {
+        win_ptr: (&*win as *const objc2_app_kit::NSWindow) as usize,
+        active_count,
+        x_q: (bx * 4.0).round() as i32,
+        y_q: (ns_y * 4.0).round() as i32,
+        w_q: (bw * 4.0).round() as i32,
+        h_q: (bh * 4.0).round() as i32,
+        r_q: (radius * 16.0).round() as i32,
+        a_q: (alpha * 1000.0).round() as i32,
+        hidden,
+        generation: PANE_GLASS_GEN.with(|g| g.get()),
+    };
+    let unchanged = PANE_GLASS_SNAP.with(|s| {
+        let mut slots = s.borrow_mut();
+        if slots[slot] == Some(snap) {
+            true
+        } else {
+            slots[slot] = Some(snap);
+            if active_count <= 1 && slot == 0 {
+                slots[1] = None;
+            }
+            false
+        }
+    });
+    if unchanged {
+        return;
+    }
 
     let cat_cls = AnyClass::get(c"CATransaction");
     unsafe {

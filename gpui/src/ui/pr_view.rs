@@ -847,17 +847,17 @@ fn render_pr_header(
                         .gap_1p5()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(13.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(t.muted)
                                 .child(pr.slug()),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(14.5))
                                 .font_family("Menlo")
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(t.text_secondary)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.text_bright)
                                 .child(format!("#{}", pr.number)),
                         ),
                 ),
@@ -958,10 +958,10 @@ fn render_pr_header(
                 )
                 .child(
                     div()
-                        .text_size(px(16.5))
+                        .text_size(px(21.0))
                         .line_height(px(23.0))
-                        .font_weight(gpui::FontWeight::NORMAL)
-                        .text_color(t.muted)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(t.text_secondary)
                         .child(format!("#{}", pr.number)),
                 ),
         )

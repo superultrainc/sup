@@ -972,6 +972,13 @@ fn render_pr_header(
         .pl(px(94.0))
         .pr(if is_glass { px(12.0) } else { px(24.0) })
         .window_control_area(WindowControlArea::Drag)
+        .on_mouse_down(gpui::MouseButton::Left, |ev, window, _cx| {
+            if ev.click_count >= 2 {
+                window.titlebar_double_click();
+            } else {
+                window.start_window_move();
+            }
+        })
         .flex()
         .flex_row()
         .items_center()
@@ -1001,6 +1008,9 @@ fn render_pr_header(
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_detail(cx);
                         }))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
                         .child(arrow_left_icon(14.5, t.muted)),
                 )
                 .child(
@@ -1038,6 +1048,9 @@ fn render_pr_header(
                 .items_center()
                 .gap_2()
                 .flex_none()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
                 .when(loading, |s| {
                     s.child(div().mr_0p5().child(spinner_icon("pr-hdr-spin", 13.5, t.amber)))
                 })

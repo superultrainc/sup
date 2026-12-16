@@ -534,6 +534,9 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
         .items_center()
         .min_w_0()
         .flex_none()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
         .child(
             div()
                 .relative()
@@ -949,6 +952,13 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
         .pl(px(88.0))
         .pr(if is_glass { px(12.0) } else { px(24.0) })
         .window_control_area(WindowControlArea::Drag)
+        .on_mouse_down(gpui::MouseButton::Left, |ev, window, _cx| {
+            if ev.click_count >= 2 {
+                window.titlebar_double_click();
+            } else {
+                window.start_window_move();
+            }
+        })
         .flex()
         .flex_row()
         .items_center()

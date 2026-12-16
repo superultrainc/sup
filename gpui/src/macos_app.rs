@@ -77,6 +77,10 @@ pub fn main_window_options(interactive: bool, cx: &mut App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         focus: interactive,
+        // Claim titlebar hit-testing so AppKit never hijacks clicks/drags on top-bar controls
+        // (segmented picker, search pill, merge/back/GitHub buttons) or adds macOS 27 click delay.
+        // Empty titlebar regions drive native dragging via `Window::start_window_move()`.
+        app_owns_titlebar_drag: true,
         window_background: window_background_for_current_material(interactive),
         titlebar: Some(TitlebarOptions {
             title: None,

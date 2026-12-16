@@ -3307,8 +3307,6 @@ impl SupApp {
                 self.set_preview(false, cx);
             } else if self.filter.is_active() {
                 self.clear_all_filters(cx);
-            } else {
-                cx.quit();
             }
             return;
         }
@@ -3338,7 +3336,6 @@ impl SupApp {
         }
 
         match key_char {
-            Some("q") => cx.quit(),
             Some("j") => self.move_cursor(1, cx),
             Some("k") => self.move_cursor(-1, cx),
             Some("g") => self.select_row(0, cx),

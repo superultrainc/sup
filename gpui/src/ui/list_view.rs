@@ -1644,7 +1644,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                 ("Shortcuts", "?", "help keys keyboard"),
                 ("Hide Sup", "⌘H", "cmd+h hide"),
                 ("Hide Others", "⌥⌘H", "alt+cmd+h hide others"),
-                ("Quit Sup", "q / ⌘Q", "cmd+q quit exit"),
+                ("Quit Sup", "⌘Q", "cmd+q quit exit"),
             ],
         ),
     ];

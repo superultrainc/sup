@@ -54,7 +54,15 @@ pub fn parse_markdown_cached(raw: &str) -> Arc<ParsedMarkdown> {
         return hit.clone();
     }
     let blocks = parse_markdown_with_theme(raw, is_dark);
-    let has_images = blocks.iter().any(|b| matches!(b, MdBlock::Image { .. }));
+    let has_images = blocks.iter().any(|b| match b {
+        MdBlock::Image { .. } => true,
+        MdBlock::Table(t) => t
+            .headers
+            .iter()
+            .chain(t.rows.iter().flat_map(|r| r.iter()))
+            .any(|c| !find_images(c).is_empty()),
+        _ => false,
+    });
     let entry = Arc::new(ParsedMarkdown {
         blocks,
         has_images,
@@ -106,6 +114,20 @@ pub fn parse_inline_cached(raw: &str) -> Arc<Vec<InlineSpan>> {
     spans
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableAlign {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MdTable {
+    pub headers: Vec<String>,
+    pub alignments: Vec<TableAlign>,
+    pub rows: Vec<Vec<String>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MdBlock {
     Heading {
@@ -126,6 +148,7 @@ pub enum MdBlock {
         lang: String,
         code: String,
     },
+    Table(MdTable),
     Image {
         url: String,
         alt: String,
@@ -203,12 +226,123 @@ fn html_code_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"(?is)<code\b[^>]*>(.*?)</code>").unwrap())
 }
 
+fn html_table_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<table\b[^>]*>(.*?)</table>").unwrap())
+}
+
+fn html_tr_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<tr\b[^>]*>(.*?)</tr>").unwrap())
+}
+
+fn html_cell_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<(th|td)\b([^>]*)>(.*?)</(?:th|td)>").unwrap())
+}
+
+fn html_align_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"(?i)\balign\s*=\s*["']?(left|center|right)["']?"#).unwrap())
+}
+
 fn html_wrapper_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?is)</?(?:sub|sup|p|div|span|small|center|section|article|header|footer|a)\b[^>]*>")
+        Regex::new(r"(?is)</?(?:sub|sup|p|div|span|small|center|section|article|header|footer|a|thead|tbody|tfoot)\b[^>]*>")
             .unwrap()
     })
+}
+
+/// Converts HTML `<table>...</table>` blocks into GFM pipe-table lines so they flow through
+/// the unified table parser and renderer (including Before/After image tables).
+fn convert_html_tables(s: &str) -> String {
+    if !s.contains("<table") && !s.contains("<TABLE") {
+        return s.to_string();
+    }
+    html_table_re()
+        .replace_all(s, |tbl_cap: &regex::Captures| {
+            let inner = tbl_cap.get(1).map(|m| m.as_str()).unwrap_or("");
+            let mut rows: Vec<(bool, Vec<(String, TableAlign)>)> = Vec::new();
+            for tr_cap in html_tr_re().captures_iter(inner) {
+                let tr_inner = tr_cap.get(1).map(|m| m.as_str()).unwrap_or("");
+                let mut cells = Vec::new();
+                let mut has_th = false;
+                for cell_cap in html_cell_re().captures_iter(tr_inner) {
+                    let tag = cell_cap.get(1).map(|m| m.as_str()).unwrap_or("td");
+                    if tag.eq_ignore_ascii_case("th") {
+                        has_th = true;
+                    }
+                    let attrs = cell_cap.get(2).map(|m| m.as_str()).unwrap_or("");
+                    let align = html_align_re()
+                        .captures(attrs)
+                        .and_then(|c| c.get(1))
+                        .map(|m| match m.as_str().to_ascii_lowercase().as_str() {
+                            "center" => TableAlign::Center,
+                            "right" => TableAlign::Right,
+                            _ => TableAlign::Left,
+                        })
+                        .unwrap_or(TableAlign::Left);
+                    let raw_cell = cell_cap.get(3).map(|m| m.as_str()).unwrap_or("");
+                    let with_br = html_br_re().replace_all(raw_cell, "\u{2028}");
+                    let flat = with_br
+                        .replace('\r', " ")
+                        .replace('\n', " ")
+                        .replace('|', "\\|");
+                    cells.push((flat.trim().to_string(), align));
+                }
+                if !cells.is_empty() {
+                    rows.push((has_th, cells));
+                }
+            }
+            if rows.is_empty() {
+                return String::new();
+            }
+            let ncol = rows.iter().map(|(_, c)| c.len()).max().unwrap_or(0);
+            if ncol == 0 {
+                return String::new();
+            }
+            let first_is_header = rows[0].0;
+            let (header_cells, body_rows): (Vec<(String, TableAlign)>, &[(bool, Vec<(String, TableAlign)>)]) =
+                if first_is_header {
+                    (rows[0].1.clone(), &rows[1..])
+                } else {
+                    (vec![(String::new(), TableAlign::Left); ncol], &rows[..])
+                };
+            let mut out = String::from("\n\n|");
+            for c in 0..ncol {
+                let text = header_cells.get(c).map(|(t, _)| t.as_str()).unwrap_or("");
+                out.push(' ');
+                out.push_str(text);
+                out.push_str(" |");
+            }
+            out.push_str("\n|");
+            for c in 0..ncol {
+                let align = header_cells
+                    .get(c)
+                    .map(|(_, a)| *a)
+                    .or_else(|| body_rows.first().and_then(|(_, r)| r.get(c)).map(|(_, a)| *a))
+                    .unwrap_or(TableAlign::Left);
+                let sep = match align {
+                    TableAlign::Left => " --- |",
+                    TableAlign::Center => " :---: |",
+                    TableAlign::Right => " ---: |",
+                };
+                out.push_str(sep);
+            }
+            for (_, r) in body_rows {
+                out.push_str("\n|");
+                for c in 0..ncol {
+                    let text = r.get(c).map(|(t, _)| t.as_str()).unwrap_or("");
+                    out.push(' ');
+                    out.push_str(text);
+                    out.push_str(" |");
+                }
+            }
+            out.push_str("\n\n");
+            out
+        })
+        .into_owned()
 }
 
 fn decode_html_entities(s: &str) -> String {
@@ -299,10 +433,24 @@ fn normalize_github_html_segment(seg: &str, is_dark: bool) -> String {
         let hashes = "#".repeat(lvl);
         format!("\n\n{hashes} {inner}\n\n")
     });
+    let s = convert_html_tables(&s);
     let s = html_bold_re().replace_all(&s, "**$1**");
     let s = html_italic_re().replace_all(&s, "*$1*");
     let s = html_code_re().replace_all(&s, "`$1`");
-    let s = html_br_re().replace_all(&s, "\n");
+    // Preserve `<br>` inside GFM pipe-table lines as `\u{2028}` so cells stay on a single row
+    let s = if s.contains("<br") || s.contains("<BR") {
+        s.split_inclusive('\n')
+            .map(|line| {
+                if line.contains('|') && (line.contains("<br") || line.contains("<BR")) {
+                    html_br_re().replace_all(line, "\u{2028}").into_owned()
+                } else {
+                    html_br_re().replace_all(line, "\n").into_owned()
+                }
+            })
+            .collect::<String>()
+    } else {
+        s.into_owned()
+    };
     let s = html_wrapper_re().replace_all(&s, "");
     decode_html_entities(&s)
 }
@@ -435,6 +583,13 @@ pub fn parse_markdown_with_theme(raw: &str, is_dark: bool) -> Vec<MdBlock> {
             continue;
         }
 
+        // GFM pipe table
+        if let Some((table, next_i)) = parse_table_at(&lines, i) {
+            blocks.push(MdBlock::Table(table));
+            i = next_i;
+            continue;
+        }
+
         // Standalone image line (only images, no prose) -> full block image with Expand lightbox
         if is_image_only_line(trimmed) {
             push_image_blocks(&mut blocks, trimmed);
@@ -454,6 +609,7 @@ pub fn parse_markdown_with_theme(raw: &str, is_dark: bool) -> Vec<MdBlock> {
                 || parse_heading(next).is_some()
                 || parse_bullet(next).is_some()
                 || parse_numbered(next).is_some()
+                || is_table_start(&lines, i)
                 || is_image_only_line(next)
             {
                 break;
@@ -465,6 +621,149 @@ pub fn parse_markdown_with_theme(raw: &str, is_dark: bool) -> Vec<MdBlock> {
     }
 
     blocks
+}
+
+/// Splits a GFM table row into trimmed cells, respecting `\|` escapes and backtick code spans.
+fn split_table_row(line: &str) -> Vec<String> {
+    let mut s = line.trim();
+    if let Some(rest) = s.strip_prefix('|') {
+        s = rest;
+    }
+    // Strip a single unescaped trailing `|`
+    if s.ends_with('|') {
+        let mut backslashes = 0usize;
+        for b in s[..s.len() - 1].bytes().rev() {
+            if b == b'\\' {
+                backslashes += 1;
+            } else {
+                break;
+            }
+        }
+        if backslashes % 2 == 0 {
+            s = &s[..s.len() - 1];
+        }
+    }
+
+    let mut cells = Vec::new();
+    let mut cur = String::new();
+    let mut chars = s.chars().peekable();
+    let mut in_code = false;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if !in_code && chars.peek() == Some(&'|') => {
+                chars.next();
+                cur.push('|');
+            }
+            '`' => {
+                in_code = !in_code;
+                cur.push('`');
+            }
+            '|' if !in_code => {
+                cells.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    cells.push(cur.trim().to_string());
+    cells
+}
+
+fn parse_table_separator(line: &str) -> Option<Vec<TableAlign>> {
+    let t = line.trim();
+    if !t.contains('|') {
+        return None;
+    }
+    let cells = split_table_row(t);
+    if cells.is_empty() {
+        return None;
+    }
+    let mut aligns = Vec::with_capacity(cells.len());
+    for cell in cells {
+        let c = cell.trim();
+        if c.is_empty() {
+            return None;
+        }
+        let left = c.starts_with(':');
+        let right = c.ends_with(':');
+        let inner = c
+            .strip_prefix(':')
+            .unwrap_or(c)
+            .strip_suffix(':')
+            .unwrap_or(c.strip_prefix(':').unwrap_or(c));
+        if inner.is_empty() || !inner.chars().all(|ch| ch == '-') {
+            return None;
+        }
+        let align = match (left, right) {
+            (true, true) => TableAlign::Center,
+            (false, true) => TableAlign::Right,
+            _ => TableAlign::Left,
+        };
+        aligns.push(align);
+    }
+    Some(aligns)
+}
+
+fn is_table_start(lines: &[&str], i: usize) -> bool {
+    if i + 1 >= lines.len() {
+        return false;
+    }
+    let hdr = lines[i].trim();
+    if !hdr.contains('|')
+        || hdr.starts_with("```")
+        || hdr.starts_with('>')
+        || parse_heading(hdr).is_some()
+    {
+        return false;
+    }
+    let Some(aligns) = parse_table_separator(lines[i + 1]) else {
+        return false;
+    };
+    let headers = split_table_row(hdr);
+    !headers.is_empty() && !aligns.is_empty() && (headers.len() == aligns.len() || hdr.starts_with('|'))
+}
+
+fn parse_table_at(lines: &[&str], start: usize) -> Option<(MdTable, usize)> {
+    if !is_table_start(lines, start) {
+        return None;
+    }
+    let mut headers = split_table_row(lines[start]);
+    let mut alignments = parse_table_separator(lines[start + 1])?;
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut j = start + 2;
+    while j < lines.len() {
+        let next = lines[j].trim();
+        if next.is_empty()
+            || !next.contains('|')
+            || next.starts_with("```")
+            || next.starts_with('>')
+            || is_rule(next)
+            || parse_heading(next).is_some()
+        {
+            break;
+        }
+        rows.push(split_table_row(next));
+        j += 1;
+    }
+
+    let ncol = headers
+        .len()
+        .max(alignments.len())
+        .max(rows.iter().map(|r| r.len()).max().unwrap_or(0));
+    headers.resize(ncol, String::new());
+    alignments.resize(ncol, TableAlign::Left);
+    for r in &mut rows {
+        r.resize(ncol, String::new());
+    }
+
+    Some((
+        MdTable {
+            headers,
+            alignments,
+            rows,
+        },
+        j,
+    ))
 }
 
 fn is_image_only_line(line: &str) -> bool {
@@ -725,5 +1024,63 @@ Adds opt-in streaming preview.
         }
         assert!(matches!(&blocks[3], MdBlock::Heading { level: 3, text } if text == "Summary"));
         assert!(matches!(&blocks[4], MdBlock::Paragraph(p) if p == "Adds opt-in streaming preview."));
+    }
+
+    #[test]
+    fn test_gfm_tables_alignments_escapes_br_and_html_tables() {
+        let md = r#"Intro paragraph right before table
+| | Take | Before | After | Change |
+|---|---|:---:|---:|---:|
+| Device A | First take | 2,085 ms | 2,088 ms | 0% |
+| | Repeat | 977 ms | 839 ms | -14% |
+
+Key | Value
+---|---
+`a | b` | line 1<br>line 2 with \| pipe
+
+<table>
+  <thead><tr><th>Before</th><th align="right">After</th></tr></thead>
+  <tbody><tr><td>![before](demo:memory)</td><td>![after](demo:landing)</td></tr></tbody>
+</table>"#;
+        let blocks = parse_markdown(md);
+        assert_eq!(blocks.len(), 4, "got {:?}", blocks);
+        assert!(matches!(&blocks[0], MdBlock::Paragraph(p) if p == "Intro paragraph right before table"));
+
+        if let MdBlock::Table(t) = &blocks[1] {
+            assert_eq!(t.headers, vec!["", "Take", "Before", "After", "Change"]);
+            assert_eq!(
+                t.alignments,
+                vec![
+                    TableAlign::Left,
+                    TableAlign::Left,
+                    TableAlign::Center,
+                    TableAlign::Right,
+                    TableAlign::Right,
+                ]
+            );
+            assert_eq!(t.rows.len(), 2);
+            assert_eq!(t.rows[0][0], "Device A");
+            assert_eq!(t.rows[1][0], "");
+            assert_eq!(t.rows[1][4], "-14%");
+        } else {
+            panic!("expected Table at 1, got {:?}", blocks[1]);
+        }
+
+        if let MdBlock::Table(t) = &blocks[2] {
+            assert_eq!(t.headers, vec!["Key", "Value"]);
+            assert_eq!(t.rows[0][0], "`a | b`");
+            assert_eq!(t.rows[0][1], "line 1\u{2028}line 2 with | pipe");
+        } else {
+            panic!("expected Table at 2, got {:?}", blocks[2]);
+        }
+
+        if let MdBlock::Table(t) = &blocks[3] {
+            assert_eq!(t.headers, vec!["Before", "After"]);
+            assert_eq!(t.alignments, vec![TableAlign::Left, TableAlign::Right]);
+            assert_eq!(t.rows[0][0], "![before](demo:memory)");
+            assert_eq!(t.rows[0][1], "![after](demo:landing)");
+        } else {
+            panic!("expected HTML Table at 3, got {:?}", blocks[3]);
+        }
     }
 }

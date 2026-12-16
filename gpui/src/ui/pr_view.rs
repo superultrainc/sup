@@ -8,7 +8,7 @@ use gpui::{
     AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle,
     InteractiveElement, IntoElement, ObjectFit, ParentElement, ScrollHandle, SharedString,
     SpringAnimation, SpringConfig, Styled, StyledText, UnderlineStyle, Window, WindowControlArea,
-    div, img, prelude::*, px,
+    div, img, prelude::*, px, relative,
 };
 
 use crate::assets::{
@@ -16,8 +16,10 @@ use crate::assets::{
     sup_logo_embossed, x_icon,
 };
 use crate::diffparse::DiffFile;
-use crate::images::{ImageEntry, clean_body};
-use crate::markdown::{InlineSpan, MdBlock, parse_inline_cached, parse_markdown_cached};
+use crate::images::{ImageEntry, clean_body, find_images, is_bot_action_image, is_inline_badge_image};
+use crate::markdown::{
+    InlineSpan, MdBlock, MdTable, TableAlign, parse_inline_cached, parse_markdown_cached,
+};
 use crate::model::{
     CheckContext, PR, PrCommit, PrDetail, ReviewThread, get_requested_reviewer_names, login,
     status_kind,
@@ -2554,6 +2556,9 @@ pub(crate) fn render_markdown_blocks(
                         ),
                 );
             }
+            MdBlock::Table(table) => {
+                col = col.child(render_markdown_table(app, bi, table, cx));
+            }
             MdBlock::Image { url, alt, width } => {
                 col = col.child(render_inline_image(app, bi, url, alt, *width, cx));
             }
@@ -2731,6 +2736,8 @@ fn render_inline_text_styled(
             StyledText::new(full).with_highlights(highlights)
         };
         return div()
+            .w_full()
+            .min_w_0()
             .text_size(font_size)
             .line_height(line_height)
             .when(bold, |s| s.font_weight(FontWeight::BOLD))
@@ -2907,6 +2914,423 @@ fn render_inline_image(
             })
             .into_any_element(),
     }
+}
+
+fn table_cell_plain_text(cell: &str) -> String {
+    let spans = parse_inline_cached(cell);
+    let mut out = String::with_capacity(cell.len());
+    for span in spans.iter() {
+        match span {
+            InlineSpan::Text(s)
+            | InlineSpan::Code(s)
+            | InlineSpan::Bold(s)
+            | InlineSpan::Italic(s) => out.push_str(s),
+            InlineSpan::Link { label, .. } => out.push_str(label),
+            InlineSpan::Image { alt, .. } => out.push_str(alt),
+        }
+    }
+    out
+}
+
+fn cell_has_block_image(cell: &str) -> bool {
+    find_images(cell)
+        .iter()
+        .any(|r| !is_bot_action_image(&r.alt, &r.url) && !is_inline_badge_image(&r.alt, &r.url))
+}
+
+fn looks_like_metric(plain: &str) -> bool {
+    let t = plain.trim();
+    if t.is_empty() || t.chars().count() > 20 {
+        return false;
+    }
+    let has_digit = t.bytes().any(|b| b.is_ascii_digit());
+    if !has_digit {
+        return false;
+    }
+    let first = t.chars().next().unwrap_or(' ');
+    first.is_ascii_digit() || matches!(first, '+' | '-' | '−' | '$' | '~' | '<' | '>' | '≈')
+}
+
+struct TableLayout {
+    col_fracs: Vec<f32>,
+    table_min_w: f32,
+    numeric_cols: Vec<bool>,
+}
+
+fn compute_table_layout(table: &MdTable) -> TableLayout {
+    let ncol = table.headers.len().max(1);
+    let mut min_ws = vec![56.0_f32; ncol];
+    let mut pref_ws = vec![72.0_f32; ncol];
+    let mut numeric_cols = vec![false; ncol];
+
+    for c in 0..ncol {
+        let hdr_plain = table
+            .headers
+            .get(c)
+            .map(|h| table_cell_plain_text(h))
+            .unwrap_or_default();
+        let hdr_chars = hdr_plain
+            .split('\u{2028}')
+            .map(|l| l.trim().chars().count())
+            .max()
+            .unwrap_or(0);
+
+        let mut max_line_chars = hdr_chars;
+        let mut max_word_chars = hdr_plain
+            .split_whitespace()
+            .map(|w| w.chars().count())
+            .max()
+            .unwrap_or(0);
+        let mut has_image = table
+            .headers
+            .get(c)
+            .is_some_and(|h| cell_has_block_image(h));
+        let mut non_empty_body = 0usize;
+        let mut metric_body = 0usize;
+
+        for row in &table.rows {
+            let raw = row.get(c).map(|s| s.as_str()).unwrap_or("");
+            if cell_has_block_image(raw) {
+                has_image = true;
+            }
+            let plain = table_cell_plain_text(raw);
+            let trimmed = plain.trim();
+            if !trimmed.is_empty() {
+                non_empty_body += 1;
+                if looks_like_metric(trimmed) {
+                    metric_body += 1;
+                }
+            }
+            for seg in plain.split('\u{2028}') {
+                let st = seg.trim();
+                max_line_chars = max_line_chars.max(st.chars().count());
+                for w in st.split_whitespace() {
+                    max_word_chars = max_word_chars.max(w.chars().count());
+                }
+            }
+        }
+
+        let align = table.alignments.get(c).copied().unwrap_or(TableAlign::Left);
+        numeric_cols[c] = align == TableAlign::Right
+            || (non_empty_body > 0 && metric_body == non_empty_body && !has_image);
+
+        if has_image {
+            min_ws[c] = 220.0;
+            pref_ws[c] = 320.0;
+        } else {
+            let hdr_w = hdr_chars as f32 * 8.2 + 28.0;
+            let word_w = (max_word_chars.min(34) as f32) * 7.6 + 28.0;
+            if max_line_chars <= 24 {
+                let nat_w = max_line_chars as f32 * 7.8 + 28.0;
+                let w = nat_w.max(hdr_w).clamp(56.0, 220.0);
+                min_ws[c] = w;
+                pref_ws[c] = w;
+            } else {
+                // Soft growth above 30 chars so long prose columns get balanced extra width
+                // while wrapping cleanly across multiple lines instead of starving sibling columns.
+                let soft_w = if max_line_chars <= 30 {
+                    max_line_chars as f32 * 7.6 + 28.0
+                } else {
+                    256.0 + ((max_line_chars - 30) as f32 * 4.8)
+                };
+                let min_w = word_w.max(hdr_w).clamp(168.0, 260.0);
+                min_ws[c] = min_w;
+                pref_ws[c] = soft_w.clamp(min_w, 560.0);
+            }
+        }
+    }
+
+    let sum_min: f32 = min_ws.iter().sum();
+    let (col_ws, table_min_w) = if sum_min > 760.0 {
+        // Wide / extreme table: give every column a generous readable width and scroll the whole table.
+        let ws: Vec<f32> = (0..ncol)
+            .map(|c| pref_ws[c].clamp(min_ws[c], 340.0))
+            .collect();
+        let total: f32 = ws.iter().sum();
+        (ws, total)
+    } else {
+        // Fits comfortably: use proportional preference weights, ensuring every column stays >= min_w
+        // even when rendered in narrower containers (like split preview).
+        let sum_pref: f32 = pref_ws.iter().sum::<f32>().max(1.0);
+        let mut required_total = sum_min;
+        for c in 0..ncol {
+            let frac = pref_ws[c] / sum_pref;
+            if frac > 0.001 {
+                required_total = required_total.max(min_ws[c] / frac);
+            }
+        }
+        // Keep floor sensible so normal tables never trigger horizontal scroll at normal widths
+        let table_min = required_total.min(760.0).max(sum_min);
+        (pref_ws, table_min)
+    };
+
+    let total: f32 = col_ws.iter().sum::<f32>().max(1.0);
+    let col_fracs: Vec<f32> = col_ws.into_iter().map(|w| w / total).collect();
+
+    TableLayout {
+        col_fracs,
+        table_min_w,
+        numeric_cols,
+    }
+}
+
+fn table_scroll_id(block_idx: usize, table: &MdTable) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    block_idx.hash(&mut h);
+    table.headers.hash(&mut h);
+    table.rows.len().hash(&mut h);
+    if let Some(first) = table.rows.first() {
+        first.hash(&mut h);
+    }
+    h.finish()
+}
+
+fn render_table_cell_content(
+    app: &SupApp,
+    cell_seed: usize,
+    raw: &str,
+    align: TableAlign,
+    is_header: bool,
+    is_numeric: bool,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let th = current_theme();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return div().into_any_element();
+    }
+
+    let font_size = if is_header {
+        px(12.5)
+    } else if is_numeric {
+        px(12.5)
+    } else {
+        px(13.0)
+    };
+    let line_height = px(19.0);
+    let text_color = if is_header { th.text_bright } else { th.text };
+
+    let mut stack = div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .when(align == TableAlign::Center, |s| s.items_center())
+        .when(align == TableAlign::Right, |s| s.items_end());
+
+    for (li, seg) in trimmed.split('\u{2028}').enumerate() {
+        let seg = seg.trim();
+        if seg.is_empty() {
+            continue;
+        }
+        // Standalone block image inside a table cell (e.g. Before/After screenshot tables)
+        let imgs = find_images(seg);
+        let non_badge_imgs: Vec<_> = imgs
+            .iter()
+            .filter(|r| {
+                !is_bot_action_image(&r.alt, &r.url) && !is_inline_badge_image(&r.alt, &r.url)
+            })
+            .collect();
+        if !non_badge_imgs.is_empty() {
+            let mut text_rem = seg.to_string();
+            for r in imgs.iter().rev() {
+                if r.end <= text_rem.len() {
+                    text_rem.replace_range(r.start..r.end, "");
+                }
+            }
+            if !text_rem.trim().is_empty() {
+                let mut text_box = div()
+                    .w_full()
+                    .min_w_0()
+                    .when(align == TableAlign::Center, |s| s.text_center())
+                    .when(align == TableAlign::Right, |s| s.text_right())
+                    .child(render_inline_text_styled(
+                        app,
+                        text_rem.trim(),
+                        font_size,
+                        line_height,
+                        text_color,
+                        is_header,
+                    ));
+                if is_numeric && !is_header {
+                    text_box = text_box.font_family(crate::fonts::code_font_family());
+                }
+                stack = stack.child(text_box);
+            }
+            for (ii, r) in non_badge_imgs.into_iter().enumerate() {
+                let clean_url = r.url.replace("&amp;", "&");
+                stack = stack.child(render_inline_image(
+                    app,
+                    cell_seed.wrapping_mul(31).wrapping_add(li * 7 + ii),
+                    &clean_url,
+                    &r.alt,
+                    r.width.map(|w| w.min(320)).or(Some(320)),
+                    cx,
+                ));
+            }
+            continue;
+        }
+
+        let text_box = div()
+            .w_full()
+            .min_w_0()
+            .when(align == TableAlign::Center, |s| s.text_center())
+            .when(align == TableAlign::Right, |s| s.text_right())
+            .when(is_header, |s| s.font_weight(FontWeight::SEMIBOLD))
+            .when(is_numeric && !is_header, |s| {
+                s.font_family(crate::fonts::code_font_family())
+            })
+            .child(render_inline_text_styled(
+                app,
+                seg,
+                font_size,
+                line_height,
+                text_color,
+                is_header,
+            ));
+        stack = stack.child(text_box);
+    }
+
+    stack.into_any_element()
+}
+
+fn render_markdown_table(
+    app: &SupApp,
+    block_idx: usize,
+    table: &MdTable,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let th = current_theme();
+    let ncol = table.headers.len();
+    if ncol == 0 {
+        return div().into_any_element();
+    }
+
+    let layout = compute_table_layout(table);
+    let scroll_id = table_scroll_id(block_idx, table);
+
+    let table_bg = if th.is_dark {
+        crate::theme::with_alpha(crate::theme::hex(0xffffff), 0.022)
+    } else {
+        crate::theme::with_alpha(crate::theme::hex(0xffffff), 0.65)
+    };
+    let header_bg = if th.is_dark {
+        crate::theme::with_alpha(crate::theme::hex(0xffffff), 0.055)
+    } else {
+        crate::theme::with_alpha(crate::theme::hex(0x000000), 0.038)
+    };
+    let zebra_bg = if th.is_dark {
+        crate::theme::with_alpha(crate::theme::hex(0xffffff), 0.020)
+    } else {
+        crate::theme::with_alpha(crate::theme::hex(0x000000), 0.018)
+    };
+    let col_sep = crate::theme::with_alpha(th.divider, 0.55);
+
+    let mut grid = div()
+        .w_full()
+        .min_w(px(layout.table_min_w))
+        .flex()
+        .flex_col();
+
+    let has_header = table.headers.iter().any(|h| !h.trim().is_empty());
+    if has_header {
+        let mut hrow = div()
+            .w_full()
+            .bg(header_bg)
+            .flex()
+            .flex_row()
+            .items_stretch();
+        for c in 0..ncol {
+            let align = table.alignments.get(c).copied().unwrap_or(TableAlign::Left);
+            let cell_seed = (scroll_id as usize)
+                .wrapping_mul(17)
+                .wrapping_add(c + 1);
+            hrow = hrow.child(
+                div()
+                    .w(relative(layout.col_fracs[c]))
+                    .min_w_0()
+                    .px_3()
+                    .py_2()
+                    .when(c > 0, |s| s.border_l_1().border_color(col_sep))
+                    .flex()
+                    .items_center()
+                    .child(render_table_cell_content(
+                        app,
+                        cell_seed,
+                        &table.headers[c],
+                        align,
+                        true,
+                        layout.numeric_cols[c],
+                        cx,
+                    )),
+            );
+        }
+        grid = grid.child(hrow);
+    }
+
+    for (ri, row) in table.rows.iter().enumerate() {
+        let mut brow = div()
+            .w_full()
+            .when(has_header || ri > 0, |s| {
+                s.border_t_1().border_color(if ri == 0 && has_header {
+                    th.border
+                } else {
+                    th.divider
+                })
+            })
+            .when(ri % 2 == 1, |s| s.bg(zebra_bg))
+            .flex()
+            .flex_row()
+            .items_stretch();
+
+        for c in 0..ncol {
+            let align = table.alignments.get(c).copied().unwrap_or(TableAlign::Left);
+            let raw = row.get(c).map(|s| s.as_str()).unwrap_or("");
+            let cell_seed = (scroll_id as usize)
+                .wrapping_mul(31)
+                .wrapping_add((ri + 1) * 97 + c);
+            brow = brow.child(
+                div()
+                    .w(relative(layout.col_fracs[c]))
+                    .min_w_0()
+                    .px_3()
+                    .py_2()
+                    .when(c > 0, |s| s.border_l_1().border_color(col_sep))
+                    .flex()
+                    .items_start()
+                    .child(render_table_cell_content(
+                        app,
+                        cell_seed,
+                        raw,
+                        align,
+                        false,
+                        layout.numeric_cols[c],
+                        cx,
+                    )),
+            );
+        }
+        grid = grid.child(brow);
+    }
+
+    // Crisp outer frame stays anchored while the whole table smoothly scrolls horizontally if wide
+    div()
+        .w_full()
+        .my_1p5()
+        .rounded(px(10.0))
+        .overflow_hidden()
+        .bg(table_bg)
+        .border_1()
+        .border_color(th.border)
+        .child(
+            div()
+                .id(("md-table", scroll_id as usize))
+                .w_full()
+                .overflow_x_scroll()
+                .child(grid),
+        )
+        .into_any_element()
 }
 
 fn render_commits_tab(

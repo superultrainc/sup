@@ -1193,23 +1193,32 @@ impl Theme {
         }
     }
 
-    /// Restrained outer drop shadow for continuous-squircle floating glass panes.
+    /// Rex-calibrated contact + ambient outer shadow grounding floating glass panes.
     pub fn pane_drop_shadow(&self) -> Vec<gpui::BoxShadow> {
         let m = current_material();
         if !m.is_glass() {
             return Vec::new();
         }
         if self.is_dark {
-            vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.24),
-                offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
-                blur_radius: gpui::px(8.0),
-                spread_radius: gpui::px(0.0),
-                inset: false,
-            }]
+            vec![
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 0.0, 0.34),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
+                    blur_radius: gpui::px(4.0),
+                    spread_radius: gpui::px(0.0),
+                    inset: false,
+                },
+                gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 0.0, 0.16),
+                    offset: gpui::point(gpui::px(0.0), gpui::px(4.0)),
+                    blur_radius: gpui::px(12.0),
+                    spread_radius: gpui::px(0.0),
+                    inset: false,
+                },
+            ]
         } else {
             vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.05),
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.06),
                 offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
                 blur_radius: gpui::px(6.0),
                 spread_radius: gpui::px(0.0),

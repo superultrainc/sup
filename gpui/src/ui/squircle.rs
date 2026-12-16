@@ -444,36 +444,132 @@ pub fn build_clipped_squircle_paths(
     (fill_path, stroke_path)
 }
 
-fn border_gradient(border: Rgba, top_highlight: Option<Rgba>) -> Option<Background> {
-    match top_highlight {
+/// Paints Rex-style symmetric top + bottom specular `1px` continuous squircle rim:
+/// crisp bright catch-light along the top edge & upper corners, whisper-quiet vertical sides,
+/// and matching bounce catch-light along the bottom edge & lower corners.
+fn paint_symmetric_rim(
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    border: Rgba,
+    top_highlight: Option<Rgba>,
+    window: &mut gpui::Window,
+) {
+    let h = bounds.size.height.as_f32().max(1.0);
+    let corner_stop = ((radius * 1.9) / h).clamp(0.04, 0.32);
+
+    // Pass 1: uniform side hairline + top specular edge & upper continuous shoulders
+    let primary_bg: Option<Background> = match top_highlight {
         Some(top) if top.a > 0.001 || border.a > 0.001 => Some(linear_gradient(
             180.0,
-            // Concentrate specular glass catch-light along the top edge & continuous upper shoulders
-            // (matching Rex's top-lit glass rim) while sides & bottom stay whisper-quiet.
             linear_color_stop(top, 0.0),
-            linear_color_stop(border, 0.18),
+            linear_color_stop(border, corner_stop),
         )),
         _ if border.a > 0.001 => Some(border.into()),
         _ => None,
+    };
+    if let Some(bg) = primary_bg
+        && let Some(stroke_path) = build_squircle_path(bounds, radius, 0.5, Some(1.0))
+    {
+        window.paint_path(stroke_path, bg);
+    }
+
+    // Pass 2: matching bottom bounce catch-light along bottom edge & lower continuous shoulders
+    if let Some(top) = top_highlight
+        && top.a > border.a + 0.005
+    {
+        let boost = Rgba {
+            a: ((top.a - border.a) * 0.72).clamp(0.0, 1.0),
+            ..top
+        };
+        let clear = Rgba { a: 0.0, ..top };
+        let bottom_bg = linear_gradient(
+            0.0,
+            linear_color_stop(boost, 0.0),
+            linear_color_stop(clear, corner_stop),
+        );
+        if let Some(stroke_path) = build_squircle_path(bounds, radius, 0.5, Some(1.0)) {
+            window.paint_path(stroke_path, bottom_bg);
+        }
+    }
+}
+
+/// Paints Rex-style optical glass edge refraction (tight bevel gleam + broader silky bloom)
+/// symmetrically on BOTH the top edge and bottom edge inside the exact continuous squircle.
+fn paint_edge_sheen(
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    sheen: Rgba,
+    window: &mut gpui::Window,
+) {
+    if sheen.a <= 0.001 {
+        return;
+    }
+    let h = bounds.size.height.as_f32().max(1.0);
+    let clear = Rgba { a: 0.0, ..sheen };
+
+    // Top edge: broad silky 36px overhead bloom + tight 8px upper bevel gleam
+    let top_broad_stop = (36.0 / h).clamp(0.03, 0.28);
+    let top_tight_stop = (8.0 / h).clamp(0.01, 0.10);
+    let top_broad = Rgba { a: sheen.a * 0.65, ..sheen };
+    let top_tight = Rgba { a: sheen.a * 0.72, ..sheen };
+
+    if let Some(p) = build_squircle_path(bounds, radius, 0.0, None) {
+        window.paint_path(
+            p,
+            linear_gradient(
+                180.0,
+                linear_color_stop(top_broad, 0.0),
+                linear_color_stop(clear, top_broad_stop),
+            ),
+        );
+    }
+    if let Some(p) = build_squircle_path(bounds, radius, 0.0, None) {
+        window.paint_path(
+            p,
+            linear_gradient(
+                180.0,
+                linear_color_stop(top_tight, 0.0),
+                linear_color_stop(clear, top_tight_stop),
+            ),
+        );
+    }
+
+    // Bottom edge: matching 28px upward bounce bloom + tight 7px lower bevel gleam
+    let bot_broad_stop = (28.0 / h).clamp(0.025, 0.24);
+    let bot_tight_stop = (7.0 / h).clamp(0.01, 0.09);
+    let bot_broad = Rgba { a: sheen.a * 0.55, ..sheen };
+    let bot_tight = Rgba { a: sheen.a * 0.60, ..sheen };
+
+    if let Some(p) = build_squircle_path(bounds, radius, 0.0, None) {
+        window.paint_path(
+            p,
+            linear_gradient(
+                0.0,
+                linear_color_stop(bot_broad, 0.0),
+                linear_color_stop(clear, bot_broad_stop),
+            ),
+        );
+    }
+    if let Some(p) = build_squircle_path(bounds, radius, 0.0, None) {
+        window.paint_path(
+            p,
+            linear_gradient(
+                0.0,
+                linear_color_stop(bot_tight, 0.0),
+                linear_color_stop(clear, bot_tight_stop),
+            ),
+        );
     }
 }
 
 /// Renders ONLY the continuous squircle vector fill (behind children), optionally layered with
-/// Rex's silky overhead top-surface glass sheen clipped to the exact continuous squircle.
+/// Rex's symmetric top + bottom internal optical glass sheen clipped to the exact squircle.
 pub fn squircle_fill(
     radius: f32,
     fill: impl Into<Background>,
-    top_sheen: Option<Rgba>,
+    edge_sheen: Option<Rgba>,
 ) -> AnyElement {
     let fill_bg: Background = fill.into();
-    let sheen_bg = top_sheen.filter(|c| c.a > 0.001).map(|c| {
-        let clear = Rgba { a: 0.0, ..c };
-        linear_gradient(
-            180.0,
-            linear_color_stop(c, 0.0),
-            linear_color_stop(clear, 0.11),
-        )
-    });
     div()
         .absolute()
         .inset_0()
@@ -485,10 +581,8 @@ pub fn squircle_fill(
                     if let Some(fill_path) = build_squircle_path(bounds, radius, 0.0, None) {
                         window.paint_path(fill_path, fill_bg);
                     }
-                    if let Some(sheen) = sheen_bg
-                        && let Some(sheen_path) = build_squircle_path(bounds, radius, 0.0, None)
-                    {
-                        window.paint_path(sheen_path, sheen);
+                    if let Some(sheen) = edge_sheen {
+                        paint_edge_sheen(bounds, radius, sheen, window);
                     }
                 },
             )
@@ -497,10 +591,9 @@ pub fn squircle_fill(
         .into_any_element()
 }
 
-/// Renders ONLY the crisp 1px continuous squircle rim (smooth top-to-bottom gradient, zero notch),
+/// Renders ONLY the crisp 1px symmetric top + bottom specular continuous squircle rim,
 /// intended to be painted cleanly over clipped scroll content so the glass edge stays razor-sharp.
 pub fn squircle_border(radius: f32, border: Rgba, top_highlight: Option<Rgba>) -> AnyElement {
-    let rim_bg = border_gradient(border, top_highlight);
     div()
         .absolute()
         .inset_0()
@@ -509,12 +602,7 @@ pub fn squircle_border(radius: f32, border: Rgba, top_highlight: Option<Rgba>) -
             canvas(
                 move |_bounds, _window, _cx| {},
                 move |bounds, _, window, _cx| {
-                    if let Some(bg) = rim_bg
-                        && let Some(stroke_path) =
-                            build_squircle_path(bounds, radius, 0.5, Some(1.0))
-                    {
-                        window.paint_path(stroke_path, bg);
-                    }
+                    paint_symmetric_rim(bounds, radius, border, top_highlight, window);
                 },
             )
             .size_full(),
@@ -523,7 +611,7 @@ pub fn squircle_border(radius: f32, border: Rgba, top_highlight: Option<Rgba>) -
 }
 
 /// Renders an absolute full-bleed Apple continuous squircle surface (GPU vector fill + single
-/// razor-sharp 1px continuous gradient rim) behind a container's children.
+/// razor-sharp 1px symmetric specular rim) behind a container's children.
 pub fn squircle_surface(
     radius: f32,
     fill: impl Into<Background>,
@@ -531,7 +619,6 @@ pub fn squircle_surface(
     top_highlight: Option<Rgba>,
 ) -> AnyElement {
     let fill_bg: Background = fill.into();
-    let rim_bg = border_gradient(border, top_highlight);
     div()
         .absolute()
         .inset_0()
@@ -543,12 +630,7 @@ pub fn squircle_surface(
                     if let Some(fill_path) = build_squircle_path(bounds, radius, 0.0, None) {
                         window.paint_path(fill_path, fill_bg);
                     }
-                    if let Some(bg) = rim_bg
-                        && let Some(stroke_path) =
-                            build_squircle_path(bounds, radius, 0.5, Some(1.0))
-                    {
-                        window.paint_path(stroke_path, bg);
-                    }
+                    paint_symmetric_rim(bounds, radius, border, top_highlight, window);
                 },
             )
             .size_full(),
@@ -567,7 +649,15 @@ pub fn squircle_surface_clipped(
     top_highlight: Option<Rgba>,
 ) -> AnyElement {
     let fill_bg: Background = fill.into();
-    let rim_bg = border_gradient(border, top_highlight);
+    let rim_bg: Option<Background> = match top_highlight {
+        Some(top) if top.a > 0.001 || border.a > 0.001 => Some(linear_gradient(
+            180.0,
+            linear_color_stop(top, 0.0),
+            linear_color_stop(border, 1.0),
+        )),
+        _ if border.a > 0.001 => Some(border.into()),
+        _ => None,
+    };
     div()
         .absolute()
         .inset_0()

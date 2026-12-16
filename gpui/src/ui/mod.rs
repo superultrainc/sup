@@ -76,12 +76,13 @@ use crate::filter::FilterState;
 use crate::github::{self, MetaCache, PR_REFRESH_BATCH, PrStub, ReviewerCandidate};
 use crate::highlight::highlight_files;
 use crate::images::{
-    ImageEntry, collect_detail_images, is_inline_badge_image, load_render_image,
+    ImageEntry, ImageJob, collect_detail_images, collect_diff_image_jobs, diff_file_image_urls,
+    is_inline_badge_image, load_render_image, resolve_diff_refs,
 };
 use crate::model::{PR, PrDetail, RequestedReviewer, ReviewRequest, StatusKind, status_kind};
 use crate::sort::{SortColumn, SortState, sort_prs};
 use crate::theme::{current_theme, set_theme_by_id};
-use crate::ui::diff_view::DiffLayout;
+use crate::ui::diff_view::{DiffLayout, DiffRow};
 use crate::ui::modals::{
     CommentModalState, ConfirmModalState, FontModalState, FontTarget, MergeModalState,
     PaletteAction, PaletteState, PickerModalState, ThemeModalState, allowed_merge_methods,
@@ -902,6 +903,7 @@ impl SupApp {
             self.fetch_missing_for_pr(pr.clone(), true, cx);
             self.ensure_binary_sizes_loaded(&key, cx);
         }
+        self.queue_diff_images(&key, cx);
     }
 
     pub fn ensure_binary_sizes_loaded(&mut self, pr_key: &str, cx: &mut Context<Self>) {
@@ -950,29 +952,7 @@ impl SupApp {
             .filter(|v| v.pr.key() == pr_key)
             .and_then(|v| v.detail.clone())
             .or_else(|| self.detail_cache.get(pr_key).cloned());
-        let base_ref = detail
-            .as_ref()
-            .map(|d| d.base_ref_name.clone())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "main".to_string());
-        let head_ref = detail
-            .as_ref()
-            .map(|d| d.head_ref_oid.clone())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                if !pr.head_ref_oid.is_empty() {
-                    Some(pr.head_ref_oid.clone())
-                } else {
-                    None
-                }
-            })
-            .or_else(|| {
-                detail
-                    .as_ref()
-                    .map(|d| d.head_ref_name.clone())
-                    .filter(|s| !s.is_empty())
-            })
-            .unwrap_or_else(|| pr.head_ref_name.clone());
+        let (base_ref, head_ref) = resolve_diff_refs(&pr, detail.as_deref());
         if head_ref.is_empty() {
             return;
         }
@@ -1126,6 +1106,7 @@ impl SupApp {
                     v.diff.rows.clear();
                 }
                 app.ensure_binary_sizes_loaded(&key_owned, cx);
+                app.queue_diff_images(&key_owned, cx);
                 cx.notify();
             });
         })
@@ -1389,6 +1370,7 @@ impl SupApp {
                         v.diff.rows.clear();
                     }
                     app.ensure_binary_sizes_loaded(&key, cx);
+                    app.queue_diff_images(&key, cx);
                     cx.notify();
                 }
                 Err(e) => {
@@ -1433,6 +1415,7 @@ impl SupApp {
             && let Some(key) = pr_key
         {
             self.ensure_binary_sizes_loaded(&key, cx);
+            self.queue_diff_images(&key, cx);
         }
     }
 
@@ -1556,6 +1539,7 @@ impl SupApp {
                     app.detail_cache.insert(key.clone(), detail.clone());
                     if want_images {
                         app.queue_images(&detail, true, cx);
+                        app.queue_diff_images(&key, cx);
                     }
                     if let Some(v) = app.detail.as_mut()
                         && v.pr.key() == key
@@ -1588,6 +1572,50 @@ impl SupApp {
 
     pub fn queue_images(&mut self, detail: &PrDetail, retry_failed: bool, cx: &mut Context<Self>) {
         let jobs = collect_detail_images(detail);
+        self.queue_image_jobs(jobs, retry_failed, cx);
+    }
+
+    pub fn queue_diff_images(&mut self, pr_key: &str, cx: &mut Context<Self>) {
+        let Some(files) = self
+            .detail
+            .as_ref()
+            .filter(|v| v.pr.key() == pr_key)
+            .map(|v| v.diff.files.clone())
+            .or_else(|| self.patch_cache.get(pr_key).cloned())
+        else {
+            return;
+        };
+        if files.is_empty() {
+            return;
+        }
+        let Some(pr) = self
+            .detail
+            .as_ref()
+            .filter(|v| v.pr.key() == pr_key)
+            .map(|v| v.pr.clone())
+            .or_else(|| self.prs.iter().find(|p| p.key() == pr_key).cloned())
+        else {
+            return;
+        };
+        let detail = self
+            .detail
+            .as_ref()
+            .filter(|v| v.pr.key() == pr_key)
+            .and_then(|v| v.detail.clone())
+            .or_else(|| self.detail_cache.get(pr_key).cloned());
+        let (base_ref, head_ref) = resolve_diff_refs(&pr, detail.as_deref());
+        let jobs = collect_diff_image_jobs(&pr, &base_ref, &head_ref, &files, self.demo_mode);
+        if !jobs.is_empty() {
+            self.queue_image_jobs(jobs, false, cx);
+        }
+    }
+
+    pub fn queue_image_jobs(
+        &mut self,
+        jobs: Vec<ImageJob>,
+        retry_failed: bool,
+        cx: &mut Context<Self>,
+    ) {
         for job in jobs {
             if let Some(entry) = self.image_cache.get(&job.key) {
                 match entry {
@@ -1615,7 +1643,34 @@ impl SupApp {
                         Ok(loaded) => ImageEntry::Ready(loaded),
                         Err(e) => ImageEntry::Failed(e.to_string()),
                     };
+                    let loaded_key = job.key.clone();
                     app.image_cache.insert(job.key, entry);
+                    // Re-measure any visible/cached diff ImagePreview row whose height just changed
+                    // from loading placeholder to decoded image, without losing scroll position.
+                    let demo_mode = app.demo_mode;
+                    if let Some(v) = app.detail.as_mut() {
+                        let (base_ref, head_ref) = resolve_diff_refs(&v.pr, v.detail.as_deref());
+                        let mut to_splice = Vec::new();
+                        for (ix, row) in v.diff.rows.iter().enumerate() {
+                            if let DiffRow::ImagePreview { file_idx } = row
+                                && let Some(f) = v.diff.files.get(*file_idx)
+                            {
+                                let (b, a) = diff_file_image_urls(
+                                    &v.pr, &base_ref, &head_ref, f, demo_mode,
+                                );
+                                if b.as_deref() == Some(loaded_key.as_str())
+                                    || a.as_deref() == Some(loaded_key.as_str())
+                                {
+                                    to_splice.push(ix);
+                                }
+                            }
+                        }
+                        for ix in to_splice {
+                            if ix < v.diff.list_state.item_count() {
+                                v.diff.list_state.splice(ix..ix + 1, 1);
+                            }
+                        }
+                    }
                     cx.notify();
                 });
             })
@@ -1624,10 +1679,21 @@ impl SupApp {
     }
 
     pub fn open_gallery_at(&mut self, target_url: &str, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail.as_ref().and_then(|v| v.detail.as_ref()) else {
+        let Some(v) = self.detail.as_ref() else {
             return;
         };
-        let jobs = collect_detail_images(detail);
+        let mut jobs = Vec::new();
+        if let Some(detail) = v.detail.as_ref() {
+            jobs.extend(collect_detail_images(detail));
+        }
+        let (base_ref, head_ref) = resolve_diff_refs(&v.pr, v.detail.as_deref());
+        jobs.extend(collect_diff_image_jobs(
+            &v.pr,
+            &base_ref,
+            &head_ref,
+            &v.diff.files,
+            self.demo_mode,
+        ));
         let mut seen = HashSet::new();
         let images: Vec<(String, String)> = jobs
             .into_iter()

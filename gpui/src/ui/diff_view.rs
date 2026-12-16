@@ -8,14 +8,18 @@ use std::sync::Arc;
 
 use gpui::{
     AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Rgba, ScrollHandle,
-    SpringAnimation, SpringConfig, Styled, StyledText, Window, div, list, prelude::*, px,
+    IntoElement, ListAlignment, ListOffset, ListState, ObjectFit, ParentElement, Rgba,
+    ScrollHandle, SpringAnimation, SpringConfig, Styled, StyledText, Window, div, img, list,
+    prelude::*, px,
 };
 
-use crate::assets::{check_icon, comment_icon};
+use crate::assets::{check_icon, comment_icon, expand_icon, spinner_icon};
 use crate::diffparse::{DiffFile, DiffLine, DiffLineKind};
+use crate::images::{
+    ImageEntry, diff_file_image_urls, is_previewable_image_path, resolve_diff_refs,
+};
 use crate::model::{PrDetail, ReviewThread, login};
-use crate::theme::{TRANSPARENT, current_theme};
+use crate::theme::{TRANSPARENT, current_theme, hex, with_alpha};
 use crate::ui::squircle::squircle_surface;
 use crate::ui::SupApp;
 use crate::ui::pr_view::rel_time;
@@ -58,6 +62,9 @@ pub enum DiffRow {
     FileNotice {
         file_idx: usize,
         message: String,
+    },
+    ImagePreview {
+        file_idx: usize,
     },
     HunkSep {
         gap: usize,
@@ -163,14 +170,29 @@ impl DiffViewState {
                 thread_count: file_threads.len(),
             });
 
+            let is_img = is_previewable_image_path(f.path())
+                || (!f.old_path.is_empty() && is_previewable_image_path(&f.old_path));
+
             if f.binary {
-                rows.push(DiffRow::FileNotice {
-                    file_idx: fi,
-                    message: "Binary file not shown".to_string(),
-                });
+                if is_img {
+                    if collapsed {
+                        rows.push(DiffRow::FileNotice {
+                            file_idx: fi,
+                            message: "Collapsed (image) — click header or press x to expand"
+                                .to_string(),
+                        });
+                    } else {
+                        rows.push(DiffRow::ImagePreview { file_idx: fi });
+                    }
+                } else {
+                    rows.push(DiffRow::FileNotice {
+                        file_idx: fi,
+                        message: "Binary file not shown".to_string(),
+                    });
+                }
                 continue;
             }
-            if f.hunks.is_empty() {
+            if f.hunks.is_empty() && !is_img {
                 rows.push(DiffRow::FileNotice {
                     file_idx: fi,
                     message: "No content changes".to_string(),
@@ -180,6 +202,8 @@ impl DiffViewState {
             if collapsed {
                 let why = if f.is_generated() {
                     "generated file"
+                } else if is_img {
+                    "image"
                 } else {
                     "large diff"
                 };
@@ -191,6 +215,12 @@ impl DiffViewState {
                     ),
                 });
                 continue;
+            }
+            if is_img {
+                rows.push(DiffRow::ImagePreview { file_idx: fi });
+                if f.hunks.is_empty() {
+                    continue;
+                }
             }
 
             // Index review threads by (is_left, line_no)
@@ -1124,7 +1154,7 @@ fn render_diff_row(
         DiffRow::FileNotice { file_idx, message } => {
             let fi = *file_idx;
             let f = &files[fi];
-            let display_msg = if f.binary {
+            let display_msg = if f.binary && !message.starts_with("Collapsed") {
                 binary_notice_message(f, binary_sizes)
             } else {
                 message.clone()
@@ -1145,6 +1175,9 @@ fn render_diff_row(
                 }))
                 .child(display_msg)
                 .into_any_element()
+        }
+        DiffRow::ImagePreview { file_idx } => {
+            render_diff_image_preview(app, ix, &files[*file_idx], binary_sizes, cx)
         }
         DiffRow::HunkSep { gap, header } => {
             let mut label = String::new();
@@ -1703,4 +1736,253 @@ fn render_inline_diff_thread(
 
     // Full-width flush sharp-edged panel spanning both split panes (no empty left-pane hole)
     inner.into_any_element()
+}
+
+fn render_diff_image_preview(
+    app: &SupApp,
+    ix: usize,
+    f: &DiffFile,
+    binary_sizes: Option<&HashMap<String, crate::github::FileByteSizes>>,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let t = current_theme();
+    let Some(v) = app.detail.as_ref() else {
+        return div().into_any_element();
+    };
+    let (base_ref, head_ref) = resolve_diff_refs(&v.pr, v.detail.as_deref());
+    let (before_url, after_url) =
+        diff_file_image_urls(&v.pr, &base_ref, &head_ref, f, app.demo_mode);
+
+    if before_url.is_none() && after_url.is_none() {
+        return div()
+            .w_full()
+            .px_4()
+            .py_3()
+            .bg(t.surface_alt)
+            .border_b_1()
+            .border_color(t.border)
+            .text_xs()
+            .text_color(t.muted)
+            .child(binary_notice_message(f, binary_sizes))
+            .into_any_element();
+    }
+
+    let sizes = binary_sizes.and_then(|m| m.get(f.path()));
+    let two_up = before_url.is_some() && after_url.is_some();
+    let max_w = if two_up { 440.0 } else { 640.0 };
+    let max_h = if two_up { 340.0 } else { 400.0 };
+
+    let mut row = div()
+        .w_full()
+        .px_5()
+        .py_4()
+        .bg(t.surface_alt)
+        .border_b_1()
+        .border_color(t.border)
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_start()
+        .gap_4();
+
+    if let Some(url) = before_url {
+        let label = if two_up { "Before" } else { "Deleted" };
+        let byte_str = sizes
+            .and_then(|s| s.before)
+            .map(crate::github::format_byte_size);
+        row = row.child(render_diff_image_card(
+            app,
+            ix * 2,
+            &url,
+            label,
+            t.red_bright,
+            with_alpha(t.red, if t.is_dark { 0.34 } else { 0.28 }),
+            byte_str.as_deref(),
+            max_w,
+            max_h,
+            cx,
+        ));
+    }
+
+    if let Some(url) = after_url {
+        let label = if two_up { "After" } else { "Added" };
+        let byte_str = sizes
+            .and_then(|s| s.after)
+            .map(crate::github::format_byte_size);
+        row = row.child(render_diff_image_card(
+            app,
+            ix * 2 + 1,
+            &url,
+            label,
+            t.green_bright,
+            with_alpha(t.green, if t.is_dark { 0.34 } else { 0.28 }),
+            byte_str.as_deref(),
+            max_w,
+            max_h,
+            cx,
+        ));
+    }
+
+    row.into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_diff_image_card(
+    app: &SupApp,
+    card_id: usize,
+    url: &str,
+    badge_label: &'static str,
+    badge_fg: Rgba,
+    accent_border: Rgba,
+    byte_size: Option<&str>,
+    max_w: f32,
+    max_h: f32,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let t = current_theme();
+    let stage_bg = if t.is_dark {
+        with_alpha(hex(0x000000), 0.28)
+    } else {
+        with_alpha(hex(0x000000), 0.04)
+    };
+    let card_bg = if t.is_dark {
+        with_alpha(hex(0xffffff), 0.03)
+    } else {
+        with_alpha(hex(0xffffff), 0.72)
+    };
+    let url_owned = url.to_string();
+
+    match app.image_cache.get(url) {
+        Some(ImageEntry::Ready(loaded)) => {
+            let nat_w = (loaded.width as f32 / loaded.scale.max(0.5)).max(1.0);
+            let nat_h = (loaded.height as f32 / loaded.scale.max(0.5)).max(1.0);
+            let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
+            let disp_w = (nat_w * scale).max(24.0);
+            let disp_h = (nat_h * scale).max(24.0);
+            let dims = format!("{} × {}", loaded.width, loaded.height);
+
+            div()
+                .id(("diff-img-card", card_id))
+                .cursor_pointer()
+                .rounded(px(10.0))
+                .overflow_hidden()
+                .bg(card_bg)
+                .border_1()
+                .border_color(accent_border)
+                .hover(|s| s.opacity(0.96))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_gallery_at(&url_owned, cx);
+                }))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .min_w(px(220.0))
+                        .p_3()
+                        .bg(stage_bg)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            img(loaded.render.clone())
+                                .w(px(disp_w))
+                                .h(px(disp_h))
+                                .object_fit(ObjectFit::Contain),
+                        ),
+                )
+                .child(
+                    div()
+                        .px_3()
+                        .py_1p5()
+                        .border_t_1()
+                        .border_color(t.divider)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(badge_fg)
+                                        .child(badge_label),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_family(crate::fonts::code_font_family())
+                                        .text_color(t.muted)
+                                        .child(dims),
+                                )
+                                .when_some(byte_size, |s, sz| {
+                                    s.child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .font_family(crate::fonts::code_font_family())
+                                                .text_color(t.muted)
+                                                .child(sz.to_string()),
+                                        )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_size(px(10.5))
+                                .text_color(t.muted)
+                                .child(expand_icon(10.5, t.muted))
+                                .child("Expand"),
+                        ),
+                )
+                .into_any_element()
+        }
+        Some(ImageEntry::Failed(err)) => {
+            let mut msg = format!("{badge_label}: image preview unavailable ({err})");
+            if let Some(sz) = byte_size {
+                msg = format!("{badge_label} · {sz} — preview unavailable ({err})");
+            }
+            div()
+                .px_3()
+                .py_2()
+                .rounded(px(8.0))
+                .bg(card_bg)
+                .border_1()
+                .border_color(t.border)
+                .text_xs()
+                .text_color(t.muted)
+                .child(msg)
+                .into_any_element()
+        }
+        Some(ImageEntry::Loading) | None => div()
+            .min_w(px(220.0))
+            .h(px(120.0))
+            .px_4()
+            .rounded(px(10.0))
+            .bg(stage_bg)
+            .border_1()
+            .border_color(accent_border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .child(spinner_icon(format!("diff-img-spin-{card_id}"), 13.0, t.amber))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(t.muted)
+                    .child(match byte_size {
+                        Some(sz) => format!("Loading {badge_label} ({sz})…"),
+                        None => format!("Loading {badge_label}…"),
+                    }),
+            )
+            .into_any_element(),
+    }
 }

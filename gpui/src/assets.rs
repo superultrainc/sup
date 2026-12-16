@@ -317,7 +317,8 @@ pub fn sup_logo_embossed(
 
 /// Crisp 2×4 8-dot Braille rotating loader (`⣾⣽⣻⢿⡿⣟⣯⣷`): 7 lit dots with 1 gap travelling
 /// clockwise around the perimeter, phase-locked across all 8 dots via `repeat_synced().with_steps(8)`.
-pub fn spinner_icon(id: &'static str, size_px: f32, color: Rgba) -> impl IntoElement {
+pub fn spinner_icon(id: impl AsRef<str>, size_px: f32, color: Rgba) -> impl IntoElement {
+    let id = id.as_ref();
     // Clockwise perimeter ring indices for the 4 rows × 2 columns grid:
     //   row 0: [0, 1]
     //   row 1: [7, 2]

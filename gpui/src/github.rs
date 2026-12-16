@@ -1243,24 +1243,81 @@ pub fn save_reviewers(pr: &PR, add: &[String], remove: &[String]) -> Result<()> 
     Ok(())
 }
 
+fn percent_encode_component(s: &str, preserve_slashes: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        let safe = b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_' | b'.' | b'~')
+            || (preserve_slashes && b == b'/');
+        if safe {
+            out.push(b as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// Builds a GitHub REST Contents API URL for fetching raw file bytes at a given commit/branch ref.
+/// Works for both public and private repositories when requested with `Accept: application/vnd.github.raw+json`.
+pub fn raw_repo_file_url(owner: &str, repo: &str, git_ref: &str, path: &str) -> String {
+    let enc_owner = percent_encode_component(owner, false);
+    let enc_repo = percent_encode_component(repo, false);
+    let enc_path = percent_encode_component(path.trim_start_matches('/'), true);
+    let enc_ref = percent_encode_component(git_ref, false);
+    format!("https://api.github.com/repos/{enc_owner}/{enc_repo}/contents/{enc_path}?ref={enc_ref}")
+}
+
+fn is_github_contents_api_url(url: &str) -> bool {
+    url.starts_with("https://api.github.com/repos/") && url.contains("/contents/")
+}
+
 /// Downloads an image, attaching the GitHub token only for GitHub hosts (signed URLs carry their own auth).
 pub fn download_image(raw_url: &str) -> Result<Vec<u8>> {
     let url = raw_file_url(raw_url);
     if !url.starts_with("https://") && !url.starts_with("http://") {
         bail!("bad image url");
     }
-    let mut req = agent().get(&url);
-    if is_github_host(&url)
-        && let Ok(token) = load_gh_token()
-    {
-        req = req.set("Authorization", &format!("Bearer {token}"));
+    let fetch_once = |token: Option<&str>| -> Result<(u16, Vec<u8>)> {
+        let mut req = agent().get(&url);
+        if is_github_contents_api_url(&url) {
+            req = req
+                .set("Accept", "application/vnd.github.raw+json")
+                .set("X-GitHub-Api-Version", "2022-11-28");
+        }
+        if let Some(tok) = token {
+            req = req.set("Authorization", &format!("Bearer {tok}"));
+        }
+        match req.call() {
+            Ok(resp) => {
+                let status = resp.status();
+                let mut bytes = Vec::new();
+                use std::io::Read;
+                resp.into_reader()
+                    .take(15 * 1024 * 1024)
+                    .read_to_end(&mut bytes)?;
+                Ok((status, bytes))
+            }
+            Err(ureq::Error::Status(code, _)) => Ok((code, Vec::new())),
+            Err(e) => Err(anyhow!("image download failed: {e}")),
+        }
+    };
+
+    let gh_host = is_github_host(&url);
+    let token = if gh_host { load_gh_token().ok() } else { None };
+    let (mut status, mut bytes) = fetch_once(token.as_deref())?;
+    if status == 401 && gh_host {
+        invalidate_gh_token();
+        if let Ok(fresh) = refresh_gh_token() {
+            let res = fetch_once(Some(&fresh))?;
+            status = res.0;
+            bytes = res.1;
+        }
     }
-    let resp = req.call().map_err(|e| anyhow!("image download failed: {e}"))?;
-    let mut bytes = Vec::new();
-    use std::io::Read;
-    resp.into_reader()
-        .take(15 * 1024 * 1024)
-        .read_to_end(&mut bytes)?;
+    if !(200..300).contains(&status) {
+        bail!("HTTP {status}");
+    }
     Ok(bytes)
 }
 

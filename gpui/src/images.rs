@@ -12,8 +12,9 @@ use sha1::{Digest, Sha1};
 use smallvec::SmallVec;
 
 use crate::demo;
+use crate::diffparse::DiffFile;
 use crate::github::{self, cache_dir};
-use crate::model::PrDetail;
+use crate::model::{PR, PrDetail};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageRef {
@@ -550,6 +551,149 @@ pub fn collect_detail_images(detail: &PrDetail) -> Vec<ImageJob> {
     jobs
 }
 
+/// Resolves consistent `(base_ref, head_ref)` git refs for fetching diff file sizes & images.
+pub fn resolve_diff_refs(pr: &PR, detail: Option<&PrDetail>) -> (String, String) {
+    let base_ref = detail
+        .map(|d| d.base_ref_name.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "main".to_string());
+    let head_ref = detail
+        .map(|d| d.head_ref_oid.clone())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            if !pr.head_ref_oid.is_empty() {
+                Some(pr.head_ref_oid.clone())
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            detail
+                .map(|d| d.head_ref_name.clone())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| pr.head_ref_name.clone());
+    (base_ref, head_ref)
+}
+
+/// Returns true if a file path has an image extension supported by the built-in decoder (`image` + `resvg`).
+pub fn is_previewable_image_path(path: &str) -> bool {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg")
+}
+
+/// Resolves `(before_url, after_url)` for a diff file if it is a previewable image.
+pub fn diff_file_image_urls(
+    pr: &PR,
+    base_ref: &str,
+    head_ref: &str,
+    f: &DiffFile,
+    demo_mode: bool,
+) -> (Option<String>, Option<String>) {
+    let path = f.path();
+    if !is_previewable_image_path(path) && !is_previewable_image_path(&f.old_path) {
+        return (None, None);
+    }
+
+    if demo_mode {
+        let stem = std::path::Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if demo::demo_image_bytes(stem).is_some() {
+            let demo_url = format!("demo:{stem}");
+            return match f.status.as_str() {
+                "added" => (None, Some(demo_url)),
+                "deleted" => (Some(demo_url), None),
+                _ => (Some(demo_url.clone()), Some(demo_url)),
+            };
+        }
+        return (None, None);
+    }
+
+    let owner = &pr.repository.owner.login;
+    let repo = &pr.repository.name;
+    if owner.is_empty() || repo.is_empty() {
+        return (None, None);
+    }
+
+    let before = if f.status != "added" && !base_ref.is_empty() {
+        let p = if !f.old_path.is_empty() {
+            f.old_path.as_str()
+        } else {
+            f.new_path.as_str()
+        };
+        if !p.is_empty() && is_previewable_image_path(p) {
+            Some(github::raw_repo_file_url(owner, repo, base_ref, p))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let after = if f.status != "deleted" && !head_ref.is_empty() {
+        let p = if !f.new_path.is_empty() {
+            f.new_path.as_str()
+        } else {
+            f.old_path.as_str()
+        };
+        if !p.is_empty() && is_previewable_image_path(p) {
+            Some(github::raw_repo_file_url(owner, repo, head_ref, p))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    (before, after)
+}
+
+/// Collects image download jobs for all previewable image files in a PR diff.
+pub fn collect_diff_image_jobs(
+    pr: &PR,
+    base_ref: &str,
+    head_ref: &str,
+    files: &[DiffFile],
+    demo_mode: bool,
+) -> Vec<ImageJob> {
+    let mut jobs = Vec::new();
+    for f in files {
+        let (before, after) = diff_file_image_urls(pr, base_ref, head_ref, f, demo_mode);
+        let path = f.path();
+        if let Some(url) = before {
+            let alt = if after.is_some() {
+                format!("{path} (Before)")
+            } else {
+                format!("{path} (Deleted)")
+            };
+            jobs.push(ImageJob {
+                key: url.clone(),
+                download_url: url,
+                alt,
+            });
+        }
+        if let Some(url) = after {
+            let alt = if f.status == "added" {
+                format!("{path} (Added)")
+            } else {
+                format!("{path} (After)")
+            };
+            jobs.push(ImageJob {
+                key: url.clone(),
+                download_url: url,
+                alt,
+            });
+        }
+    }
+    jobs
+}
+
 pub fn image_cache_path(key: &str) -> PathBuf {
     let mut hasher = Sha1::new();
     hasher.update(key.as_bytes());
@@ -781,5 +925,58 @@ mod tests {
         ));
         assert!(!is_bot_action_image("chart", "demo:memory"));
         assert!(!is_inline_badge_image("chart", "demo:memory"));
+    }
+
+    #[test]
+    fn test_diff_image_detection_and_urls() {
+        assert!(is_previewable_image_path("assets/hero.png"));
+        assert!(is_previewable_image_path("icon/Hand.SVG"));
+        assert!(is_previewable_image_path("shots/a.webp"));
+        assert!(!is_previewable_image_path("assets/Assets.car"));
+        assert!(!is_previewable_image_path("video/clip.mp4"));
+
+        let mut pr = PR::default();
+        pr.repository.owner.login = "acme".into();
+        pr.repository.name = "app".into();
+
+        let added = DiffFile {
+            new_path: "shots/my image.png".into(),
+            status: "added".into(),
+            binary: true,
+            ..Default::default()
+        };
+        let (b, a) = diff_file_image_urls(&pr, "main", "abc123", &added, false);
+        assert!(b.is_none());
+        assert_eq!(
+            a.as_deref(),
+            Some("https://api.github.com/repos/acme/app/contents/shots/my%20image.png?ref=abc123")
+        );
+
+        let modified = DiffFile {
+            old_path: "assets/logo.png".into(),
+            new_path: "assets/logo.png".into(),
+            status: "modified".into(),
+            binary: true,
+            ..Default::default()
+        };
+        let (b, a) = diff_file_image_urls(&pr, "main", "feat/ui", &modified, false);
+        assert_eq!(
+            b.as_deref(),
+            Some("https://api.github.com/repos/acme/app/contents/assets/logo.png?ref=main")
+        );
+        assert_eq!(
+            a.as_deref(),
+            Some("https://api.github.com/repos/acme/app/contents/assets/logo.png?ref=feat%2Fui")
+        );
+
+        let deleted = DiffFile {
+            old_path: "old/banner.jpg".into(),
+            status: "deleted".into(),
+            binary: true,
+            ..Default::default()
+        };
+        let (b, a) = diff_file_image_urls(&pr, "main", "abc123", &deleted, false);
+        assert!(b.is_some());
+        assert!(a.is_none());
     }
 }

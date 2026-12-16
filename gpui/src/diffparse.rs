@@ -48,7 +48,7 @@ pub struct DiffHunk {
     pub lines: Vec<DiffLine>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct DiffFile {
     pub old_path: String,
     pub new_path: String,

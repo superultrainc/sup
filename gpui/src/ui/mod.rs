@@ -175,8 +175,8 @@ impl SupApp {
         let mut last_refresh = None;
 
         if cfg.demo_mode {
-            orgs = vec!["acme-corp".to_string()];
-            current_user = "sarah".to_string();
+            orgs = vec!["kestrel-labs".to_string(), "kestrel-infra".to_string()];
+            current_user = "mchen-dev".to_string();
             prs = demo::demo_prs();
             loading = false;
             last_refresh = Some(Instant::now());
@@ -3770,32 +3770,56 @@ impl Render for SupApp {
 fn demo_candidates() -> Vec<ReviewerCandidate> {
     vec![
         ReviewerCandidate {
-            id: "mike".into(),
-            name: "Mike Chen".into(),
+            id: "asutherland".into(),
+            name: "Austen Sutherland".into(),
             team: false,
             suggested: true,
         },
         ReviewerCandidate {
-            id: "alex".into(),
-            name: "Alex Rivera".into(),
+            id: "kdubois".into(),
+            name: "Klara Dubois".into(),
+            team: false,
+            suggested: true,
+        },
+        ReviewerCandidate {
+            id: "jrivera99".into(),
+            name: "Javier Rivera".into(),
             team: false,
             suggested: false,
         },
         ReviewerCandidate {
-            id: "jordan".into(),
-            name: "Jordan Lee".into(),
+            id: "sam_patel".into(),
+            name: "Sam Patel".into(),
             team: false,
             suggested: false,
         },
         ReviewerCandidate {
-            id: "taylor".into(),
-            name: "Taylor Kim".into(),
+            id: "tnguyen-eng".into(),
+            name: "Thanh Nguyen".into(),
             team: false,
             suggested: false,
         },
         ReviewerCandidate {
-            id: "acme-corp/backend".into(),
-            name: "Backend".into(),
+            id: "dwalsh".into(),
+            name: "Declan Walsh".into(),
+            team: false,
+            suggested: false,
+        },
+        ReviewerCandidate {
+            id: "elena-k".into(),
+            name: "Elena Kovaleva".into(),
+            team: false,
+            suggested: false,
+        },
+        ReviewerCandidate {
+            id: "kestrel-labs/core-audio".into(),
+            name: "Core Audio".into(),
+            team: true,
+            suggested: false,
+        },
+        ReviewerCandidate {
+            id: "kestrel-labs/infra".into(),
+            name: "Infra".into(),
             team: true,
             suggested: false,
         },

@@ -1442,7 +1442,7 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
     };
 
     let org_label = if app.demo_mode {
-        "acme-corp · demo".to_string()
+        "kestrel-labs, kestrel-infra · demo".to_string()
     } else if app.mine_mode {
         format!("@{}", app.current_user)
     } else if !app.orgs.is_empty() {

@@ -66,8 +66,8 @@ mod tests {
     #[test]
     fn test_demo_json_deserializes() {
         let data = load_demo();
-        assert_eq!(data.prs.len(), 44);
-        assert_eq!(data.prs[0].pr.number, 142);
+        assert_eq!(data.prs.len(), 65);
+        assert_eq!(data.prs[0].pr.number, 1428);
         assert!(!data.prs[0].patch.is_empty());
         assert!(demo_image_bytes("memory").is_some());
         assert!(demo_image_bytes("stats").is_some());

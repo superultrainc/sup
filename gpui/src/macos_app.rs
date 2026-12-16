@@ -32,6 +32,8 @@ actions!(
         OpenThemePicker,
         OpenFontPicker,
         EnableGithubLinks,
+        SendFeedback,
+        StarSupRepo,
         FocusSearch,
         TogglePreview,
         FilterAll,
@@ -932,7 +934,12 @@ pub fn setup_native_app(default_cfg: LaunchConfig, cx: &mut App) {
         Menu {
             name: "Help".into(),
             disabled: false,
-            items: vec![MenuItem::action("Keyboard Shortcuts", ToggleShortcuts)],
+            items: vec![
+                MenuItem::action("Send Feedback…", SendFeedback),
+                MenuItem::action("Star Sup on GitHub", StarSupRepo),
+                MenuItem::separator(),
+                MenuItem::action("Keyboard Shortcuts", ToggleShortcuts),
+            ],
         },
     ]);
 

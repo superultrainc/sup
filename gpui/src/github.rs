@@ -310,6 +310,9 @@ fn github_rest_once(
         req = req.set("Content-Type", "application/json");
         req.send_json(b.clone())
     } else {
+        if matches!(method, "PUT" | "POST") {
+            req = req.set("Content-Length", "0");
+        }
         req.call()
     };
     match resp {
@@ -346,6 +349,73 @@ pub fn github_rest(
         return Err(api_error(status, &data));
     }
     Ok(data)
+}
+
+pub const SUP_REPO_SLUG: &str = "superultrainc/sup";
+pub const SUP_REPO_URL: &str = "https://github.com/superultrainc/sup";
+
+/// Creates a GitHub issue in `superultrainc/sup` using the authenticated user's GitHub token.
+pub fn create_sup_feedback_issue(
+    category: &str,
+    title: &str,
+    details: &str,
+) -> Result<(u64, String)> {
+    let trimmed_title = title.trim();
+    if trimmed_title.is_empty() {
+        bail!("Please enter a short summary");
+    }
+    let full_title = if trimmed_title.starts_with('[') {
+        trimmed_title.to_string()
+    } else {
+        format!("[{category}] {trimmed_title}")
+    };
+    let details_trimmed = details.trim();
+    let env_footer = format!(
+        "---\n*Submitted from Sup v{} ({} {})*",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    let body = if details_trimmed.is_empty() {
+        env_footer
+    } else {
+        format!("{details_trimmed}\n\n{env_footer}")
+    };
+    let payload = json!({
+        "title": full_title,
+        "body": body,
+    });
+    let path = format!("/repos/{SUP_REPO_SLUG}/issues");
+    let raw = github_rest("POST", &path, Some(&payload))?;
+    #[derive(Deserialize)]
+    struct CreatedIssue {
+        number: u64,
+        html_url: String,
+    }
+    let created: CreatedIssue =
+        serde_json::from_slice(&raw).context("failed to parse created GitHub issue")?;
+    Ok((created.number, created.html_url))
+}
+
+/// Checks whether the authenticated GitHub user has starred `superultrainc/sup`.
+pub fn check_sup_starred() -> Result<bool> {
+    let token = load_gh_token()?;
+    let path = format!("/user/starred/{SUP_REPO_SLUG}");
+    let (mut status, _) = github_rest_once("GET", &path, None, &token)?;
+    if status == 401 {
+        invalidate_gh_token();
+        let fresh = refresh_gh_token().context("auth refresh failed")?;
+        let res = github_rest_once("GET", &path, None, &fresh)?;
+        status = res.0;
+    }
+    Ok(status == 204)
+}
+
+/// Stars `superultrainc/sup` using the authenticated GitHub user's token.
+pub fn star_sup_repo() -> Result<()> {
+    let path = format!("/user/starred/{SUP_REPO_SLUG}");
+    github_rest("PUT", &path, None)?;
+    Ok(())
 }
 
 pub fn repo_path(pr: &PR) -> String {

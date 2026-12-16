@@ -86,6 +86,14 @@ const DRAFT_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fi
 <circle cx="8" cy="8" r="5.5" stroke="#FFFFFF" stroke-width="1.4" stroke-dasharray="2.4 2.1" stroke-linecap="round"/>
 </svg>"##;
 
+const STAR_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M8 2.2L9.75 5.75L13.65 6.32L10.82 9.08L11.49 12.97L8 11.13L4.51 12.97L5.18 9.08L2.35 6.32L6.25 5.75L8 2.2Z" stroke="#FFFFFF" stroke-width="1.35" stroke-linejoin="round"/>
+</svg>"##;
+
+const STAR_FILLED_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M8 2.1L9.82 5.78L13.88 6.37L10.94 9.23L11.63 13.27L8 11.36L4.37 13.27L5.06 9.23L2.12 6.37L6.18 5.78L8 2.1Z" fill="#FFFFFF"/>
+</svg>"##;
+
 pub struct SupAssets;
 
 impl AssetSource for SupAssets {
@@ -109,6 +117,8 @@ impl AssetSource for SupAssets {
             "icons/arrow-left.svg" => Some(ARROW_LEFT_SVG),
             "icons/slash-key.svg" => Some(SLASH_KEY_SVG),
             "icons/draft.svg" => Some(DRAFT_SVG),
+            "icons/star.svg" => Some(STAR_SVG),
+            "icons/star-filled.svg" => Some(STAR_FILLED_SVG),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
@@ -134,6 +144,8 @@ impl AssetSource for SupAssets {
             "icons/arrow-left.svg".into(),
             "icons/slash-key.svg".into(),
             "icons/draft.svg".into(),
+            "icons/star.svg".into(),
+            "icons/star-filled.svg".into(),
         ])
     }
 }
@@ -533,6 +545,19 @@ pub fn slash_key_icon(size_px: f32, color: Rgba) -> impl IntoElement {
 pub fn draft_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/draft.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn star_icon(size_px: f32, color: Rgba, filled: bool) -> impl IntoElement {
+    svg()
+        .path(if filled {
+            "icons/star-filled.svg"
+        } else {
+            "icons/star.svg"
+        })
         .w(px(size_px))
         .h(px(size_px))
         .flex_none()

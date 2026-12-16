@@ -75,8 +75,25 @@ fn bundle_icon_tag_path() -> PathBuf {
     cache_dir().join("icon-bundle-theme")
 }
 
+#[cfg(target_os = "macos")]
+fn bundle_custom_icon_exists() -> bool {
+    use objc2_foundation::NSBundle;
+    let bundle = NSBundle::mainBundle().bundlePath().to_string();
+    if !bundle.ends_with(".app") {
+        return true;
+    }
+    PathBuf::from(bundle).join("Icon\r").exists()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn bundle_custom_icon_exists() -> bool {
+    true
+}
+
 /// Called once at app launch to apply the themed (or neutral Machined Titanium) Dock + bundle icon.
-/// Skips rewriting the `.app` bundle `Icon\r` via `NSWorkspace.setIcon` if it already matches the active theme.
+/// Skips rewriting the `.app` bundle `Icon\r` via `NSWorkspace.setIcon` only when both the saved
+/// theme tag matches AND the bundle's `Icon\r` file is actually present on disk (so updating or
+/// reinstalling `Sup.app` immediately restores the custom icon instead of showing a generic folder).
 pub fn init_app_icon() {
     let enabled = match_theme_enabled();
     let theme = current_theme();
@@ -85,9 +102,10 @@ pub fn init_app_icon() {
     } else {
         "neutral".to_string()
     };
-    let already_synced = fs::read_to_string(bundle_icon_tag_path())
+    let tag_matches = fs::read_to_string(bundle_icon_tag_path())
         .ok()
         .is_some_and(|s| s.trim() == tag);
+    let already_synced = tag_matches && (!enabled || bundle_custom_icon_exists());
     sync_app_icon_to_theme(!already_synced);
 }
 

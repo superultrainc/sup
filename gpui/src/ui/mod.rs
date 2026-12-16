@@ -84,9 +84,9 @@ use crate::sort::{SortColumn, SortState, sort_prs};
 use crate::theme::{current_theme, set_theme_by_id};
 use crate::ui::diff_view::{DiffLayout, DiffRow};
 use crate::ui::modals::{
-    CommentModalState, ConfirmModalState, FontModalState, FontTarget, MergeModalState,
-    PaletteAction, PaletteState, PickerModalState, ThemeModalState, allowed_merge_methods,
-    build_palette_items,
+    CommentModalState, ConfirmModalState, FeedbackFocus, FeedbackModalState, FontModalState,
+    FontTarget, MergeModalState, PaletteAction, PaletteState, PickerModalState, ThemeModalState,
+    allowed_merge_methods, build_palette_items,
 };
 use crate::ui::pr_view::{DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states};
 use crate::ui::text_input::{KeyOutcome, TextInputState};
@@ -164,6 +164,9 @@ pub struct SupApp {
     pub picker_modal: Option<PickerModalState>,
     pub theme_modal: Option<ThemeModalState>,
     pub font_modal: Option<FontModalState>,
+    pub feedback_modal: Option<FeedbackModalState>,
+    pub sup_starred: bool,
+    pub sup_starring: bool,
     pub drafts: HashMap<String, String>,
 
     // Stage e: per-PR disk/memory cache, hover prefetch, warm-up queue, coalesced saves
@@ -284,6 +287,9 @@ impl SupApp {
             picker_modal: None,
             theme_modal: None,
             font_modal: None,
+            feedback_modal: None,
+            sup_starred: false,
+            sup_starring: false,
             drafts: HashMap::new(),
             pr_cache: HashMap::new(),
             hover_seq: 0,
@@ -369,6 +375,18 @@ impl SupApp {
             if !app.prs.is_empty() {
                 app.enqueue_warm(cx);
             }
+            // Quietly check whether the user has starred superultrainc/sup
+            cx.spawn(async move |this, cx| {
+                if let Ok(starred) = run_blocking(github::check_sup_starred).await {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.sup_starred != starred {
+                            app.sup_starred = starred;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
         }
 
         app
@@ -689,6 +707,11 @@ impl SupApp {
             Some(&pk.input)
         } else if let Some(cm) = self.comment_modal.as_ref() {
             Some(&cm.input)
+        } else if let Some(fb) = self.feedback_modal.as_ref() {
+            Some(match fb.focus {
+                FeedbackFocus::Title => &fb.title,
+                FeedbackFocus::Details => &fb.details,
+            })
         } else if self.help_mode {
             Some(&self.help_input)
         } else if let Some(v) = self.detail.as_ref()
@@ -718,6 +741,8 @@ impl SupApp {
             Some(&mut pk.input)
         } else if let Some(cm) = self.comment_modal.as_mut() {
             Some(&mut cm.input)
+        } else if let Some(fb) = self.feedback_modal.as_mut() {
+            Some(fb.active_input_mut())
         } else if self.help_mode {
             Some(&mut self.help_input)
         } else if let Some(v) = self.detail.as_mut()
@@ -802,6 +827,14 @@ impl SupApp {
         if let Some(cm) = self.comment_modal.as_mut() {
             if f(&mut cm.input) {
                 cm.refresh_mentions();
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+        if let Some(fb) = self.feedback_modal.as_mut() {
+            if f(fb.active_input_mut()) {
+                fb.err = None;
                 cx.notify();
                 return true;
             }
@@ -2111,6 +2144,7 @@ impl SupApp {
         self.confirm_modal = None;
         self.comment_modal = None;
         self.picker_modal = None;
+        self.feedback_modal = None;
 
         match link {
             crate::url_handler::GithubLink::Pr { pr, tab } => {
@@ -2145,6 +2179,166 @@ impl SupApp {
             cx.write_to_clipboard(ClipboardItem::new_string(pr.url()));
             self.action_status = Some(format!("Copied PR #{} link", pr.number));
             cx.notify();
+        }
+    }
+
+    pub fn copy_pr_title(&mut self, title: String, cx: &mut Context<Self>) {
+        if title.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(title));
+        self.action_status = Some("Copied PR title".to_string());
+        cx.notify();
+    }
+
+    pub fn open_feedback_modal(&mut self, cx: &mut Context<Self>) {
+        self.help_mode = false;
+        self.palette = None;
+        self.theme_modal = None;
+        self.font_modal = None;
+        self.feedback_modal = Some(FeedbackModalState::new());
+        cx.notify();
+    }
+
+    pub fn submit_feedback(&mut self, cx: &mut Context<Self>) {
+        let Some(fm) = self.feedback_modal.as_mut() else {
+            return;
+        };
+        if fm.submitting {
+            return;
+        }
+        let title = fm.title.text.trim().to_string();
+        if title.is_empty() {
+            fm.err = Some("Please enter a short summary".to_string());
+            fm.focus = FeedbackFocus::Title;
+            cx.notify();
+            return;
+        }
+        let details = fm.details.text.clone();
+        let cat = fm.category.label();
+        if self.demo_mode {
+            self.feedback_modal = None;
+            self.action_status = Some("Demo mode — feedback issue simulated".to_string());
+            cx.notify();
+            return;
+        }
+        fm.submitting = true;
+        fm.err = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let res =
+                run_blocking(move || github::create_sup_feedback_issue(cat, &title, &details))
+                    .await;
+            let _ = this.update(cx, |app, cx| match res {
+                Ok((num, url)) => {
+                    app.feedback_modal = None;
+                    cx.write_to_clipboard(ClipboardItem::new_string(url));
+                    app.action_status = Some(format!(
+                        "Feedback submitted (#{num} in superultrainc/sup) — link copied"
+                    ));
+                    cx.notify();
+                }
+                Err(e) => {
+                    if let Some(m) = app.feedback_modal.as_mut() {
+                        m.submitting = false;
+                        m.err = Some(e.to_string());
+                    } else {
+                        app.action_status = Some(format!("Error: {e}"));
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn star_sup_repo(&mut self, cx: &mut Context<Self>) {
+        if self.sup_starred {
+            crate::url_handler::open_url_in_browser(github::SUP_REPO_URL, true);
+            self.action_status = Some("Opened superultrainc/sup on GitHub".to_string());
+            cx.notify();
+            return;
+        }
+        if self.sup_starring {
+            return;
+        }
+        if self.demo_mode {
+            self.sup_starred = true;
+            self.action_status = Some("Starred superultrainc/sup ★".to_string());
+            cx.notify();
+            return;
+        }
+        self.sup_starring = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = run_blocking(github::star_sup_repo).await;
+            let _ = this.update(cx, |app, cx| {
+                app.sup_starring = false;
+                match res {
+                    Ok(()) => {
+                        app.sup_starred = true;
+                        app.action_status =
+                            Some("Starred superultrainc/sup ★ — thank you!".to_string());
+                    }
+                    Err(_) => {
+                        // Fine-grained tokens without star scope fall back gracefully to browser.
+                        crate::url_handler::open_url_in_browser(github::SUP_REPO_URL, true);
+                        app.action_status =
+                            Some("Opened superultrainc/sup to star on GitHub".to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn handle_feedback_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        let key_char = event.keystroke.key_char.as_deref();
+        if key == "escape" {
+            self.feedback_modal = None;
+            cx.notify();
+            return;
+        }
+        if key == "tab" {
+            if let Some(m) = self.feedback_modal.as_mut() {
+                m.focus = match m.focus {
+                    FeedbackFocus::Title => FeedbackFocus::Details,
+                    FeedbackFocus::Details => FeedbackFocus::Title,
+                };
+                cx.notify();
+            }
+            return;
+        }
+        if key == "enter" && (mods.platform || mods.control) {
+            self.submit_feedback(cx);
+            return;
+        }
+        if let Some(m) = self.feedback_modal.as_mut() {
+            if key == "enter" {
+                match m.focus {
+                    FeedbackFocus::Title => m.focus = FeedbackFocus::Details,
+                    FeedbackFocus::Details => {
+                        m.details.insert_str("\n");
+                    }
+                }
+                cx.notify();
+                return;
+            }
+            let out = m.active_input_mut().handle_key(
+                key,
+                key_char,
+                mods,
+                || cx.read_from_clipboard().and_then(|c| c.text()),
+                |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            );
+            if out != KeyOutcome::NotHandled {
+                m.err = None;
+                cx.notify();
+            }
         }
     }
 
@@ -3428,6 +3622,8 @@ impl SupApp {
                 self.action_status = Some(format!("Fallback browser: {name}"));
                 cx.notify();
             }
+            PaletteAction::OpenFeedback => self.open_feedback_modal(cx),
+            PaletteAction::StarSupRepo => self.star_sup_repo(cx),
             PaletteAction::ToggleHelp => {
                 self.help_mode = !self.help_mode;
                 cx.notify();
@@ -4202,6 +4398,7 @@ impl SupApp {
             || self.theme_modal.as_ref().is_some_and(|tm| tm.search_focused)
             || self.font_modal.as_ref().is_some_and(|fm| fm.search_focused)
             || self.comment_modal.is_some()
+            || self.feedback_modal.is_some()
             || self.picker_modal.is_some()
             || self.help_mode
             || self.filter_mode
@@ -4218,6 +4415,10 @@ impl SupApp {
         if mods.platform {
             if key == "enter" && self.comment_modal.is_some() {
                 self.submit_comment_modal(cx);
+                return;
+            }
+            if key == "enter" && self.feedback_modal.is_some() {
+                self.submit_feedback(cx);
                 return;
             }
             let text_nav_cmd = matches!(
@@ -4255,6 +4456,10 @@ impl SupApp {
         }
         if self.font_modal.is_some() {
             self.handle_font_key(event, cx);
+            return;
+        }
+        if self.feedback_modal.is_some() {
+            self.handle_feedback_key(event, cx);
             return;
         }
 
@@ -4604,6 +4809,12 @@ impl Render for SupApp {
                 }
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::SendFeedback, _, cx| {
+                this.open_feedback_modal(cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::StarSupRepo, _, cx| {
+                this.star_sup_repo(cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::macos_app::FocusSearch, _, cx| {
                 if let Some(tm) = this.theme_modal.as_mut() {
                     tm.search_focused = true;
@@ -4736,6 +4947,9 @@ impl Render for SupApp {
         }
         if self.font_modal.is_some() {
             root = root.child(modals::render_font_modal(self, cx));
+        }
+        if let Some(fm) = self.feedback_modal.clone() {
+            root = root.child(modals::render_feedback_modal(self, &fm, cx));
         }
 
         root

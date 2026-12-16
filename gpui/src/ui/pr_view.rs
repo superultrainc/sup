@@ -426,16 +426,24 @@ pub fn render_preview_pane(
                                         )),
                                 ),
                         )
-                        .child(
+                        .child({
+                            let preview_title = pr.title.clone();
                             div()
+                                .id("preview-pr-title")
+                                .cursor_pointer()
+                                .rounded(px(5.0))
                                 .text_size(px(14.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.text_bright)
+                                .hover(move |s| s.text_color(t.accent))
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .child(pr.title.clone()),
-                        ),
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.copy_pr_title(preview_title.clone(), cx);
+                                }))
+                                .child(pr.title.clone())
+                        }),
                 )
                 .child(
                     div()
@@ -1137,14 +1145,22 @@ fn render_pr_header(
                         .items_baseline()
                         .flex_wrap()
                         .gap_2()
-                        .child(
+                        .child({
+                            let copy_title = title.clone();
                             div()
+                                .id("pr-detail-title")
+                                .cursor_pointer()
+                                .rounded(px(6.0))
                                 .text_size(px(18.0))
                                 .line_height(px(23.0))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(t.text_bright)
-                                .child(title),
-                        )
+                                .hover(move |s| s.text_color(t.accent))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.copy_pr_title(copy_title.clone(), cx);
+                                }))
+                                .child(title)
+                        })
                         .child(
                             div()
                                 .text_size(px(21.0))

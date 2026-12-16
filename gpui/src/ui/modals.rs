@@ -9,6 +9,7 @@ use gpui::{
     SharedString, SpringAnimation, SpringConfig, Styled, div, ease_out_quint, prelude::*, px,
 };
 
+use crate::assets::{spinner_icon, star_icon};
 use crate::github::ReviewerCandidate;
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::sort::SortColumn;
@@ -515,8 +516,71 @@ pub enum PaletteAction {
     EnableGithubLinks,
     RestoreDefaultBrowser,
     SetFallbackBrowser(String),
+    OpenFeedback,
+    StarSupRepo,
     ToggleHelp,
     Quit,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum FeedbackCategory {
+    Bug,
+    Feature,
+    Feedback,
+}
+
+impl FeedbackCategory {
+    pub const ALL: [Self; 3] = [Self::Bug, Self::Feature, Self::Feedback];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bug => "Bug",
+            Self::Feature => "Feature",
+            Self::Feedback => "Feedback",
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum FeedbackFocus {
+    Title,
+    Details,
+}
+
+#[derive(Clone, Debug)]
+pub struct FeedbackModalState {
+    pub category: FeedbackCategory,
+    pub title: TextInputState,
+    pub details: TextInputState,
+    pub focus: FeedbackFocus,
+    pub submitting: bool,
+    pub err: Option<String>,
+}
+
+impl FeedbackModalState {
+    pub fn new() -> Self {
+        Self {
+            category: FeedbackCategory::Feedback,
+            title: TextInputState::single_line(),
+            details: TextInputState::multiline(String::new()),
+            focus: FeedbackFocus::Title,
+            submitting: false,
+            err: None,
+        }
+    }
+
+    pub fn active_input_mut(&mut self) -> &mut TextInputState {
+        match self.focus {
+            FeedbackFocus::Title => &mut self.title,
+            FeedbackFocus::Details => &mut self.details,
+        }
+    }
+}
+
+impl Default for FeedbackModalState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -938,6 +1002,22 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             });
         }
     }
+    actions.push(PaletteItem {
+        section: "Sup",
+        label: "Send feedback (create issue in superultrainc/sup)…".into(),
+        shortcut: "",
+        action: PaletteAction::OpenFeedback,
+    });
+    actions.push(PaletteItem {
+        section: "Sup",
+        label: if app.sup_starred {
+            "Starred superultrainc/sup ★ (open on GitHub)".into()
+        } else {
+            "Star superultrainc/sup on GitHub ★".into()
+        },
+        shortcut: "",
+        action: PaletteAction::StarSupRepo,
+    });
     actions.push(PaletteItem {
         section: "General",
         label: "Refresh".into(),
@@ -3126,6 +3206,386 @@ pub fn render_font_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
             this.cancel_font_modal(cx);
         }))
         .child(card_el)
+        .into_any_element()
+}
+
+pub fn render_feedback_modal(
+    app: &SupApp,
+    fm: &FeedbackModalState,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let t = current_theme();
+    let animate = !crate::theme::is_screenshot_mode();
+    let pill = t.glass_green_pill();
+    let title_focused = fm.focus == FeedbackFocus::Title;
+    let details_focused = fm.focus == FeedbackFocus::Details;
+    let starred = app.sup_starred;
+    let starring = app.sup_starring;
+
+    let mut cat_row = div().flex().items_center().gap_1p5();
+    for cat in FeedbackCategory::ALL {
+        let active = fm.category == cat;
+        cat_row = cat_row.child(
+            div()
+                .id(SharedString::from(format!("fb-cat-{}", cat.label())))
+                .relative()
+                .cursor_pointer()
+                .h(px(26.0))
+                .px_3()
+                .rounded(px(13.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if active { t.text_bright } else { t.muted })
+                .when(active, |s| {
+                    s.shadow(t.pill_shadow()).child(squircle_surface(
+                        13.0,
+                        t.pill_active_bg(),
+                        t.border_strong,
+                        None,
+                    ))
+                })
+                .when(!active, |s| {
+                    s.child(squircle_surface(13.0, t.chrome_surface(), t.border, None))
+                        .hover(move |h| h.bg(t.surface_hover).text_color(t.text_bright))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(m) = this.feedback_modal.as_mut() {
+                        m.category = cat;
+                        cx.notify();
+                    }
+                }))
+                .child(cat.label()),
+        );
+    }
+
+    let star_btn = div()
+        .id("fb-star-sup-btn")
+        .relative()
+        .cursor_pointer()
+        .h(px(28.0))
+        .px_3()
+        .rounded(px(14.0))
+        .shadow(t.pill_shadow())
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .text_xs()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(if starred { t.amber } else { t.text_secondary })
+        .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.star_sup_repo(cx);
+        }))
+        .child(squircle_surface(14.0, t.control_bg(), t.border, None))
+        .child(if starring {
+            spinner_icon("fb-star-spin", 12.0, t.amber).into_any_element()
+        } else {
+            star_icon(12.5, if starred { t.amber } else { t.muted }, starred).into_any_element()
+        })
+        .child(if starred { "Starred" } else { "Star Sup" });
+
+    let title_box = div()
+        .id("fb-title-input")
+        .relative()
+        .w_full()
+        .h(px(36.0))
+        .px_3p5()
+        .rounded(px(12.0))
+        .cursor(gpui::CursorStyle::IBeam)
+        .flex()
+        .items_center()
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                if let Some(m) = this.feedback_modal.as_mut() {
+                    m.focus = FeedbackFocus::Title;
+                    cx.notify();
+                }
+            }),
+        )
+        .child(squircle_surface(
+            12.0,
+            t.chrome_surface(),
+            if title_focused { t.accent } else { t.border },
+            None,
+        ))
+        .child(if title_focused {
+            render_single_line_input(
+                &fm.title,
+                "fb-title-caret",
+                "Short summary…",
+                px(13.0),
+                15.0,
+                t.text_bright,
+                t.faint,
+                t.accent,
+            )
+        } else if fm.title.text.is_empty() {
+            div()
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .text_color(t.faint)
+                .child("Short summary…")
+                .into_any_element()
+        } else {
+            div()
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .text_color(t.text_bright)
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(fm.title.text.clone())
+                .into_any_element()
+        });
+
+    let details_box = div()
+        .id("fb-details-input")
+        .relative()
+        .w_full()
+        .min_h(px(128.0))
+        .max_h(px(220.0))
+        .p_3p5()
+        .rounded(px(12.0))
+        .cursor(gpui::CursorStyle::IBeam)
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                if let Some(m) = this.feedback_modal.as_mut() {
+                    m.focus = FeedbackFocus::Details;
+                    cx.notify();
+                }
+            }),
+        )
+        .child(squircle_surface(
+            12.0,
+            t.chrome_surface(),
+            if details_focused { t.accent } else { t.border },
+            None,
+        ))
+        .child(if details_focused {
+            render_multiline_input(
+                &fm.details,
+                "fb-details-caret",
+                "What happened, or what would make Sup better?",
+                px(13.0),
+                px(20.0),
+                15.5,
+                t.text_bright,
+                t.faint,
+                t.accent,
+            )
+        } else if fm.details.text.is_empty() {
+            div()
+                .text_size(px(13.0))
+                .line_height(px(20.0))
+                .text_color(t.faint)
+                .child("What happened, or what would make Sup better?")
+                .into_any_element()
+        } else {
+            div()
+                .text_size(px(13.0))
+                .line_height(px(20.0))
+                .text_color(t.text_bright)
+                .child(fm.details.text.clone())
+                .into_any_element()
+        });
+
+    let card = div()
+        .id("feedback-card")
+        .relative()
+        .on_click(|_, _, _| {})
+        .w(px(540.0))
+        .rounded(px(22.0))
+        .shadow(modal_shadow())
+        .flex()
+        .flex_col()
+        .child(squircle_surface(
+            22.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ))
+        .child(
+            div()
+                .px_6()
+                .pt_5()
+                .pb_3()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_size(px(15.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.text_bright)
+                                .child("Send Feedback"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(t.muted)
+                                .child("Opens an issue in superultrainc/sup with your GitHub account"),
+                        ),
+                )
+                .child(star_btn),
+        )
+        .child(
+            div()
+                .px_6()
+                .pb_4()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(cat_row)
+                .child(title_box)
+                .child(details_box)
+                .when_some(fm.err.clone(), |s, err| {
+                    s.child(div().text_xs().text_color(t.red_bright).child(err))
+                }),
+        )
+        .child(
+            div()
+                .px_6()
+                .pb_5()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_size(px(11.5)).text_color(t.faint).child("Submit"))
+                        .child(
+                            div()
+                                .relative()
+                                .h(px(17.0))
+                                .px(px(5.0))
+                                .rounded(px(5.0))
+                                .shadow(t.keycap_shadow())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(squircle_surface(
+                                    5.0,
+                                    t.keycap_fill(),
+                                    t.keycap_border(),
+                                    None,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(t.muted)
+                                        .child("⌘↩"),
+                                ),
+                        )
+                        .child(div().text_size(px(11.0)).text_color(t.faint).child("· Tab next field")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("fb-cancel")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(t.control_bg())
+                                .border_1()
+                                .border_color(t.border)
+                                .shadow(t.pill_shadow())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
+                                .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.feedback_modal = None;
+                                    cx.notify();
+                                }))
+                                .child("Cancel"),
+                        )
+                        .child(
+                            div()
+                                .id("fb-submit")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(pill.fill)
+                                .border_1()
+                                .border_color(pill.border)
+                                .shadow(pill.shadow)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap_1p5()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(pill.fg)
+                                .hover(move |s| s.bg(pill.hover_overlay))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.submit_feedback(cx);
+                                }))
+                                .when(fm.submitting, |s| {
+                                    s.child(spinner_icon("fb-submit-spin", 12.0, pill.fg))
+                                })
+                                .child(if fm.submitting {
+                                    "Submitting…"
+                                } else {
+                                    "Submit Issue"
+                                }),
+                        ),
+                ),
+        );
+
+    div()
+        .id("feedback-backdrop")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .bg(t.modal_backdrop())
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.feedback_modal = None;
+            cx.notify();
+        }))
+        .child(if animate {
+            card.with_spring(
+                "feedback-modal-pop",
+                SpringAnimation::new(SpringConfig::new(460.0, 32.0, 1.0))
+                    .to(1.0_f32)
+                    .from(0.0_f32)
+                    .with_epsilon(0.005),
+                |this, p| {
+                    let prog = p.clamp(0.0, 1.0);
+                    this.mt(px(-10.0 * (1.0 - prog))).opacity(prog)
+                },
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        })
         .into_any_element()
 }
 

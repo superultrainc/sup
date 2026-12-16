@@ -4,7 +4,7 @@ set -euo pipefail
 # Build and assemble Sup.app for macOS.
 # Usage:
 #   gpui/scripts/bundle-macos.sh [--skip-build] [--out /path/to/Sup.app] \
-#     [--version 0.1.0] [--sign-identity "-"] [--no-sign]
+#     [--version 0.3.0] [--sign-identity "-"] [--no-sign]
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 GPUI_DIR="$ROOT_DIR/gpui"

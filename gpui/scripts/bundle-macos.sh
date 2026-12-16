@@ -37,7 +37,28 @@ cp "$GPUI_DIR/macos/Info.plist" "$STAGE/Contents/Info.plist"
 printf 'APPL????' > "$STAGE/Contents/PkgInfo"
 cp "$BIN" "$STAGE/Contents/MacOS/sup-gpui"
 chmod +x "$STAGE/Contents/MacOS/sup-gpui"
-cp "$GPUI_DIR/assets/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
+
+# Compile Apple Icon Composer Liquid Glass icon (Assets.car + AppIcon.icns) when actool is available
+if command -v xcrun >/dev/null 2>&1 && xcrun --find actool >/dev/null 2>&1 && [[ -d "$GPUI_DIR/macos/AppIcon.icon" ]]; then
+  xcrun actool "$GPUI_DIR/macos/AppIcon.icon" \
+    --compile "$STAGE/Contents/Resources" \
+    --output-format human-readable-text \
+    --errors \
+    --output-partial-info-plist "$STAGE/Contents/Resources/.actool-partial.plist" \
+    --app-icon AppIcon \
+    --include-all-app-icons \
+    --enable-on-demand-resources NO \
+    --development-region en \
+    --target-device mac \
+    --minimum-deployment-target 13.0 \
+    --platform macosx >/dev/null
+  rm -f "$STAGE/Contents/Resources/.actool-partial.plist"
+else
+  cp "$GPUI_DIR/assets/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
+  if [[ -f "$GPUI_DIR/assets/Assets.car" ]]; then
+    cp "$GPUI_DIR/assets/Assets.car" "$STAGE/Contents/Resources/Assets.car"
+  fi
+fi
 
 codesign --force --deep --sign - "$STAGE"
 

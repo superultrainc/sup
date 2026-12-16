@@ -71,23 +71,26 @@ pub fn set_match_theme(enabled: bool) {
     if let Ok(mut last) = last_applied_key().write() {
         last.clear();
     }
-    sync_app_icon_to_theme();
+    sync_app_icon_to_theme(true);
 }
 
-/// Called once at app launch to apply the themed (or neutral Machined Titanium) Dock icon.
+/// Called once at app launch to apply the themed (or neutral Machined Titanium) Dock + bundle icon.
 pub fn init_app_icon() {
-    sync_app_icon_to_theme();
+    sync_app_icon_to_theme(true);
 }
 
-/// Updates the live macOS Dock / running application icon to match the active Rex theme
-/// (or restores neutral Machined Titanium when theme matching is turned off).
-pub fn sync_app_icon_to_theme() {
+/// Updates the live macOS Dock icon to match the active Rex theme (or restores neutral Machined
+/// Titanium when theme matching is turned off). When `sync_bundle` is `true` (on launch, theme
+/// commit, or toggle — skipped during rapid Theme Picker arrow previews), also syncs the `.app`
+/// bundle's Finder/Spotlight/Cmd+Tab icon via `NSWorkspace.setIcon` so third-party switchers
+/// like Ultra stay 100% in sync with the Dock icon.
+pub fn sync_app_icon_to_theme(sync_bundle: bool) {
     let enabled = match_theme_enabled();
     let theme = current_theme();
     let desired_key = if enabled {
-        format!("theme:{}", theme.id)
+        format!("theme:{}:{sync_bundle}", theme.id)
     } else {
-        "neutral".to_string()
+        format!("neutral:{sync_bundle}")
     };
 
     if let Ok(last) = last_applied_key().read()
@@ -98,9 +101,9 @@ pub fn sync_app_icon_to_theme() {
 
     if enabled {
         let png = render_themed_icon_png(&theme);
-        apply_platform_icon_png(&png, true);
+        apply_platform_icon_png(&png, true, sync_bundle);
     } else {
-        apply_platform_icon_png(APP_ICON_PNG, false);
+        apply_platform_icon_png(APP_ICON_PNG, false, sync_bundle);
     }
 
     if let Ok(mut last) = last_applied_key().write() {
@@ -286,25 +289,35 @@ pub fn render_themed_icon_png(theme: &Theme) -> Vec<u8> {
 }
 
 #[cfg(target_os = "macos")]
-fn apply_platform_icon_png(png_bytes: &[u8], themed: bool) {
+fn apply_platform_icon_png(png_bytes: &[u8], themed: bool, sync_bundle: bool) {
     use objc2::AnyThread;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_app_kit::{NSApplication, NSImage, NSWorkspace, NSWorkspaceIconCreationOptions};
     use objc2_foundation::{NSBundle, NSData};
 
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     let app = NSApplication::sharedApplication(mtm);
-    let in_bundle = NSBundle::mainBundle().bundlePath().to_string().ends_with(".app");
+    let bundle_path = NSBundle::mainBundle().bundlePath();
+    let in_bundle = bundle_path.to_string().ends_with(".app");
 
-    // When theme matching is disabled inside a signed `.app` bundle, clear any runtime override
-    // so macOS natively renders the neutral Machined Titanium `Contents/Resources/AppIcon.icns`.
+    // When theme matching is disabled inside an `.app` bundle, clear both the runtime Dock
+    // override and any custom bundle `Icon\r` so macOS renders neutral Machined Titanium.
     if !themed && in_bundle {
         unsafe {
             app.setApplicationIconImage(None);
         }
         app.dockTile().display();
+        if sync_bundle {
+            let ws = NSWorkspace::sharedWorkspace();
+            ws.setIcon_forFile_options(
+                None,
+                &bundle_path,
+                NSWorkspaceIconCreationOptions::empty(),
+            );
+            ws.noteFileSystemChanged_(&bundle_path);
+        }
         return;
     }
 
@@ -314,11 +327,24 @@ fn apply_platform_icon_png(png_bytes: &[u8], themed: bool) {
             app.setApplicationIconImage(Some(&image));
         }
         app.dockTile().display();
+
+        // Sync the `.app` bundle's Finder/Spotlight icon on launch & theme commit so Cmd+Tab
+        // switchers like Ultra (which read `NSWorkspace.iconForFile:` / watch `Icon\r`) show
+        // the exact same themed icon as the Dock.
+        if sync_bundle && in_bundle {
+            let ws = NSWorkspace::sharedWorkspace();
+            ws.setIcon_forFile_options(
+                Some(&image),
+                &bundle_path,
+                NSWorkspaceIconCreationOptions::empty(),
+            );
+            ws.noteFileSystemChanged_(&bundle_path);
+        }
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn apply_platform_icon_png(_png_bytes: &[u8], _themed: bool) {}
+fn apply_platform_icon_png(_png_bytes: &[u8], _themed: bool, _sync_bundle: bool) {}
 
 #[cfg(test)]
 mod tests {

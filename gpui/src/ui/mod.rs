@@ -3023,7 +3023,7 @@ impl SupApp {
                 }
             }
             crate::macos_app::sync_native_window_materials();
-            crate::app_icon::sync_app_icon_to_theme();
+            crate::app_icon::sync_app_icon_to_theme(close_modal);
             if close_modal {
                 self.theme_modal = None;
             }
@@ -3034,6 +3034,7 @@ impl SupApp {
     pub fn cancel_theme_modal(&mut self, cx: &mut Context<Self>) {
         if let Some(tm) = self.theme_modal.take() {
             self.apply_rex_theme(&tm.previous_id, false, cx);
+            crate::app_icon::sync_app_icon_to_theme(true);
         }
         cx.notify();
     }

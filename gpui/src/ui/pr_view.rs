@@ -13,7 +13,7 @@ use gpui::{
 
 use crate::assets::{
     arrow_left_icon, check_icon, chevron_down_icon, expand_icon, github_icon, spinner_icon,
-    x_icon,
+    sup_logo_embossed, x_icon,
 };
 use crate::diffparse::DiffFile;
 use crate::images::{ImageEntry, clean_body};
@@ -816,8 +816,22 @@ fn render_pr_header(
         );
 
     let is_glass = crate::theme::current_material().is_glass();
+    // Center: dark-debossed Sup logo locked dead-center in the window titlebar (matches list view)
+    let center_logo = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .mt(px(1.5))
+                .child(sup_logo_embossed(31.0, t.is_dark, is_glass, t.text_bright)),
+        );
+
     // Top utility bar shares the exact 50px invisible titlebar geometry as the PR list screen
     let top_row = div()
+        .relative()
         .w_full()
         .h(px(50.0))
         .pl(px(94.0))
@@ -828,15 +842,19 @@ fn render_pr_header(
         .items_center()
         .justify_between()
         .gap_3()
+        .child(center_logo)
         .child(
             div()
+                .relative()
                 .flex()
                 .items_center()
                 .gap_2()
                 .min_w_0()
+                .max_w(px(360.0))
                 .child(
                     div()
                         .id("pr-back-btn")
+                        .flex_none()
                         .cursor_pointer()
                         .w(px(28.0))
                         .h(px(28.0))
@@ -855,8 +873,13 @@ fn render_pr_header(
                         .flex()
                         .items_center()
                         .gap_1p5()
+                        .min_w_0()
                         .child(
                             div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
                                 .text_size(px(13.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(t.muted)
@@ -864,6 +887,7 @@ fn render_pr_header(
                         )
                         .child(
                             div()
+                                .flex_none()
                                 .text_size(px(14.5))
                                 .font_family(crate::fonts::code_font_family())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -874,6 +898,7 @@ fn render_pr_header(
         )
         .child(
             div()
+                .relative()
                 .flex()
                 .items_center()
                 .gap_2()

@@ -15,7 +15,7 @@ use crate::assets::{
 };
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
-use crate::theme::{TRANSPARENT, Theme, current_theme, mix};
+use crate::theme::{TRANSPARENT, Theme, current_theme, mix, with_alpha};
 use crate::ui::SupApp;
 use crate::ui::squircle::{
     native_pane_glass, squircle_border, squircle_fill, squircle_surface, squircle_surface_clipped,
@@ -570,22 +570,48 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
 
     // Filter bar (anchored at top right — ONE persistent continuous-squircle spring capsule so
     // clicking, pressing `/`, and pressing `⌘F` all react identically with smooth spring width!)
-    // Cap cleanly short of the centered Sup logo (`win_w / 2 - 72pt`).
+    // Cap cleanly short of the centered Sup logo (`win_w / 2 - 76pt`).
+    let clean_chip_label = |raw: &str| -> String {
+        if let Some((main, count)) = raw.rsplit_once(" (")
+            && count.ends_with(')')
+        {
+            main.to_string()
+        } else {
+            raw.to_string()
+        }
+    };
+
+    let status_chip_info = |raw: &str| -> Option<(&'static str, StatusKind)> {
+        match raw.to_ascii_lowercase().as_str() {
+            "approved" => Some(("Approved", StatusKind::Approved)),
+            "denied" => Some(("Denied", StatusKind::Denied)),
+            "review" => Some(("Review", StatusKind::Review)),
+            "commented" => Some(("Commented", StatusKind::Commented)),
+            "open" => Some(("Open", StatusKind::Open)),
+            "draft" => Some(("Draft", StatusKind::Draft)),
+            _ => None,
+        }
+    };
+
     let max_search_w = ((win_w * 0.5) - 76.0).clamp(240.0, 520.0);
     let search_target_w: f32 = if app.filter_mode {
         let typed_w = app.filter_input.text.chars().count() as f32 * 7.6 + 98.0;
         typed_w.clamp(276.0, max_search_w)
     } else if !extra_filters.is_empty() {
-        // Dynamically size capsule to fit all active filter chips cleanly with zero cutoff
+        // Dynamically size capsule to fit all sleek borderless filter chips cleanly with zero cutoff
         let mut chips_w = 0.0_f32;
-        for (idx, label) in extra_filters.iter().enumerate() {
+        for (idx, raw) in extra_filters.iter().enumerate() {
             if idx > 0 {
-                chips_w += 6.0; // gap_1p5
+                chips_w += 5.0; // gap
             }
-            let has_count = label.rsplit_once(" (").is_some_and(|(_, c)| c.ends_with(')'));
-            chips_w += 22.0 + label.chars().count() as f32 * 7.5 + if has_count { 4.0 } else { 0.0 };
+            let display = if let Some((lbl, _)) = status_chip_info(raw) {
+                lbl.len()
+            } else {
+                clean_chip_label(raw).chars().count()
+            };
+            chips_w += 18.0 + display as f32 * 7.1;
         }
-        (chips_w + 72.0).clamp(228.0, max_search_w)
+        (chips_w + 68.0).clamp(228.0, max_search_w)
     } else {
         228.0
     };
@@ -594,84 +620,136 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
         let query_text = render_single_line_input(
             &app.filter_input,
             "search-caret",
-            "title, #repo, @reviewer…",
-            px(12.0),
-            14.0,
+            "Search PRs, #repo, @reviewer…",
+            px(12.5),
+            14.5,
             t.text_bright,
             t.faint,
             t.accent,
         );
 
+        let right_ctrl: AnyElement = if !app.filter_input.is_empty() {
+            div()
+                .id("clear-search-typing")
+                .cursor_pointer()
+                .size(px(20.0))
+                .rounded_full()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(move |s| s.bg(t.pill_active_bg()))
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.filter_input.clear();
+                    this.filter.filter_text.clear();
+                    this.apply_filter(false);
+                    cx.notify();
+                }))
+                .child(x_icon(10.0, t.muted))
+                .into_any_element()
+        } else {
+            div()
+                .relative()
+                .h(px(18.0))
+                .px(px(5.0))
+                .rounded(px(5.5))
+                .opacity(0.78)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(squircle_surface(
+                    5.5,
+                    t.keycap_fill(),
+                    t.keycap_border(),
+                    None,
+                ))
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .line_height(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.muted)
+                        .child("Esc"),
+                )
+                .into_any_element()
+        };
+
         div()
             .relative()
             .size_full()
-            .pl_3p5()
-            .pr_2()
+            .pl(px(11.0))
+            .pr(px(6.0))
             .cursor(gpui::CursorStyle::IBeam)
             .flex()
             .items_center()
             .justify_between()
             .gap_2()
-            .child(search_icon(12.0, t.text_secondary))
+            .child(search_icon(12.5, t.text_secondary))
             .child(query_text)
-            .child(
-                div()
-                    .relative()
-                    .h(px(18.0))
-                    .px(px(5.0))
-                    .rounded(px(5.5))
-                    .shadow(t.keycap_shadow())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(squircle_surface(
-                        5.5,
-                        t.keycap_fill(),
-                        t.keycap_border(),
-                        None,
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .line_height(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.muted)
-                            .child("Esc"),
-                    ),
-            )
+            .child(right_ctrl)
             .into_any_element()
     } else if !extra_filters.is_empty() {
         let mut pills = div()
             .flex()
             .items_center()
-            .gap_1p5()
+            .gap(px(5.0))
             .min_w_0()
             .overflow_hidden();
-        for label in extra_filters {
-            let mut chip = div()
-                .relative()
-                .h(px(22.0))
-                .min_w_0()
-                .flex_shrink(1.0)
-                .px_2p5()
-                .rounded(px(11.0))
-                .child(squircle_surface(
-                    11.0,
-                    t.pill_active_bg(),
-                    if is_glass { t.glass_rim } else { t.border },
-                    None,
-                ))
-                .flex()
-                .items_center()
-                .gap_1()
-                .text_xs()
-                .line_height(px(14.0))
-                .font_weight(FontWeight::MEDIUM)
-                .whitespace_nowrap();
-            if let Some((main, count)) = label.rsplit_once(" (")
-                && count.ends_with(')')
-            {
-                chip = chip
+        for raw in &extra_filters {
+            let chip: AnyElement = if let Some((status_lbl, kind)) = status_chip_info(raw) {
+                let sc = t.status_color(kind);
+                let fill = with_alpha(sc, if t.is_dark { 0.16 } else { 0.13 });
+                div()
+                    .relative()
+                    .h(px(20.0))
+                    .flex_none()
+                    .px(px(8.0))
+                    .rounded(px(10.0))
+                    .child(squircle_surface(10.0, fill, TRANSPARENT, None))
+                    .flex()
+                    .items_center()
+                    .text_size(px(11.5))
+                    .line_height(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(sc)
+                    .whitespace_nowrap()
+                    .child(status_lbl)
+                    .into_any_element()
+            } else {
+                let cleaned = clean_chip_label(&raw);
+                let (prefix, rest) = if let Some(r) = cleaned.strip_prefix('#') {
+                    (Some("#"), r.to_string())
+                } else if let Some(r) = cleaned.strip_prefix('@') {
+                    (Some("@"), r.to_string())
+                } else if let Some(r) = cleaned.strip_prefix('!') {
+                    (Some("!"), r.to_string())
+                } else {
+                    (None, cleaned)
+                };
+                let fill = if is_glass {
+                    with_alpha(t.text_bright, if t.is_dark { 0.085 } else { 0.075 })
+                } else {
+                    t.pill_active_bg()
+                };
+                div()
+                    .relative()
+                    .h(px(20.0))
+                    .min_w_0()
+                    .flex_shrink(1.0)
+                    .px(px(8.0))
+                    .rounded(px(10.0))
+                    .child(squircle_surface(10.0, fill, TRANSPARENT, None))
+                    .flex()
+                    .items_center()
+                    .text_size(px(11.5))
+                    .line_height(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .whitespace_nowrap()
+                    .when_some(prefix, |s, p| {
+                        s.child(div().flex_none().text_color(t.faint).child(p))
+                    })
                     .child(
                         div()
                             .min_w_0()
@@ -679,54 +757,37 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_color(t.text_bright)
-                            .child(main.to_string()),
+                            .child(rest),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(t.muted)
-                            .font_weight(FontWeight::NORMAL)
-                            .font_features(tabular_nums())
-                            .child(format!("({count}")),
-                    );
-            } else {
-                chip = chip.child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_color(t.text_bright)
-                        .child(label),
-                );
-            }
+                    .into_any_element()
+            };
             pills = pills.child(chip);
         }
 
         div()
             .relative()
             .size_full()
-            .pl_3()
-            .pr_1p5()
+            .pl(px(11.0))
+            .pr(px(5.0))
             .flex()
             .items_center()
             .justify_between()
-            .gap_2()
+            .gap(px(6.0))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(7.0))
                     .min_w_0()
                     .flex_1()
-                    .child(search_icon(12.0, t.text_secondary))
+                    .child(search_icon(12.5, t.muted))
                     .child(pills),
             )
             .child(
                 div()
                     .id("clear-filters")
                     .cursor_pointer()
-                    .size(px(22.0))
+                    .size(px(20.0))
                     .rounded_full()
                     .flex_none()
                     .flex()
@@ -750,14 +811,14 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
                         this.apply_filter(false);
                         cx.notify();
                     }))
-                    .child(x_icon(11.0, t.text_secondary)),
+                    .child(x_icon(10.0, t.muted)),
             )
             .into_any_element()
     } else {
         div()
             .relative()
             .size_full()
-            .pl_3p5()
+            .pl(px(11.0))
             .pr(px(6.0))
             .flex()
             .items_center()
@@ -766,16 +827,21 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(search_icon(12.0, t.muted))
-                    .child(div().text_xs().text_color(t.muted).child("Search")),
+                    .gap(px(7.0))
+                    .child(search_icon(12.5, t.faint))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(14.0))
+                            .text_color(t.muted)
+                            .child("Search"),
+                    ),
             )
             .child(
                 div()
                     .relative()
                     .size(px(18.0))
                     .rounded(px(6.0))
-                    .shadow(t.keycap_shadow())
                     .flex()
                     .items_center()
                     .justify_center()
@@ -785,18 +851,29 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
                         t.keycap_border(),
                         None,
                     ))
-                    .child(slash_key_icon(11.0, t.muted)),
+                    .child(slash_key_icon(10.5, t.muted)),
             )
             .into_any_element()
     };
 
+    let has_chips = !app.filter_mode && !extra_filters.is_empty();
     let search_fill = if app.filter_mode {
         t.control_bg()
     } else {
         t.chrome_surface()
     };
     let search_border = if app.filter_mode {
-        t.border_strong
+        if is_glass {
+            with_alpha(t.glass_rim, 0.50)
+        } else {
+            t.border_strong
+        }
+    } else if has_chips {
+        if is_glass {
+            with_alpha(t.glass_rim, 0.18)
+        } else {
+            t.border
+        }
     } else if is_glass {
         TRANSPARENT
     } else {

@@ -68,29 +68,10 @@ pub fn main_window_options(interactive: bool, cx: &mut App) -> WindowOptions {
     }
 }
 
-/// Returns true when genuine macOS 26+ `NSGlassEffectView` floating pane glass is active
-/// (Liquid Glass / Clear Glass in interactive runs — disabled in headless `SUP_SCREENSHOT`
-/// captures where AppKit does not composite behind-window views into the Metal target).
-#[cfg(target_os = "macos")]
-pub fn has_native_pane_glass() -> bool {
-    use std::sync::OnceLock;
-    static HAS_GLASS_CLASS: OnceLock<bool> = OnceLock::new();
-    static IS_SCREENSHOT: OnceLock<bool> = OnceLock::new();
-
-    if *IS_SCREENSHOT.get_or_init(|| std::env::var_os("SUP_SCREENSHOT").is_some()) {
-        return false;
-    }
-    let mat = current_material();
-    if !matches!(
-        mat.kind,
-        MaterialKind::LiquidGlass | MaterialKind::LiquidGlassClear
-    ) {
-        return false;
-    }
-    *HAS_GLASS_CLASS.get_or_init(|| objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some())
-}
-
-#[cfg(not(target_os = "macos"))]
+/// Native `NSGlassEffectView` on child panes adds macOS's milky light-gray frosted wash over
+/// dark themes (desaturating deep themes like Moss Cathedral from `[19, 26, 20]` to `[32, 38, 35]`).
+/// Instead we mount macOS's native `NSVisualEffectView` (`Sidebar` material) on the window shell
+/// and render our pixel-matched 3-layer curve-hugging Liquid Glass squircle panes directly over it.
 pub fn has_native_pane_glass() -> bool {
     false
 }
@@ -239,11 +220,8 @@ fn sync_window_material_views(
     let bounds = content_view.bounds();
     let mask = NSAutoresizingMaskOptions::ViewWidthSizable
         | NSAutoresizingMaskOptions::ViewHeightSizable;
-    let vfx_material = if theme.is_dark {
-        NSVisualEffectMaterial::HUDWindow
-    } else {
-        NSVisualEffectMaterial::UnderWindowBackground
-    };
+    // Sidebar material matches Rex's deep, even behind-window vibrancy without HUDWindow's bright sky bleed.
+    let vfx_material = NSVisualEffectMaterial::Sidebar;
 
     // 1. Bottom-most behind-window blur backdrop (frosted outer window shell, matching Rex).
     let backdrop = if let Some(existing) = find_subview_by_id(&content_view, BACKDROP_ID) {

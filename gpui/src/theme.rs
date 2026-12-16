@@ -1122,24 +1122,33 @@ impl Theme {
         self
     }
 
-    /// Translucent theme wash color for the outer window shell (applied on native `sup-shell-tint`
-    /// beneath `NSGlassEffectView` panes — matches Rex's `[39, 44, 40]` Moss Cathedral shell!).
+    /// Translucent theme wash color for the outer window shell — calibrated directly against Rex's
+    /// live Moss Cathedral side-by-side (`[29, 40, 42]` over blue sky, `[31, 42, 38]` over beach)
+    /// and Rex Light (`lum 225`) over macOS `NSVisualEffectMaterial::Sidebar`.
     pub fn shell_wash_color(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
             return self.bg;
         }
         if self.is_dark {
-            let a = (m.dark_wash_alpha + 0.08).min(0.56);
-            with_alpha(mix(self.bg, self.pill, 0.24), a)
+            let a = match m.kind {
+                MaterialKind::LiquidGlassClear => 0.62,
+                MaterialKind::FrostedGlass => 0.82,
+                _ => 0.78,
+            };
+            with_alpha(mix(self.bg, self.pill, 0.30), a)
         } else {
-            let a = (m.light_wash_alpha + 0.06).min(0.50);
-            with_alpha(mix(self.bg, hex(0xeef1f5), 0.25), a)
+            let a = match m.kind {
+                MaterialKind::LiquidGlassClear => 0.42,
+                MaterialKind::FrostedGlass => 0.66,
+                _ => 0.56,
+            };
+            with_alpha(mix(self.bg, hex(0xe8ecf1), 0.35), a)
         }
     }
 
-    /// Native `NSGlassEffectView.tintColor` for floating Liquid Glass panes (full alpha so Apple's
-    /// Liquid Glass shader genuinely tints the glass edge refraction & bevel with the active theme).
+    /// Native `NSGlassEffectView.tintColor` (retained if native child pane glass is re-enabled).
+    #[allow(dead_code)]
     pub fn pane_tint_color(&self) -> Rgba {
         if self.is_dark {
             with_alpha(mix(self.bg, self.pill, 0.26), 1.0)
@@ -1148,8 +1157,8 @@ impl Theme {
         }
     }
 
-    /// Interior theme wash embedded inside `NSGlassEffectView.contentView` calibrated to match
-    /// Rex's live Moss Cathedral pane interior (`RGB ≈ [20, 26, 20]` over `#111610` theme bg).
+    /// Interior theme wash (retained if native child pane glass is re-enabled).
+    #[allow(dead_code)]
     pub fn pane_interior_tint(&self) -> Rgba {
         let m = current_material();
         let base = if self.is_dark {
@@ -1158,19 +1167,13 @@ impl Theme {
             mix(self.bg, hex(0xffffff), 0.20)
         };
         let a = match m.kind {
-            MaterialKind::LiquidGlassClear => {
-                if self.is_dark { 0.56 } else { 0.56 }
-            }
-            _ => {
-                if self.is_dark { 0.80 } else { 0.78 }
-            }
+            MaterialKind::LiquidGlassClear => 0.56,
+            _ => if self.is_dark { 0.80 } else { 0.78 },
         };
         with_alpha(base, a)
     }
 
     /// Single translucent theme wash layered over macOS's native glass material (outer window shell).
-    /// Transparent when native `NSGlassEffectView` panes are active because `sup-shell-tint` paints
-    /// the shell wash *below* the floating glass panes so it never dulls their specular bevel.
     pub fn window_bg(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
@@ -1182,9 +1185,8 @@ impl Theme {
         self.shell_wash_color()
     }
 
-    /// Floating inset content pane background (Rex's "Glass panes blend the theme background colors"):
-    /// Transparent when native `NSGlassEffectView` panes are active so macOS renders unobstructed
-    /// Liquid Glass refraction, lensing, and specular rims directly beneath the pane's content.
+    /// Floating inset content pane background — calibrated directly against Rex's live Moss Cathedral
+    /// side-by-side (`[17..20, 26..27, 20..21]`) and Rex Light (`lum 245.6`).
     pub fn pane_bg(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
@@ -1194,21 +1196,19 @@ impl Theme {
             return TRANSPARENT;
         }
         let base = if self.is_dark {
-            self.bg
+            mix(self.bg, self.pill, 0.08)
         } else {
-            // Crisp bright near-white frosted pane (~#F6F7FA) floating cleanly above the #E3E8EE shell,
-            // while pure #FFFFFF selected rows lift cleanly off the pane.
-            mix(self.bg, hex(0xf6f7fa), 0.85)
+            mix(self.bg, hex(0xffffff), 0.25)
         };
         let a = match m.kind {
             MaterialKind::LiquidGlassClear => {
-                if self.is_dark { 0.64 } else { 0.80 }
+                if self.is_dark { 0.76 } else { 0.78 }
             }
             MaterialKind::FrostedGlass => {
-                if self.is_dark { 0.80 } else { 0.90 }
+                if self.is_dark { 0.92 } else { 0.92 }
             }
             _ => {
-                if self.is_dark { 0.78 } else { 0.88 }
+                if self.is_dark { 0.90 } else { 0.90 }
             }
         };
         with_alpha(base, a)
@@ -1220,9 +1220,9 @@ impl Theme {
             return TRANSPARENT;
         }
         if self.is_dark {
-            with_alpha(hex(0x000000), 0.44)
+            with_alpha(hex(0x000000), 0.54)
         } else {
-            with_alpha(hex(0x000000), 0.075)
+            with_alpha(hex(0x000000), 0.08)
         }
     }
 
@@ -1242,9 +1242,9 @@ impl Theme {
     /// Rex's 1pt top/bottom specular rim color (paired symmetrically on top & bottom continuous shoulders).
     pub fn pane_top_highlight(&self) -> Rgba {
         if self.is_dark {
-            with_alpha(mix(hex(0xffffff), self.text, 0.45), 0.185)
+            with_alpha(mix(hex(0xffffff), self.text, 0.45), 0.165)
         } else {
-            with_alpha(hex(0xffffff), 0.94)
+            with_alpha(hex(0xffffff), 0.96)
         }
     }
 
@@ -1254,40 +1254,31 @@ impl Theme {
             return None;
         }
         if self.is_dark {
-            Some(with_alpha(mix(hex(0xffffff), self.text, 0.45), 0.075))
+            Some(with_alpha(mix(hex(0xffffff), self.text, 0.45), 0.072))
         } else {
             Some(with_alpha(hex(0xffffff), 0.78))
         }
     }
 
-    /// Rex-calibrated contact + ambient outer shadow grounding floating glass panes.
+    /// Strictly downward subtle grounding shadow under floating glass panes (zero upward halo above the pane).
     pub fn pane_drop_shadow(&self) -> Vec<gpui::BoxShadow> {
         let m = current_material();
         if !m.is_glass() || crate::macos_app::has_native_pane_glass() {
             return Vec::new();
         }
         if self.is_dark {
-            vec![
-                gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 0.0, 0.34),
-                    offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
-                    blur_radius: gpui::px(4.0),
-                    spread_radius: gpui::px(0.0),
-                    inset: false,
-                },
-                gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 0.0, 0.16),
-                    offset: gpui::point(gpui::px(0.0), gpui::px(4.0)),
-                    blur_radius: gpui::px(12.0),
-                    spread_radius: gpui::px(0.0),
-                    inset: false,
-                },
-            ]
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.24),
+                offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
+                blur_radius: gpui::px(5.0),
+                spread_radius: gpui::px(0.0),
+                inset: false,
+            }]
         } else {
             vec![gpui::BoxShadow {
                 color: gpui::hsla(0.0, 0.0, 0.0, 0.06),
                 offset: gpui::point(gpui::px(0.0), gpui::px(1.5)),
-                blur_radius: gpui::px(6.0),
+                blur_radius: gpui::px(5.0),
                 spread_radius: gpui::px(0.0),
                 inset: false,
             }]

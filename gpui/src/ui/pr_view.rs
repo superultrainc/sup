@@ -392,24 +392,30 @@ pub fn render_preview_pane(
                                 .flex()
                                 .items_center()
                                 .gap_2()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
                                 .text_xs()
                                 .child(
                                     div()
+                                        .flex_none()
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(status_fg)
                                         .child(kind.label()),
                                 )
-                                .child(div().text_color(t.faint).child("·"))
+                                .child(div().flex_none().text_color(t.faint).child("·"))
                                 .child(
                                     div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
                                         .text_color(t.muted)
-                                        .child(format!("{} #{}", pr.slug(), pr.number)),
-                                )
-                                .child(div().text_color(t.faint).child("·"))
-                                .child(
-                                    div()
-                                        .text_color(t.faint)
-                                        .child(pr.author_login().to_string()),
+                                        .child(format!(
+                                            "{} #{} · {}",
+                                            pr.slug(),
+                                            pr.number,
+                                            pr.author_login()
+                                        )),
                                 ),
                         )
                         .child(

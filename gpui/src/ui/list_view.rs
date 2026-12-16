@@ -1012,6 +1012,7 @@ fn render_table_header(
         .w_full()
         .h(if is_glass { px(28.0) } else { px(34.0) })
         .px(px(24.0))
+        .overflow_hidden()
         .flex()
         .flex_row()
         .items_center()

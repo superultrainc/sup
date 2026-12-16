@@ -1471,10 +1471,7 @@ impl SupApp {
             let key = job.key.clone();
             let dl = job.download_url.clone();
             cx.spawn(async move |this, cx| {
-                let res = cx
-                    .background_executor()
-                    .spawn(async move { load_render_image(&key, &dl) })
-                    .await;
+                let res = run_blocking(move || load_render_image(&key, &dl)).await;
                 let _ = this.update(cx, |app, cx| {
                     let entry = match res {
                         Ok(loaded) => ImageEntry::Ready(loaded),
@@ -2796,6 +2793,9 @@ impl SupApp {
                     } else {
                         self.ensure_patch_parsed(&key, cx);
                     }
+                }
+                if let Some(d) = self.detail.as_ref().and_then(|v| v.detail.clone()) {
+                    self.queue_images(&d, false, cx);
                 }
             }
             crate::macos_app::sync_native_window_materials();

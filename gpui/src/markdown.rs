@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::images::{clean_body, find_images};
+use regex::Regex;
+
+use crate::images::{clean_body, find_images, resolve_picture_tags};
 
 #[derive(Clone, Debug)]
 pub struct ParsedMarkdown {
@@ -12,10 +14,12 @@ pub struct ParsedMarkdown {
     pub has_images: bool,
     raw_len: usize,
     raw_head: u64,
+    is_dark: bool,
 }
 
-fn fast_str_hash(s: &str) -> u64 {
+fn fast_str_hash(s: &str, salt: u64) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    salt.hash(&mut h);
     s.hash(&mut h);
     h.finish()
 }
@@ -35,23 +39,26 @@ fn head_sig(s: &str) -> u64 {
 /// Cached markdown block parser — eliminates per-frame regex & markdown reparsing during 120Hz slides/scrolls.
 pub fn parse_markdown_cached(raw: &str) -> Arc<ParsedMarkdown> {
     static CACHE: OnceLock<Mutex<HashMap<u64, Arc<ParsedMarkdown>>>> = OnceLock::new();
-    let key = fast_str_hash(raw);
+    let is_dark = crate::theme::current_theme().is_dark;
+    let key = fast_str_hash(raw, is_dark as u64);
     let hsig = head_sig(raw);
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::with_capacity(128)));
     if let Ok(guard) = cache.lock()
         && let Some(hit) = guard.get(&key)
         && hit.raw_len == raw.len()
         && hit.raw_head == hsig
+        && hit.is_dark == is_dark
     {
         return hit.clone();
     }
-    let blocks = parse_markdown(raw);
+    let blocks = parse_markdown_with_theme(raw, is_dark);
     let has_images = blocks.iter().any(|b| matches!(b, MdBlock::Image { .. }));
     let entry = Arc::new(ParsedMarkdown {
         blocks,
         has_images,
         raw_len: raw.len(),
         raw_head: hsig,
+        is_dark,
     });
     if let Ok(mut guard) = cache.lock() {
         if guard.len() >= 256 {
@@ -62,7 +69,7 @@ pub fn parse_markdown_cached(raw: &str) -> Arc<ParsedMarkdown> {
     entry
 }
 
-/// Cached inline markdown parser — avoids re-tokenizing bold/italic/code/link spans every render frame.
+/// Cached inline markdown parser — avoids re-tokenizing bold/italic/code/link/image spans every render frame.
 pub fn parse_inline_cached(raw: &str) -> Arc<Vec<InlineSpan>> {
     struct InlineEntry {
         spans: Arc<Vec<InlineSpan>>,
@@ -70,7 +77,7 @@ pub fn parse_inline_cached(raw: &str) -> Arc<Vec<InlineSpan>> {
         raw_head: u64,
     }
     static CACHE: OnceLock<Mutex<HashMap<u64, InlineEntry>>> = OnceLock::new();
-    let key = fast_str_hash(raw);
+    let key = fast_str_hash(raw, 0);
     let hsig = head_sig(raw);
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::with_capacity(256)));
     if let Ok(guard) = cache.lock()
@@ -131,17 +138,178 @@ pub enum InlineSpan {
     Code(String),
     Bold(String),
     Italic(String),
-    Link { label: String, url: String },
+    Link {
+        label: String,
+        url: String,
+    },
+    Image {
+        url: String,
+        alt: String,
+        width: Option<u32>,
+    },
 }
 
+fn html_anchor_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#"(?is)<a\b[^>]*\bhref\s*=\s*["']([^"']*)["'][^>]*>(.*?)</a>"#).unwrap()
+    })
+}
+
+fn html_heading_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<h([1-6])\b[^>]*>(.*?)</h[1-6]>").unwrap())
+}
+
+fn html_summary_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<summary\b[^>]*>(.*?)</summary>").unwrap())
+}
+
+fn html_details_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)</?details\b[^>]*>").unwrap())
+}
+
+fn html_br_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<br\s*/?>").unwrap())
+}
+
+fn html_bold_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<(?:b|strong)\b[^>]*>(.*?)</(?:b|strong)>").unwrap())
+}
+
+fn html_italic_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<(?:i|em)\b[^>]*>(.*?)</(?:i|em)>").unwrap())
+}
+
+fn html_code_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<code\b[^>]*>(.*?)</code>").unwrap())
+}
+
+fn html_wrapper_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?is)</?(?:sub|sup|p|div|span|small|center|section|article|header|footer|a)\b[^>]*>")
+            .unwrap()
+    })
+}
+
+fn decode_html_entities(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    s.replace("&nbsp;", " ")
+        .replace("&#160;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+}
+
+/// Normalizes common GitHub/bot HTML (`<picture>`, `<h2>`, `<details>`, `<summary>`,
+/// `<a href>`, `<sub>`, `&nbsp;`) outside fenced code blocks into clean markdown + `<img>`.
+fn normalize_github_html_segment(seg: &str, is_dark: bool) -> String {
+    if !seg.contains('<') && !seg.contains('&') {
+        return seg.to_string();
+    }
+    let s = resolve_picture_tags(seg, is_dark);
+    let s = html_details_re().replace_all(&s, "\n\n");
+    let s = html_summary_re().replace_all(&s, |c: &regex::Captures| {
+        let inner = c.get(1).map(|m| m.as_str()).unwrap_or("").trim();
+        if inner.is_empty() {
+            String::new()
+        } else if inner.contains("<h") || inner.contains("<H") {
+            format!("\n\n{inner}\n\n")
+        } else {
+            format!("\n\n### {inner}\n\n")
+        }
+    });
+    let s = html_heading_re().replace_all(&s, |c: &regex::Captures| {
+        let lvl = c
+            .get(1)
+            .and_then(|m| m.as_str().parse::<usize>().ok())
+            .unwrap_or(2)
+            .clamp(1, 6);
+        let inner = c.get(2).map(|m| m.as_str()).unwrap_or("").trim();
+        let hashes = "#".repeat(lvl);
+        format!("\n\n{hashes} {inner}\n\n")
+    });
+    let s = html_anchor_re().replace_all(&s, |c: &regex::Captures| {
+        let href = c.get(1).map(|m| m.as_str()).unwrap_or("").trim();
+        let inner = c.get(2).map(|m| m.as_str()).unwrap_or("").trim();
+        if inner.is_empty() {
+            return String::new();
+        }
+        // Linked image/badge: keep the image directly (don't dump giant href URLs)
+        if inner.contains("<img") || inner.contains("<IMG") || inner.contains("![") {
+            return format!(" {inner} ");
+        }
+        if href.is_empty() {
+            inner.to_string()
+        } else {
+            format!("[{inner}]({href})")
+        }
+    });
+    let s = html_bold_re().replace_all(&s, "**$1**");
+    let s = html_italic_re().replace_all(&s, "*$1*");
+    let s = html_code_re().replace_all(&s, "`$1`");
+    let s = html_br_re().replace_all(&s, "\n");
+    let s = html_wrapper_re().replace_all(&s, "");
+    decode_html_entities(&s)
+}
+
+fn normalize_github_html(raw: &str, is_dark: bool) -> String {
+    if !raw.contains('<') && !raw.contains('&') {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut in_fence = false;
+    let mut buf = String::new();
+    for line in raw.split_inclusive('\n') {
+        let is_fence = line.trim_start().starts_with("```");
+        if is_fence {
+            if !in_fence {
+                out.push_str(&normalize_github_html_segment(&buf, is_dark));
+                buf.clear();
+                in_fence = true;
+                out.push_str(line);
+            } else {
+                in_fence = false;
+                out.push_str(line);
+            }
+        } else if in_fence {
+            out.push_str(line);
+        } else {
+            buf.push_str(line);
+        }
+    }
+    if !buf.is_empty() {
+        out.push_str(&normalize_github_html_segment(&buf, is_dark));
+    }
+    out
+}
+
+#[allow(dead_code)]
 pub fn parse_markdown(raw: &str) -> Vec<MdBlock> {
+    parse_markdown_with_theme(raw, true)
+}
+
+pub fn parse_markdown_with_theme(raw: &str, is_dark: bool) -> Vec<MdBlock> {
     let cleaned = clean_body(raw);
     if cleaned.is_empty() {
         return Vec::new();
     }
+    let normalized = normalize_github_html(&cleaned, is_dark);
 
     let mut blocks = Vec::new();
-    let lines: Vec<&str> = cleaned.lines().collect();
+    let lines: Vec<&str> = normalized.lines().collect();
     let mut i = 0;
 
     while i < lines.len() {
@@ -201,30 +369,33 @@ pub fn parse_markdown(raw: &str) -> Vec<MdBlock> {
             continue;
         }
 
-        // Bullet / task list item
+        // Bullet / task list item (inline badges/images stay inline!)
         if let Some((checked, text)) = parse_bullet(trimmed) {
-            push_text_with_images(&mut blocks, text, |t| MdBlock::Bullet {
-                text: t,
-                checked,
-            });
+            if is_image_only_line(text) {
+                push_image_blocks(&mut blocks, text);
+            } else {
+                blocks.push(MdBlock::Bullet {
+                    text: text.trim().to_string(),
+                    checked,
+                });
+            }
             i += 1;
             continue;
         }
 
-        // Numbered list item
+        // Numbered list item (inline badges/images stay inline!)
         if let Some((marker, text)) = parse_numbered(trimmed) {
             blocks.push(MdBlock::Numbered {
                 marker,
-                text: text.to_string(),
+                text: text.trim().to_string(),
             });
             i += 1;
             continue;
         }
 
-        // Standalone image line or paragraph containing images
-        let imgs = find_images(line);
-        if !imgs.is_empty() {
-            push_text_with_images(&mut blocks, line, MdBlock::Paragraph);
+        // Standalone image line (only images, no prose) -> full block image with Expand lightbox
+        if is_image_only_line(trimmed) {
+            push_image_blocks(&mut blocks, trimmed);
             i += 1;
             continue;
         }
@@ -241,7 +412,7 @@ pub fn parse_markdown(raw: &str) -> Vec<MdBlock> {
                 || parse_heading(next).is_some()
                 || parse_bullet(next).is_some()
                 || parse_numbered(next).is_some()
-                || !find_images(lines[i]).is_empty()
+                || is_image_only_line(next)
             {
                 break;
             }
@@ -254,35 +425,28 @@ pub fn parse_markdown(raw: &str) -> Vec<MdBlock> {
     blocks
 }
 
-fn push_text_with_images<F: Fn(String) -> MdBlock>(blocks: &mut Vec<MdBlock>, line: &str, make: F) {
+fn is_image_only_line(line: &str) -> bool {
     let imgs = find_images(line);
     if imgs.is_empty() {
-        let t = line.trim();
-        if !t.is_empty() {
-            blocks.push(make(t.to_string()));
-        }
-        return;
+        return false;
     }
     let mut pos = 0;
-    for r in imgs {
-        if r.start > pos {
-            let before = line[pos..r.start].trim();
-            if !before.is_empty() {
-                blocks.push(make(before.to_string()));
-            }
+    for r in &imgs {
+        if r.start > pos && !line[pos..r.start].trim().is_empty() {
+            return false;
         }
+        pos = r.end;
+    }
+    line[pos..].trim().is_empty()
+}
+
+fn push_image_blocks(blocks: &mut Vec<MdBlock>, line: &str) {
+    for r in find_images(line) {
         blocks.push(MdBlock::Image {
             url: r.url,
             alt: r.alt,
             width: r.width,
         });
-        pos = r.end;
-    }
-    if pos < line.len() {
-        let after = line[pos..].trim();
-        if !after.is_empty() {
-            blocks.push(MdBlock::Paragraph(after.to_string()));
-        }
     }
 }
 
@@ -330,8 +494,32 @@ fn parse_numbered(s: &str) -> Option<(String, &str)> {
     None
 }
 
-/// Parses inline markdown (`code`, `**bold**`, `*italic*`, `[label](url)`).
+/// Parses inline markdown (`code`, `**bold**`, `*italic*`, `[label](url)`, `![alt](url)`, `<img ...>`).
 pub fn parse_inline(text: &str) -> Vec<InlineSpan> {
+    let imgs = find_images(text);
+    if !imgs.is_empty() {
+        let mut out = Vec::new();
+        let mut pos = 0;
+        for r in imgs {
+            if r.start > pos {
+                out.extend(parse_inline_no_images(&text[pos..r.start]));
+            }
+            out.push(InlineSpan::Image {
+                url: r.url,
+                alt: r.alt,
+                width: r.width,
+            });
+            pos = r.end;
+        }
+        if pos < text.len() {
+            out.extend(parse_inline_no_images(&text[pos..]));
+        }
+        return out;
+    }
+    parse_inline_no_images(text)
+}
+
+fn parse_inline_no_images(text: &str) -> Vec<InlineSpan> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -447,5 +635,34 @@ mod tests {
         let ib = parse_inline_cached("Hello **world**");
         assert!(Arc::ptr_eq(&ia, &ib));
         assert_eq!(ia.len(), 2);
+    }
+
+    #[test]
+    fn test_greptile_pr1289_html_and_inline_badges() {
+        let raw = r#"<!-- greptile_summary -->
+<h2>Confidence Score: 0/5<a href="https://app.greptile.com/retrigger"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/RetriggerDark.svg?v=2"><source media="(prefers-color-scheme: light)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2"><img alt="Retrigger" src="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2" align="right"></picture></a></h2>
+
+2. <img alt="P1" src="https://greptile-static-assets.s3.amazonaws.com/badges/p1.svg?v=9" align="top">&nbsp;**Fallback restarts failed writes** <a href="https://github.com/superultrainc/superwhisper-macos/pull/1289#discussion_r4938958091">▶</a>
+
+<details open><summary><h3>Summary</h3></summary>
+
+Adds opt-in Debug live dictation.
+</details>"#;
+        let blocks = parse_markdown_with_theme(raw, true);
+        // Zero raw HTML tags should leak into rendered blocks
+        assert!(matches!(&blocks[0], MdBlock::Heading { level: 2, text } if text.contains("Confidence Score: 0/5") && text.contains("RetriggerDark.svg?v=2")));
+        if let MdBlock::Numbered { marker, text } = &blocks[1] {
+            assert_eq!(marker, "2.");
+            assert!(!text.contains("&nbsp;"));
+            assert!(!text.contains("<a "));
+            let spans = parse_inline(text);
+            assert!(spans.iter().any(|s| matches!(s, InlineSpan::Image { alt, url, .. } if alt == "P1" && url.contains("p1.svg?v=9"))));
+            assert!(spans.iter().any(|s| matches!(s, InlineSpan::Bold(b) if b == "Fallback restarts failed writes")));
+            assert!(spans.iter().any(|s| matches!(s, InlineSpan::Link { label, .. } if label == "▶")));
+        } else {
+            panic!("expected numbered block at index 1, got {:?}", blocks);
+        }
+        assert!(matches!(&blocks[2], MdBlock::Heading { level: 3, text } if text == "Summary"));
+        assert!(matches!(&blocks[3], MdBlock::Paragraph(p) if p == "Adds opt-in Debug live dictation."));
     }
 }

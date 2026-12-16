@@ -209,6 +209,20 @@ fn main() {
                 cx.background_executor()
                     .timer(Duration::from_millis(wait_ms))
                     .await;
+                if let Some(sy) = std::env::var("SUP_SCREENSHOT_SCROLL_Y")
+                    .ok()
+                    .and_then(|s| s.parse::<f32>().ok())
+                {
+                    let _ = handle.update(cx, |app, _win, cx| {
+                        if let Some(v) = app.detail.as_mut() {
+                            v.scroll_by(sy);
+                            cx.notify();
+                        }
+                    });
+                    cx.background_executor()
+                        .timer(Duration::from_millis(80))
+                        .await;
+                }
                 let any_handle: gpui::AnyWindowHandle = handle.into();
                 let _ = any_handle.update(cx, |_root, window, cx| {
                     window.refresh();

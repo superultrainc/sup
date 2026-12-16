@@ -856,7 +856,8 @@ fn render_pr_header(
                             div()
                                 .text_xs()
                                 .font_family("Menlo")
-                                .text_color(t.faint)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
                                 .child(format!("#{}", pr.number)),
                         ),
                 ),
@@ -942,11 +943,27 @@ fn render_pr_header(
         .gap(px(5.0))
         .child(
             div()
-                .text_size(px(18.0))
-                .line_height(px(23.0))
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(current_theme().text_bright)
-                .child(title),
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(18.0))
+                        .line_height(px(23.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(t.text_bright)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(16.5))
+                        .line_height(px(23.0))
+                        .font_weight(gpui::FontWeight::NORMAL)
+                        .text_color(t.muted)
+                        .child(format!("#{}", pr.number)),
+                ),
         )
         .child(meta_row)
         .into_any_element();
@@ -2356,23 +2373,23 @@ fn render_markdown_blocks(
         }
         match block {
             MdBlock::Heading { level, text } => {
-                let (sz, pt) = match level {
-                    1 => (17.0, 4.0),
-                    2 => (15.0, 4.0),
-                    3 => (13.5, 2.0),
-                    _ => (13.0, 2.0),
+                let (sz, lh, pt) = match level {
+                    1 => (17.0, 23.0, 4.0),
+                    2 => (15.0, 21.0, 4.0),
+                    3 => (13.5, 19.5, 2.0),
+                    _ => (13.0, 19.0, 2.0),
                 };
-                col = col.child(
-                    div()
-                        .pt(px(pt))
-                        .text_size(px(sz))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(current_theme().text_bright)
-                        .child(text.clone()),
-                );
+                col = col.child(div().pt(px(pt)).child(render_inline_text_styled(
+                    app,
+                    text,
+                    px(sz),
+                    px(lh),
+                    current_theme().text_bright,
+                    true,
+                )));
             }
             MdBlock::Paragraph(text) => {
-                col = col.child(render_inline_text(text));
+                col = col.child(render_inline_text(app, text));
             }
             MdBlock::Bullet { text, checked } => {
                 let marker = match checked {
@@ -2414,7 +2431,7 @@ fn render_markdown_blocks(
                         .gap_2p5()
                         .pl_1()
                         .child(marker)
-                        .child(div().flex_1().min_w_0().child(render_inline_text(text))),
+                        .child(div().flex_1().min_w_0().child(render_inline_text(app, text))),
                 );
             }
             MdBlock::Numbered { marker, text } => {
@@ -2428,11 +2445,12 @@ fn render_markdown_blocks(
                         .child(
                             div()
                                 .text_size(px(13.0))
+                                .line_height(px(21.5))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(current_theme().muted)
                                 .child(marker.clone()),
                         )
-                        .child(div().flex_1().min_w_0().child(render_inline_text(text))),
+                        .child(div().flex_1().min_w_0().child(render_inline_text(app, text))),
                 );
             }
             MdBlock::Quote(text) => {
@@ -2493,88 +2511,237 @@ fn render_markdown_blocks(
     col.into_any_element()
 }
 
-fn render_inline_text(text: &str) -> AnyElement {
+fn render_inline_text(app: &SupApp, text: &str) -> AnyElement {
+    let th = current_theme();
+    render_inline_text_styled(app, text, px(14.0), px(21.5), th.text, false)
+}
+
+fn push_styled_span(
+    span: &InlineSpan,
+    full: &mut String,
+    highlights: &mut Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    th: crate::theme::Theme,
+) {
+    match span {
+        InlineSpan::Text(s) => full.push_str(s),
+        InlineSpan::Code(c) => {
+            let start = full.len();
+            full.push('\u{200A}');
+            full.push_str(c);
+            full.push('\u{200A}');
+            let end = full.len();
+            highlights.push((
+                start..end,
+                HighlightStyle {
+                    color: Some(th.text_bright.into()),
+                    background_color: Some(th.chip_bg.into()),
+                    font_weight: Some(FontWeight::MEDIUM),
+                    ..Default::default()
+                },
+            ));
+        }
+        InlineSpan::Bold(b) => {
+            let start = full.len();
+            full.push_str(b);
+            let end = full.len();
+            highlights.push((
+                start..end,
+                HighlightStyle {
+                    color: Some(th.text_bright.into()),
+                    font_weight: Some(FontWeight::BOLD),
+                    ..Default::default()
+                },
+            ));
+        }
+        InlineSpan::Italic(it) => {
+            let start = full.len();
+            full.push_str(it);
+            let end = full.len();
+            highlights.push((
+                start..end,
+                HighlightStyle {
+                    font_style: Some(FontStyle::Italic),
+                    ..Default::default()
+                },
+            ));
+        }
+        InlineSpan::Link { label, .. } => {
+            let start = full.len();
+            full.push_str(label);
+            let end = full.len();
+            highlights.push((
+                start..end,
+                HighlightStyle {
+                    color: Some(th.accent.into()),
+                    underline: Some(UnderlineStyle {
+                        thickness: px(1.0),
+                        color: Some(th.accent.into()),
+                        wavy: false,
+                    }),
+                    ..Default::default()
+                },
+            ));
+        }
+        InlineSpan::Image { .. } => {}
+    }
+}
+
+fn render_inline_badge_or_img(
+    app: &SupApp,
+    url: &str,
+    alt: &str,
+    css_width: Option<u32>,
+) -> AnyElement {
+    let th = current_theme();
+    if let Some(ImageEntry::Ready(loaded)) = app.image_cache.get(url) {
+        let nat_w = (loaded.width as f32 / loaded.scale.max(0.5)).max(1.0);
+        let nat_h = (loaded.height as f32 / loaded.scale.max(0.5)).max(1.0);
+        // Inline badges (e.g. P1 20x20, Retrigger 85x24) sit neatly aligned with line height;
+        // larger inline images scale comfortably up to 360x180pt.
+        let (max_w, max_h) = if nat_h <= 36.0 {
+            (css_width.map(|w| w as f32).unwrap_or(200.0), 20.0_f32)
+        } else {
+            (css_width.map(|w| w.min(360) as f32).unwrap_or(360.0), 180.0_f32)
+        };
+        let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
+        let disp_w = (nat_w * scale).max(14.0);
+        let disp_h = (nat_h * scale).max(14.0);
+        return div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .child(
+                img(loaded.render.clone())
+                    .w(px(disp_w))
+                    .h(px(disp_h))
+                    .object_fit(ObjectFit::Contain),
+            )
+            .into_any_element();
+    }
+
+    // Crisp fallback micro-badge while SVG/image downloads (or if offline)
+    let label = if alt.trim().is_empty() {
+        "img"
+    } else {
+        alt.trim()
+    };
+    let (bg, fg) = match label.to_ascii_lowercase().as_str() {
+        "p0" | "p1" | "security" => (
+            crate::theme::with_alpha(th.red_bright, 0.20),
+            th.red_bright,
+        ),
+        "p2" => (
+            crate::theme::with_alpha(th.amber, 0.20),
+            th.amber,
+        ),
+        _ => (th.chip_bg, th.text_secondary),
+    };
+    div()
+        .flex_none()
+        .h(px(18.0))
+        .px(px(5.5))
+        .rounded(px(4.0))
+        .bg(bg)
+        .flex()
+        .items_center()
+        .text_size(px(10.5))
+        .line_height(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(fg)
+        .child(label.to_string())
+        .into_any_element()
+}
+
+fn render_inline_text_styled(
+    app: &SupApp,
+    text: &str,
+    font_size: gpui::Pixels,
+    line_height: gpui::Pixels,
+    text_color: gpui::Rgba,
+    bold: bool,
+) -> AnyElement {
     let th = current_theme();
     let spans = parse_inline_cached(text);
-    let mut full = String::with_capacity(text.len());
+    let has_inline_img = spans.iter().any(|s| matches!(s, InlineSpan::Image { .. }));
+
+    if !has_inline_img {
+        let mut full = String::with_capacity(text.len());
+        let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+        for span in spans.iter() {
+            push_styled_span(span, &mut full, &mut highlights, th);
+        }
+        let styled = if highlights.is_empty() {
+            StyledText::new(full)
+        } else {
+            StyledText::new(full).with_highlights(highlights)
+        };
+        return div()
+            .text_size(font_size)
+            .line_height(line_height)
+            .when(bold, |s| s.font_weight(FontWeight::BOLD))
+            .text_color(text_color)
+            .child(styled)
+            .into_any_element();
+    }
+
+    // Inline mix of styled text runs and rendered inline SVG/PNG images/badges
+    let mut row = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(5.0));
+
+    let mut full = String::new();
     let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+    let flush_text = |row: gpui::Div,
+                      full: &mut String,
+                      highlights: &mut Vec<(std::ops::Range<usize>, HighlightStyle)>|
+     -> gpui::Div {
+        if full.trim().is_empty() {
+            full.clear();
+            highlights.clear();
+            return row;
+        }
+        let trimmed_lead = full.len() - full.trim_start().len();
+        let trimmed_tail = full.trim_end().len();
+        let s = full[trimmed_lead..trimmed_tail].to_string();
+        let adj: Vec<(std::ops::Range<usize>, HighlightStyle)> = highlights
+            .drain(..)
+            .filter_map(|(r, h)| {
+                let a = r.start.saturating_sub(trimmed_lead);
+                let b = r.end.saturating_sub(trimmed_lead).min(s.len());
+                (a < b).then_some((a..b, h))
+            })
+            .collect();
+        full.clear();
+        let styled = if adj.is_empty() {
+            StyledText::new(s)
+        } else {
+            StyledText::new(s).with_highlights(adj)
+        };
+        row.child(
+            div()
+                .text_size(font_size)
+                .line_height(line_height)
+                .when(bold, |d| d.font_weight(FontWeight::BOLD))
+                .text_color(text_color)
+                .child(styled),
+        )
+    };
 
     for span in spans.iter() {
         match span {
-            InlineSpan::Text(s) => full.push_str(s),
-            InlineSpan::Code(c) => {
-                let start = full.len();
-                full.push('\u{200A}');
-                full.push_str(c);
-                full.push('\u{200A}');
-                let end = full.len();
-                highlights.push((
-                    start..end,
-                    HighlightStyle {
-                        color: Some(th.text_bright.into()),
-                        background_color: Some(th.chip_bg.into()),
-                        font_weight: Some(FontWeight::MEDIUM),
-                        ..Default::default()
-                    },
-                ));
+            InlineSpan::Image { url, alt, width } => {
+                row = flush_text(row, &mut full, &mut highlights);
+                row = row.child(render_inline_badge_or_img(app, url, alt, *width));
             }
-            InlineSpan::Bold(b) => {
-                let start = full.len();
-                full.push_str(b);
-                let end = full.len();
-                highlights.push((
-                    start..end,
-                    HighlightStyle {
-                        color: Some(th.text_bright.into()),
-                        font_weight: Some(FontWeight::BOLD),
-                        ..Default::default()
-                    },
-                ));
-            }
-            InlineSpan::Italic(it) => {
-                let start = full.len();
-                full.push_str(it);
-                let end = full.len();
-                highlights.push((
-                    start..end,
-                    HighlightStyle {
-                        font_style: Some(FontStyle::Italic),
-                        ..Default::default()
-                    },
-                ));
-            }
-            InlineSpan::Link { label, .. } => {
-                let start = full.len();
-                full.push_str(label);
-                let end = full.len();
-                highlights.push((
-                    start..end,
-                    HighlightStyle {
-                        color: Some(th.accent.into()),
-                        underline: Some(UnderlineStyle {
-                            thickness: px(1.0),
-                            color: Some(th.accent.into()),
-                            wavy: false,
-                        }),
-                        ..Default::default()
-                    },
-                ));
-            }
+            other => push_styled_span(other, &mut full, &mut highlights, th),
         }
     }
-
-    let styled = if highlights.is_empty() {
-        StyledText::new(full)
-    } else {
-        StyledText::new(full).with_highlights(highlights)
-    };
-
-    div()
-        .text_size(px(14.0))
-        .line_height(px(21.5))
-        .text_color(th.text)
-        .child(styled)
-        .into_any_element()
+    row = flush_text(row, &mut full, &mut highlights);
+    row.into_any_element()
 }
 
 fn render_inline_image(
@@ -2591,11 +2758,11 @@ fn render_inline_image(
             // Render at 2x Retina crispness (max 440x184pt) seamlessly on card surface
             let max_w = css_width.map(|w| w.min(440) as f32).unwrap_or(440.0);
             let max_h = 184.0_f32;
-            let nat_w = loaded.width as f32;
-            let nat_h = loaded.height as f32;
+            let nat_w = (loaded.width as f32 / loaded.scale.max(0.5)).max(1.0);
+            let nat_h = (loaded.height as f32 / loaded.scale.max(0.5)).max(1.0);
             let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
-            let disp_w = (nat_w * scale).max(60.0);
-            let disp_h = (nat_h * scale).max(40.0);
+            let disp_w = (nat_w * scale).max(20.0);
+            let disp_h = (nat_h * scale).max(18.0);
 
             let th = current_theme();
             div()

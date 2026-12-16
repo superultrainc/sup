@@ -29,6 +29,8 @@ pub struct LoadedImage {
     pub render: Arc<RenderImage>,
     pub width: u32,
     pub height: u32,
+    /// Pixel density scale (`2.0` for 2x-rasterized SVGs, `1.0` for raster images).
+    pub scale: f32,
 }
 
 #[derive(Clone)]
@@ -73,6 +75,94 @@ fn emoji_img_re() -> &'static Regex {
 fn html_comment_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?s)<!--.*?-->").unwrap())
+}
+
+fn html_picture_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<picture\b[^>]*>(.*?)</picture>").unwrap())
+}
+
+fn html_source_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<source\b[^>]*>").unwrap())
+}
+
+fn srcset_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"(?i)\bsrcset\s*=\s*["']([^"']+)["']"#).unwrap())
+}
+
+fn media_dark_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)prefers-color-scheme\s*:\s*dark").unwrap())
+}
+
+fn media_light_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)prefers-color-scheme\s*:\s*light").unwrap())
+}
+
+/// Resolves `<picture><source ...><img ...></picture>` blocks into a single `<img ...>` tag
+/// choosing the dark or light `srcset` matching `is_dark`.
+pub fn resolve_picture_tags(body: &str, is_dark: bool) -> String {
+    if !body.contains("<picture") && !body.contains("<PICTURE") {
+        return body.to_string();
+    }
+    html_picture_re()
+        .replace_all(body, |caps: &regex::Captures| {
+            let inner = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+            let mut chosen_src: Option<String> = None;
+            for sm in html_source_re().find_iter(inner) {
+                let tag = sm.as_str();
+                let matches_theme = if is_dark {
+                    media_dark_re().is_match(tag)
+                } else {
+                    media_light_re().is_match(tag)
+                };
+                if matches_theme
+                    && let Some(src) = srcset_re().captures(tag).and_then(|c| c.get(1))
+                {
+                    let url = src
+                        .as_str()
+                        .split(',')
+                        .next()
+                        .unwrap_or("")
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .replace("&amp;", "&");
+                    if !url.is_empty() {
+                        chosen_src = Some(url);
+                        break;
+                    }
+                }
+            }
+            let img_tag = html_img_re()
+                .find(inner)
+                .map(|m| m.as_str())
+                .unwrap_or("");
+            let alt = img_alt_re()
+                .captures(img_tag)
+                .and_then(|c| c.get(1))
+                .map(|g| g.as_str())
+                .unwrap_or("");
+            let width = img_width_re()
+                .captures(img_tag)
+                .and_then(|c| c.get(1))
+                .map(|g| g.as_str());
+            let fallback_src = img_src_re()
+                .captures(img_tag)
+                .and_then(|c| c.get(1))
+                .map(|g| g.as_str().replace("&amp;", "&"));
+            let Some(url) = chosen_src.or(fallback_src) else {
+                return String::new();
+            };
+            match width {
+                Some(w) => format!(r#"<img alt="{alt}" width="{w}" src="{url}">"#),
+                None => format!(r#"<img alt="{alt}" src="{url}">"#),
+            }
+        })
+        .into_owned()
 }
 
 pub fn clean_body(s: &str) -> String {
@@ -158,18 +248,40 @@ pub struct ImageJob {
 
 /// Collects every image referenced anywhere in `detail`, pairing markdown URLs with signed `bodyHTML` URLs.
 pub fn collect_detail_images(detail: &PrDetail) -> Vec<ImageJob> {
+    let is_dark = crate::theme::current_theme().is_dark;
     let mut jobs = Vec::new();
     let mut push_from = |body: &str, html: &str| {
-        let refs = find_images(&clean_body(body));
+        let resolved = resolve_picture_tags(&clean_body(body), is_dark);
+        let refs = find_images(&resolved);
         let srcs = html_image_srcs(html);
         for (i, r) in refs.iter().enumerate() {
+            let clean_url = r.url.replace("&amp;", "&");
             let dl = if srcs.len() == refs.len() {
-                srcs[i].clone()
+                // Only use bodyHTML src when it points to the same asset (e.g. GitHub signed attachment)
+                // rather than overriding a theme-picked dark SVG badge with the light fallback!
+                if clean_url.contains("user-attachments")
+                    || clean_url.contains("github.com")
+                    || srcs[i].contains("private-user-images")
+                {
+                    srcs[i].clone()
+                } else {
+                    clean_url.clone()
+                }
+            } else if let Some(uuid) = clean_url
+                .split("user-attachments/assets/")
+                .nth(1)
+                .and_then(|s| s.split(['?', '#', '/']).next())
+                .filter(|s| !s.is_empty())
+            {
+                srcs.iter()
+                    .find(|s| s.contains(uuid))
+                    .cloned()
+                    .unwrap_or_else(|| clean_url.clone())
             } else {
-                r.url.clone()
+                clean_url.clone()
             };
             jobs.push(ImageJob {
-                key: r.url.clone(),
+                key: clean_url,
                 download_url: dl,
                 alt: r.alt.clone(),
             });
@@ -224,7 +336,83 @@ pub fn load_render_image(key: &str, download_url: &str) -> Result<LoadedImage> {
     decode_to_render_image(&bytes)
 }
 
+fn is_svg_bytes(bytes: &[u8]) -> bool {
+    let head_len = bytes.len().min(512);
+    let Ok(head) = std::str::from_utf8(&bytes[..head_len]) else {
+        return false;
+    };
+    let t = head.trim_start_matches('\u{feff}').trim_start();
+    t.starts_with("<svg")
+        || t.starts_with("<SVG")
+        || (t.starts_with("<?xml") && (t.contains("<svg") || t.contains("<SVG")))
+}
+
+fn svg_fontdb() -> &'static Arc<resvg::usvg::fontdb::Database> {
+    static DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        Arc::new(db)
+    })
+}
+
+fn decode_svg_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
+    let opt = resvg::usvg::Options {
+        fontdb: svg_fontdb().clone(),
+        ..Default::default()
+    };
+    let tree = resvg::usvg::Tree::from_data(bytes, &opt)
+        .map_err(|e| anyhow!("svg parse failed: {e}"))?;
+    let sz = tree.size();
+    let nat_w = sz.width().max(1.0);
+    let nat_h = sz.height().max(1.0);
+    let scale = 2.0_f32;
+    let w = (nat_w * scale).round().clamp(1.0, 2048.0) as u32;
+    let h = (nat_h * scale).round().clamp(1.0, 2048.0) as u32;
+    let sx = w as f32 / nat_w;
+    let sy = h as f32 / nat_h;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)
+        .ok_or_else(|| anyhow!("svg pixmap allocation failed"))?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(sx, sy),
+        &mut pixmap.as_mut(),
+    );
+    // tiny_skia outputs premultiplied RGBA; convert to straight BGRA for GPUI's Metal atlas.
+    let mut bgra = pixmap.take();
+    for px in bgra.chunks_exact_mut(4) {
+        let a = px[3];
+        if a == 0 {
+            px[0] = 0;
+            px[1] = 0;
+            px[2] = 0;
+        } else if a < 255 {
+            let a16 = a as u16;
+            let r = ((px[0] as u16 * 255 + a16 / 2) / a16).min(255) as u8;
+            let g = ((px[1] as u16 * 255 + a16 / 2) / a16).min(255) as u8;
+            let b = ((px[2] as u16 * 255 + a16 / 2) / a16).min(255) as u8;
+            px[0] = b;
+            px[1] = g;
+            px[2] = r;
+        } else {
+            px.swap(0, 2);
+        }
+    }
+    let img = image::RgbaImage::from_raw(w, h, bgra)
+        .ok_or_else(|| anyhow!("svg bgra buffer mismatch"))?;
+    let frames = SmallVec::from_elem(Frame::new(img), 1);
+    Ok(LoadedImage {
+        render: Arc::new(RenderImage::new(frames)),
+        width: w,
+        height: h,
+        scale: sx,
+    })
+}
+
 pub fn decode_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
+    if is_svg_bytes(bytes) {
+        return decode_svg_to_render_image(bytes);
+    }
     let img = image::load_from_memory(bytes).map_err(|e| anyhow!("image decode failed: {e}"))?;
     let mut rgba = img.into_rgba8();
     let (width, height) = rgba.dimensions();
@@ -240,6 +428,7 @@ pub fn decode_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
         render: Arc::new(RenderImage::new(frames)),
         width,
         height,
+        scale: 1.0,
     })
 }
 
@@ -266,6 +455,15 @@ mod tests {
             html_image_srcs(html),
             vec!["https://private.gh/a.png?a=1&b=2"]
         );
+    }
+
+    #[test]
+    fn test_decode_svg_badge_at_2x_retina() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><rect width="20" height="20" fill="#ff9c7f" rx="2"/></svg>"##;
+        let loaded = decode_to_render_image(svg).expect("svg should decode via resvg");
+        assert_eq!(loaded.width, 40);
+        assert_eq!(loaded.height, 40);
+        assert!((loaded.scale - 2.0).abs() < 0.01);
     }
 
     #[test]

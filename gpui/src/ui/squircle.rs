@@ -505,9 +505,9 @@ fn paint_symmetric_rim(
     }
 }
 
-/// Paints Rex's exact fitted 3-ramp exponential inner glass bevel glow (`span = 1.5pt / 3.8pt / 8.0pt`,
-/// mean error `0.28 / 255` vs Rex dark & light references) symmetrically on BOTH top and bottom edges
-/// immediately inside the `1pt` dark groove + `1pt` bright inner rim (`inset = 2.0pt`).
+/// Paints a curve-hugging concentric continuous-squircle optical bevel glow symmetrically on top,
+/// bottom, and all four continuous corners (wrapping perpendicular to the corner curve, with a
+/// whisper of glass thickness along the vertical sides — matching macOS Liquid Glass refraction).
 fn paint_edge_sheen(
     bounds: Bounds<Pixels>,
     radius: f32,
@@ -517,42 +517,85 @@ fn paint_edge_sheen(
     if sheen.a <= 0.001 {
         return;
     }
-    let inset = 2.0_f32;
-    let inner_h = (bounds.size.height.as_f32() - inset * 2.0).max(1.0);
-    let clear = Rgba { a: 0.0, ..sheen };
+    let inner_h = (bounds.size.height.as_f32() - 4.0).max(1.0);
+    let corner_stop = ((radius * 2.1) / inner_h).clamp(0.04, 0.38);
 
-    // Smooth 3-ramp exponential curve matching Rex's measured Retina profile (0.28 / 0.36 / 0.36)
-    const RAMPS: [(f32, f32); 3] = [(2.0, 0.28), (4.8, 0.36), (9.0, 0.36)];
+    // Concentric inset continuous-squircle rings (center inset, stroke width, weight)
+    // forming a smooth exponential inner bevel that hugs all four rounded corners cleanly.
+    const RINGS: [(f32, f32, f32); 5] = [
+        (2.5, 1.4, 0.56),
+        (3.8, 1.6, 0.34),
+        (5.2, 1.8, 0.20),
+        (6.8, 2.0, 0.11),
+        (8.5, 2.0, 0.055),
+    ];
 
-    for (span, weight) in RAMPS {
-        let stop = (span / inner_h).clamp(0.004, 0.35);
-        let col = Rgba {
-            a: (sheen.a * weight).clamp(0.0, 1.0),
-            ..sheen
-        };
-        // Top inner bevel refraction
-        if let Some(p) = build_squircle_path(bounds, radius, inset, None) {
+    for (ring_inset, stroke_w, weight) in RINGS {
+        let top_a = (sheen.a * weight).clamp(0.0, 1.0);
+        let side_a = (top_a * 0.09).clamp(0.0, 1.0);
+        let top_c = Rgba { a: top_a, ..sheen };
+        let side_c = Rgba { a: side_a, ..sheen };
+        let boost_a = ((top_a * 0.94 - side_a) / (1.0 - side_a).max(0.001)).clamp(0.0, 1.0);
+        let bot_c = Rgba { a: boost_a, ..sheen };
+        let clear = Rgba { a: 0.0, ..sheen };
+
+        // Pass 1: top edge + top continuous corners + whisper vertical thickness
+        if let Some(p) = build_squircle_path(bounds, radius, ring_inset, Some(stroke_w)) {
             window.paint_path(
                 p,
                 linear_gradient(
                     180.0,
-                    linear_color_stop(col, 0.0),
-                    linear_color_stop(clear, stop),
+                    linear_color_stop(top_c, 0.0),
+                    linear_color_stop(side_c, corner_stop),
                 ),
             );
         }
-        // Symmetric bottom inner bevel refraction
-        if let Some(p) = build_squircle_path(bounds, radius, inset, None) {
+        // Pass 2: symmetric bottom edge + bottom continuous corners
+        if boost_a > 0.001
+            && let Some(p) = build_squircle_path(bounds, radius, ring_inset, Some(stroke_w))
+        {
             window.paint_path(
                 p,
                 linear_gradient(
                     0.0,
-                    linear_color_stop(col, 0.0),
-                    linear_color_stop(clear, stop),
+                    linear_color_stop(bot_c, 0.0),
+                    linear_color_stop(clear, corner_stop),
                 ),
             );
         }
     }
+}
+
+/// Anchors a genuine macOS 26+ `NSGlassEffectView` pane directly behind this GPUI card,
+/// synchronizing its clipped screen bounds, corner radius, and opacity at 120Hz.
+pub fn native_pane_glass(
+    slot: usize,
+    active_count: usize,
+    radius: f32,
+    opacity: f32,
+) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .child(
+            canvas(
+                move |_bounds, _window, _cx| {},
+                move |bounds, _, window, _cx| {
+                    let visible = bounds.intersect(&window.content_mask().bounds);
+                    crate::macos_app::update_native_pane_glass(
+                        window,
+                        slot,
+                        active_count,
+                        visible,
+                        radius,
+                        opacity,
+                    );
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
 }
 
 /// Renders ONLY the continuous squircle vector fill (behind children), optionally layered with

@@ -19,7 +19,7 @@ use crate::sort::SortColumn;
 use crate::theme::{TRANSPARENT, Theme, current_theme, mix};
 use crate::ui::SupApp;
 use crate::ui::squircle::{
-    squircle_border, squircle_fill, squircle_surface, squircle_surface_clipped,
+    native_pane_glass, squircle_border, squircle_fill, squircle_surface, squircle_surface_clipped,
 };
 
 const COL_GAP: f32 = 20.0;
@@ -124,6 +124,16 @@ pub fn render_list_screen(
     let table_header = render_table_header(app, t, cols, cx);
     let table_body = render_table_body(app, t, cols, cx);
 
+    let native_pane = crate::macos_app::has_native_pane_glass();
+    let want_detail = app.detail.is_some() && (p2 > 0.001 || (!app.preview_on && stage > 0.001));
+    let has_right_pane = want_detail || p1 > 0.001 || app.preview_on;
+    let active_pane_count = if has_right_pane { 2 } else { 1 };
+    let left_pane_opacity = if p2 <= 0.001 {
+        1.0
+    } else {
+        (1.0 - p2 * 1.15).clamp(0.0, 1.0)
+    };
+
     let left_inner = if is_glass {
         let table_card = div()
             .relative()
@@ -134,7 +144,12 @@ pub fn render_list_screen(
             .flex_col()
             .rounded(px(20.0))
             .shadow(t.pane_drop_shadow())
-            .child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
+            .when(native_pane, |s| {
+                s.child(native_pane_glass(0, active_pane_count, 20.0, left_pane_opacity))
+            })
+            .when(!native_pane, |s| {
+                s.child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
+            })
             .child(
                 div()
                     .flex_1()
@@ -146,12 +161,14 @@ pub fn render_list_screen(
                     .overflow_hidden()
                     .child(table_body),
             )
-            .child(squircle_border(
-                20.0,
-                Some(t.pane_outer_groove()),
-                t.pane_border(),
-                Some(t.pane_top_highlight()),
-            ));
+            .when(!native_pane, |s| {
+                s.child(squircle_border(
+                    20.0,
+                    Some(t.pane_outer_groove()),
+                    t.pane_border(),
+                    Some(t.pane_top_highlight()),
+                ))
+            });
 
         div()
             .size_full()
@@ -194,7 +211,6 @@ pub fn render_list_screen(
     };
 
     // Prepare PR detail parts whenever transitioning to/from Full PR (both 0 <-> 2 and 1 <-> 2)
-    let want_detail = app.detail.is_some() && (p2 > 0.001 || (!app.preview_on && stage > 0.001));
     let detail_parts = if want_detail {
         crate::ui::pr_view::render_pr_detail_parts(app, window, cx)
     } else {
@@ -287,11 +303,16 @@ pub fn render_list_screen(
                     .when(is_glass, |s| {
                         s.rounded(px(20.0))
                             .shadow(t.pane_drop_shadow())
-                            .child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
+                            .when(native_pane, |p| {
+                                p.child(native_pane_glass(1, 2, 20.0, p1))
+                            })
+                            .when(!native_pane, |p| {
+                                p.child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
+                            })
                     })
                     .when(!is_glass, |s| s.border_l_1().border_color(t.border))
                     .child(right_content)
-                    .when(is_glass, |s| {
+                    .when(is_glass && !native_pane, |s| {
                         s.child(squircle_border(
                             20.0,
                             Some(t.pane_outer_groove()),
@@ -323,7 +344,12 @@ pub fn render_list_screen(
                     .when(is_glass, |s| {
                         s.rounded(px(20.0))
                             .shadow(t.pane_drop_shadow())
-                            .child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
+                            .when(native_pane, |p| {
+                                p.child(native_pane_glass(1, 2, 20.0, p1))
+                            })
+                            .when(!native_pane, |p| {
+                                p.child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
+                            })
                     })
                     .when(!is_glass, |s| s.border_l_1().border_color(t.border))
                     .child(
@@ -338,7 +364,7 @@ pub fn render_list_screen(
                             .when(!is_glass, |s| s.w_full())
                             .child(crate::ui::pr_view::render_preview_pane(app, cx)),
                     )
-                    .when(is_glass, |s| {
+                    .when(is_glass && !native_pane, |s| {
                         s.child(squircle_border(
                             20.0,
                             Some(t.pane_outer_groove()),

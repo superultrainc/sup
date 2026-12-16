@@ -27,7 +27,7 @@ use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
 use crate::ui::diff_view::{DiffViewState, render_diff_tab};
 use crate::ui::modals::{ALL_MERGE_METHODS, MergeMethod, allowed_merge_methods};
-use crate::ui::squircle::{squircle_border, squircle_fill};
+use crate::ui::squircle::{native_pane_glass, squircle_border, squircle_fill};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PrTab {
@@ -295,6 +295,7 @@ pub fn render_pr_view(
 
     let t = current_theme();
     let is_glass = crate::theme::current_material().is_glass();
+    let native_pane = crate::macos_app::has_native_pane_glass();
     let content_pane = div()
         .relative()
         .flex_1()
@@ -305,10 +306,13 @@ pub fn render_pr_view(
             s.mx_2p5()
                 .rounded(px(20.0))
                 .shadow(t.pane_drop_shadow())
-                .child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
+                .when(native_pane, |p| p.child(native_pane_glass(0, 1, 20.0, 1.0)))
+                .when(!native_pane, |p| {
+                    p.child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
+                })
         })
         .child(parts.pane_inner)
-        .when(is_glass, |s| {
+        .when(is_glass && !native_pane, |s| {
             s.child(squircle_border(
                 20.0,
                 Some(t.pane_outer_groove()),

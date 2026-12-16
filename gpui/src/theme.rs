@@ -1117,8 +1117,9 @@ impl Theme {
         self
     }
 
-    /// Single translucent theme wash layered over macOS's native glass material (outer window shell).
-    pub fn window_bg(&self) -> Rgba {
+    /// Translucent theme wash color for the outer window shell (applied on native `sup-shell-tint`
+    /// beneath `NSGlassEffectView` panes when native pane glass is active, or on GPUI root otherwise).
+    pub fn shell_wash_color(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
             return self.bg;
@@ -1131,12 +1132,50 @@ impl Theme {
         }
     }
 
+    /// Native `NSGlassEffectView.tintColor` for floating Liquid Glass panes ("Glass panes blend the
+    /// theme background colors" — Rex).
+    pub fn pane_tint_color(&self) -> Rgba {
+        let m = current_material();
+        let base = if self.is_dark {
+            self.bg
+        } else {
+            mix(self.bg, hex(0xf6f7fa), 0.85)
+        };
+        let a = match m.kind {
+            MaterialKind::LiquidGlassClear => {
+                if self.is_dark { 0.62 } else { 0.68 }
+            }
+            _ => {
+                if self.is_dark { 0.84 } else { 0.88 }
+            }
+        };
+        with_alpha(base, a)
+    }
+
+    /// Single translucent theme wash layered over macOS's native glass material (outer window shell).
+    /// Transparent when native `NSGlassEffectView` panes are active because `sup-shell-tint` paints
+    /// the shell wash *below* the floating glass panes so it never dulls their specular bevel.
+    pub fn window_bg(&self) -> Rgba {
+        let m = current_material();
+        if !m.is_glass() {
+            return self.bg;
+        }
+        if crate::macos_app::has_native_pane_glass() {
+            return TRANSPARENT;
+        }
+        self.shell_wash_color()
+    }
+
     /// Floating inset content pane background (Rex's "Glass panes blend the theme background colors"):
-    /// creates unmistakable floating depth over the outer glass shell in both Dark and Light.
+    /// Transparent when native `NSGlassEffectView` panes are active so macOS renders unobstructed
+    /// Liquid Glass refraction, lensing, and specular rims directly beneath the pane's content.
     pub fn pane_bg(&self) -> Rgba {
         let m = current_material();
         if !m.is_glass() {
             return self.bg;
+        }
+        if crate::macos_app::has_native_pane_glass() {
+            return TRANSPARENT;
         }
         let base = if self.is_dark {
             self.bg
@@ -1195,7 +1234,7 @@ impl Theme {
 
     /// Rex's calibrated 8pt symmetric top + bottom optical glass inner bevel glow intensity.
     pub fn pane_top_sheen(&self) -> Option<Rgba> {
-        if !current_material().is_glass() {
+        if !current_material().is_glass() || crate::macos_app::has_native_pane_glass() {
             return None;
         }
         if self.is_dark {
@@ -1208,7 +1247,7 @@ impl Theme {
     /// Rex-calibrated contact + ambient outer shadow grounding floating glass panes.
     pub fn pane_drop_shadow(&self) -> Vec<gpui::BoxShadow> {
         let m = current_material();
-        if !m.is_glass() {
+        if !m.is_glass() || crate::macos_app::has_native_pane_glass() {
             return Vec::new();
         }
         if self.is_dark {

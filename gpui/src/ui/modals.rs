@@ -518,6 +518,7 @@ pub enum PaletteAction {
 #[derive(Clone, Debug)]
 pub struct ThemeModalState {
     pub input: TextInputState,
+    pub search_focused: bool,
     pub cursor: usize,
     pub previous_id: String,
 }
@@ -531,6 +532,7 @@ impl ThemeModalState {
             .unwrap_or(0);
         Self {
             input: TextInputState::single_line(),
+            search_focused: false,
             cursor: idx,
             previous_id: cur.id.to_string(),
         }
@@ -2394,9 +2396,53 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
         }
     }
 
+    let search_focused = tm.search_focused;
+    let search_row_body: AnyElement = if search_focused {
+        render_single_line_input(
+            &tm.input,
+            "theme-caret",
+            "Filter Rex themes (dark, light, name)…",
+            px(14.0),
+            15.5,
+            t.text_bright,
+            t.faint,
+            t.accent,
+        )
+    } else if !tm.input.is_empty() {
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(px(14.0))
+            .text_color(t.text_bright)
+            .child(tm.input.text.clone())
+            .into_any_element()
+    } else {
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(px(14.0))
+            .text_color(t.faint)
+            .child("Press / to filter Rex themes…")
+            .into_any_element()
+    };
+
     let card = div()
         .id("theme-modal-card")
         .relative()
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            if let Some(tm) = this.theme_modal.as_mut()
+                && tm.search_focused
+            {
+                tm.search_focused = false;
+                cx.notify();
+            }
+        }))
         .on_click(|_, _, _| {})
         .w(px(460.0))
         .rounded(px(22.0))
@@ -2411,31 +2457,65 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
         ))
         .child(
             div()
+                .id("theme-search-row")
                 .pl_5()
                 .pr_4()
                 .pt_3p5()
                 .pb_2()
-                .cursor(gpui::CursorStyle::IBeam)
+                .cursor(if search_focused {
+                    gpui::CursorStyle::IBeam
+                } else {
+                    gpui::CursorStyle::PointingHand
+                })
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(tm) = this.theme_modal.as_mut()
+                        && !tm.search_focused
+                    {
+                        tm.search_focused = true;
+                        tm.input.move_to_end();
+                        cx.notify();
+                    }
+                }))
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(render_single_line_input(
-                    &tm.input,
-                    "theme-caret",
-                    "Filter Rex themes (dark, light, name)…",
-                    px(14.0),
-                    15.5,
-                    t.text_bright,
-                    t.faint,
-                    t.accent,
-                ))
+                .child(search_row_body)
                 .child(
                     div()
                         .flex_none()
-                        .text_xs()
-                        .text_color(t.faint)
-                        .child(format!("{}/34", list.len())),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .when(!search_focused, |s| {
+                            s.child(
+                                div()
+                                    .relative()
+                                    .h(px(18.0))
+                                    .min_w(px(18.0))
+                                    .px(px(5.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(10.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(t.muted)
+                                    .child(squircle_surface(
+                                        5.0,
+                                        t.keycap_fill(),
+                                        t.keycap_border(),
+                                        None,
+                                    ))
+                                    .child("/"),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(t.faint)
+                                .child(format!("{}/34", list.len())),
+                        ),
                 ),
         )
         .child(rows_col)
@@ -2449,7 +2529,11 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                 .justify_between()
                 .text_size(px(11.0))
                 .text_color(t.faint)
-                .child("↑/↓ live preview · ↩ apply · Esc revert")
+                .child(if search_focused {
+                    "↑/↓ preview · ↩ apply · Esc done searching"
+                } else {
+                    "j/k · ↑/↓ preview · / search · ↩ apply · Esc revert"
+                })
                 .child(div().text_color(t.muted).child(t.name)),
         );
 

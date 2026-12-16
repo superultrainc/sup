@@ -645,7 +645,9 @@ impl SupApp {
     fn active_text_input(&self) -> Option<&TextInputState> {
         if let Some(p) = self.palette.as_ref() {
             Some(&p.input)
-        } else if let Some(tm) = self.theme_modal.as_ref() {
+        } else if let Some(tm) = self.theme_modal.as_ref()
+            && tm.search_focused
+        {
             Some(&tm.input)
         } else if let Some(pk) = self.picker_modal.as_ref() {
             Some(&pk.input)
@@ -668,7 +670,9 @@ impl SupApp {
     fn select_all_active_input(&mut self, cx: &mut Context<Self>) -> bool {
         let input = if let Some(p) = self.palette.as_mut() {
             Some(&mut p.input)
-        } else if let Some(tm) = self.theme_modal.as_mut() {
+        } else if let Some(tm) = self.theme_modal.as_mut()
+            && tm.search_focused
+        {
             Some(&mut tm.input)
         } else if let Some(pk) = self.picker_modal.as_mut() {
             Some(&mut pk.input)
@@ -708,7 +712,9 @@ impl SupApp {
             }
             return false;
         }
-        if let Some(tm) = self.theme_modal.as_mut() {
+        if let Some(tm) = self.theme_modal.as_mut()
+            && tm.search_focused
+        {
             let mut preview_id: Option<&'static str> = None;
             let changed = f(&mut tm.input);
             if changed {
@@ -2813,7 +2819,34 @@ impl SupApp {
         let key_char = event.keystroke.key_char.as_deref();
 
         if key == "escape" {
-            self.cancel_theme_modal(cx);
+            let mut handled_locally = false;
+            let mut preview_id: Option<&'static str> = None;
+            if let Some(tm) = self.theme_modal.as_mut() {
+                if tm.search_focused {
+                    // First Esc exits search back to j/k navigation
+                    tm.search_focused = false;
+                    handled_locally = true;
+                } else if !tm.input.is_empty() {
+                    // If filtered while browsing, Esc clears the filter before reverting/closing
+                    tm.input.clear();
+                    let cur = current_theme();
+                    tm.cursor = crate::theme::REX_THEMES
+                        .iter()
+                        .position(|s| s.id == cur.id)
+                        .unwrap_or(0);
+                    preview_id = Some(crate::theme::REX_THEMES[tm.cursor].id);
+                    handled_locally = true;
+                }
+            }
+            if handled_locally {
+                if let Some(id) = preview_id {
+                    self.apply_rex_theme(id, false, cx);
+                } else {
+                    cx.notify();
+                }
+            } else {
+                self.cancel_theme_modal(cx);
+            }
             return;
         }
         if key == "enter" {
@@ -2835,38 +2868,91 @@ impl SupApp {
         if let Some(tm) = self.theme_modal.as_mut() {
             let len = tm.filtered().len();
             let mut should_preview = false;
-            match key {
-                "up" if !mods.platform => {
-                    tm.cursor = tm.cursor.saturating_sub(1);
-                    should_preview = true;
-                }
-                "down" if !mods.platform => {
-                    if len > 0 {
-                        tm.cursor = (tm.cursor + 1).min(len - 1);
-                    }
-                    should_preview = true;
-                }
-                "k" if mods.control => {
-                    tm.cursor = tm.cursor.saturating_sub(1);
-                    should_preview = true;
-                }
-                "j" if mods.control => {
-                    if len > 0 {
-                        tm.cursor = (tm.cursor + 1).min(len - 1);
-                    }
-                    should_preview = true;
-                }
-                _ => {
-                    let outcome = tm.input.handle_key(
-                        key,
-                        key_char,
-                        mods,
-                        || cx.read_from_clipboard().and_then(|c| c.text()),
-                        |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
-                    );
-                    if outcome == KeyOutcome::Changed {
-                        tm.cursor = 0;
+            if !tm.search_focused {
+                match key {
+                    "up" if !mods.platform => {
+                        tm.cursor = tm.cursor.saturating_sub(1);
                         should_preview = true;
+                    }
+                    "down" if !mods.platform => {
+                        if len > 0 {
+                            tm.cursor = (tm.cursor + 1).min(len - 1);
+                        }
+                        should_preview = true;
+                    }
+                    "k" | "p" if mods.control => {
+                        tm.cursor = tm.cursor.saturating_sub(1);
+                        should_preview = true;
+                    }
+                    "j" | "n" if mods.control => {
+                        if len > 0 {
+                            tm.cursor = (tm.cursor + 1).min(len - 1);
+                        }
+                        should_preview = true;
+                    }
+                    _ if !mods.control && !mods.platform && !mods.alt => match key_char {
+                        Some("j") => {
+                            if len > 0 {
+                                tm.cursor = (tm.cursor + 1).min(len - 1);
+                            }
+                            should_preview = true;
+                        }
+                        Some("k") => {
+                            tm.cursor = tm.cursor.saturating_sub(1);
+                            should_preview = true;
+                        }
+                        Some("g") => {
+                            tm.cursor = 0;
+                            should_preview = true;
+                        }
+                        Some("G") => {
+                            if len > 0 {
+                                tm.cursor = len - 1;
+                            }
+                            should_preview = true;
+                        }
+                        Some("/") => {
+                            tm.search_focused = true;
+                            tm.input.move_to_end();
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            } else {
+                match key {
+                    "up" if !mods.platform => {
+                        tm.cursor = tm.cursor.saturating_sub(1);
+                        should_preview = true;
+                    }
+                    "down" if !mods.platform => {
+                        if len > 0 {
+                            tm.cursor = (tm.cursor + 1).min(len - 1);
+                        }
+                        should_preview = true;
+                    }
+                    "k" | "p" if mods.control => {
+                        tm.cursor = tm.cursor.saturating_sub(1);
+                        should_preview = true;
+                    }
+                    "j" | "n" if mods.control => {
+                        if len > 0 {
+                            tm.cursor = (tm.cursor + 1).min(len - 1);
+                        }
+                        should_preview = true;
+                    }
+                    _ => {
+                        let outcome = tm.input.handle_key(
+                            key,
+                            key_char,
+                            mods,
+                            || cx.read_from_clipboard().and_then(|c| c.text()),
+                            |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                        );
+                        if outcome == KeyOutcome::Changed {
+                            tm.cursor = 0;
+                            should_preview = true;
+                        }
                     }
                 }
             }
@@ -3188,7 +3274,7 @@ impl SupApp {
             return;
         }
         let any_text_input_active = self.palette.is_some()
-            || self.theme_modal.is_some()
+            || self.theme_modal.as_ref().is_some_and(|tm| tm.search_focused)
             || self.comment_modal.is_some()
             || self.picker_modal.is_some()
             || self.help_mode
@@ -3551,7 +3637,11 @@ impl Render for SupApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::FocusSearch, _, cx| {
-                if this.detail_open
+                if let Some(tm) = this.theme_modal.as_mut() {
+                    tm.search_focused = true;
+                    tm.input.move_to_end();
+                    cx.notify();
+                } else if this.detail_open
                     && let Some(v) = this.detail.as_mut()
                 {
                     let existing = v

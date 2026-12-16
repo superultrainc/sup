@@ -71,24 +71,39 @@ pub fn set_match_theme(enabled: bool) {
     sync_app_icon_to_theme(true);
 }
 
+fn bundle_icon_tag_path() -> PathBuf {
+    cache_dir().join("icon-bundle-theme")
+}
+
 /// Called once at app launch to apply the themed (or neutral Machined Titanium) Dock + bundle icon.
+/// Skips rewriting the `.app` bundle `Icon\r` via `NSWorkspace.setIcon` if it already matches the active theme.
 pub fn init_app_icon() {
-    sync_app_icon_to_theme(true);
+    let enabled = match_theme_enabled();
+    let theme = current_theme();
+    let tag = if enabled {
+        format!("theme:{}", theme.id)
+    } else {
+        "neutral".to_string()
+    };
+    let already_synced = fs::read_to_string(bundle_icon_tag_path())
+        .ok()
+        .is_some_and(|s| s.trim() == tag);
+    sync_app_icon_to_theme(!already_synced);
 }
 
 /// Updates the live macOS Dock icon to match the active theme (or restores neutral Machined
-/// Titanium when theme matching is turned off). When `sync_bundle` is `true` (on launch, theme
-/// commit, or toggle — skipped during rapid Theme Picker arrow previews), also syncs the `.app`
-/// bundle's Finder/Spotlight/Cmd+Tab icon via `NSWorkspace.setIcon` so third-party app switchers
-/// stay in sync with the Dock icon.
+/// Titanium when theme matching is turned off). When `sync_bundle` is `true` (on launch when
+/// changed, theme commit, or toggle — skipped during rapid Theme Picker arrow previews), also
+/// syncs the `.app` bundle's Finder/Spotlight/Cmd+Tab icon via `NSWorkspace.setIcon`.
 pub fn sync_app_icon_to_theme(sync_bundle: bool) {
     let enabled = match_theme_enabled();
     let theme = current_theme();
-    let desired_key = if enabled {
-        format!("theme:{}:{sync_bundle}", theme.id)
+    let tag = if enabled {
+        format!("theme:{}", theme.id)
     } else {
-        format!("neutral:{sync_bundle}")
+        "neutral".to_string()
     };
+    let desired_key = format!("{tag}:{sync_bundle}");
 
     if let Ok(last) = last_applied_key().read()
         && *last == desired_key
@@ -101,6 +116,14 @@ pub fn sync_app_icon_to_theme(sync_bundle: bool) {
         apply_platform_icon_png(&png, true, sync_bundle);
     } else {
         apply_platform_icon_png(APP_ICON_PNG, false, sync_bundle);
+    }
+
+    if sync_bundle {
+        let path = bundle_icon_tag_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, &tag);
     }
 
     if let Ok(mut last) = last_applied_key().write() {

@@ -1,6 +1,6 @@
 //! Lightweight GitHub-flavored markdown block & inline parser for PR descriptions and comments.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -39,14 +39,24 @@ fn head_sig(s: &str) -> u64 {
 }
 
 /// Cached markdown block parser — eliminates per-frame regex & markdown reparsing during 120Hz slides/scrolls.
+/// Uses bounded FIFO eviction (256 entries) so large multi-comment PRs never thrash the entire cache.
 pub fn parse_markdown_cached(raw: &str) -> Arc<ParsedMarkdown> {
-    static CACHE: OnceLock<Mutex<HashMap<u64, Arc<ParsedMarkdown>>>> = OnceLock::new();
+    struct BlockCache {
+        map: HashMap<u64, Arc<ParsedMarkdown>>,
+        order: VecDeque<u64>,
+    }
+    static CACHE: OnceLock<Mutex<BlockCache>> = OnceLock::new();
     let is_dark = crate::theme::current_theme().is_dark;
     let key = fast_str_hash(raw, is_dark as u64);
     let hsig = head_sig(raw);
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::with_capacity(128)));
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(BlockCache {
+            map: HashMap::with_capacity(128),
+            order: VecDeque::with_capacity(256),
+        })
+    });
     if let Ok(guard) = cache.lock()
-        && let Some(hit) = guard.get(&key)
+        && let Some(hit) = guard.map.get(&key)
         && hit.raw_len == raw.len()
         && hit.raw_head == hsig
         && hit.is_dark == is_dark
@@ -71,27 +81,42 @@ pub fn parse_markdown_cached(raw: &str) -> Arc<ParsedMarkdown> {
         is_dark,
     });
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= 64 {
-            guard.clear();
+        if !guard.map.contains_key(&key) {
+            if guard.map.len() >= 256
+                && let Some(oldest) = guard.order.pop_front()
+            {
+                guard.map.remove(&oldest);
+            }
+            guard.order.push_back(key);
         }
-        guard.insert(key, entry.clone());
+        guard.map.insert(key, entry.clone());
     }
     entry
 }
 
 /// Cached inline markdown parser — avoids re-tokenizing bold/italic/code/link/image spans every render frame.
+/// Uses bounded FIFO eviction (2048 entries) so busy PRs and wide tables never thrash on scroll.
 pub fn parse_inline_cached(raw: &str) -> Arc<Vec<InlineSpan>> {
     struct InlineEntry {
         spans: Arc<Vec<InlineSpan>>,
         raw_len: usize,
         raw_head: u64,
     }
-    static CACHE: OnceLock<Mutex<HashMap<u64, InlineEntry>>> = OnceLock::new();
+    struct InlineCache {
+        map: HashMap<u64, InlineEntry>,
+        order: VecDeque<u64>,
+    }
+    static CACHE: OnceLock<Mutex<InlineCache>> = OnceLock::new();
     let key = fast_str_hash(raw, 0);
     let hsig = head_sig(raw);
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::with_capacity(256)));
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(InlineCache {
+            map: HashMap::with_capacity(512),
+            order: VecDeque::with_capacity(2048),
+        })
+    });
     if let Ok(guard) = cache.lock()
-        && let Some(hit) = guard.get(&key)
+        && let Some(hit) = guard.map.get(&key)
         && hit.raw_len == raw.len()
         && hit.raw_head == hsig
     {
@@ -99,10 +124,15 @@ pub fn parse_inline_cached(raw: &str) -> Arc<Vec<InlineSpan>> {
     }
     let spans = Arc::new(parse_inline(raw));
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= 256 {
-            guard.clear();
+        if !guard.map.contains_key(&key) {
+            if guard.map.len() >= 2048
+                && let Some(oldest) = guard.order.pop_front()
+            {
+                guard.map.remove(&oldest);
+            }
+            guard.order.push_back(key);
         }
-        guard.insert(
+        guard.map.insert(
             key,
             InlineEntry {
                 spans: spans.clone(),

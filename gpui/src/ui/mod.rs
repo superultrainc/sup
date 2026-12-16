@@ -1182,6 +1182,8 @@ impl SupApp {
     }
 
     /// Reads the cached unified diff from SSD and parses/highlights it off the UI thread.
+    /// For larger diffs (> 200 lines), publishes the unhighlighted parse immediately (< 5 ms)
+    /// and swaps in syntax highlighting in-place without resetting scroll position.
     pub fn ensure_patch_parsed(&mut self, key: &str, cx: &mut Context<Self>) {
         if self.patch_cache.contains_key(key) {
             return;
@@ -1197,25 +1199,36 @@ impl SupApp {
         let key_owned = key.to_string();
         cx.spawn(async move |this, cx| {
             let key_bg = key_owned.clone();
-            let parsed = run_blocking(move || {
+            let stage1 = run_blocking(move || {
                 let (patch, _head, hash) = read_pr_disk_patch(&key_bg)?;
                 let mut files = parse_unified_diff(&patch);
-                highlight_files(&mut files);
-                Some((Arc::new(files), hash))
+                let total_lines: usize = files.iter().map(|f| f.line_count()).sum();
+                let highlighted = total_lines <= 200;
+                if highlighted {
+                    highlight_files(&mut files);
+                }
+                Some((files, hash, highlighted))
             })
             .await;
+
+            let mut stage2_input: Option<(Vec<DiffFile>, u64)> = None;
             let _ = this.update(cx, |app, cx| {
-                let (still_pending, needs_reparse) = {
+                let Some((files, hash, highlighted)) = stage1 else {
                     let entry = app.pr_cache.entry(key_owned.clone()).or_default();
                     entry.parsing = false;
-                    let Some((_, hash)) = parsed.as_ref() else {
-                        entry.has_patch = false;
-                        return;
-                    };
-                    if expected_hash != 0 && entry.patch_hash != 0 && entry.patch_hash != *hash {
+                    entry.has_patch = false;
+                    return;
+                };
+                let (still_pending, needs_reparse) = {
+                    let entry = app.pr_cache.entry(key_owned.clone()).or_default();
+                    if expected_hash != 0 && entry.patch_hash != 0 && entry.patch_hash != hash {
+                        entry.parsing = false;
                         (false, true)
                     } else {
-                        entry.patch_hash = *hash;
+                        entry.patch_hash = hash;
+                        if highlighted {
+                            entry.parsing = false;
+                        }
                         (entry.patch_pending, false)
                     }
                 };
@@ -1223,10 +1236,16 @@ impl SupApp {
                     app.ensure_patch_parsed(&key_owned, cx);
                     return;
                 }
-                let Some((arc, _)) = parsed else {
-                    return;
+
+                let arc = if highlighted {
+                    let a = Arc::new(files);
+                    app.cache_patch(key_owned.clone(), a.clone());
+                    a
+                } else {
+                    stage2_input = Some((files.clone(), hash));
+                    Arc::new(files)
                 };
-                app.cache_patch(key_owned.clone(), arc.clone());
+
                 let mut on_files_tab = false;
                 if let Some(v) = app.detail.as_mut()
                     && v.pr.key() == key_owned
@@ -1242,6 +1261,36 @@ impl SupApp {
                 }
                 cx.notify();
             });
+
+            if let Some((mut files_to_hl, hash)) = stage2_input {
+                let highlighted = run_blocking(move || {
+                    highlight_files(&mut files_to_hl);
+                    Arc::new(files_to_hl)
+                })
+                .await;
+                let _ = this.update(cx, |app, cx| {
+                    let valid = {
+                        let entry = app.pr_cache.entry(key_owned.clone()).or_default();
+                        entry.parsing = false;
+                        entry.patch_hash == hash
+                    };
+                    if !valid {
+                        return;
+                    }
+                    app.cache_patch(key_owned.clone(), highlighted.clone());
+                    if let Some(v) = app.detail.as_mut()
+                        && v.pr.key() == key_owned
+                    {
+                        let preserve_rows =
+                            !v.diff.rows.is_empty() && v.diff.files.len() == highlighted.len();
+                        v.diff.files = highlighted;
+                        if !preserve_rows {
+                            v.diff.rows.clear();
+                        }
+                        cx.notify();
+                    }
+                });
+            }
         })
         .detach();
     }
@@ -1508,13 +1557,26 @@ impl SupApp {
                     );
                 }
                 let mut parsed = parse_unified_diff(&patch);
-                highlight_files(&mut parsed);
-                Ok::<(u64, Arc<Vec<DiffFile>>), anyhow::Error>((hash, Arc::new(parsed)))
+                let total_lines: usize = parsed.iter().map(|f| f.line_count()).sum();
+                let highlighted = total_lines <= 200;
+                if highlighted {
+                    highlight_files(&mut parsed);
+                }
+                Ok::<(u64, Vec<DiffFile>, bool), anyhow::Error>((hash, parsed, highlighted))
             })
             .await;
+
+            let mut stage2_input: Option<(Vec<DiffFile>, u64)> = None;
             let _ = this.update(cx, |app, cx| match res {
-                Ok((hash, arc)) => {
-                    app.cache_patch(key.clone(), arc.clone());
+                Ok((hash, files, highlighted)) => {
+                    let arc = if highlighted {
+                        let a = Arc::new(files);
+                        app.cache_patch(key.clone(), a.clone());
+                        a
+                    } else {
+                        stage2_input = Some((files.clone(), hash));
+                        Arc::new(files)
+                    };
                     let fallback_head = app
                         .detail_cache
                         .get(&key)
@@ -1522,6 +1584,7 @@ impl SupApp {
                         .unwrap_or_default();
                     let entry = app.pr_cache.entry(key.clone()).or_default();
                     entry.patch_pending = false;
+                    entry.parsing = !highlighted;
                     entry.patch_hash = hash;
                     entry.head = if !head_oid.is_empty() {
                         head_oid
@@ -1558,6 +1621,36 @@ impl SupApp {
                     cx.notify();
                 }
             });
+
+            if let Some((mut files_to_hl, hash)) = stage2_input {
+                let highlighted = run_blocking(move || {
+                    highlight_files(&mut files_to_hl);
+                    Arc::new(files_to_hl)
+                })
+                .await;
+                let _ = this.update(cx, |app, cx| {
+                    let valid = {
+                        let entry = app.pr_cache.entry(key.clone()).or_default();
+                        entry.parsing = false;
+                        entry.patch_hash == hash
+                    };
+                    if !valid {
+                        return;
+                    }
+                    app.cache_patch(key.clone(), highlighted.clone());
+                    if let Some(v) = app.detail.as_mut()
+                        && v.pr.key() == key
+                    {
+                        let preserve_rows =
+                            !v.diff.rows.is_empty() && v.diff.files.len() == highlighted.len();
+                        v.diff.files = highlighted;
+                        if !preserve_rows {
+                            v.diff.rows.clear();
+                        }
+                        cx.notify();
+                    }
+                });
+            }
         })
         .detach();
     }
@@ -3461,6 +3554,7 @@ impl SupApp {
     }
 
     pub fn open_font_modal(&mut self, target: FontTarget, cx: &mut Context<Self>) {
+        crate::fonts::ensure_catalog_loaded(cx);
         self.help_mode = false;
         self.palette = None;
         self.theme_modal = None;

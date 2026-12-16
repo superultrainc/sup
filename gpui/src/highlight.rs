@@ -72,16 +72,25 @@ fn syntax_for_path(path: &str) -> Option<&'static syntect::parsing::SyntaxRefere
     None
 }
 
-fn syntect_to_rgba(style: Style, ui_theme: Theme) -> Rgba {
+fn rgba_to_u8(c: Rgba) -> [u8; 4] {
+    [
+        (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+fn syntect_to_u8(style: Style, ui_theme: Theme) -> [u8; 4] {
     let c = style.foreground;
     if ui_theme.is_dark {
         if c.r > 210 && c.g > 210 && c.b > 210 {
-            return ui_theme.text;
+            return rgba_to_u8(ui_theme.text);
         }
         // base16-eighties maps struct fields/variables to salmon-red (~#f2777a),
         // which collides with diff deletion coral; map it softly to warm theme text.
         if c.r > 220 && c.g < 140 && c.b < 140 {
-            return ui_theme.text_secondary;
+            return rgba_to_u8(ui_theme.text_secondary);
         }
         // Lift dim low-saturation comment grays (#747369 in base16-eighties) to
         // full-opacity secondary foreground so comments maintain >= 4.5:1 contrast
@@ -89,17 +98,12 @@ fn syntect_to_rgba(style: Style, ui_theme: Theme) -> Rgba {
         let max_c = c.r.max(c.g).max(c.b);
         let min_c = c.r.min(c.g).min(c.b);
         if max_c < 155 && max_c.saturating_sub(min_c) < 35 {
-            return ui_theme.text_secondary;
+            return rgba_to_u8(ui_theme.text_secondary);
         }
     } else if c.r < 55 && c.g < 55 && c.b < 55 {
-        return ui_theme.text;
+        return rgba_to_u8(ui_theme.text);
     }
-    Rgba {
-        r: c.r as f32 / 255.0,
-        g: c.g as f32 / 255.0,
-        b: c.b as f32 / 255.0,
-        a: 1.0,
-    }
+    [c.r, c.g, c.b, 255]
 }
 
 /// Highlights one `DiffFile` by running the syntax highlighter across old and new sides separately.
@@ -156,8 +160,9 @@ fn highlight_file_with_theme(file: &mut DiffFile, ui_theme: Theme) {
     }
 }
 
-fn to_spans(line_text: &str, ranges: &[(Style, &str)], ui_theme: Theme) -> Vec<HighlightSpan> {
-    let mut out = Vec::with_capacity(ranges.len());
+fn to_spans(line_text: &str, ranges: &[(Style, &str)], ui_theme: Theme) -> Box<[HighlightSpan]> {
+    let default_rgba = rgba_to_u8(ui_theme.text);
+    let mut out: Vec<HighlightSpan> = Vec::new();
     let mut off = 0usize;
     let max_len = line_text.len();
     for (style, slice) in ranges {
@@ -167,20 +172,42 @@ fn to_spans(line_text: &str, ranges: &[(Style, &str)], ui_theme: Theme) -> Vec<H
         }
         let end = (off + trimmed.len()).min(max_len);
         if end > off {
-            out.push(HighlightSpan {
-                start: off,
-                end,
-                fg: syntect_to_rgba(*style, ui_theme),
-                bold: style.font_style.contains(FontStyle::BOLD),
-                italic: style.font_style.contains(FontStyle::ITALIC),
-            });
+            let rgba = syntect_to_u8(*style, ui_theme);
+            let mut flags = 0u8;
+            if style.font_style.contains(FontStyle::BOLD) {
+                flags |= HighlightSpan::BOLD;
+            }
+            if style.font_style.contains(FontStyle::ITALIC) {
+                flags |= HighlightSpan::ITALIC;
+            }
+            // Drop whitespace-only and default-text-color spans (typically 40-60% of a line).
+            let is_default = flags == 0 && rgba == default_rgba;
+            let is_ws = trimmed.bytes().all(|b| b.is_ascii_whitespace());
+            if !is_default && !is_ws {
+                let start_u32 = off as u32;
+                let end_u32 = end as u32;
+                if let Some(prev) = out.last_mut()
+                    && prev.end == start_u32
+                    && prev.rgba == rgba
+                    && prev.flags == flags
+                {
+                    prev.end = end_u32;
+                } else {
+                    out.push(HighlightSpan {
+                        start: start_u32,
+                        end: end_u32,
+                        rgba,
+                        flags,
+                    });
+                }
+            }
         }
         off = end;
         if off >= max_len {
             break;
         }
     }
-    out
+    out.into_boxed_slice()
 }
 
 /// Highlights all files in parallel using a bounded work-stealing thread pool (max 8 workers)
@@ -219,4 +246,35 @@ pub fn highlight_files(files: &mut [DiffFile]) {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diffparse::parse_unified_diff;
+
+    #[test]
+    fn highlight_span_is_compact_and_skips_whitespace() {
+        assert_eq!(std::mem::size_of::<HighlightSpan>(), 16);
+        let patch = "\
+diff --git a/src/lib.rs b/src/lib.rs
+index 1111111..2222222 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,1 +1,2 @@
+ fn hello() {
++    let count = 42;
+";
+        let mut files = parse_unified_diff(patch);
+        highlight_files(&mut files);
+        let added = &files[0].hunks[0].lines[1];
+        assert!(!added.spans.is_empty());
+        for sp in added.spans.iter() {
+            let slice = &added.text[sp.start as usize..sp.end as usize];
+            assert!(
+                !slice.bytes().all(|b| b.is_ascii_whitespace()),
+                "whitespace-only span should be omitted: {slice:?}"
+            );
+        }
+    }
 }

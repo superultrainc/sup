@@ -9,8 +9,8 @@ use std::sync::Arc;
 use gpui::{
     AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
     IntoElement, ListAlignment, ListOffset, ListState, ObjectFit, ParentElement, Rgba,
-    ScrollHandle, SpringAnimation, SpringConfig, Styled, StyledText, Window, div, img, list,
-    prelude::*, px,
+    ScrollStrategy, SpringAnimation, SpringConfig, Styled, StyledText, UniformListScrollHandle,
+    Window, div, img, list, prelude::*, px, uniform_list,
 };
 
 use crate::assets::{check_icon, comment_icon, expand_icon, spinner_icon};
@@ -89,6 +89,16 @@ pub enum DiffRow {
     Spacer,
 }
 
+#[derive(Clone)]
+pub enum FileTreeRow {
+    DirHeader(String),
+    File {
+        file_idx: usize,
+        name: String,
+        thread_count: usize,
+    },
+}
+
 pub struct DiffViewState {
     pub files: Arc<Vec<DiffFile>>,
     pub loading: bool,
@@ -99,8 +109,10 @@ pub struct DiffViewState {
     pub rows: Vec<DiffRow>,
     pub file_marks: Vec<usize>,
     pub thread_marks: Vec<usize>,
+    pub tree_rows: Vec<FileTreeRow>,
+    pub file_to_tree_row: Vec<usize>,
     pub list_state: ListState,
-    pub file_tree_scroll: ScrollHandle,
+    pub file_tree_scroll: UniformListScrollHandle,
     pub last_tree_file: Cell<usize>,
     pub last_split: bool,
 }
@@ -117,8 +129,10 @@ impl DiffViewState {
             rows: Vec::new(),
             file_marks: Vec::new(),
             thread_marks: Vec::new(),
+            tree_rows: Vec::new(),
+            file_to_tree_row: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(360.0)),
-            file_tree_scroll: ScrollHandle::new(),
+            file_tree_scroll: UniformListScrollHandle::new(),
             last_tree_file: Cell::new(0),
             last_split: false,
         }
@@ -368,9 +382,48 @@ impl DiffViewState {
         if !rows.is_empty() {
             rows.push(DiffRow::Spacer);
         }
+
+        // Precompute flat virtualized file-tree rows + thread counts once (O(1) per scroll frame).
+        let mut threads_by_path: HashMap<&str, usize> = HashMap::new();
+        for t in all_threads {
+            if !t.comments.nodes.is_empty() {
+                *threads_by_path.entry(t.path.as_str()).or_default() += 1;
+            }
+        }
+        let mut tree_rows = Vec::with_capacity(self.files.len() * 2);
+        let mut file_to_tree_row = Vec::with_capacity(self.files.len());
+        let mut prev_dir = String::new();
+        for (i, f) in self.files.iter().enumerate() {
+            let p = Path::new(f.path());
+            let dir = p
+                .parent()
+                .and_then(|d| d.to_str())
+                .filter(|d| !d.is_empty() && *d != ".")
+                .unwrap_or("")
+                .to_string();
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(f.path())
+                .to_string();
+            if !dir.is_empty() && dir != prev_dir {
+                tree_rows.push(FileTreeRow::DirHeader(dir.clone()));
+            }
+            prev_dir = dir;
+            file_to_tree_row.push(tree_rows.len());
+            let tcount = threads_by_path.get(f.path()).copied().unwrap_or(0);
+            tree_rows.push(FileTreeRow::File {
+                file_idx: i,
+                name,
+                thread_count: tcount,
+            });
+        }
+
         self.rows = rows;
         self.file_marks = file_marks;
         self.thread_marks = thread_marks;
+        self.tree_rows = tree_rows;
+        self.file_to_tree_row = file_to_tree_row;
         self.list_state.reset(self.rows.len());
     }
 
@@ -493,7 +546,6 @@ pub fn render_diff_tab(
     let wrap = view.diff.wrap;
     let cur_file = view.diff.current_file_index();
     let list_state = view.diff.list_state.clone();
-    let files_arc = view.diff.files.clone();
     let base_ref = view
         .detail
         .as_ref()
@@ -531,8 +583,9 @@ pub fn render_diff_tab(
 
     let is_glass = crate::theme::current_material().is_glass();
     let t = current_theme();
-    let pr_key = view.pr.key();
-    let tree_sizes = app.binary_sizes.get(&pr_key);
+    let tree_len = view.diff.tree_rows.len();
+    let active_tree_row = view.diff.file_to_tree_row.get(cur_file).copied();
+    let file_tree_scroll = view.diff.file_tree_scroll.clone();
     // Edge-to-edge flush diff canvas (zero outer padding; runs straight to tree & window edges)
     let main_diff = div()
         .flex_1()
@@ -551,12 +604,11 @@ pub fn render_diff_tab(
             .flex_row()
             .overflow_hidden()
             .child(render_file_tree(
-                &files_arc,
+                tree_len,
                 cur_file,
-                &view.diff.file_tree_scroll,
+                active_tree_row,
+                &file_tree_scroll,
                 &view.diff.last_tree_file,
-                view.detail.as_deref(),
-                tree_sizes,
                 cx,
             ))
             .child(main_diff)
@@ -801,194 +853,209 @@ fn binary_notice_message(
 }
 
 fn render_file_tree(
-    files: &[DiffFile],
+    tree_len: usize,
     current: usize,
-    file_tree_scroll: &ScrollHandle,
+    active_tree_row: Option<usize>,
+    file_tree_scroll: &UniformListScrollHandle,
     last_tree_file: &Cell<usize>,
-    detail: Option<&PrDetail>,
-    binary_sizes: Option<&HashMap<String, crate::github::FileByteSizes>>,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
-    let mut threads_by_path: HashMap<&str, usize> = HashMap::new();
-    if let Some(d) = detail {
-        for t in &d.review_threads.nodes {
-            if !t.comments.nodes.is_empty() {
-                *threads_by_path.entry(t.path.as_str()).or_default() += 1;
-            }
-        }
-    }
-
     let t = current_theme();
     let is_glass = crate::theme::current_material().is_glass();
-    let mut scroll_col = div()
-        .id("diff-file-tree-scroll")
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .overflow_y_scroll()
-        .track_scroll(file_tree_scroll)
-        .flex()
-        .flex_col()
-        .gap_0p5()
-        .pb_3();
-    let mut prev_dir = String::new();
-    let mut child_ix: usize = 0;
-    let mut active_child_ix: Option<usize> = None;
-
-    for (i, f) in files.iter().enumerate() {
-        let p = Path::new(f.path());
-        let dir = p
-            .parent()
-            .and_then(|d| d.to_str())
-            .filter(|d| !d.is_empty() && *d != ".")
-            .unwrap_or("")
-            .to_string();
-        let name = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(f.path())
-            .to_string();
-
-        if !dir.is_empty() && dir != prev_dir {
-            scroll_col = scroll_col.child(
-                div()
-                    .flex_none()
-                    .pl(if is_glass { px(16.0) } else { px(24.0) })
-                    .pr_3()
-                    .pt_2()
-                    .pb_0p5()
-                    .text_size(px(11.0))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(t.faint)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(dir.clone()),
-            );
-            child_ix += 1;
-        }
-        prev_dir = dir.clone();
-
-        let selected = i == current;
-        if selected {
-            active_child_ix = Some(child_ix);
-        }
-        let sc = file_status_color(&f.status);
-        let tcount = threads_by_path.get(f.path()).copied().unwrap_or(0);
-
-        scroll_col = scroll_col.child(
-            div()
-                .id(("ftree", i))
-                .relative()
-                .flex_none()
-                .cursor_pointer()
-                .h(px(30.0))
-                .when(is_glass, |s| s.mx_2().px_2().rounded(px(8.0)))
-                .when(!is_glass, |s| s.pl_6().pr_3())
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .when(selected && is_glass, |s| {
-                    s.shadow(t.row_selected_shadow()).child(squircle_surface(
-                        8.0,
-                        t.row_selected_fill(),
-                        TRANSPARENT,
-                        Some(t.row_top_highlight()),
-                    ))
-                })
-                .when(selected && !is_glass, |s| s.bg(t.row_selected_fill()))
-                .when(!selected, |s| s.bg(TRANSPARENT))
-                .when(!selected, |s| s.hover(move |h| h.bg(t.row_hover_bg())))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(v) = this.detail.as_ref() {
-                        v.diff.jump_to_file(i);
-                        cx.notify();
-                    }
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .font_family(crate::fonts::code_font_family())
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(sc)
-                                .child(f.status_letter()),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(if selected {
-                                    current_theme().text_bright
-                                } else {
-                                    current_theme().muted
-                                })
-                                .child(name),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .flex_none()
-                        .text_size(px(10.5))
-                        .font_family(crate::fonts::code_font_family())
-                        .when(tcount > 0, |s| {
-                            s.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(2.0))
-                                    .mr_1()
-                                    .text_size(px(10.5))
-                                    .text_color(current_theme().muted)
-                                    .child(comment_icon(10.5, current_theme().muted))
-                                    .child(tcount.to_string()),
-                            )
-                        })
-                        .when(f.additions > 0, |s| {
-                            s.child(
-                                div()
-                                    .text_color(current_theme().green)
-                                    .child(format!("+{}", f.additions)),
-                            )
-                        })
-                        .when(f.deletions > 0, |s| {
-                            s.child(
-                                div()
-                                    .text_color(current_theme().red)
-                                    .child(format!("−{}", f.deletions)),
-                            )
-                        })
-                        .when_some(
-                            binary_size_label_and_color(f, binary_sizes, true),
-                            |s, (lbl, col)| s.child(div().text_color(col).child(lbl)),
-                        ),
-                ),
-        );
-        child_ix += 1;
-    }
 
     // Keep the active file visible in the sidebar whenever scrolling the diff changes the current file
     // (only fires on file change, so manual trackpad scrolling in the sidebar is never overridden).
     if current != last_tree_file.get() {
         last_tree_file.set(current);
-        if let Some(ix) = active_child_ix {
-            file_tree_scroll.scroll_to_item(ix);
+        if let Some(ix) = active_tree_row {
+            file_tree_scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         }
     }
+
+    let list_el = uniform_list(
+        "diff-file-tree-scroll",
+        tree_len,
+        cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+            let Some(v) = this.detail.as_ref() else {
+                return Vec::new();
+            };
+            let t = current_theme();
+            let is_glass = crate::theme::current_material().is_glass();
+            let pr_key = v.pr.key();
+            let binary_sizes = this.binary_sizes.get(&pr_key);
+            let cur_file = v.diff.current_file_index();
+            let mut out = Vec::with_capacity(range.len());
+
+            for ix in range {
+                let Some(row) = v.diff.tree_rows.get(ix) else {
+                    continue;
+                };
+                match row {
+                    FileTreeRow::DirHeader(dir) => {
+                        out.push(
+                            div()
+                                .h(px(30.0))
+                                .w_full()
+                                .flex()
+                                .items_end()
+                                .pl(if is_glass { px(16.0) } else { px(24.0) })
+                                .pr_3()
+                                .pb(px(4.0))
+                                .text_size(px(11.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.faint)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(dir.clone())
+                                .into_any_element(),
+                        );
+                    }
+                    FileTreeRow::File {
+                        file_idx,
+                        name,
+                        thread_count,
+                    } => {
+                        let i = *file_idx;
+                        let Some(f) = v.diff.files.get(i) else {
+                            continue;
+                        };
+                        let selected = i == cur_file;
+                        let sc = file_status_color(&f.status);
+                        let tcount = *thread_count;
+                        out.push(
+                            div()
+                                .id(("ftree", i))
+                                .relative()
+                                .w_full()
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .when(is_glass, |s| s.px_2())
+                                .child(
+                                    div()
+                                        .relative()
+                                        .size_full()
+                                        .when(is_glass, |s| s.px_2().rounded(px(8.0)))
+                                        .when(!is_glass, |s| s.pl_6().pr_3())
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .when(selected && is_glass, |s| {
+                                            s.shadow(t.row_selected_shadow()).child(
+                                                squircle_surface(
+                                                    8.0,
+                                                    t.row_selected_fill(),
+                                                    TRANSPARENT,
+                                                    Some(t.row_top_highlight()),
+                                                ),
+                                            )
+                                        })
+                                        .when(selected && !is_glass, |s| {
+                                            s.bg(t.row_selected_fill())
+                                        })
+                                        .when(!selected, |s| s.bg(TRANSPARENT))
+                                        .when(!selected, |s| {
+                                            s.hover(move |h| h.bg(t.row_hover_bg()))
+                                        })
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .font_family(
+                                                            crate::fonts::code_font_family(),
+                                                        )
+                                                        .font_weight(gpui::FontWeight::BOLD)
+                                                        .text_color(sc)
+                                                        .child(f.status_letter()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(if selected {
+                                                            t.text_bright
+                                                        } else {
+                                                            t.muted
+                                                        })
+                                                        .child(name.clone()),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .flex_none()
+                                                .text_size(px(10.5))
+                                                .font_family(crate::fonts::code_font_family())
+                                                .when(tcount > 0, |s| {
+                                                    s.child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(2.0))
+                                                            .mr_1()
+                                                            .text_size(px(10.5))
+                                                            .text_color(t.muted)
+                                                            .child(comment_icon(10.5, t.muted))
+                                                            .child(tcount.to_string()),
+                                                    )
+                                                })
+                                                .when(f.additions > 0, |s| {
+                                                    s.child(
+                                                        div()
+                                                            .text_color(t.green)
+                                                            .child(format!("+{}", f.additions)),
+                                                    )
+                                                })
+                                                .when(f.deletions > 0, |s| {
+                                                    s.child(
+                                                        div()
+                                                            .text_color(t.red)
+                                                            .child(format!("−{}", f.deletions)),
+                                                    )
+                                                })
+                                                .when_some(
+                                                    binary_size_label_and_color(
+                                                        f,
+                                                        binary_sizes,
+                                                        true,
+                                                    ),
+                                                    |s, (lbl, col)| {
+                                                        s.child(div().text_color(col).child(lbl))
+                                                    },
+                                                ),
+                                        ),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(v) = this.detail.as_ref() {
+                                        v.diff.jump_to_file(i);
+                                        cx.notify();
+                                    }
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                }
+            }
+            out
+        }),
+    )
+    .track_scroll(file_tree_scroll)
+    .flex_1()
+    .min_h_0()
+    .w_full();
 
     div()
         .id("diff-file-tree")
@@ -1015,7 +1082,7 @@ fn render_file_tree(
                 .text_color(t.muted)
                 .child("FILES"),
         )
-        .child(scroll_col)
+        .child(list_el)
         .into_any_element()
 }
 
@@ -1261,23 +1328,25 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
     let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = if !has_emph {
         // Fast path (~90% of diff lines): syntax spans are already sorted & non-overlapping
         let mut out = Vec::with_capacity(line.spans.len());
-        for s in &line.spans {
-            if s.start < s.end
-                && s.end <= len
-                && line.text.is_char_boundary(s.start)
-                && line.text.is_char_boundary(s.end)
+        for s in line.spans.iter() {
+            let start = s.start as usize;
+            let end = s.end as usize;
+            if start < end
+                && end <= len
+                && line.text.is_char_boundary(start)
+                && line.text.is_char_boundary(end)
             {
                 let mut hs = HighlightStyle {
-                    color: Some(s.fg.into()),
+                    color: Some(s.fg().into()),
                     ..Default::default()
                 };
-                if s.bold {
+                if s.bold() {
                     hs.font_weight = Some(FontWeight::BOLD);
                 }
-                if s.italic {
+                if s.italic() {
                     hs.font_style = Some(FontStyle::Italic);
                 }
-                out.push((s.start..s.end, hs));
+                out.push((start..end, hs));
             }
         }
         out
@@ -1286,12 +1355,14 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
         let mut boundaries = smallvec::SmallVec::<[usize; 32]>::new();
         boundaries.push(0);
         boundaries.push(len);
-        for s in &line.spans {
-            if s.start <= len {
-                boundaries.push(s.start);
+        for s in line.spans.iter() {
+            let start = s.start as usize;
+            let end = s.end as usize;
+            if start <= len {
+                boundaries.push(start);
             }
-            if s.end <= len {
-                boundaries.push(s.end);
+            if end <= len {
+                boundaries.push(end);
             }
         }
         for e in &line.emph {
@@ -1313,22 +1384,25 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
             if a >= b || !line.text.is_char_boundary(a) || !line.text.is_char_boundary(b) {
                 continue;
             }
-            while si < line.spans.len() && line.spans[si].end <= a {
+            while si < line.spans.len() && (line.spans[si].end as usize) <= a {
                 si += 1;
             }
             while ei < line.emph.len() && line.emph[ei].end <= a {
                 ei += 1;
             }
-            let syn = line.spans.get(si).filter(|s| a >= s.start && b <= s.end);
+            let syn = line
+                .spans
+                .get(si)
+                .filter(|s| a >= s.start as usize && b <= s.end as usize);
             let in_emph = line.emph.get(ei).is_some_and(|e| a >= e.start && b <= e.end);
             if syn.is_some() || in_emph {
                 let mut hs = HighlightStyle::default();
                 if let Some(s) = syn {
-                    hs.color = Some(s.fg.into());
-                    if s.bold {
+                    hs.color = Some(s.fg().into());
+                    if s.bold() {
                         hs.font_weight = Some(FontWeight::BOLD);
                     }
-                    if s.italic {
+                    if s.italic() {
                         hs.font_style = Some(FontStyle::Italic);
                     }
                 }

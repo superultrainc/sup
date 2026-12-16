@@ -28,6 +28,7 @@ struct FontState {
     ui_options: Vec<FontOption>,
     active_code: FontOption,
     active_ui: FontOption,
+    catalog_loaded: bool,
 }
 
 fn default_code_option(family: SharedString) -> FontOption {
@@ -78,6 +79,7 @@ fn default_state() -> FontState {
         ],
         active_code,
         active_ui,
+        catalog_loaded: false,
     }
 }
 
@@ -289,8 +291,54 @@ fn find_option<'a>(options: &'a [FontOption], query: &str) -> Option<&'a FontOpt
     })
 }
 
-/// Discovers installed system fonts, ensures SF Mono is resolvable, and restores saved user choices.
+/// Fast startup font init: ensures SF Mono is resolvable and restores saved preferences without
+/// enumerating all ~300 system fonts unless a non-default custom font was saved.
 pub fn init_fonts(cx: &App) {
+    let saved_code_str = std::env::var("SUP_CODE_FONT")
+        .ok()
+        .or_else(|| fs::read_to_string(code_font_pref_path()).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let saved_ui_str = std::env::var("SUP_UI_FONT")
+        .ok()
+        .or_else(|| fs::read_to_string(ui_font_pref_path()).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let needs_full_scan = saved_code_str
+        .as_deref()
+        .is_some_and(|s| !matches!(normalize_id(s).as_str(), "sf-mono" | "sf mono" | ".sf ns mono" | "menlo" | "monaco"))
+        || saved_ui_str
+            .as_deref()
+            .is_some_and(|s| !matches!(normalize_id(s).as_str(), "system" | "sf pro" | "sf pro (system)" | ".systemuifont" | "helvetica neue"));
+
+    if needs_full_scan {
+        ensure_catalog_loaded(cx);
+        return;
+    }
+
+    // Fast path: load SF Mono directly from /System/Library/Fonts without enumerating all system fonts.
+    let sf_mono_family = resolve_sf_mono_family(cx, &[]);
+    let mut state = default_state();
+    state.code_options[0] = default_code_option(sf_mono_family);
+    state.active_code = saved_code_str
+        .as_deref()
+        .and_then(|s| find_option(&state.code_options, s).cloned())
+        .unwrap_or_else(|| state.code_options[0].clone());
+    state.active_ui = saved_ui_str
+        .as_deref()
+        .and_then(|s| find_option(&state.ui_options, s).cloned())
+        .unwrap_or_else(|| state.ui_options[0].clone());
+
+    let mut guard = font_state_lock().write().unwrap();
+    *guard = state;
+}
+
+/// Lazily enumerates all installed system fonts the first time the Fonts picker modal is opened.
+pub fn ensure_catalog_loaded(cx: &App) {
+    if font_state_lock().read().unwrap().catalog_loaded {
+        return;
+    }
     let installed = cx.text_system().all_font_names();
     let sf_mono_family = resolve_sf_mono_family(cx, &installed);
     let (code_options, ui_options) = build_catalogs(sf_mono_family, &installed);
@@ -313,6 +361,7 @@ pub fn init_fonts(cx: &App) {
         ui_options,
         active_code,
         active_ui,
+        catalog_loaded: true,
     };
 }
 

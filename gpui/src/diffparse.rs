@@ -19,13 +19,38 @@ pub struct Span {
     pub end: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// Compact 16-byte syntax span (`u32` byte offsets + packed sRGB8 + style bitflags).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct HighlightSpan {
-    pub start: usize,
-    pub end: usize,
-    pub fg: Rgba,
-    pub bold: bool,
-    pub italic: bool,
+    pub start: u32,
+    pub end: u32,
+    pub rgba: [u8; 4],
+    pub flags: u8, // bit 0 = bold, bit 1 = italic
+}
+
+impl HighlightSpan {
+    pub const BOLD: u8 = 1;
+    pub const ITALIC: u8 = 2;
+
+    #[inline]
+    pub fn fg(self) -> Rgba {
+        Rgba {
+            r: self.rgba[0] as f32 / 255.0,
+            g: self.rgba[1] as f32 / 255.0,
+            b: self.rgba[2] as f32 / 255.0,
+            a: self.rgba[3] as f32 / 255.0,
+        }
+    }
+
+    #[inline]
+    pub fn bold(self) -> bool {
+        (self.flags & Self::BOLD) != 0
+    }
+
+    #[inline]
+    pub fn italic(self) -> bool {
+        (self.flags & Self::ITALIC) != 0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -35,7 +60,7 @@ pub struct DiffLine {
     pub new_no: usize,
     pub text: String,
     pub emph: Vec<Span>,
-    pub spans: Vec<HighlightSpan>,
+    pub spans: Box<[HighlightSpan]>,
 }
 
 #[derive(Clone, Debug)]
@@ -228,7 +253,7 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
                         new_no,
                         text,
                         emph: Vec::new(),
-                        spans: Vec::new(),
+                        spans: Box::new([]),
                     });
                     new_no += 1;
                     new_left -= 1;
@@ -241,7 +266,7 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
                         new_no: 0,
                         text,
                         emph: Vec::new(),
-                        spans: Vec::new(),
+                        spans: Box::new([]),
                     });
                     old_no += 1;
                     old_left -= 1;
@@ -254,7 +279,7 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
                         new_no,
                         text,
                         emph: Vec::new(),
-                        spans: Vec::new(),
+                        spans: Box::new([]),
                     });
                     old_no += 1;
                     new_no += 1;

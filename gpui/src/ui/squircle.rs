@@ -4,10 +4,39 @@
 //! corner decomposition (`cornerSmoothing ≈ 0.6`, tangent start `p = 1.52866483 * r`) so every
 //! floating glass card, selected row, and modal has true continuous curvature with zero circular kink.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use gpui::{
     AnyElement, Background, Bounds, Path, PathBuilder, Pixels, Point, Rgba, Styled, canvas, div,
     linear_color_stop, linear_gradient, point, prelude::*, px,
 };
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+struct SquirclePathKey {
+    x0_q: i32,
+    y0_q: i32,
+    w_q: i32,
+    h_q: i32,
+    r_q: i32,
+    inset_q: i32,
+    stroke_q: i32, // -1 for fill, >= 0 for stroke width * 16
+}
+
+thread_local! {
+    static SQUIRCLE_PATH_CACHE: RefCell<HashMap<SquirclePathKey, Path>> =
+        RefCell::new(HashMap::with_capacity(256));
+}
+
+#[inline]
+fn quant4(v: f32) -> i32 {
+    (v * 4.0).round() as i32
+}
+
+#[inline]
+fn quant16(v: f32) -> i32 {
+    (v * 16.0).round() as i32
+}
 
 /// Tangent distance factor from corner vertex for Apple's continuous corner curve.
 const P_FACTOR: f32 = 1.528_664_8;
@@ -176,7 +205,8 @@ pub fn outer_squircle_y_bounds(
     (oy0 + dy, oy1 - dy)
 }
 
-/// Builds a closed continuous squircle path (either filled or stroked) inside `bounds` inset by `inset`.
+/// Builds (or fetches from the thread-local tessellation cache) a closed continuous squircle path
+/// (either filled or stroked) inside `bounds` inset by `inset`.
 pub fn build_squircle_path(
     bounds: Bounds<Pixels>,
     radius: f32,
@@ -190,6 +220,21 @@ pub fn build_squircle_path(
     if w <= 1.0 || h <= 1.0 {
         return None;
     }
+
+    let key = SquirclePathKey {
+        x0_q: quant4(x0),
+        y0_q: quant4(y0),
+        w_q: quant4(w),
+        h_q: quant4(h),
+        r_q: quant16(radius),
+        inset_q: quant16(inset),
+        stroke_q: stroke_width.map(quant16).unwrap_or(-1),
+    };
+
+    if let Some(hit) = SQUIRCLE_PATH_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return Some(hit);
+    }
+
     let x1 = x0 + w;
     let y1 = y0 + h;
     let r = (radius - inset).max(0.0);
@@ -218,7 +263,15 @@ pub fn build_squircle_path(
         add_continuous_corner(&mut pb, x0, y0, 0.0, 1.0, 1.0, 0.0, u);
     }
     pb.close();
-    pb.build().ok()
+    let built = pb.build().ok()?;
+    SQUIRCLE_PATH_CACHE.with(|c| {
+        let mut map = c.borrow_mut();
+        if map.len() >= 512 {
+            map.clear();
+        }
+        map.insert(key, built.clone());
+    });
+    Some(built)
 }
 
 /// Samples a closed clockwise polyline around `bounds`'s continuous squircle, subdividing
@@ -480,15 +533,23 @@ fn paint_symmetric_rim(
         _ if border.a > 0.001 => Some(border.into()),
         _ => None,
     };
+    let need_bottom = top_highlight.is_some_and(|top| top.a > border.a + 0.005);
+    let inner_path = if primary_bg.is_some() || need_bottom {
+        build_squircle_path(bounds, radius, inner_inset, Some(1.0))
+    } else {
+        None
+    };
+
     if let Some(bg) = primary_bg
-        && let Some(stroke_path) = build_squircle_path(bounds, radius, inner_inset, Some(1.0))
+        && let Some(ref stroke_path) = inner_path
     {
-        window.paint_path(stroke_path, bg);
+        window.paint_path(stroke_path.clone(), bg);
     }
 
     // Pass 2: matching symmetric bottom specular rim (~94% of top boost, Porter-Duff inverse-over)
     if let Some(top) = top_highlight
         && top.a > border.a + 0.005
+        && let Some(stroke_path) = inner_path
     {
         let target_bottom = (border.a + (top.a - border.a) * 0.94).min(1.0);
         let boost_a = ((target_bottom - border.a) / (1.0 - border.a).max(0.001)).clamp(0.0, 1.0);
@@ -499,9 +560,7 @@ fn paint_symmetric_rim(
             linear_color_stop(boost, 0.0),
             linear_color_stop(clear, corner_stop),
         );
-        if let Some(stroke_path) = build_squircle_path(bounds, radius, inner_inset, Some(1.0)) {
-            window.paint_path(stroke_path, bottom_bg);
-        }
+        window.paint_path(stroke_path, bottom_bg);
     }
 }
 
@@ -531,6 +590,10 @@ fn paint_edge_sheen(
     ];
 
     for (ring_inset, stroke_w, weight) in RINGS {
+        let Some(ring_path) = build_squircle_path(bounds, radius, ring_inset, Some(stroke_w))
+        else {
+            continue;
+        };
         let top_a = (sheen.a * weight).clamp(0.0, 1.0);
         let side_a = (top_a * 0.09).clamp(0.0, 1.0);
         let top_c = Rgba { a: top_a, ..sheen };
@@ -539,29 +602,25 @@ fn paint_edge_sheen(
         let bot_c = Rgba { a: boost_a, ..sheen };
         let clear = Rgba { a: 0.0, ..sheen };
 
-        // Pass 1: top edge + top continuous corners + whisper vertical thickness
-        if let Some(p) = build_squircle_path(bounds, radius, ring_inset, Some(stroke_w)) {
+        let top_grad = linear_gradient(
+            180.0,
+            linear_color_stop(top_c, 0.0),
+            linear_color_stop(side_c, corner_stop),
+        );
+        if boost_a > 0.001 {
+            // Pass 1: top edge + top continuous corners + whisper vertical thickness
+            window.paint_path(ring_path.clone(), top_grad);
+            // Pass 2: symmetric bottom edge + bottom continuous corners
             window.paint_path(
-                p,
-                linear_gradient(
-                    180.0,
-                    linear_color_stop(top_c, 0.0),
-                    linear_color_stop(side_c, corner_stop),
-                ),
-            );
-        }
-        // Pass 2: symmetric bottom edge + bottom continuous corners
-        if boost_a > 0.001
-            && let Some(p) = build_squircle_path(bounds, radius, ring_inset, Some(stroke_w))
-        {
-            window.paint_path(
-                p,
+                ring_path,
                 linear_gradient(
                     0.0,
                     linear_color_stop(bot_c, 0.0),
                     linear_color_stop(clear, corner_stop),
                 ),
             );
+        } else {
+            window.paint_path(ring_path, top_grad);
         }
     }
 }

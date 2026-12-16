@@ -121,7 +121,7 @@ pub struct DiskCacheEntry {
 
 #[derive(Clone, Default)]
 pub struct PrCacheEntry {
-    pub detail: Option<PrDetail>,
+    pub detail: Option<Arc<PrDetail>>,
     pub detail_raw: Vec<u8>,
     pub detail_fp: String,
     pub detail_at: Option<DateTime<Utc>>,
@@ -168,7 +168,7 @@ impl PrCacheEntry {
 }
 
 pub struct LoadedDiskCache {
-    pub detail: Option<PrDetail>,
+    pub detail: Option<Arc<PrDetail>>,
     pub raw: Vec<u8>,
     pub fp: String,
     pub detail_at: Option<DateTime<Utc>>,
@@ -187,7 +187,7 @@ pub fn read_pr_disk_cache(key: &str) -> Option<LoadedDiskCache> {
         .unwrap_or_default();
     let fp = detail_fingerprint(&raw);
     let detail = if !raw.is_empty() {
-        serde_json::from_slice::<PrDetail>(&raw).ok()
+        serde_json::from_slice::<PrDetail>(&raw).ok().map(Arc::new)
     } else {
         None
     };
@@ -323,10 +323,10 @@ mod tests {
         assert!(!entry.detail_fresh(&pr));
         assert!(!entry.patch_fresh(&pr));
 
-        entry.detail = Some(PrDetail {
+        entry.detail = Some(Arc::new(PrDetail {
             updated_at: Some(now),
             ..Default::default()
-        });
+        }));
         entry.detail_fetched_instant = Some(Instant::now());
         assert!(entry.detail_fresh(&pr));
 

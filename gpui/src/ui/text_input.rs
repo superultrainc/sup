@@ -607,7 +607,7 @@ fn byte_at_char_col(line: &str, target_col: usize) -> usize {
 
 /// Renders a crisp 1.5px macOS insertion caret with smooth idle blink (disabled in screenshots).
 pub fn macos_caret(id: &'static str, height_px: f32, color: Rgba) -> AnyElement {
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
     let bar = div()
         .w(px(1.5))
         .h(px(height_px))

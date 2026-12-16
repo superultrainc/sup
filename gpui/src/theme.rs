@@ -893,26 +893,53 @@ fn load_saved_theme() -> Theme {
     Theme::from_spec(&REX_THEMES[0])
 }
 
-fn active_theme_lock() -> &'static RwLock<Theme> {
-    static ACTIVE: OnceLock<RwLock<Theme>> = OnceLock::new();
-    ACTIVE.get_or_init(|| RwLock::new(load_saved_theme()))
+/// Cached check for `SUP_SCREENSHOT` headless capture mode (avoids per-frame `getenv` scans).
+#[inline]
+pub fn is_screenshot_mode() -> bool {
+    static SCREENSHOT: OnceLock<bool> = OnceLock::new();
+    *SCREENSHOT.get_or_init(|| std::env::var_os("SUP_SCREENSHOT").is_some())
 }
 
-/// Returns the currently active Rex theme, calibrated for the active macOS window material.
+struct ActiveThemeState {
+    base: Theme,
+    calibrated: Theme,
+    material: &'static WindowMaterialSpec,
+}
+
+fn active_theme_state() -> &'static RwLock<ActiveThemeState> {
+    static ACTIVE: OnceLock<RwLock<ActiveThemeState>> = OnceLock::new();
+    ACTIVE.get_or_init(|| {
+        let base = load_saved_theme();
+        let material = load_saved_material();
+        let calibrated = base.calibrated_for_material(material);
+        RwLock::new(ActiveThemeState {
+            base,
+            calibrated,
+            material,
+        })
+    })
+}
+
+/// Returns the currently active Rex theme, pre-calibrated for the active macOS window material.
+#[inline]
 pub fn current_theme() -> Theme {
-    let base = *active_theme_lock().read().unwrap();
-    base.calibrated_for_material(current_material())
+    active_theme_state().read().unwrap().calibrated
 }
 
 /// Switches the active Rex theme and persists the choice to `~/.cache/sup/theme`.
 pub fn set_theme_by_id(id: &str) -> Option<Theme> {
     let spec = find_theme_spec(id)?;
-    let t = Theme::from_spec(spec);
-    *active_theme_lock().write().unwrap() = t;
+    let base = Theme::from_spec(spec);
+    let calibrated = {
+        let mut st = active_theme_state().write().unwrap();
+        st.base = base;
+        st.calibrated = base.calibrated_for_material(st.material);
+        st.calibrated
+    };
     if std::env::var_os("SUP_THEME").is_none() {
         let _ = fs::write(theme_pref_path(), spec.id);
     }
-    Some(t.calibrated_for_material(current_material()))
+    Some(calibrated)
 }
 
 // ---------------------------------------------------------------------------
@@ -1017,7 +1044,7 @@ fn load_saved_material() -> &'static WindowMaterialSpec {
     {
         return spec;
     }
-    if std::env::var_os("SUP_SCREENSHOT").is_some() {
+    if is_screenshot_mode() {
         return &WINDOW_MATERIALS[3]; // Opaque for headless offscreen screenshot captures unless SUP_MATERIAL set
     }
     if let Ok(saved) = fs::read_to_string(material_pref_path())
@@ -1028,18 +1055,18 @@ fn load_saved_material() -> &'static WindowMaterialSpec {
     &WINDOW_MATERIALS[0] // Default: Liquid Glass (Rex blendTheme + usesPaneGlass)
 }
 
-fn active_material_lock() -> &'static RwLock<&'static WindowMaterialSpec> {
-    static ACTIVE: OnceLock<RwLock<&'static WindowMaterialSpec>> = OnceLock::new();
-    ACTIVE.get_or_init(|| RwLock::new(load_saved_material()))
-}
-
+#[inline]
 pub fn current_material() -> &'static WindowMaterialSpec {
-    *active_material_lock().read().unwrap()
+    active_theme_state().read().unwrap().material
 }
 
 pub fn set_material_by_id(id: &str) -> Option<&'static WindowMaterialSpec> {
     let spec = find_material_spec(id)?;
-    *active_material_lock().write().unwrap() = spec;
+    {
+        let mut st = active_theme_state().write().unwrap();
+        st.material = spec;
+        st.calibrated = st.base.calibrated_for_material(spec);
+    }
     if std::env::var_os("SUP_MATERIAL").is_none() {
         let _ = fs::write(material_pref_path(), spec.id);
     }

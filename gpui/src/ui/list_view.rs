@@ -480,7 +480,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .collect();
 
     let is_glass = crate::theme::current_material().is_glass();
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
 
     // Fixed-width segments with a single sliding 120Hz spring glass pill underneath
     const SEG_W: f32 = 68.0;
@@ -1097,6 +1097,7 @@ fn render_table_body(
     // First row owns 8px top inset and last row owns 8px bottom inset (matching 8px left/right inset,
     // 100% concentric with 20px outer squircle → 12px row squircle!) so scrolling to the very bottom
     // or selecting the last row ALWAYS displays exact symmetric 8px bottom padding.
+    let is_glass = crate::theme::current_material().is_glass();
     div()
         .flex_1()
         .w_full()
@@ -1105,7 +1106,6 @@ fn render_table_body(
             list(
                 list_state,
                 cx.processor(move |this, ix: usize, _window, cx| {
-                    let t = current_theme();
                     let pointer_active = this.pointer_active;
                     let hovered = pointer_active && this.hovered_row == Some(ix);
                     let total = this.filtered.len();
@@ -1120,6 +1120,7 @@ fn render_table_body(
                             selected,
                             hovered,
                             pointer_active,
+                            is_glass,
                             t,
                             cols,
                             cx,
@@ -1143,6 +1144,7 @@ fn render_pr_row(
     selected: bool,
     hovered: bool,
     pointer_active: bool,
+    is_glass: bool,
     t: Theme,
     cols: ColumnVis,
     cx: &mut Context<SupApp>,
@@ -1159,7 +1161,6 @@ fn render_pr_row(
         t.text
     };
 
-    let is_glass = crate::theme::current_material().is_glass();
     let mut row = div()
         .id(ix)
         .relative()
@@ -1597,7 +1598,7 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
 
 pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
     let t = current_theme();
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
 
     // (Section title, &[(Action label, Display shortcut, extra search keywords)])
     const SECTIONS: &[(&str, &[(&str, &str, &str)])] = &[

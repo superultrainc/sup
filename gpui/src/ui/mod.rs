@@ -133,7 +133,7 @@ pub struct SupApp {
     // Stage b & c: PR detail view, diff view, split preview, and inline image cache
     pub detail: Option<PrDetailViewState>,
     pub detail_open: bool,
-    pub detail_cache: HashMap<String, PrDetail>,
+    pub detail_cache: HashMap<String, Arc<PrDetail>>,
     pub patch_cache: HashMap<String, Arc<Vec<DiffFile>>>,
     pub image_cache: HashMap<String, ImageEntry>,
     pub preview_on: bool,
@@ -496,7 +496,7 @@ impl SupApp {
     /// same smooth, interruptible continuous pathway.
     pub fn step_stage_spring(&mut self, window: &Window) -> f32 {
         let target = self.stage_target();
-        if std::env::var_os("SUP_SCREENSHOT").is_some() {
+        if crate::theme::is_screenshot_mode() {
             self.stage_progress = target;
             self.stage_velocity = 0.0;
             self.stage_last_tick = None;
@@ -790,8 +790,9 @@ impl SupApp {
         if self.demo_mode {
             if let Some(entry) = demo::demo_entry_map().get(&key) {
                 if detail.is_none() {
-                    detail = Some(entry.detail.clone());
-                    self.detail_cache.insert(key.clone(), entry.detail.clone());
+                    let d = Arc::new(entry.detail.clone());
+                    detail = Some(d.clone());
+                    self.detail_cache.insert(key.clone(), d);
                 }
                 if files.is_none() {
                     let mut parsed = parse_unified_diff(&entry.patch);
@@ -885,6 +886,7 @@ impl SupApp {
     }
 
     /// Prefetches the hovered PR once the cursor rests for `HOVER_DELAY` (150ms).
+    /// Reads `~/.cache/sup/prs/<key>.json` off the UI thread so scrolling never stalls.
     pub fn schedule_hover_prefetch(&mut self, cx: &mut Context<Self>) {
         if self.demo_mode || self.detail_open {
             return;
@@ -896,13 +898,30 @@ impl SupApp {
         let seq = self.hover_seq;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(HOVER_DELAY).await;
+            let key = pr.key();
+            let mut need_disk = false;
+            let mut still_active = false;
+            let _ = this.update(cx, |app, _| {
+                if app.hover_seq == seq && !app.detail_open {
+                    still_active = true;
+                    need_disk = !app.pr_cache.contains_key(&key);
+                }
+            });
+            if !still_active {
+                return;
+            }
+            let disk = if need_disk {
+                let k = key.clone();
+                run_blocking(move || read_pr_disk_cache(&k)).await
+            } else {
+                None
+            };
             let _ = this.update(cx, |app, cx| {
                 if app.hover_seq != seq || app.detail_open {
                     return;
                 }
-                let key = pr.key();
                 if !app.pr_cache.contains_key(&key)
-                    && let Some(disk) = read_pr_disk_cache(&key)
+                    && let Some(disk) = disk
                 {
                     let mut loaded_detail = None;
                     {
@@ -1097,6 +1116,7 @@ impl SupApp {
                             }
                         }
                         if let Some(Ok((det, raw))) = fetched_detail {
+                            let det = Arc::new(det);
                             let fp = detail_fingerprint(&raw);
                             if fp != entry.detail_fp {
                                 should_save_disk = true;
@@ -1179,8 +1199,7 @@ impl SupApp {
             let now = !v.diff.is_file_collapsed(f);
             v.diff.collapsed.insert(path, now);
             let split = v.diff.last_split;
-            let detail_ref = v.detail.clone();
-            v.diff.rebuild_rows(detail_ref.as_ref(), split);
+            v.diff.rebuild_rows(v.detail.as_deref(), split);
             v.diff.jump_to_file(file_idx);
             cx.notify();
         }
@@ -1305,11 +1324,56 @@ impl SupApp {
         }
         if self.demo_mode {
             if let Some(entry) = demo::demo_entry_map().get(&key) {
-                let d = entry.detail.clone();
+                let d = Arc::new(entry.detail.clone());
                 self.detail_cache.insert(key, d.clone());
                 self.queue_images(&d, false, cx);
                 cx.notify();
             }
+            return;
+        }
+        // Instant background disk-cache hydration for Preview (avoids waiting for 150ms hover timer
+        // or network RTT when arrowing through cached PRs).
+        if !self.pr_cache.contains_key(&key) {
+            let key_bg = key.clone();
+            let pr_bg = pr.clone();
+            cx.spawn(async move |this, cx| {
+                let disk = run_blocking(move || read_pr_disk_cache(&key_bg)).await;
+                let _ = this.update(cx, |app, cx| {
+                    let mut need_fetch = true;
+                    let mut loaded_detail = None;
+                    if let Some(disk) = disk {
+                        {
+                            let entry = app.pr_cache.entry(key.clone()).or_default();
+                            if entry.detail.is_none()
+                                && let Some(d) = disk.detail
+                            {
+                                entry.detail = Some(d.clone());
+                                entry.detail_raw = disk.raw;
+                                entry.detail_fp = disk.fp;
+                                entry.detail_at = disk.detail_at;
+                                app.detail_cache.insert(key.clone(), d.clone());
+                                loaded_detail = Some(d);
+                            }
+                            if !entry.has_patch && !disk.head.is_empty() {
+                                entry.patch = disk.patch;
+                                entry.head = disk.head;
+                                entry.has_patch = true;
+                            }
+                            need_fetch = !entry.detail_fresh(&pr_bg);
+                        }
+                        if app.preview_on
+                            && let Some(d) = loaded_detail
+                        {
+                            app.queue_images(&d, false, cx);
+                        }
+                        cx.notify();
+                    }
+                    if need_fetch {
+                        app.fetch_detail_async(pr_bg, cx);
+                    }
+                });
+            })
+            .detach();
             return;
         }
         self.fetch_detail_async(pr, cx);
@@ -1325,6 +1389,7 @@ impl SupApp {
             let res = run_blocking(move || github::fetch_pr_detail(&pr)).await;
             let _ = this.update(cx, |app, cx| match res {
                 Ok((detail, raw)) => {
+                    let detail = Arc::new(detail);
                     let fp = detail_fingerprint(&raw);
                     let entry = app.pr_cache.entry(key.clone()).or_default();
                     entry.detail_pending = false;
@@ -2072,9 +2137,10 @@ impl SupApp {
         if self.demo_mode && !self.detail_cache.contains_key(&key)
             && let Some(entry) = demo::demo_entry_map().get(&key)
         {
-            self.detail_cache.insert(key.clone(), entry.detail.clone());
+            self.detail_cache
+                .insert(key.clone(), Arc::new(entry.detail.clone()));
         }
-        let detail = self.detail_cache.get(&key);
+        let detail = self.detail_cache.get(&key).map(|d| d.as_ref());
         let mut state = MergeModalState::new(pr.clone(), detail);
         if let Some(m) = method_id {
             state.method = m.to_string();
@@ -2092,10 +2158,10 @@ impl SupApp {
             return;
         };
         let detail = self.detail_cache.get(&md.pr.key()).cloned();
-        if md.block_reason(detail.as_ref()).is_some() {
+        if md.block_reason(detail.as_deref()).is_some() {
             return;
         }
-        let Some(method) = md.selected_method(detail.as_ref()) else {
+        let Some(method) = md.selected_method(detail.as_deref()) else {
             return;
         };
         let Some(detail) = detail else {
@@ -2333,7 +2399,7 @@ impl SupApp {
         } else {
             load_cached_people(&pr.repository.owner.login)
         };
-        let detail = self.detail_cache.get(&pr.key());
+        let detail = self.detail_cache.get(&pr.key()).map(|d| d.as_ref());
         cm.set_people(people.clone(), detail, &self.current_user);
         self.comment_modal = Some(cm);
         self.action_status = None;
@@ -2355,7 +2421,7 @@ impl SupApp {
                         if let Some(m) = app.comment_modal.as_mut()
                             && m.pr.key() == key
                         {
-                            m.set_people(cands, d.as_ref(), &user);
+                            m.set_people(cands, d.as_deref(), &user);
                             cx.notify();
                         }
                     });
@@ -2428,7 +2494,7 @@ impl SupApp {
         } else {
             load_cached_people(&pr.repository.owner.login)
         };
-        let detail = self.detail_cache.get(&pr.key());
+        let detail = self.detail_cache.get(&pr.key()).map(|d| d.as_ref());
         let mut pk = PickerModalState::new(pr.clone(), detail, cached);
         if self.demo_mode {
             pk.stale = false;
@@ -2449,7 +2515,7 @@ impl SupApp {
                     let (latest, _) = app
                         .detail_cache
                         .get(&key)
-                        .map(latest_review_states)
+                        .map(|d| latest_review_states(d))
                         .unwrap_or_default();
                     if let Some(pk) = app.picker_modal.as_mut()
                         && pk.pr.key() == key
@@ -2502,7 +2568,7 @@ impl SupApp {
 
         // Optimistic update on detail_cache & open PR
         if let Some(d) = self.detail_cache.get_mut(&pr.key()) {
-            apply_reviewer_change_to_detail(d, &add, &remove);
+            apply_reviewer_change_to_detail(Arc::make_mut(d), &add, &remove);
             if let Some(v) = self.detail.as_mut()
                 && v.pr.same(&pr)
             {
@@ -2888,7 +2954,7 @@ impl SupApp {
             .unwrap_or_default();
         let detail = self.detail_cache.get(&pr_key).cloned();
         let methods = detail
-            .as_ref()
+            .as_deref()
             .map(allowed_merge_methods)
             .unwrap_or_default();
 
@@ -2907,7 +2973,7 @@ impl SupApp {
                     && !methods.is_empty()
                 {
                     let cur = m
-                        .selected_method(detail.as_ref())
+                        .selected_method(detail.as_deref())
                         .and_then(|sel| methods.iter().position(|mm| mm.id == sel.id))
                         .unwrap_or(0);
                     let next = if key == "up" {
@@ -2934,7 +3000,7 @@ impl SupApp {
                     && !methods.is_empty()
                 {
                     let cur = m
-                        .selected_method(detail.as_ref())
+                        .selected_method(detail.as_deref())
                         .and_then(|sel| methods.iter().position(|mm| mm.id == sel.id))
                         .unwrap_or(0);
                     let next = if key_char == Some("k") {

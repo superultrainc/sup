@@ -2,7 +2,7 @@
 //! Automatically adapts between dark and light syntax themes based on the active Rex theme.
 
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use gpui::Rgba;
 use syntect::easy::HighlightLines;
@@ -14,6 +14,16 @@ use crate::theme::{Theme, current_theme};
 
 const MAX_HIGHLIGHT_LINES: usize = 2500;
 const MAX_HIGHLIGHT_LINE_BYTES: usize = 1000;
+
+/// Pre-loads syntect's syntax definitions & highlight themes on a background thread at startup
+/// so opening the very first diff skips the ~100ms cold-initialization stall.
+pub fn prewarm_async() {
+    let is_dark = current_theme().is_dark;
+    std::thread::spawn(move || {
+        let _ = syntax_set();
+        let _ = highlight_theme(is_dark);
+    });
+}
 
 fn syntax_set() -> &'static SyntaxSet {
     static SS: OnceLock<SyntaxSet> = OnceLock::new();
@@ -119,12 +129,16 @@ fn highlight_file_with_theme(file: &mut DiffFile, ui_theme: Theme) {
     let ss = syntax_set();
     let theme = highlight_theme(ui_theme.is_dark);
 
+    let mut line_buf = String::with_capacity(128);
+
     let mut old_hl = HighlightLines::new(syntax, theme);
     for h in &mut file.hunks {
         for l in &mut h.lines {
             if l.kind != DiffLineKind::Add && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
-                let with_nl = format!("{}\n", l.text);
-                if let Ok(ranges) = old_hl.highlight_line(&with_nl, ss)
+                line_buf.clear();
+                line_buf.push_str(&l.text);
+                line_buf.push('\n');
+                if let Ok(ranges) = old_hl.highlight_line(&line_buf, ss)
                     && l.kind == DiffLineKind::Del
                 {
                     l.spans = to_spans(&l.text, &ranges, ui_theme);
@@ -137,8 +151,10 @@ fn highlight_file_with_theme(file: &mut DiffFile, ui_theme: Theme) {
     for h in &mut file.hunks {
         for l in &mut h.lines {
             if l.kind != DiffLineKind::Del && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
-                let with_nl = format!("{}\n", l.text);
-                if let Ok(ranges) = new_hl.highlight_line(&with_nl, ss) {
+                line_buf.clear();
+                line_buf.push_str(&l.text);
+                line_buf.push('\n');
+                if let Ok(ranges) = new_hl.highlight_line(&line_buf, ss) {
                     l.spans = to_spans(&l.text, &ranges, ui_theme);
                 }
             }
@@ -173,7 +189,8 @@ fn to_spans(line_text: &str, ranges: &[(Style, &str)], ui_theme: Theme) -> Vec<H
     out
 }
 
-/// Highlights all files in parallel.
+/// Highlights all files in parallel using a bounded work-stealing thread pool (max 8 workers)
+/// so large 100+ file PRs never thrash OS thread creation.
 pub fn highlight_files(files: &mut [DiffFile]) {
     let ui_theme = current_theme();
     if files.len() <= 1 {
@@ -185,11 +202,27 @@ pub fn highlight_files(files: &mut [DiffFile]) {
     let _ = syntax_set();
     let _ = highlight_theme(ui_theme.is_dark);
 
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8)
+        .min(files.len());
+    let work = Mutex::new(files.iter_mut());
+
     std::thread::scope(|s| {
-        for f in files.iter_mut() {
-            if !f.binary {
-                s.spawn(move || highlight_file_with_theme(f, ui_theme));
-            }
+        for _ in 0..workers {
+            let work_ref = &work;
+            s.spawn(move || {
+                loop {
+                    let next = work_ref.lock().unwrap().next();
+                    let Some(f) = next else {
+                        break;
+                    };
+                    if !f.binary {
+                        highlight_file_with_theme(f, ui_theme);
+                    }
+                }
+            });
         }
     });
 }

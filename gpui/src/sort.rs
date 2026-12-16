@@ -114,11 +114,20 @@ impl SortState {
     }
 }
 
-/// Case-insensitive A→Z with blanks last.
+/// Case-insensitive A→Z with blanks last (zero-allocation ASCII fast path).
 pub fn cmp_text(a: &str, b: &str) -> Ordering {
     match (a.is_empty(), b.is_empty()) {
         (true, false) => Ordering::Greater,
         (false, true) => Ordering::Less,
+        _ if a.is_ascii() && b.is_ascii() => {
+            for (ab, bb) in a.bytes().zip(b.bytes()) {
+                let c = ab.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
+                if c != Ordering::Equal {
+                    return c;
+                }
+            }
+            a.len().cmp(&b.len())
+        }
         _ => a.to_lowercase().cmp(&b.to_lowercase()),
     }
 }
@@ -143,7 +152,12 @@ pub fn sort_prs(prs: &mut [PR], state: SortState) {
         if t != Ordering::Equal {
             return t;
         }
-        a.key().cmp(&b.key())
+        a.repository
+            .owner
+            .login
+            .cmp(&b.repository.owner.login)
+            .then_with(|| a.repository.name.cmp(&b.repository.name))
+            .then_with(|| a.number.cmp(&b.number))
     });
 }
 

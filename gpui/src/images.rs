@@ -76,6 +76,17 @@ fn html_comment_re() -> &'static Regex {
 }
 
 pub fn clean_body(s: &str) -> String {
+    let has_cr = s.contains('\r');
+    let has_comment = s.contains("<!--");
+    if !has_cr && !has_comment {
+        return s.trim().to_string();
+    }
+    if !has_comment {
+        return s.replace("\r\n", "\n").trim().to_string();
+    }
+    if !has_cr {
+        return html_comment_re().replace_all(s, "").trim().to_string();
+    }
     let normalized = s.replace("\r\n", "\n");
     html_comment_re()
         .replace_all(&normalized, "")

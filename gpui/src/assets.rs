@@ -334,7 +334,7 @@ pub fn spinner_icon(id: &'static str, size_px: f32, color: Rgba) -> impl IntoEle
 
     let dot_sz = (size_px * 0.19).max(1.8);
     let gap = (size_px * 0.08).max(1.0);
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
 
     let mut container = div()
         .flex_none()

@@ -1,6 +1,101 @@
 //! Lightweight GitHub-flavored markdown block & inline parser for PR descriptions and comments.
 
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex, OnceLock};
+
 use crate::images::{clean_body, find_images};
+
+#[derive(Clone, Debug)]
+pub struct ParsedMarkdown {
+    pub blocks: Vec<MdBlock>,
+    pub has_images: bool,
+    raw_len: usize,
+    raw_head: u64,
+}
+
+fn fast_str_hash(s: &str) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+fn head_sig(s: &str) -> u64 {
+    let b = s.as_bytes();
+    let mut acc = (b.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    for &byte in b.iter().take(16) {
+        acc = acc.rotate_left(5) ^ (byte as u64);
+    }
+    for &byte in b.iter().rev().take(16) {
+        acc = acc.rotate_left(7) ^ (byte as u64);
+    }
+    acc
+}
+
+/// Cached markdown block parser — eliminates per-frame regex & markdown reparsing during 120Hz slides/scrolls.
+pub fn parse_markdown_cached(raw: &str) -> Arc<ParsedMarkdown> {
+    static CACHE: OnceLock<Mutex<HashMap<u64, Arc<ParsedMarkdown>>>> = OnceLock::new();
+    let key = fast_str_hash(raw);
+    let hsig = head_sig(raw);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::with_capacity(128)));
+    if let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get(&key)
+        && hit.raw_len == raw.len()
+        && hit.raw_head == hsig
+    {
+        return hit.clone();
+    }
+    let blocks = parse_markdown(raw);
+    let has_images = blocks.iter().any(|b| matches!(b, MdBlock::Image { .. }));
+    let entry = Arc::new(ParsedMarkdown {
+        blocks,
+        has_images,
+        raw_len: raw.len(),
+        raw_head: hsig,
+    });
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 256 {
+            guard.clear();
+        }
+        guard.insert(key, entry.clone());
+    }
+    entry
+}
+
+/// Cached inline markdown parser — avoids re-tokenizing bold/italic/code/link spans every render frame.
+pub fn parse_inline_cached(raw: &str) -> Arc<Vec<InlineSpan>> {
+    struct InlineEntry {
+        spans: Arc<Vec<InlineSpan>>,
+        raw_len: usize,
+        raw_head: u64,
+    }
+    static CACHE: OnceLock<Mutex<HashMap<u64, InlineEntry>>> = OnceLock::new();
+    let key = fast_str_hash(raw);
+    let hsig = head_sig(raw);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::with_capacity(256)));
+    if let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get(&key)
+        && hit.raw_len == raw.len()
+        && hit.raw_head == hsig
+    {
+        return hit.spans.clone();
+    }
+    let spans = Arc::new(parse_inline(raw));
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 1024 {
+            guard.clear();
+        }
+        guard.insert(
+            key,
+            InlineEntry {
+                spans: spans.clone(),
+                raw_len: raw.len(),
+                raw_head: hsig,
+            },
+        );
+    }
+    spans
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MdBlock {
@@ -337,5 +432,20 @@ mod tests {
                 url: "https://x.io".into()
             }
         );
+    }
+
+    #[test]
+    fn test_parse_markdown_and_inline_cached() {
+        let md = "## Summary\nHello **world**.\n\n![img](demo:memory)";
+        let a = parse_markdown_cached(md);
+        let b = parse_markdown_cached(md);
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(a.has_images);
+        assert_eq!(a.blocks.len(), 3);
+
+        let ia = parse_inline_cached("Hello **world**");
+        let ib = parse_inline_cached("Hello **world**");
+        assert!(Arc::ptr_eq(&ia, &ib));
+        assert_eq!(ia.len(), 2);
     }
 }

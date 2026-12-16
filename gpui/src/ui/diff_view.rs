@@ -456,8 +456,7 @@ pub fn render_diff_tab(
     };
     let want_split = view.diff.is_split(main_w);
     if view.diff.rows.is_empty() || view.diff.last_split != want_split {
-        let detail_ref = view.detail.clone();
-        view.diff.rebuild_rows(detail_ref.as_ref(), want_split);
+        view.diff.rebuild_rows(view.detail.as_deref(), want_split);
     }
 
     let layout = view.diff.layout;
@@ -465,14 +464,15 @@ pub fn render_diff_tab(
     let cur_file = view.diff.current_file_index();
     let list_state = view.diff.list_state.clone();
     let files_arc = view.diff.files.clone();
-    let detail_clone = view.detail.clone();
-    let base_ref = detail_clone
+    let base_ref = view
+        .detail
         .as_ref()
         .map(|d| d.base_ref_name.as_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("main")
         .to_string();
-    let head_ref = detail_clone
+    let head_ref = view
+        .detail
         .as_ref()
         .map(|d| d.head_ref_name.as_str())
         .filter(|s| !s.is_empty())
@@ -521,7 +521,7 @@ pub fn render_diff_tab(
                 cur_file,
                 &view.diff.file_tree_scroll,
                 &view.diff.last_tree_file,
-                detail_clone.as_ref(),
+                view.detail.as_deref(),
                 cx,
             ))
             .child(main_diff)
@@ -550,7 +550,7 @@ fn render_diff_toolbar(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let t = current_theme();
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
     let split_active = layout == DiffLayout::Split || (layout == DiffLayout::Auto && is_split);
     let unified_active = !split_active;
 
@@ -1122,22 +1122,11 @@ fn render_diff_row(
 }
 
 fn line_colors(kind: DiffLineKind) -> (Rgba, Option<Rgba>, Option<Rgba>, Rgba, &'static str) {
+    let t = current_theme();
     match kind {
-        DiffLineKind::Add => (
-            current_theme().add_bg,
-            Some(current_theme().add_emph),
-            Some(current_theme().add_bar),
-            current_theme().add_num,
-            "+",
-        ),
-        DiffLineKind::Del => (
-            current_theme().del_bg,
-            Some(current_theme().del_emph),
-            Some(current_theme().del_bar),
-            current_theme().del_num,
-            "-",
-        ),
-        DiffLineKind::Context => (current_theme().bg, None, None, current_theme().faint, " "),
+        DiffLineKind::Add => (t.add_bg, Some(t.add_emph), Some(t.add_bar), t.add_num, "+"),
+        DiffLineKind::Del => (t.del_bg, Some(t.del_emph), Some(t.del_bar), t.del_num, "-"),
+        DiffLineKind::Context => (t.bg, None, None, t.faint, " "),
     }
 }
 
@@ -1148,18 +1137,44 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
         line.text.clone()
     };
 
-    // Merge syntax highlights and word-diff emphasis into sorted, non-overlapping StyledText ranges
     let len = line.text.len();
-    let mut boundaries: Vec<usize> = vec![0, len];
-    for s in &line.spans {
-        if s.start <= len {
-            boundaries.push(s.start);
+    let has_emph = emph_bg.is_some() && !line.emph.is_empty();
+    let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = if !has_emph {
+        // Fast path (~90% of diff lines): syntax spans are already sorted & non-overlapping
+        let mut out = Vec::with_capacity(line.spans.len());
+        for s in &line.spans {
+            if s.start < s.end
+                && s.end <= len
+                && line.text.is_char_boundary(s.start)
+                && line.text.is_char_boundary(s.end)
+            {
+                let mut hs = HighlightStyle {
+                    color: Some(s.fg.into()),
+                    ..Default::default()
+                };
+                if s.bold {
+                    hs.font_weight = Some(FontWeight::BOLD);
+                }
+                if s.italic {
+                    hs.font_style = Some(FontStyle::Italic);
+                }
+                out.push((s.start..s.end, hs));
+            }
         }
-        if s.end <= len {
-            boundaries.push(s.end);
+        out
+    } else {
+        // Linear two-pointer merge of sorted syntax highlights and word-diff emphasis
+        let mut boundaries = smallvec::SmallVec::<[usize; 32]>::new();
+        boundaries.push(0);
+        boundaries.push(len);
+        for s in &line.spans {
+            if s.start <= len {
+                boundaries.push(s.start);
+            }
+            if s.end <= len {
+                boundaries.push(s.end);
+            }
         }
-    }
-    if emph_bg.is_some() {
         for e in &line.emph {
             if e.start <= len {
                 boundaries.push(e.start);
@@ -1168,35 +1183,44 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
                 boundaries.push(e.end);
             }
         }
-    }
-    boundaries.sort_unstable();
-    boundaries.dedup();
+        boundaries.sort_unstable();
+        boundaries.dedup();
 
-    let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
-    for pair in boundaries.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if a >= b || !line.text.is_char_boundary(a) || !line.text.is_char_boundary(b) {
-            continue;
-        }
-        let syn = line.spans.iter().find(|s| a >= s.start && b <= s.end);
-        let in_emph = emph_bg.is_some() && line.emph.iter().any(|e| a >= e.start && b <= e.end);
-        if syn.is_some() || in_emph {
-            let mut hs = HighlightStyle::default();
-            if let Some(s) = syn {
-                hs.color = Some(s.fg.into());
-                if s.bold {
-                    hs.font_weight = Some(FontWeight::BOLD);
-                }
-                if s.italic {
-                    hs.font_style = Some(FontStyle::Italic);
-                }
+        let mut out = Vec::with_capacity(boundaries.len());
+        let mut si = 0usize;
+        let mut ei = 0usize;
+        for pair in boundaries.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if a >= b || !line.text.is_char_boundary(a) || !line.text.is_char_boundary(b) {
+                continue;
             }
-            if in_emph {
-                hs.background_color = emph_bg.map(Into::into);
+            while si < line.spans.len() && line.spans[si].end <= a {
+                si += 1;
             }
-            highlights.push((a..b, hs));
+            while ei < line.emph.len() && line.emph[ei].end <= a {
+                ei += 1;
+            }
+            let syn = line.spans.get(si).filter(|s| a >= s.start && b <= s.end);
+            let in_emph = line.emph.get(ei).is_some_and(|e| a >= e.start && b <= e.end);
+            if syn.is_some() || in_emph {
+                let mut hs = HighlightStyle::default();
+                if let Some(s) = syn {
+                    hs.color = Some(s.fg.into());
+                    if s.bold {
+                        hs.font_weight = Some(FontWeight::BOLD);
+                    }
+                    if s.italic {
+                        hs.font_style = Some(FontStyle::Italic);
+                    }
+                }
+                if in_emph {
+                    hs.background_color = emph_bg.map(Into::into);
+                }
+                out.push((a..b, hs));
+            }
         }
-    }
+        out
+    };
 
     let styled = if highlights.is_empty() {
         StyledText::new(text)

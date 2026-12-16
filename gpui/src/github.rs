@@ -70,6 +70,8 @@ fn agent() -> &'static ureq::Agent {
     HTTP_AGENT.get_or_init(|| {
         ureq::AgentBuilder::new()
             .timeout(Duration::from_secs(30))
+            .max_idle_connections(16)
+            .max_idle_connections_per_host(12)
             .build()
     })
 }

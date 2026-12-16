@@ -17,7 +17,7 @@ use crate::assets::{
 };
 use crate::diffparse::DiffFile;
 use crate::images::{ImageEntry, clean_body};
-use crate::markdown::{InlineSpan, MdBlock, parse_inline, parse_markdown};
+use crate::markdown::{InlineSpan, MdBlock, parse_inline_cached, parse_markdown_cached};
 use crate::model::{
     CheckContext, PR, PrCommit, PrDetail, ReviewThread, get_requested_reviewer_names, login,
     status_kind,
@@ -99,7 +99,7 @@ pub struct GalleryState {
 
 pub struct PrDetailViewState {
     pub pr: PR,
-    pub detail: Option<PrDetail>,
+    pub detail: Option<std::sync::Arc<PrDetail>>,
     pub loading: bool,
     pub err: Option<String>,
     pub tab: PrTab,
@@ -116,7 +116,7 @@ pub struct PrDetailViewState {
 impl PrDetailViewState {
     pub fn new(
         pr: PR,
-        detail: Option<PrDetail>,
+        detail: Option<std::sync::Arc<PrDetail>>,
         loading: bool,
         files: Option<std::sync::Arc<Vec<DiffFile>>>,
         diff_loading: bool,
@@ -124,7 +124,7 @@ impl PrDetailViewState {
     ) -> Self {
         let mut diff = DiffViewState::new(files, diff_loading);
         if !diff.files.is_empty() {
-            diff.rebuild_rows(detail.as_ref(), true);
+            diff.rebuild_rows(detail.as_deref(), true);
         }
         Self {
             pr,
@@ -219,7 +219,7 @@ pub fn render_pr_detail_parts(
         PrTab::Conversation => render_conversation_tab(
             app,
             &pr,
-            detail.as_ref(),
+            detail.as_deref(),
             loading,
             err.as_deref(),
             show_sidebar,
@@ -227,14 +227,14 @@ pub fn render_pr_detail_parts(
             cx,
         ),
         PrTab::Files => render_diff_tab(app, window, cx),
-        PrTab::Commits => render_commits_tab(app, detail.as_ref(), loading, err.as_deref()),
-        PrTab::Checks => render_checks_tab(app, detail.as_ref(), loading, err.as_deref()),
+        PrTab::Commits => render_commits_tab(app, detail.as_deref(), loading, err.as_deref()),
+        PrTab::Checks => render_checks_tab(app, detail.as_deref(), loading, err.as_deref()),
     };
 
     let is_glass = crate::theme::current_material().is_glass();
     let (pr_top_bar, pr_title_block) = render_pr_header(
         &pr,
-        detail.as_ref(),
+        detail.as_deref(),
         &files_arc,
         loading,
         preferred_merge_method,
@@ -251,7 +251,7 @@ pub fn render_pr_detail_parts(
         .child(pr_title_block)
         .child(render_tab_bar(
             &pr,
-            detail.as_ref(),
+            detail.as_deref(),
             tab,
             search.as_ref(),
             cx,
@@ -262,7 +262,7 @@ pub fn render_pr_detail_parts(
     let footer = render_pr_footer(app, tab, search.as_ref());
     let merge_menu = if merge_menu_open {
         Some(render_merge_dropdown_overlay(
-            detail.as_ref(),
+            detail.as_deref(),
             preferred_merge_method,
             cx,
         ))
@@ -476,7 +476,7 @@ pub fn render_preview_pane(
         .child(render_conversation_tab(
             app,
             &pr,
-            detail.as_ref(),
+            detail.as_deref(),
             loading,
             None,
             false,
@@ -615,7 +615,7 @@ fn render_merge_dropdown_overlay(
         );
     }
 
-    let menu_el: AnyElement = if std::env::var_os("SUP_SCREENSHOT").is_none() {
+    let menu_el: AnyElement = if !crate::theme::is_screenshot_mode() {
         menu.with_spring(
             "merge-menu-spring",
             SpringAnimation::new(SpringConfig::new(460.0, 34.0, 1.0))
@@ -1417,7 +1417,8 @@ fn render_comment_card(
         body.to_lowercase().contains(q) || author.to_lowercase().contains(q)
     });
 
-    let blocks = parse_markdown(body);
+    let parsed = parse_markdown_cached(body);
+    let blocks = &parsed.blocks;
     let image_indices: Vec<usize> = blocks
         .iter()
         .enumerate()
@@ -1445,12 +1446,6 @@ fn render_comment_card(
             }
             _ => div().into_any_element(),
         };
-        let prose_blocks: Vec<MdBlock> = blocks
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != img_idx)
-            .map(|(_, b)| b.clone())
-            .collect();
         div()
             .w_full()
             .flex()
@@ -1463,13 +1458,13 @@ fn render_comment_card(
                     .flex_1()
                     .min_w_0()
                     .max_w(px(520.0))
-                    .child(render_markdown_blocks(app, &prose_blocks, cx)),
+                    .child(render_markdown_blocks(app, blocks, Some(img_idx), cx)),
             )
             .into_any_element()
     } else {
         div()
             .max_w(px(680.0))
-            .child(render_markdown_blocks(app, &blocks, cx))
+            .child(render_markdown_blocks(app, blocks, None, cx))
             .into_any_element()
     };
 
@@ -1563,8 +1558,8 @@ fn render_review_item(
         _ => ("reviewed", current_theme().cyan),
     };
 
-    let cleaned = clean_body(body);
-    if cleaned.is_empty() {
+    let parsed = parse_markdown_cached(body);
+    if parsed.blocks.is_empty() {
         return div()
             .px_4()
             .py_1p5()
@@ -1589,7 +1584,7 @@ fn render_review_item(
     }
 
     let highlighted = search_q.is_some_and(|q| body.to_lowercase().contains(q));
-    let blocks = parse_markdown(body);
+    let blocks = &parsed.blocks;
     div()
         .w_full()
         .relative()
@@ -1637,7 +1632,7 @@ fn render_review_item(
                 .pl_5()
                 .pr_4()
                 .py_3()
-                .child(render_markdown_blocks(app, &blocks, cx)),
+                .child(render_markdown_blocks(app, blocks, None, cx)),
         )
         .into_any_element()
 }
@@ -1801,7 +1796,8 @@ fn render_thread_item(
     }
 
     for (idx, c) in t.comments.nodes.iter().enumerate() {
-        let blocks = parse_markdown(&c.body);
+        let parsed = parse_markdown_cached(&c.body);
+        let blocks = &parsed.blocks;
         card = card.child(
             div()
                 .px_4()
@@ -1829,7 +1825,7 @@ fn render_thread_item(
                                 .child(rel_time(c.created_at)),
                         ),
                 )
-                .child(render_markdown_blocks(app, &blocks, cx)),
+                .child(render_markdown_blocks(app, blocks, None, cx)),
         );
     }
 
@@ -2349,11 +2345,15 @@ fn render_compact_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
 fn render_markdown_blocks(
     app: &SupApp,
     blocks: &[MdBlock],
+    skip_idx: Option<usize>,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let mut col = div().flex().flex_col().gap_2p5().w_full();
 
     for (bi, block) in blocks.iter().enumerate() {
+        if skip_idx == Some(bi) {
+            continue;
+        }
         match block {
             MdBlock::Heading { level, text } => {
                 let (sz, pt) = match level {
@@ -2494,24 +2494,25 @@ fn render_markdown_blocks(
 }
 
 fn render_inline_text(text: &str) -> AnyElement {
-    let spans = parse_inline(text);
-    let mut full = String::new();
+    let th = current_theme();
+    let spans = parse_inline_cached(text);
+    let mut full = String::with_capacity(text.len());
     let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
 
-    for span in spans {
+    for span in spans.iter() {
         match span {
-            InlineSpan::Text(s) => full.push_str(&s),
+            InlineSpan::Text(s) => full.push_str(s),
             InlineSpan::Code(c) => {
                 let start = full.len();
                 full.push('\u{200A}');
-                full.push_str(&c);
+                full.push_str(c);
                 full.push('\u{200A}');
                 let end = full.len();
                 highlights.push((
                     start..end,
                     HighlightStyle {
-                        color: Some(current_theme().text_bright.into()),
-                        background_color: Some(current_theme().chip_bg.into()),
+                        color: Some(th.text_bright.into()),
+                        background_color: Some(th.chip_bg.into()),
                         font_weight: Some(FontWeight::MEDIUM),
                         ..Default::default()
                     },
@@ -2519,12 +2520,12 @@ fn render_inline_text(text: &str) -> AnyElement {
             }
             InlineSpan::Bold(b) => {
                 let start = full.len();
-                full.push_str(&b);
+                full.push_str(b);
                 let end = full.len();
                 highlights.push((
                     start..end,
                     HighlightStyle {
-                        color: Some(current_theme().text_bright.into()),
+                        color: Some(th.text_bright.into()),
                         font_weight: Some(FontWeight::BOLD),
                         ..Default::default()
                     },
@@ -2532,7 +2533,7 @@ fn render_inline_text(text: &str) -> AnyElement {
             }
             InlineSpan::Italic(it) => {
                 let start = full.len();
-                full.push_str(&it);
+                full.push_str(it);
                 let end = full.len();
                 highlights.push((
                     start..end,
@@ -2544,15 +2545,15 @@ fn render_inline_text(text: &str) -> AnyElement {
             }
             InlineSpan::Link { label, .. } => {
                 let start = full.len();
-                full.push_str(&label);
+                full.push_str(label);
                 let end = full.len();
                 highlights.push((
                     start..end,
                     HighlightStyle {
-                        color: Some(current_theme().accent.into()),
+                        color: Some(th.accent.into()),
                         underline: Some(UnderlineStyle {
                             thickness: px(1.0),
-                            color: Some(current_theme().accent.into()),
+                            color: Some(th.accent.into()),
                             wavy: false,
                         }),
                         ..Default::default()
@@ -2571,7 +2572,7 @@ fn render_inline_text(text: &str) -> AnyElement {
     div()
         .text_size(px(14.0))
         .line_height(px(21.5))
-        .text_color(current_theme().text)
+        .text_color(th.text)
         .child(styled)
         .into_any_element()
 }
@@ -3188,11 +3189,7 @@ fn render_pr_footer(
         .detail
         .as_ref()
         .and_then(|v| v.detail.as_ref())
-        .is_some_and(|d| {
-            parse_markdown(&d.body)
-                .iter()
-                .any(|b| matches!(b, MdBlock::Image { .. }))
-        });
+        .is_some_and(|d| parse_markdown_cached(&d.body).has_images);
     let pairs: Vec<(&'static str, &'static str)> = if tab == PrTab::Files {
         vec![("Layout", "s"), ("Thread", "n"), ("Commands", "⌘K"), ("Back", "Esc")]
     } else if has_images {

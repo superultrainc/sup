@@ -1100,7 +1100,7 @@ pub fn render_palette_modal(
                 .child(fhint("Close", "Esc"))
         });
 
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
     let card_el: AnyElement = if animate {
         card.with_spring(
             "palette-card-spring",
@@ -1153,7 +1153,7 @@ pub fn render_merge_modal(
     md: &MergeModalState,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
-    let detail = app.detail_cache.get(&md.pr.key());
+    let detail = app.detail_cache.get(&md.pr.key()).map(|d| d.as_ref());
     let (state_ok, state_text) = detail
         .map(merge_state)
         .unwrap_or((0, "Loading pull request status…"));
@@ -1479,7 +1479,7 @@ pub fn render_merge_modal(
     };
 
     let t = current_theme();
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
     let card = div()
         .id("merge-card")
         .relative()
@@ -1566,7 +1566,7 @@ pub fn render_confirm_modal(
         "close" => t.glass_red_pill(),
         _ => t.glass_amber_pill(),
     };
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
 
     let card = div()
         .id("confirm-card")
@@ -1763,7 +1763,7 @@ pub fn render_comment_modal(
     } else {
         t.glass_green_pill()
     };
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
 
     let card = div()
         .id("comment-card")
@@ -1973,7 +1973,7 @@ pub fn render_picker_modal(
     let (latest, _) = app
         .detail_cache
         .get(&p.pr.key())
-        .map(latest_review_states)
+        .map(|d| latest_review_states(d))
         .unwrap_or_default();
 
     let mut list_col = div().flex().flex_col().min_h(px(220.0)).py_1();
@@ -2091,7 +2091,7 @@ pub fn render_picker_modal(
     let (add, remove) = p.changes();
     let t = current_theme();
     let green_pill = t.glass_green_pill();
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
 
     let card = div()
         .id("picker-card")
@@ -2453,7 +2453,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                 .child(div().text_color(t.muted).child(t.name)),
         );
 
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
+    let animate = !crate::theme::is_screenshot_mode();
     let card_el: AnyElement = if animate {
         card.with_spring(
             "theme-card-spring",

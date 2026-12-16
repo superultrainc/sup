@@ -29,39 +29,140 @@ pub struct PrFilter {
     pub text: String,
 }
 
-impl PrFilter {
-    pub fn matches(&self, pr: &PR) -> bool {
-        if !self.repo.is_empty() && pr.repository.name.to_lowercase() != self.repo {
+#[inline]
+fn eq_ignore_case(a: &str, b_lower: &str) -> bool {
+    if a.is_ascii() && b_lower.is_ascii() {
+        a.eq_ignore_ascii_case(b_lower)
+    } else {
+        a.to_lowercase() == b_lower
+    }
+}
+
+/// Zero-allocation case-insensitive substring check (ASCII fast path, Unicode fallback).
+#[inline]
+fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let hb = haystack.as_bytes();
+        let nb = needle_lower.as_bytes();
+        if nb.len() > hb.len() {
             return false;
         }
-        if !self.author.is_empty() && !pr.author_login().to_lowercase().contains(&self.author) {
+        let first = nb[0];
+        let limit = hb.len() - nb.len();
+        for i in 0..=limit {
+            if hb[i].to_ascii_lowercase() == first
+                && hb[i..i + nb.len()].eq_ignore_ascii_case(nb)
+            {
+                return true;
+            }
+        }
+        false
+    } else {
+        haystack.to_lowercase().contains(needle_lower)
+    }
+}
+
+fn pr_number_matches(number: i64, needle_lower: &str) -> bool {
+    let mut buf = [0u8; 24];
+    let mut pos = buf.len();
+    let mut n = number.unsigned_abs();
+    if n == 0 {
+        pos -= 1;
+        buf[pos] = b'0';
+    } else {
+        while n > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+    }
+    pos -= 1;
+    buf[pos] = b'#';
+    let s = std::str::from_utf8(&buf[pos..]).unwrap_or("");
+    s.contains(needle_lower)
+}
+
+impl PrFilter {
+    pub fn matches(&self, pr: &PR) -> bool {
+        if !self.repo.is_empty() && !eq_ignore_case(&pr.repository.name, &self.repo) {
+            return false;
+        }
+        if !self.author.is_empty() && !contains_ignore_case(pr.author_login(), &self.author) {
             return false;
         }
         if !self.reviewer.is_empty() {
-            let requested = get_requested_reviewer_names(pr).to_lowercase();
-            if requested.is_empty() || !requested.contains(&self.reviewer) {
-                return false;
+            let mut matched = false;
+            for node in &pr.review_requests.nodes {
+                if let Some(rr) = &node.requested_reviewer {
+                    let name = if !rr.login.is_empty() {
+                        rr.login.as_str()
+                    } else {
+                        rr.name.as_str()
+                    };
+                    if !name.is_empty() && contains_ignore_case(name, &self.reviewer) {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if !matched {
+                // Fallback if multi-reviewer query spans comma separator
+                let requested = get_requested_reviewer_names(pr);
+                if requested.is_empty() || !contains_ignore_case(&requested, &self.reviewer) {
+                    return false;
+                }
             }
         }
         if !self.status.is_empty() && status_label_for_filter(pr) != self.status {
             return false;
         }
         if !self.text.is_empty() {
-            let search_text = format!(
-                "{} {} {} {} {} {} #{} {} {}",
-                pr.repository.name,
-                pr.title,
-                pr.author_login(),
-                pr.head_ref_name,
-                status_label_for_filter(pr),
-                pr.repository.owner.login,
-                pr.number,
-                pr.number,
-                get_all_reviewer_names(pr),
-            )
-            .to_lowercase();
-            if !search_text.contains(&self.text) {
-                return false;
+            let q = self.text.as_str();
+            let direct_hit = contains_ignore_case(&pr.title, q)
+                || contains_ignore_case(&pr.repository.name, q)
+                || contains_ignore_case(pr.author_login(), q)
+                || contains_ignore_case(&pr.head_ref_name, q)
+                || contains_ignore_case(status_label_for_filter(pr), q)
+                || contains_ignore_case(&pr.repository.owner.login, q)
+                || pr_number_matches(pr.number, q)
+                || pr.review_requests.nodes.iter().any(|n| {
+                    n.requested_reviewer.as_ref().is_some_and(|rr| {
+                        let name = if !rr.login.is_empty() {
+                            rr.login.as_str()
+                        } else {
+                            rr.name.as_str()
+                        };
+                        contains_ignore_case(name, q)
+                    })
+                })
+                || pr
+                    .reviews
+                    .nodes
+                    .iter()
+                    .any(|r| r.author.as_ref().is_some_and(|a| contains_ignore_case(&a.login, q)));
+            if !direct_hit {
+                // Only allocate combined search string if query has spaces (cross-field match)
+                if !q.contains(' ') {
+                    return false;
+                }
+                let search_text = format!(
+                    "{} {} {} {} {} {} #{} {} {}",
+                    pr.repository.name,
+                    pr.title,
+                    pr.author_login(),
+                    pr.head_ref_name,
+                    status_label_for_filter(pr),
+                    pr.repository.owner.login,
+                    pr.number,
+                    pr.number,
+                    get_all_reviewer_names(pr),
+                );
+                if !contains_ignore_case(&search_text, q) {
+                    return false;
+                }
             }
         }
         true

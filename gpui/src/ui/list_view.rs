@@ -526,20 +526,14 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
             .child(label)
     };
 
-    // Left: official dark-debossed sup logo optically centered vertically & horizontally
-    // between the macOS traffic lights and the sliding capsule glass scope picker
+    // Left: sliding capsule glass scope picker cleanly aligned beside the macOS traffic lights
     let left = div()
+        .relative()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(20.0))
         .min_w_0()
         .flex_none()
-        .child(
-            div()
-                .mt(px(1.5))
-                .child(sup_logo_embossed(31.0, t.is_dark, is_glass, t.text_bright)),
-        )
         .child(
             div()
                 .relative()
@@ -816,6 +810,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
 
     // Right: subtle loader only while refreshing + top-right search bar (theme & refresh via shortcuts/⌘K)
     let right = div()
+        .relative()
         .flex()
         .flex_row()
         .items_center()
@@ -826,10 +821,24 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         })
         .child(filter_el);
 
+    // Center: dark-debossed Sup logo locked dead-center in the window titlebar
+    let center_logo = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .mt(px(1.5))
+                .child(sup_logo_embossed(31.0, t.is_dark, is_glass, t.text_bright)),
+        );
+
     div()
+        .relative()
         .w_full()
         .h(px(50.0))
-        .pl(px(100.0))
+        .pl(px(88.0))
         .pr(if is_glass { px(12.0) } else { px(24.0) })
         .window_control_area(WindowControlArea::Drag)
         .flex()
@@ -838,6 +847,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
         .justify_between()
         .gap_4()
         .when(!is_glass, |s| s.border_b_1().border_color(t.border))
+        .child(center_logo)
         .child(left)
         .child(right)
         .into_any_element()

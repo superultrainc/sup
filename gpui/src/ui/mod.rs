@@ -2935,6 +2935,16 @@ impl SupApp {
                     cx.notify();
                 }
             }
+            PaletteAction::ToggleMatchIconTheme => {
+                let next = !crate::app_icon::match_theme_enabled();
+                crate::app_icon::set_match_theme(next);
+                self.action_status = Some(if next {
+                    format!("App icon matched to {}", current_theme().name)
+                } else {
+                    "App icon set to neutral Machined Titanium".to_string()
+                });
+                cx.notify();
+            }
             PaletteAction::EnableGithubLinks => {
                 match crate::url_handler::request_enable_github_link_interception() {
                     Ok(()) => {
@@ -3013,6 +3023,7 @@ impl SupApp {
                 }
             }
             crate::macos_app::sync_native_window_materials();
+            crate::app_icon::sync_app_icon_to_theme();
             if close_modal {
                 self.theme_modal = None;
             }

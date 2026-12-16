@@ -511,6 +511,7 @@ pub enum PaletteAction {
     OpenFontPicker(FontTarget),
     SelectTheme(&'static str),
     SelectMaterial(&'static str),
+    ToggleMatchIconTheme,
     EnableGithubLinks,
     RestoreDefaultBrowser,
     SetFallbackBrowser(String),
@@ -844,6 +845,12 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
         shortcut: "",
         action: PaletteAction::OpenFontPicker(FontTarget::Ui),
     });
+    actions.push(PaletteItem {
+        section: "Appearance",
+        label: "Match app icon to theme".into(),
+        shortcut: "",
+        action: PaletteAction::ToggleMatchIconTheme,
+    });
     for mat in crate::theme::WINDOW_MATERIALS {
         actions.push(PaletteItem {
             section: "Appearance",
@@ -1015,6 +1022,9 @@ pub fn render_palette_modal(
             let is_active_choice = matches!(
                 &it.action,
                 PaletteAction::SelectMaterial(id) if *id == crate::theme::current_material().id
+            ) || matches!(
+                &it.action,
+                PaletteAction::ToggleMatchIconTheme if crate::app_icon::match_theme_enabled()
             ) || matches!(
                 &it.action,
                 PaletteAction::SetFallbackBrowser(id)

@@ -1,14 +1,296 @@
-//! Embedded macOS Machined Titanium app icon synchronized across Dock, Cmd+Tab, and Finder.
+//! Dynamic theme-matched Machined Titanium app icon:
+//! color-grades the neutral Machined Titanium icon live to the active Rex theme (all 34 Dark & Light
+//! themes) and applies it via `NSApplication.setApplicationIconImage` without mutating the signed
+//! `.app` bundle on disk. Persists the user's toggle in `~/.cache/sup/match-icon-theme` (default: on).
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{OnceLock, RwLock};
+
+use gpui::Rgba;
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::{ColorType, ImageEncoder, RgbaImage};
+
+use crate::github::cache_dir;
+use crate::theme::{Theme, current_theme};
 
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icons/machined-titanium.png");
 
-/// Applies the Machined Titanium app icon to macOS Dock, Cmd+Tab, and the `.app` bundle.
+fn base_icon_rgba() -> &'static RgbaImage {
+    static BASE: OnceLock<RgbaImage> = OnceLock::new();
+    BASE.get_or_init(|| {
+        image::load_from_memory(APP_ICON_PNG)
+            .expect("embedded machined-titanium.png must decode")
+            .into_rgba8()
+    })
+}
+
+fn match_theme_pref_path() -> PathBuf {
+    cache_dir().join("match-icon-theme")
+}
+
+fn load_saved_match_theme() -> bool {
+    if let Ok(env_val) = std::env::var("SUP_MATCH_ICON_THEME") {
+        let v = env_val.trim().to_ascii_lowercase();
+        return !matches!(v.as_str(), "0" | "false" | "off" | "no");
+    }
+    if let Ok(saved) = fs::read_to_string(match_theme_pref_path()) {
+        let v = saved.trim().to_ascii_lowercase();
+        if matches!(v.as_str(), "0" | "false" | "off" | "no") {
+            return false;
+        }
+    }
+    true
+}
+
+fn match_theme_flag() -> &'static AtomicBool {
+    static FLAG: OnceLock<AtomicBool> = OnceLock::new();
+    FLAG.get_or_init(|| AtomicBool::new(load_saved_match_theme()))
+}
+
+fn last_applied_key() -> &'static RwLock<String> {
+    static LAST: OnceLock<RwLock<String>> = OnceLock::new();
+    LAST.get_or_init(|| RwLock::new(String::new()))
+}
+
+pub fn match_theme_enabled() -> bool {
+    match_theme_flag().load(Ordering::Relaxed)
+}
+
+pub fn set_match_theme(enabled: bool) {
+    match_theme_flag().store(enabled, Ordering::Relaxed);
+    if std::env::var_os("SUP_MATCH_ICON_THEME").is_none() {
+        let path = match_theme_pref_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, if enabled { "1" } else { "0" });
+    }
+    // Force reapply even if theme ID didn't change
+    if let Ok(mut last) = last_applied_key().write() {
+        last.clear();
+    }
+    sync_app_icon_to_theme();
+}
+
+/// Called once at app launch to apply the themed (or neutral Machined Titanium) Dock icon.
 pub fn init_app_icon() {
-    apply_platform_icon(APP_ICON_PNG);
+    sync_app_icon_to_theme();
+}
+
+/// Updates the live macOS Dock / running application icon to match the active Rex theme
+/// (or restores neutral Machined Titanium when theme matching is turned off).
+pub fn sync_app_icon_to_theme() {
+    let enabled = match_theme_enabled();
+    let theme = current_theme();
+    let desired_key = if enabled {
+        format!("theme:{}", theme.id)
+    } else {
+        "neutral".to_string()
+    };
+
+    if let Ok(last) = last_applied_key().read()
+        && *last == desired_key
+    {
+        return;
+    }
+
+    if enabled {
+        let png = render_themed_icon_png(&theme);
+        apply_platform_icon_png(&png, true);
+    } else {
+        apply_platform_icon_png(APP_ICON_PNG, false);
+    }
+
+    if let Ok(mut last) = last_applied_key().write() {
+        *last = desired_key;
+    }
+}
+
+#[inline]
+fn rgb_of(c: Rgba) -> [f32; 3] {
+    [c.r, c.g, c.b]
+}
+
+#[inline]
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+#[inline]
+fn scale3(c: [f32; 3], k: f32) -> [f32; 3] {
+    [
+        (c[0] * k).clamp(0.0, 1.0),
+        (c[1] * k).clamp(0.0, 1.0),
+        (c[2] * k).clamp(0.0, 1.0),
+    ]
+}
+
+#[inline]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline]
+fn to_u8(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Color-grades the neutral Machined Titanium icon (`512x512`) into an anodized hardware icon
+/// tuned for `theme` (deep anodized theme titanium for Dark themes; bead-blasted light theme
+/// aluminum with sculpted dark ink hand for Light themes).
+pub fn render_themed_icon_rgba(theme: &Theme) -> RgbaImage {
+    let base = base_icon_rgba();
+    let (w, h) = base.dimensions();
+    let mut out = RgbaImage::new(w, h);
+
+    let bg = rgb_of(theme.bg);
+    let surface = rgb_of(theme.surface);
+    let border = rgb_of(theme.border_strong);
+    let accent = rgb_of(theme.accent);
+    let text_sec = rgb_of(theme.text_secondary);
+    let text_bright = rgb_of(theme.text_bright);
+    let white = [1.0_f32, 1.0, 1.0];
+
+    if theme.is_dark {
+        // Dark anodized titanium palette:
+        // - Recessed hand pocket & dark corner shadow preserve strong 3D depth
+        // - Brushed plate carries the theme's signature dark hue (lifted slightly for Dock legibility)
+        // - Chamfered bevel rim catches a refined anodized whisper of the theme accent
+        // - Brushed silver shaka hand stays ultra-crisp with gentle theme warmth/coolness
+        let groove = scale3(bg, 0.34);
+        let plate_dark = lerp3(scale3(bg, 0.82), surface, 0.20);
+        let plate_mid = lerp3(lerp3(bg, surface, 0.78), accent, 0.09);
+        let rim_sheen = lerp3(lerp3(border, text_sec, 0.38), accent, 0.34);
+        let hand_shadow = lerp3(lerp3(text_sec, text_bright, 0.25), accent, 0.14);
+        let hand_mid = lerp3(lerp3(text_bright, white, 0.30), accent, 0.08);
+        let hand_spec = lerp3(text_bright, white, 0.72);
+
+        for (src, dst) in base.pixels().zip(out.pixels_mut()) {
+            let [r, g, b, a] = src.0;
+            if a == 0 {
+                *dst = image::Rgba([0, 0, 0, 0]);
+                continue;
+            }
+            // Preserve the soft outer drop shadow around the squircle untouched
+            if a < 190 {
+                *dst = *src;
+                continue;
+            }
+            let lum = (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) / 255.0;
+
+            // Piecewise anodized metallic tone curve
+            let graded = if lum < 0.08 {
+                lerp3(groove, plate_dark, lum / 0.08)
+            } else if lum < 0.28 {
+                lerp3(plate_dark, plate_mid, (lum - 0.08) / 0.20)
+            } else if lum < 0.46 {
+                lerp3(plate_mid, rim_sheen, (lum - 0.28) / 0.18)
+            } else if lum < 0.56 {
+                lerp3(rim_sheen, hand_shadow, smoothstep(0.46, 0.56, lum))
+            } else if lum < 0.82 {
+                lerp3(hand_shadow, hand_mid, (lum - 0.56) / 0.26)
+            } else {
+                lerp3(hand_mid, hand_spec, (lum - 0.82) / 0.18)
+            };
+
+            // Feather any semi-transparent squircle edge pixels smoothly
+            let edge_mix = if a < 245 {
+                (a as f32 - 190.0) / 55.0
+            } else {
+                1.0
+            };
+            let orig = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0];
+            let final_rgb = lerp3(orig, graded, edge_mix);
+            *dst = image::Rgba([
+                to_u8(final_rgb[0]),
+                to_u8(final_rgb[1]),
+                to_u8(final_rgb[2]),
+                a,
+            ]);
+        }
+    } else {
+        // Light bead-blasted anodized aluminum palette:
+        // - Soft sculpted light theme aluminum plate with gentle top-left→bottom-right sheen
+        // - Crisp recessed pocket around the hand and subtle anodized accent rim
+        // - Sculpted dark theme-ink shaka hand with brushed metallic highlights
+        let plate_groove = lerp3(bg, border, 0.42);
+        let plate_shadow = lerp3(bg, border, 0.22);
+        let plate_light = lerp3(bg, surface, 0.82);
+        let rim_sheen = lerp3(lerp3(border, accent, 0.28), white, 0.18);
+        let hand_deep = lerp3(text_bright, accent, 0.14);
+        let hand_mid = lerp3(text_sec, accent, 0.24);
+        let hand_spec = lerp3(lerp3(text_sec, accent, 0.30), white, 0.26);
+
+        for (src, dst) in base.pixels().zip(out.pixels_mut()) {
+            let [r, g, b, a] = src.0;
+            if a == 0 {
+                *dst = image::Rgba([0, 0, 0, 0]);
+                continue;
+            }
+            if a < 190 {
+                *dst = *src;
+                continue;
+            }
+            let lum = (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) / 255.0;
+
+            let graded = if lum < 0.07 {
+                lerp3(plate_groove, plate_shadow, lum / 0.07)
+            } else if lum < 0.27 {
+                lerp3(plate_shadow, plate_light, (lum - 0.07) / 0.20)
+            } else if lum < 0.44 {
+                lerp3(plate_light, rim_sheen, (lum - 0.27) / 0.17)
+            } else if lum < 0.54 {
+                lerp3(rim_sheen, hand_deep, smoothstep(0.44, 0.54, lum))
+            } else if lum < 0.80 {
+                lerp3(hand_deep, hand_mid, (lum - 0.54) / 0.26)
+            } else {
+                lerp3(hand_mid, hand_spec, (lum - 0.80) / 0.20)
+            };
+
+            let edge_mix = if a < 245 {
+                (a as f32 - 190.0) / 55.0
+            } else {
+                1.0
+            };
+            let orig = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0];
+            let final_rgb = lerp3(orig, graded, edge_mix);
+            *dst = image::Rgba([
+                to_u8(final_rgb[0]),
+                to_u8(final_rgb[1]),
+                to_u8(final_rgb[2]),
+                a,
+            ]);
+        }
+    }
+
+    out
+}
+
+pub fn render_themed_icon_png(theme: &Theme) -> Vec<u8> {
+    let img = render_themed_icon_rgba(theme);
+    let (w, h) = img.dimensions();
+    let mut buf = Vec::with_capacity((w * h) as usize);
+    let encoder = PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, FilterType::NoFilter);
+    if encoder
+        .write_image(img.as_raw(), w, h, ColorType::Rgba8.into())
+        .is_ok()
+    {
+        buf
+    } else {
+        APP_ICON_PNG.to_vec()
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn apply_platform_icon(png_bytes: &[u8]) {
+fn apply_platform_icon_png(png_bytes: &[u8], themed: bool) {
     use objc2::AnyThread;
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSImage};
@@ -17,15 +299,21 @@ fn apply_platform_icon(png_bytes: &[u8]) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    // When running from a signed `.app` bundle, macOS natively reads `Contents/Resources/AppIcon.icns`
-    // for Dock, Cmd+Tab, Finder, and Spotlight without mutating the bundle or invalidating codesign.
-    // Only set the runtime Dock icon explicitly for raw `cargo run` CLI launches.
-    if NSBundle::mainBundle().bundlePath().to_string().ends_with(".app") {
+    let app = NSApplication::sharedApplication(mtm);
+    let in_bundle = NSBundle::mainBundle().bundlePath().to_string().ends_with(".app");
+
+    // When theme matching is disabled inside a signed `.app` bundle, clear any runtime override
+    // so macOS natively renders the neutral Machined Titanium `Contents/Resources/AppIcon.icns`.
+    if !themed && in_bundle {
+        unsafe {
+            app.setApplicationIconImage(None);
+        }
+        app.dockTile().display();
         return;
     }
+
     let data = NSData::with_bytes(png_bytes);
     if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
-        let app = NSApplication::sharedApplication(mtm);
         unsafe {
             app.setApplicationIconImage(Some(&image));
         }
@@ -34,14 +322,64 @@ fn apply_platform_icon(png_bytes: &[u8]) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn apply_platform_icon(_png_bytes: &[u8]) {}
+fn apply_platform_icon_png(_png_bytes: &[u8], _themed: bool) {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::REX_THEMES;
 
     #[test]
     fn machined_titanium_icon_png_is_valid() {
         assert!(APP_ICON_PNG.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn themed_icon_renders_for_dark_and_light_rex_themes() {
+        let moss = REX_THEMES.iter().find(|s| s.id == "moss-cathedral").unwrap();
+        let light = REX_THEMES.iter().find(|s| s.id == "merino-light").unwrap();
+
+        let dark_png = render_themed_icon_png(&Theme::from_spec(moss));
+        let light_png = render_themed_icon_png(&Theme::from_spec(light));
+        assert!(dark_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(light_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_ne!(dark_png, light_png);
+
+        // Optional visual inspection contact sheet when SUP_RENDER_ICON_GRID is set
+        if let Ok(out_path) = std::env::var("SUP_RENDER_ICON_GRID") {
+            let sample_ids = [
+                "moss-cathedral",
+                "cobalt-foundry",
+                "oxblood-library",
+                "petrol-lagoon",
+                "velvet-dusk",
+                "saffron-nightfall",
+                "merino-light",
+                "glacier-mint",
+            ];
+            let cell = 256u32;
+            let pad = 24u32;
+            let cols = 4u32;
+            let rows = 2u32;
+            let mut sheet = RgbaImage::from_pixel(
+                cols * cell + (cols + 1) * pad,
+                rows * cell + (rows + 1) * pad,
+                image::Rgba([24, 24, 28, 255]),
+            );
+            for (idx, id) in sample_ids.iter().enumerate() {
+                let spec = REX_THEMES.iter().find(|s| s.id == *id).unwrap();
+                let rendered = render_themed_icon_rgba(&Theme::from_spec(spec));
+                let resized = image::imageops::resize(
+                    &rendered,
+                    cell,
+                    cell,
+                    image::imageops::FilterType::Lanczos3,
+                );
+                let cx = (idx as u32 % cols) * (cell + pad) + pad;
+                let cy = (idx as u32 / cols) * (cell + pad) + pad;
+                image::imageops::overlay(&mut sheet, &resized, cx as i64, cy as i64);
+            }
+            sheet.save(&out_path).unwrap();
+        }
     }
 }

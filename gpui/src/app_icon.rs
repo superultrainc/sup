@@ -160,22 +160,23 @@ pub fn render_themed_icon_rgba(theme: &Theme) -> RgbaImage {
     let accent = rgb_of(theme.accent);
     let text_sec = rgb_of(theme.text_secondary);
     let text_bright = rgb_of(theme.text_bright);
-    let white = [1.0_f32, 1.0, 1.0];
 
     if theme.is_dark {
-        // Native macOS 26/27 Liquid Glass anodized dark palette calibrated to Apple's Icon Composer
-        // base render:
-        //   0.00..0.08: soft diffused shadow cast by floating hand onto the glass plate
-        //   0.08..0.16: calm dark anodized plate matching the app window's quiet `bg` → `surface`
-        //   0.16..0.65: Apple's Liquid Glass top/bottom curved specular edge catchlight rim
-        //   0.65..1.00: floating brushed-glass shaka hand with subtle theme warmth/coolness
+        // Dialed-up macOS 26/27 Liquid Glass anodized dark palette calibrated to Apple's
+        // Icon Composer `translucency = 0.50` render:
+        //   0.00..0.09: soft diffused shadow cast by floating glass hand onto the plate
+        //   0.09..0.18: calm dark anodized plate matching the app window's quiet `bg` → `surface`
+        //   0.18..0.54: frosted translucent lower hand + subtle outer Liquid Glass catchlight rim
+        //   0.54..0.82: frosted satin glass palm & fingers
+        //   0.82..1.00: crisp luminous Liquid Glass specular top-edge sheen
         let shadow = scale3(bg, 0.42);
-        let plate_dark = scale3(bg, 0.88);
+        let plate_dark = scale3(bg, 0.86);
         let plate_mid = lerp3(lerp3(bg, surface, 0.36), accent, 0.04);
-        let rim_catchlight = lerp3(lerp3(text_sec, text_bright, 0.24), accent, 0.16);
-        let hand_shadow = lerp3(lerp3(text_sec, text_bright, 0.18), accent, 0.06);
-        let hand_mid = lerp3(lerp3(text_sec, text_bright, 0.56), accent, 0.05);
-        let hand_spec = lerp3(text_bright, white, 0.22);
+        // Keep the Liquid Glass hand crisp, high-contrast frosted white with just a subtle
+        // ambient whisper of the theme's color bleeding through the translucent lower palm.
+        let glass_trans = lerp3([0.52, 0.54, 0.57], lerp3(text_sec, accent, 0.25), 0.22);
+        let glass_mid = lerp3([0.85, 0.87, 0.89], text_bright, 0.14);
+        let glass_spec = lerp3([0.97, 0.98, 0.99], text_bright, 0.08);
 
         for (src, dst) in base.pixels().zip(out.pixels_mut()) {
             let [r, g, b, a] = src.0;
@@ -190,18 +191,16 @@ pub fn render_themed_icon_rgba(theme: &Theme) -> RgbaImage {
             }
             let lum = (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) / 255.0;
 
-            let graded = if lum < 0.08 {
-                lerp3(shadow, plate_dark, lum / 0.08)
-            } else if lum < 0.16 {
-                lerp3(plate_dark, plate_mid, (lum - 0.08) / 0.08)
-            } else if lum < 0.64 {
-                lerp3(plate_mid, rim_catchlight, (lum - 0.16) / 0.48)
+            let graded = if lum < 0.09 {
+                lerp3(shadow, plate_dark, lum / 0.09)
+            } else if lum < 0.18 {
+                lerp3(plate_dark, plate_mid, (lum - 0.09) / 0.09)
+            } else if lum < 0.54 {
+                lerp3(plate_mid, glass_trans, (lum - 0.18) / 0.36)
             } else if lum < 0.82 {
-                lerp3(rim_catchlight, hand_shadow, smoothstep(0.64, 0.82, lum))
-            } else if lum < 0.94 {
-                lerp3(hand_shadow, hand_mid, (lum - 0.82) / 0.12)
+                lerp3(glass_trans, glass_mid, (lum - 0.54) / 0.28)
             } else {
-                lerp3(hand_mid, hand_spec, (lum - 0.94) / 0.06)
+                lerp3(glass_mid, glass_spec, (lum - 0.82) / 0.18)
             };
 
             let edge_mix = if a < 245 {
@@ -219,18 +218,19 @@ pub fn render_themed_icon_rgba(theme: &Theme) -> RgbaImage {
             ]);
         }
     } else {
-        // Native macOS 26/27 Liquid Glass light palette calibrated to Apple's Icon Composer base:
-        //   0.00..0.08: soft diffused shadow under the sculpted dark hand
-        //   0.08..0.16: calm light anodized plate matching the app's light `bg` → `surface`
-        //   0.16..0.65: crisp luminous Liquid Glass edge catchlight rim
-        //   0.65..1.00: sculpted dark theme-ink shaka hand with subtle specular top edge
+        // Dialed-up macOS 26/27 Liquid Glass light palette:
+        //   0.00..0.09: soft diffused shadow under the floating smoked-glass hand
+        //   0.09..0.18: calm light anodized plate matching the app's light `bg` → `surface`
+        //   0.18..0.50: outer luminous Liquid Glass rim + translucent edge of smoked-glass hand
+        //   0.50..0.82: smoked dark glass palm fading smoothly from translucent wrist into deep ink
+        //   0.82..1.00: crisp sculpted highlight on the dark glass hand
         let plate_shadow = lerp3(bg, border, 0.36);
         let plate_base = lerp3(bg, border, 0.14);
         let plate_light = lerp3(bg, surface, 0.62);
-        let rim_catchlight = lerp3(white, accent, 0.06);
+        let glass_edge = lerp3(border, accent, 0.18);
+        let hand_trans = lerp3(text_sec, bg, 0.24);
         let hand_deep = lerp3(text_bright, accent, 0.10);
-        let hand_mid = lerp3(text_sec, accent, 0.15);
-        let hand_spec = lerp3(text_sec, border, 0.30);
+        let hand_spec = lerp3(text_sec, accent, 0.20);
 
         for (src, dst) in base.pixels().zip(out.pixels_mut()) {
             let [r, g, b, a] = src.0;
@@ -244,18 +244,18 @@ pub fn render_themed_icon_rgba(theme: &Theme) -> RgbaImage {
             }
             let lum = (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) / 255.0;
 
-            let graded = if lum < 0.08 {
-                lerp3(plate_shadow, plate_base, lum / 0.08)
-            } else if lum < 0.16 {
-                lerp3(plate_base, plate_light, (lum - 0.08) / 0.08)
-            } else if lum < 0.64 {
-                lerp3(plate_light, rim_catchlight, (lum - 0.16) / 0.48)
-            } else if lum < 0.82 {
-                lerp3(rim_catchlight, hand_deep, smoothstep(0.64, 0.82, lum))
-            } else if lum < 0.94 {
-                lerp3(hand_deep, hand_mid, (lum - 0.82) / 0.12)
+            let graded = if lum < 0.09 {
+                lerp3(plate_shadow, plate_base, lum / 0.09)
+            } else if lum < 0.18 {
+                lerp3(plate_base, plate_light, (lum - 0.09) / 0.09)
+            } else if lum < 0.48 {
+                lerp3(plate_light, glass_edge, (lum - 0.18) / 0.30)
+            } else if lum < 0.62 {
+                lerp3(glass_edge, hand_trans, smoothstep(0.48, 0.62, lum))
+            } else if lum < 0.86 {
+                lerp3(hand_trans, hand_deep, (lum - 0.62) / 0.24)
             } else {
-                lerp3(hand_mid, hand_spec, (lum - 0.94) / 0.06)
+                lerp3(hand_deep, hand_spec, (lum - 0.86) / 0.14)
             };
 
             let edge_mix = if a < 245 {

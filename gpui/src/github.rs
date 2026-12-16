@@ -679,6 +679,109 @@ pub fn fetch_pr_patch(pr: &PR) -> Result<String> {
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileByteSizes {
+    pub before: Option<u64>,
+    pub after: Option<u64>,
+}
+
+pub fn format_byte_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        let kb = bytes as f64 / 1024.0;
+        if kb >= 100.0 {
+            format!("{kb:.0} KB")
+        } else {
+            format!("{kb:.1} KB")
+        }
+    } else if bytes < 1024 * 1024 * 1024 {
+        let mb = bytes as f64 / (1024.0 * 1024.0);
+        if mb >= 100.0 {
+            format!("{mb:.0} MB")
+        } else if mb >= 10.0 {
+            format!("{mb:.1} MB")
+        } else {
+            format!("{mb:.2} MB")
+        }
+    } else {
+        let gb = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+        format!("{gb:.2} GB")
+    }
+}
+
+/// Fetches exact before/after Git blob byte sizes for binary files in one batched GraphQL call.
+pub fn fetch_binary_file_sizes(
+    pr: &PR,
+    base_ref: &str,
+    head_ref: &str,
+    files: &[(String, String, String, String)], // (key_path, old_path, new_path, status)
+) -> Result<std::collections::HashMap<String, FileByteSizes>> {
+    let mut out = std::collections::HashMap::new();
+    if files.is_empty() {
+        return Ok(out);
+    }
+
+    let owner_q = serde_json::to_string(&pr.repository.owner.login)?;
+    let repo_q = serde_json::to_string(&pr.repository.name)?;
+
+    for chunk in files.chunks(25) {
+        let mut fields = String::new();
+        for (i, (_, old_path, new_path, status)) in chunk.iter().enumerate() {
+            if status != "added" && !base_ref.is_empty() {
+                let p = if !old_path.is_empty() {
+                    old_path
+                } else {
+                    new_path
+                };
+                if !p.is_empty() {
+                    let expr = serde_json::to_string(&format!("{base_ref}:{p}"))?;
+                    fields.push_str(&format!(
+                        " b{i}: object(expression: {expr}) {{ ... on Blob {{ byteSize }} }}"
+                    ));
+                }
+            }
+            if status != "deleted" && !head_ref.is_empty() {
+                let p = if !new_path.is_empty() {
+                    new_path
+                } else {
+                    old_path
+                };
+                if !p.is_empty() {
+                    let expr = serde_json::to_string(&format!("{head_ref}:{p}"))?;
+                    fields.push_str(&format!(
+                        " h{i}: object(expression: {expr}) {{ ... on Blob {{ byteSize }} }}"
+                    ));
+                }
+            }
+        }
+        if fields.is_empty() {
+            continue;
+        }
+        let q = format!("query {{ repository(owner: {owner_q}, name: {repo_q}) {{ {fields} }} }}");
+        let raw = graphql_post(&q)?;
+        graphql_errors(&raw)?;
+        let val: serde_json::Value = serde_json::from_slice(&raw)?;
+        let Some(repo_obj) = val.pointer("/data/repository").and_then(|v| v.as_object()) else {
+            continue;
+        };
+        for (i, (key_path, _, _, _)) in chunk.iter().enumerate() {
+            let before = repo_obj
+                .get(&format!("b{i}"))
+                .and_then(|v| v.get("byteSize"))
+                .and_then(|v| v.as_u64());
+            let after = repo_obj
+                .get(&format!("h{i}"))
+                .and_then(|v| v.get("byteSize"))
+                .and_then(|v| v.as_u64());
+            if before.is_some() || after.is_some() {
+                out.insert(key_path.clone(), FileByteSizes { before, after });
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn submit_review(action: &str, pr: &PR, body: &str) -> Result<()> {
     let event = match action {
         "approve" => "APPROVE",

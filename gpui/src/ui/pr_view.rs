@@ -232,7 +232,7 @@ pub fn render_pr_detail_parts(
             cx,
         ),
         PrTab::Files => render_diff_tab(app, window, cx),
-        PrTab::Commits => render_commits_tab(app, detail.as_deref(), loading, err.as_deref()),
+        PrTab::Commits => render_commits_tab(app, detail.as_deref(), loading, err.as_deref(), cx),
         PrTab::Checks => render_checks_tab(app, detail.as_deref(), loading, err.as_deref()),
     };
 
@@ -2414,7 +2414,7 @@ fn render_compact_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
     row.into_any_element()
 }
 
-fn render_markdown_blocks(
+pub(crate) fn render_markdown_blocks(
     app: &SupApp,
     blocks: &[MdBlock],
     skip_idx: Option<usize>,
@@ -2914,6 +2914,7 @@ fn render_commits_tab(
     detail: Option<&PrDetail>,
     loading: bool,
     err: Option<&str>,
+    cx: &mut Context<SupApp>,
 ) -> AnyElement {
     if let Some(e) = err
         && detail.is_none()
@@ -2961,7 +2962,8 @@ fn render_commits_tab(
         .map(|v| v.commits_scroll.clone())
         .unwrap_or_default();
 
-    let mut content = div().w_full().max_w(px(880.0)).flex().flex_col().gap_5();
+    let t = current_theme();
+    let mut content = div().w_full().max_w(px(920.0)).flex().flex_col().gap_5();
     let commits = &d.all_commits.nodes;
     let mut i = 0;
     while i < commits.len() {
@@ -2983,25 +2985,41 @@ fn render_commits_tab(
             j += 1;
         }
 
-        let mut day_card = div()
-            .bg(current_theme().surface)
-            .border_1()
-            .border_color(current_theme().border)
-            .overflow_hidden();
+        let group_count = j - i;
+        let mut rows_inner = div()
+            .relative()
+            .w_full()
+            .rounded(px(13.0))
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+
         for (k, c) in commits[i..j].iter().enumerate() {
             let check_dot = c.commit.status_check_rollup.as_ref().map(|r| {
                 let col = match check_state(&r.state) {
-                    1 => current_theme().green_bright,
-                    -1 => current_theme().red_bright,
-                    _ => current_theme().amber,
+                    1 => t.green_bright,
+                    -1 => t.red_bright,
+                    _ => t.amber,
                 };
-                div().w(px(7.0)).h(px(7.0)).bg(col)
-            });
-            day_card = day_card.child(
                 div()
+                    .w(px(7.0))
+                    .h(px(7.0))
+                    .rounded_full()
+                    .flex_none()
+                    .bg(col)
+            });
+            let sha = c.commit.abbreviated_oid.clone();
+            let sha_for_copy = sha.clone();
+            let row_idx = i + k;
+            if k > 0 {
+                rows_inner = rows_inner.child(div().mx_4().h(px(1.0)).bg(t.divider));
+            }
+            rows_inner = rows_inner.child(
+                div()
+                    .id(("commit-row", row_idx))
                     .px_4()
                     .py_3()
-                    .when(k > 0, |s| s.border_t_1().border_color(current_theme().divider))
+                    .hover(move |h| h.bg(t.row_hover_bg()))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -3015,8 +3033,8 @@ fn render_commits_tab(
                             .child(
                                 div()
                                     .text_size(px(13.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(current_theme().text_bright)
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(t.text_bright)
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
@@ -3028,13 +3046,14 @@ fn render_commits_tab(
                                     .items_center()
                                     .gap_2()
                                     .text_xs()
-                                    .text_color(current_theme().muted)
+                                    .text_color(t.muted)
                                     .child(
                                         div()
                                             .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(current_theme().text_secondary)
+                                            .text_color(t.text_secondary)
                                             .child(c.author_name().to_string()),
                                     )
+                                    .child(div().text_color(t.faint).child("·"))
                                     .child(format!(
                                         "committed {}",
                                         rel_time(c.commit.committed_date)
@@ -3044,19 +3063,53 @@ fn render_commits_tab(
                     )
                     .child(
                         div()
+                            .id(("commit-sha", row_idx))
+                            .relative()
+                            .cursor_pointer()
                             .flex_none()
-                            .px_2()
-                            .py_1()
-                            .bg(current_theme().chip_bg)
-                            .border_1()
-                            .border_color(current_theme().border)
-                            .text_xs()
-                            .font_family(crate::fonts::code_font_family())
-                            .text_color(current_theme().text_secondary)
-                            .child(c.commit.abbreviated_oid.clone()),
+                            .h(px(24.0))
+                            .px_2p5()
+                            .rounded(px(8.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(squircle_surface(
+                                8.0,
+                                t.chrome_surface(),
+                                t.border,
+                                None,
+                            ))
+                            .hover(move |h| h.bg(t.surface_hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    sha_for_copy.clone(),
+                                ));
+                                this.action_status = Some(format!("Copied {sha_for_copy}"));
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .relative()
+                                    .text_size(px(11.5))
+                                    .font_family(crate::fonts::code_font_family())
+                                    .text_color(t.text_secondary)
+                                    .child(sha),
+                            ),
                     ),
             );
         }
+
+        let day_card = div()
+            .relative()
+            .w_full()
+            .rounded(px(14.0))
+            .child(squircle_surface(
+                14.0,
+                t.surface,
+                t.border,
+                Some(t.row_top_highlight()),
+            ))
+            .child(rows_inner);
 
         content = content.child(
             div()
@@ -3065,10 +3118,23 @@ fn render_commits_tab(
                 .gap_2()
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(current_theme().muted)
-                        .child(format!("Commits on {day}")),
+                        .pl_1()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.muted)
+                                .child(format!("Commits on {day}")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(t.faint)
+                                .child(format!("· {group_count}")),
+                        ),
                 )
                 .child(day_card),
         );
@@ -3173,20 +3239,20 @@ fn render_checks_tab(
         .map(|v| v.checks_scroll.clone())
         .unwrap_or_default();
 
-    let mut card = div()
+    let t = current_theme();
+    let mut inner = div()
+        .relative()
         .w_full()
-        .max_w(px(880.0))
-        .bg(current_theme().surface)
-        .border_1()
-        .border_color(current_theme().border)
+        .rounded(px(13.0))
         .overflow_hidden()
+        .flex()
+        .flex_col()
         .child(
             div()
                 .px_4()
                 .py_3()
-                .bg(current_theme().surface_alt)
                 .border_b_1()
-                .border_color(current_theme().border)
+                .border_color(t.divider)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -3195,19 +3261,19 @@ fn render_checks_tab(
                         .flex()
                         .items_center()
                         .gap_2p5()
-                        .child(div().w(px(8.0)).h(px(8.0)).bg(summary_color))
+                        .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(summary_color))
                         .child(
                             div()
-                                .text_size(px(14.0))
+                                .text_size(px(13.5))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(current_theme().text_bright)
+                                .text_color(t.text_bright)
                                 .child(title),
                         ),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(current_theme().muted)
+                        .text_color(t.muted)
                         .child(parts.join(", ")),
                 ),
         );
@@ -3215,15 +3281,17 @@ fn render_checks_tab(
     for (i, c) in checks.iter().enumerate() {
         let res = c.result();
         let dot = match check_state(&res) {
-            1 => current_theme().green_bright,
-            -1 => current_theme().red_bright,
-            _ => current_theme().amber,
+            1 => t.green_bright,
+            -1 => t.red_bright,
+            _ => t.amber,
         };
-        card = card.child(
+        if i > 0 {
+            inner = inner.child(div().mx_4().h(px(1.0)).bg(t.divider));
+        }
+        inner = inner.child(
             div()
                 .px_4()
                 .py_2p5()
-                .when(i > 0, |s| s.border_t_1().border_color(current_theme().divider))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -3232,11 +3300,11 @@ fn render_checks_tab(
                         .flex()
                         .items_center()
                         .gap_2p5()
-                        .child(div().w(px(7.0)).h(px(7.0)).bg(dot))
+                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot))
                         .child(
                             div()
                                 .text_size(px(13.0))
-                                .text_color(current_theme().text)
+                                .text_color(t.text)
                                 .child(c.display_name()),
                         ),
                 )
@@ -3249,6 +3317,19 @@ fn render_checks_tab(
                 ),
         );
     }
+
+    let card = div()
+        .relative()
+        .w_full()
+        .max_w(px(920.0))
+        .rounded(px(14.0))
+        .child(squircle_surface(
+            14.0,
+            t.surface,
+            t.border,
+            Some(t.row_top_highlight()),
+        ))
+        .child(inner);
 
     div()
         .id("pr-checks-scroll")

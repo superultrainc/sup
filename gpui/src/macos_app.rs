@@ -1,13 +1,17 @@
 //! Native macOS application menu bar, Dock menu, standard About panel,
 //! Hide / Hide Others / Show All, Window management, and Dock reopen lifecycle.
 
+use std::cell::RefCell;
+
 use gpui::{
-    App, Bounds, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, TitlebarOptions,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
+    App, AsyncApp, Bounds, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, actions, point,
+    prelude::*, px, size,
 };
 
 use crate::theme::{MaterialKind, current_material, current_theme};
 use crate::ui::{LaunchConfig, SupApp};
+use crate::url_handler::GithubLink;
 
 actions!(
     sup,
@@ -27,6 +31,7 @@ actions!(
         OpenCommandPalette,
         OpenThemePicker,
         OpenFontPicker,
+        EnableGithubLinks,
         FocusSearch,
         TogglePreview,
         FilterAll,
@@ -564,6 +569,84 @@ pub fn apply_material_to_windows(cx: &mut App) {
     sync_native_window_materials();
 }
 
+struct UrlDispatcher {
+    async_cx: AsyncApp,
+    default_cfg: LaunchConfig,
+    primary_window: Option<WindowHandle<SupApp>>,
+}
+
+thread_local! {
+    static URL_DISPATCHER: RefCell<Option<UrlDispatcher>> = const { RefCell::new(None) };
+}
+
+pub fn register_url_dispatcher(async_cx: AsyncApp, default_cfg: LaunchConfig) {
+    URL_DISPATCHER.with(|cell| {
+        *cell.borrow_mut() = Some(UrlDispatcher {
+            async_cx,
+            default_cfg,
+            primary_window: None,
+        });
+    });
+}
+
+pub fn set_primary_window(handle: WindowHandle<SupApp>) {
+    URL_DISPATCHER.with(|cell| {
+        if let Some(disp) = cell.borrow_mut().as_mut() {
+            disp.primary_window = Some(handle);
+        }
+    });
+}
+
+/// Delivers GitHub PR links into an already-running Sup instance, bringing Sup to front.
+/// Returns `false` if Sup hasn't finished launching yet (caller should queue them as cold-launch links).
+pub fn dispatch_open_github_links(links: Vec<GithubLink>) -> bool {
+    if links.is_empty() {
+        return true;
+    }
+    let snapshot = URL_DISPATCHER.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map(|d| (d.async_cx.clone(), d.default_cfg.clone(), d.primary_window))
+    });
+    let Some((async_cx, default_cfg, primary_window)) = snapshot else {
+        return false;
+    };
+
+    let _ = async_cx.update(move |cx| {
+        cx.activate(true);
+        if let Some(handle) = primary_window {
+            let links_clone = links.clone();
+            let res = handle.update(cx, |app, window, cx| {
+                for link in links_clone {
+                    app.open_github_link(link, cx);
+                }
+                window.activate_window();
+            });
+            if res.is_ok() {
+                return;
+            }
+        }
+        // Window was closed while Sup stayed running — open a fresh window straight onto the PR.
+        let mut cfg = default_cfg;
+        if let Some(last) = links.into_iter().last() {
+            match last {
+                GithubLink::Pr { pr, tab } => {
+                    cfg.start_pr = Some(pr);
+                    cfg.initial_tab = tab;
+                }
+                GithubLink::PrList { repo_filter } => {
+                    cfg.start_pr = None;
+                    if let Some(repo) = repo_filter {
+                        cfg.initial_filter = Some(format!("#{repo}"));
+                    }
+                }
+            }
+        }
+        open_main_window(cfg, true, cx);
+    });
+    true
+}
+
 pub fn open_main_window(cfg: LaunchConfig, interactive: bool, cx: &mut App) {
     let options = main_window_options(interactive, cx);
     if interactive {
@@ -572,7 +655,8 @@ pub fn open_main_window(cfg: LaunchConfig, interactive: bool, cx: &mut App) {
     let task = cx.open_window(options, move |_, cx| cx.new(|cx| SupApp::new(cfg, cx)));
     if interactive {
         cx.spawn(async move |_| {
-            if task.await.is_ok() {
+            if let Ok(handle) = task.await {
+                set_primary_window(handle);
                 sync_native_window_materials();
             }
         })
@@ -673,6 +757,7 @@ pub fn setup_native_app(default_cfg: LaunchConfig, cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("Switch Theme…", OpenThemePicker),
                 MenuItem::action("Change Font…", OpenFontPicker),
+                MenuItem::action("Open GitHub PR Links in Sup…", EnableGithubLinks),
                 MenuItem::action("Command Palette…", OpenCommandPalette),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),

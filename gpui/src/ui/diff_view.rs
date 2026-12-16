@@ -492,13 +492,17 @@ pub fn render_diff_tab(
             };
             let files = &v.diff.files;
             let wrap = v.diff.wrap;
-            render_diff_row(ix, row, files, wrap, cx)
+            let pr_key = v.pr.key();
+            let sizes = this.binary_sizes.get(&pr_key);
+            render_diff_row(this, ix, row, files, sizes, wrap, cx)
         }),
     )
     .size_full();
 
     let is_glass = crate::theme::current_material().is_glass();
     let t = current_theme();
+    let pr_key = view.pr.key();
+    let tree_sizes = app.binary_sizes.get(&pr_key);
     // Edge-to-edge flush diff canvas (zero outer padding; runs straight to tree & window edges)
     let main_diff = div()
         .flex_1()
@@ -522,6 +526,7 @@ pub fn render_diff_tab(
                 &view.diff.file_tree_scroll,
                 &view.diff.last_tree_file,
                 view.detail.as_deref(),
+                tree_sizes,
                 cx,
             ))
             .child(main_diff)
@@ -701,12 +706,77 @@ fn file_status_color(status: &str) -> Rgba {
     }
 }
 
+fn binary_size_label_and_color(
+    f: &DiffFile,
+    sizes: Option<&HashMap<String, crate::github::FileByteSizes>>,
+    compact: bool,
+) -> Option<(String, Rgba)> {
+    if !f.binary {
+        return None;
+    }
+    let t = current_theme();
+    let sz = sizes.and_then(|m| m.get(f.path()));
+    let fmt = crate::github::format_byte_size;
+    match (f.status.as_str(), sz.and_then(|s| s.before), sz.and_then(|s| s.after)) {
+        ("added", _, Some(a)) => {
+            let lbl = if compact { fmt(a) } else { format!("+{}", fmt(a)) };
+            Some((lbl, if compact { t.green } else { t.green_bright }))
+        }
+        ("deleted", Some(b), _) => Some((
+            format!("−{}", fmt(b)),
+            if compact { t.red } else { t.red_bright },
+        )),
+        (_, Some(b), Some(a)) if !compact => {
+            let delta = if a >= b {
+                format!(" (+{})", fmt(a - b))
+            } else {
+                format!(" (−{})", fmt(b - a))
+            };
+            let col = if a > b {
+                t.green_bright
+            } else if a < b {
+                t.red_bright
+            } else {
+                t.muted
+            };
+            Some((format!("{} → {}{delta}", fmt(b), fmt(a)), col))
+        }
+        (_, _, Some(a)) => Some((fmt(a), t.muted)),
+        (_, Some(b), None) => Some((fmt(b), t.muted)),
+        _ => Some(("BIN".to_string(), t.faint)),
+    }
+}
+
+fn binary_notice_message(
+    f: &DiffFile,
+    sizes: Option<&HashMap<String, crate::github::FileByteSizes>>,
+) -> String {
+    let fmt = crate::github::format_byte_size;
+    let sz = sizes.and_then(|m| m.get(f.path()));
+    match (f.status.as_str(), sz.and_then(|s| s.before), sz.and_then(|s| s.after)) {
+        ("added", _, Some(a)) => format!("Binary file · {}", fmt(a)),
+        ("deleted", Some(b), _) => format!("Binary file removed · {}", fmt(b)),
+        (_, Some(b), Some(a)) => {
+            let delta = if a >= b {
+                format!("+{}", fmt(a - b))
+            } else {
+                format!("−{}", fmt(b - a))
+            };
+            format!("Binary file changed · {} → {} ({delta})", fmt(b), fmt(a))
+        }
+        (_, _, Some(a)) => format!("Binary file · {}", fmt(a)),
+        (_, Some(b), None) => format!("Binary file · {}", fmt(b)),
+        _ => "Binary file not shown".to_string(),
+    }
+}
+
 fn render_file_tree(
     files: &[DiffFile],
     current: usize,
     file_tree_scroll: &ScrollHandle,
     last_tree_file: &Cell<usize>,
     detail: Option<&PrDetail>,
+    binary_sizes: Option<&HashMap<String, crate::github::FileByteSizes>>,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let mut threads_by_path: HashMap<&str, usize> = HashMap::new();
@@ -871,7 +941,11 @@ fn render_file_tree(
                                     .text_color(current_theme().red)
                                     .child(format!("−{}", f.deletions)),
                             )
-                        }),
+                        })
+                        .when_some(
+                            binary_size_label_and_color(f, binary_sizes, true),
+                            |s, (lbl, col)| s.child(div().text_color(col).child(lbl)),
+                        ),
                 ),
         );
         child_ix += 1;
@@ -916,9 +990,11 @@ fn render_file_tree(
 }
 
 fn render_diff_row(
+    app: &SupApp,
     ix: usize,
     row: &DiffRow,
     files: &[DiffFile],
+    binary_sizes: Option<&HashMap<String, crate::github::FileByteSizes>>,
     wrap: bool,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
@@ -1036,13 +1112,23 @@ fn render_diff_row(
                                             .text_color(current_theme().red_bright)
                                             .child(format!("−{}", f.deletions)),
                                     )
-                                }),
+                                })
+                                .when_some(
+                                    binary_size_label_and_color(f, binary_sizes, false),
+                                    |s, (lbl, col)| s.child(div().text_color(col).child(lbl)),
+                                ),
                         ),
                 )
                 .into_any_element()
         }
         DiffRow::FileNotice { file_idx, message } => {
             let fi = *file_idx;
+            let f = &files[fi];
+            let display_msg = if f.binary {
+                binary_notice_message(f, binary_sizes)
+            } else {
+                message.clone()
+            };
             div()
                 .id(("fnotice", ix))
                 .cursor_pointer()
@@ -1057,7 +1143,7 @@ fn render_diff_row(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_diff_file_collapsed(fi, cx);
                 }))
-                .child(message.clone())
+                .child(display_msg)
                 .into_any_element()
         }
         DiffRow::HunkSep { gap, header } => {
@@ -1117,7 +1203,7 @@ fn render_diff_row(
             thread,
             label,
             split_side,
-        } => render_inline_diff_thread(thread, label, *split_side),
+        } => render_inline_diff_thread(app, thread, label, *split_side, cx),
     }
 }
 
@@ -1419,9 +1505,11 @@ fn render_split_line(left: Option<&DiffLine>, right: Option<&DiffLine>, wrap: bo
 }
 
 fn render_inline_diff_thread(
+    app: &SupApp,
     t: &ReviewThread,
     label: &str,
     split_side: Option<bool>,
+    cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let Some(first) = t.comments.nodes.first() else {
         return div().into_any_element();
@@ -1558,14 +1646,17 @@ fn render_inline_diff_thread(
                             )
                         }),
                 )
-                .child(
+                .child({
+                    let parsed = crate::markdown::parse_markdown_cached(&c.body);
                     div()
-                        .max_w(px(720.0))
-                        .text_size(px(12.5))
-                        .line_height(px(18.5))
-                        .text_color(th.text)
-                        .child(c.body.trim().to_string()),
-                ),
+                        .max_w(px(760.0))
+                        .child(crate::ui::pr_view::render_markdown_blocks(
+                            app,
+                            &parsed.blocks,
+                            None,
+                            cx,
+                        ))
+                }),
         );
     }
 

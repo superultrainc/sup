@@ -510,8 +510,10 @@ pub enum PaletteAction {
     OpenThemePicker,
     OpenFontPicker(FontTarget),
     SelectTheme(&'static str),
-    SelectAppIcon(&'static str),
     SelectMaterial(&'static str),
+    EnableGithubLinks,
+    RestoreDefaultBrowser,
+    SetFallbackBrowser(String),
     ToggleHelp,
     Quit,
 }
@@ -842,14 +844,6 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
         shortcut: "",
         action: PaletteAction::OpenFontPicker(FontTarget::Ui),
     });
-    for spec in crate::app_icon::APP_ICONS {
-        actions.push(PaletteItem {
-            section: "Appearance",
-            label: format!("App icon: {}", spec.name),
-            shortcut: "",
-            action: PaletteAction::SelectAppIcon(spec.id),
-        });
-    }
     for mat in crate::theme::WINDOW_MATERIALS {
         actions.push(PaletteItem {
             section: "Appearance",
@@ -869,6 +863,32 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
                 label: format!("Theme: {}", spec.name),
                 shortcut: "",
                 action: PaletteAction::SelectTheme(spec.id),
+            });
+        }
+    }
+    if crate::url_handler::is_sup_default_browser() {
+        let browser = crate::url_handler::fallback_browser_name();
+        actions.push(PaletteItem {
+            section: "GitHub Links",
+            label: format!("Stop opening GitHub links in Sup (restore {browser})"),
+            shortcut: "",
+            action: PaletteAction::RestoreDefaultBrowser,
+        });
+    } else {
+        actions.push(PaletteItem {
+            section: "GitHub Links",
+            label: "Open GitHub PR links in Sup…".into(),
+            shortcut: "",
+            action: PaletteAction::EnableGithubLinks,
+        });
+    }
+    if !q.is_empty() || crate::url_handler::is_sup_default_browser() {
+        for (bid, name) in crate::url_handler::installed_browsers() {
+            actions.push(PaletteItem {
+                section: "GitHub Links",
+                label: format!("Fallback browser: {name}"),
+                shortcut: "",
+                action: PaletteAction::SetFallbackBrowser(bid),
             });
         }
     }
@@ -992,16 +1012,14 @@ pub fn render_palette_modal(
             }
             let selected = idx == palette.cursor;
             let action = it.action.clone();
-            let icon_spec = match &it.action {
-                PaletteAction::SelectAppIcon(id) => crate::app_icon::find_app_icon(id),
-                _ => None,
-            };
-            let is_active_choice = icon_spec
-                .is_some_and(|spec| spec.id == crate::app_icon::current_app_icon().id)
-                || matches!(
-                    &it.action,
-                    PaletteAction::SelectMaterial(id) if *id == crate::theme::current_material().id
-                );
+            let is_active_choice = matches!(
+                &it.action,
+                PaletteAction::SelectMaterial(id) if *id == crate::theme::current_material().id
+            ) || matches!(
+                &it.action,
+                PaletteAction::SetFallbackBrowser(id)
+                    if id.eq_ignore_ascii_case(&crate::url_handler::fallback_browser_bundle_id())
+            );
             let t = current_theme();
             list_col = list_col.child(
                 div()
@@ -1034,13 +1052,6 @@ pub fn render_palette_modal(
                             .flex()
                             .items_center()
                             .gap_2()
-                            .when_some(icon_spec, |d, spec| {
-                                d.child(
-                                    gpui::img(spec.asset_path)
-                                        .size(px(20.0))
-                                        .flex_none(),
-                                )
-                            })
                             .child(
                                 div()
                                     .text_size(px(13.0))

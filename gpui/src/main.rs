@@ -15,6 +15,7 @@ mod openarg;
 mod sort;
 mod theme;
 mod ui;
+mod url_handler;
 
 #[cfg(feature = "screenshot")]
 use std::time::Duration;
@@ -181,22 +182,63 @@ fn main() {
         app.on_reopen(move |cx| {
             macos_app::handle_reopen(reopen_cfg.clone(), cx);
         });
+        app.on_open_urls(|urls| {
+            let mut gh_links = Vec::new();
+            for url in urls {
+                if let Some(link) = url_handler::parse_github_link(&url) {
+                    gh_links.push(link);
+                } else {
+                    url_handler::open_url_in_browser(&url, false);
+                }
+            }
+            if !gh_links.is_empty() && !macos_app::dispatch_open_github_links(gh_links.clone()) {
+                url_handler::push_pending_links(gh_links);
+            }
+        });
     }
     app.run(move |cx: &mut App| {
         fonts::init_fonts(cx);
+        let mut launch_cfg = cfg;
         if interactive {
+            url_handler::remember_current_browser();
             app_icon::init_app_icon();
-            macos_app::setup_native_app(cfg.clone(), cx);
+            macos_app::setup_native_app(launch_cfg.clone(), cx);
+            macos_app::register_url_dispatcher(cx.to_async(), launch_cfg.clone());
+            // Apply any GitHub PR link that launched Sup cold from another app
+            if let Some(last) = url_handler::take_pending_links().into_iter().last() {
+                match last {
+                    url_handler::GithubLink::Pr { pr, tab } => {
+                        launch_cfg.start_pr = Some(pr);
+                        launch_cfg.initial_tab = tab;
+                    }
+                    url_handler::GithubLink::PrList { repo_filter } => {
+                        launch_cfg.start_pr = None;
+                        if let Some(repo) = repo_filter {
+                            launch_cfg.initial_filter = Some(format!("#{repo}"));
+                        }
+                    }
+                }
+            }
             cx.activate(true);
         }
 
         let options = macos_app::main_window_options(interactive, cx);
-        let task = cx.open_window(options, move |_, cx| cx.new(|cx| SupApp::new(cfg, cx)));
+        let task = cx.open_window(options, move |_, cx| cx.new(|cx| SupApp::new(launch_cfg, cx)));
         cx.spawn(async move |cx| {
             let Ok(handle) = task.await else {
                 return;
             };
             if interactive {
+                macos_app::set_primary_window(handle);
+                let late_links = url_handler::take_pending_links();
+                if !late_links.is_empty() {
+                    let _ = handle.update(cx, |app, window, cx| {
+                        for link in late_links {
+                            app.open_github_link(link, cx);
+                        }
+                        window.activate_window();
+                    });
+                }
                 highlight::prewarm_async();
                 let _ = cx.update(|_| {
                     macos_app::sync_native_window_materials();

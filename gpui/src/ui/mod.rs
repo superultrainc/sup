@@ -10,7 +10,6 @@ pub mod text_input;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -138,6 +137,8 @@ pub struct SupApp {
     pub detail_open: bool,
     pub detail_cache: HashMap<String, Arc<PrDetail>>,
     pub patch_cache: HashMap<String, Arc<Vec<DiffFile>>>,
+    pub binary_sizes: HashMap<String, HashMap<String, github::FileByteSizes>>,
+    pub binary_sizes_pending: HashSet<String>,
     pub image_cache: HashMap<String, ImageEntry>,
     pub preview_on: bool,
     pub stage_progress: f32,
@@ -249,6 +250,8 @@ impl SupApp {
             detail_open: false,
             detail_cache: HashMap::new(),
             patch_cache: HashMap::new(),
+            binary_sizes: HashMap::new(),
+            binary_sizes_pending: HashSet::new(),
             image_cache: HashMap::new(),
             preview_on: cfg.initial_preview,
             stage_progress: if cfg.initial_preview { 1.0 } else { 0.0 },
@@ -896,8 +899,100 @@ impl SupApp {
 
         if !self.demo_mode {
             self.ensure_patch_parsed(&key, cx);
-            self.fetch_missing_for_pr(pr, true, cx);
+            self.fetch_missing_for_pr(pr.clone(), true, cx);
+            self.ensure_binary_sizes_loaded(&key, cx);
         }
+    }
+
+    pub fn ensure_binary_sizes_loaded(&mut self, pr_key: &str, cx: &mut Context<Self>) {
+        if self.demo_mode
+            || self.binary_sizes.contains_key(pr_key)
+            || self.binary_sizes_pending.contains(pr_key)
+        {
+            return;
+        }
+        let Some(files) = self
+            .detail
+            .as_ref()
+            .filter(|v| v.pr.key() == pr_key)
+            .map(|v| v.diff.files.clone())
+            .or_else(|| self.patch_cache.get(pr_key).cloned())
+        else {
+            return;
+        };
+        let specs: Vec<(String, String, String, String)> = files
+            .iter()
+            .filter(|f| f.binary)
+            .map(|f| {
+                (
+                    f.path().to_string(),
+                    f.old_path.clone(),
+                    f.new_path.clone(),
+                    f.status.clone(),
+                )
+            })
+            .collect();
+        if specs.is_empty() {
+            return;
+        }
+        let Some(pr) = self
+            .detail
+            .as_ref()
+            .filter(|v| v.pr.key() == pr_key)
+            .map(|v| v.pr.clone())
+            .or_else(|| self.prs.iter().find(|p| p.key() == pr_key).cloned())
+        else {
+            return;
+        };
+        let detail = self
+            .detail
+            .as_ref()
+            .filter(|v| v.pr.key() == pr_key)
+            .and_then(|v| v.detail.clone())
+            .or_else(|| self.detail_cache.get(pr_key).cloned());
+        let base_ref = detail
+            .as_ref()
+            .map(|d| d.base_ref_name.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "main".to_string());
+        let head_ref = detail
+            .as_ref()
+            .map(|d| d.head_ref_oid.clone())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if !pr.head_ref_oid.is_empty() {
+                    Some(pr.head_ref_oid.clone())
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                detail
+                    .as_ref()
+                    .map(|d| d.head_ref_name.clone())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| pr.head_ref_name.clone());
+        if head_ref.is_empty() {
+            return;
+        }
+
+        let key_owned = pr_key.to_string();
+        self.binary_sizes_pending.insert(key_owned.clone());
+        cx.spawn(async move |this, cx| {
+            let res = run_blocking(move || {
+                github::fetch_binary_file_sizes(&pr, &base_ref, &head_ref, &specs)
+            })
+            .await;
+            let _ = this.update(cx, |app, cx| {
+                app.binary_sizes_pending.remove(&key_owned);
+                if let Ok(map) = res {
+                    app.binary_sizes.insert(key_owned, map);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn mark_prs_dirty(&mut self, cx: &mut Context<Self>) {
@@ -1030,6 +1125,7 @@ impl SupApp {
                     v.diff.loading = entry.patch_pending;
                     v.diff.rows.clear();
                 }
+                app.ensure_binary_sizes_loaded(&key_owned, cx);
                 cx.notify();
             });
         })
@@ -1292,6 +1388,7 @@ impl SupApp {
                         v.diff.err = None;
                         v.diff.rows.clear();
                     }
+                    app.ensure_binary_sizes_loaded(&key, cx);
                     cx.notify();
                 }
                 Err(e) => {
@@ -1327,9 +1424,15 @@ impl SupApp {
     }
 
     pub fn set_detail_tab(&mut self, tab: PrTab, cx: &mut Context<Self>) {
+        let pr_key = self.detail.as_ref().map(|v| v.pr.key());
         if let Some(v) = self.detail.as_mut() {
             v.tab = tab;
             cx.notify();
+        }
+        if tab == PrTab::Files
+            && let Some(key) = pr_key
+        {
+            self.ensure_binary_sizes_loaded(&key, cx);
         }
     }
 
@@ -1348,6 +1451,7 @@ impl SupApp {
             v.diff.loading = true;
             v.diff.err = None;
         }
+        self.binary_sizes.remove(&pr.key());
         cx.notify();
         self.fetch_detail_async(pr.clone(), cx);
         self.fetch_patch_async(pr, cx);
@@ -1552,7 +1656,46 @@ impl SupApp {
     }
 
     pub fn open_in_browser(&mut self, pr: &PR) {
-        let _ = Command::new("open").args(["-g", &pr.url()]).spawn();
+        crate::url_handler::open_url_in_browser(&pr.url(), true);
+    }
+
+    pub fn open_github_link(&mut self, link: crate::url_handler::GithubLink, cx: &mut Context<Self>) {
+        // Dismiss any active overlay so the linked PR is immediately visible
+        self.help_mode = false;
+        self.palette = None;
+        self.theme_modal = None;
+        self.font_modal = None;
+        self.merge_modal = None;
+        self.confirm_modal = None;
+        self.comment_modal = None;
+        self.picker_modal = None;
+
+        match link {
+            crate::url_handler::GithubLink::Pr { pr, tab } => {
+                let resolved = self
+                    .prs
+                    .iter()
+                    .find(|p| p.number == pr.number && p.slug().eq_ignore_ascii_case(&pr.slug()))
+                    .cloned()
+                    .unwrap_or(pr);
+                self.open_detail(resolved, tab, cx);
+                self.stage_progress = 2.0;
+                self.stage_velocity = 0.0;
+                cx.notify();
+            }
+            crate::url_handler::GithubLink::PrList { repo_filter } => {
+                self.close_detail(cx);
+                self.stage_progress = 0.0;
+                self.stage_velocity = 0.0;
+                if let Some(repo) = repo_filter {
+                    let token = format!("#{repo}");
+                    self.filter.filter_text = token.clone();
+                    self.filter_input = TextInputState::with_text(token);
+                    self.apply_filter(true);
+                }
+                cx.notify();
+            }
+        }
     }
 
     pub fn copy_current_pr_link(&mut self, cx: &mut Context<Self>) {
@@ -2785,18 +2928,45 @@ impl SupApp {
             PaletteAction::OpenThemePicker => self.open_theme_modal(cx),
             PaletteAction::OpenFontPicker(target) => self.open_font_modal(target, cx),
             PaletteAction::SelectTheme(id) => self.apply_rex_theme(id, true, cx),
-            PaletteAction::SelectAppIcon(id) => {
-                if let Some(spec) = crate::app_icon::select_app_icon(id) {
-                    self.action_status = Some(format!("App icon: {}", spec.name));
-                    cx.notify();
-                }
-            }
             PaletteAction::SelectMaterial(id) => {
                 if let Some(mat) = crate::theme::set_material_by_id(id) {
                     crate::macos_app::apply_material_to_windows(cx);
                     self.action_status = Some(format!("Material: {}", mat.name));
                     cx.notify();
                 }
+            }
+            PaletteAction::EnableGithubLinks => {
+                match crate::url_handler::request_enable_github_link_interception() {
+                    Ok(()) => {
+                        let browser = crate::url_handler::fallback_browser_name();
+                        self.action_status = Some(format!(
+                            "Confirm macOS prompt to open GitHub PRs in Sup (other links → {browser})"
+                        ));
+                    }
+                    Err(e) => {
+                        self.action_status = Some(e);
+                    }
+                }
+                cx.notify();
+            }
+            PaletteAction::RestoreDefaultBrowser => {
+                match crate::url_handler::request_restore_default_browser() {
+                    Ok(name) => {
+                        self.action_status = Some(format!(
+                            "Confirm macOS prompt to restore {name} as default browser"
+                        ));
+                    }
+                    Err(e) => {
+                        self.action_status = Some(e);
+                    }
+                }
+                cx.notify();
+            }
+            PaletteAction::SetFallbackBrowser(bid) => {
+                crate::url_handler::set_fallback_browser(&bid);
+                let name = crate::url_handler::browser_display_name(&bid);
+                self.action_status = Some(format!("Fallback browser: {name}"));
+                cx.notify();
             }
             PaletteAction::ToggleHelp => {
                 self.help_mode = !self.help_mode;
@@ -3938,6 +4108,28 @@ impl Render for SupApp {
                 } else {
                     this.open_font_modal(FontTarget::Code, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::EnableGithubLinks, _, cx| {
+                if crate::url_handler::is_sup_default_browser() {
+                    if let Ok(name) = crate::url_handler::request_restore_default_browser() {
+                        this.action_status = Some(format!(
+                            "Confirm macOS prompt to restore {name} as default browser"
+                        ));
+                    }
+                } else {
+                    match crate::url_handler::request_enable_github_link_interception() {
+                        Ok(()) => {
+                            let browser = crate::url_handler::fallback_browser_name();
+                            this.action_status = Some(format!(
+                                "Confirm macOS prompt to open GitHub PRs in Sup (other links → {browser})"
+                            ));
+                        }
+                        Err(e) => {
+                            this.action_status = Some(e);
+                        }
+                    }
+                }
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::FocusSearch, _, cx| {
                 if let Some(tm) = this.theme_modal.as_mut() {

@@ -433,6 +433,7 @@ pub fn is_bot_action_href(href: &str) -> bool {
     let h = href.trim().to_ascii_lowercase();
     [
         "app.greptile.com/api/retrigger",
+        "app.greptile.com/api/ide/",
         "app.greptile.com/ide/",
         "app.greptile.com/-/switch-tenant",
         "cursor.com/open?",

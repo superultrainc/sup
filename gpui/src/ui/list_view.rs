@@ -1451,30 +1451,32 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
         String::new()
     };
 
-    let mut left = div()
+    let is_glass = crate::theme::current_material().is_glass();
+
+    let mut meta = div()
         .flex()
         .flex_row()
         .items_center()
         .gap_2()
+        .opacity(0.74)
         .child(
             div()
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text_secondary)
+                .text_size(px(11.5))
+                .text_color(t.muted)
                 .child(count_text),
         );
 
     if !org_label.is_empty() {
-        left = left
-            .child(div().text_size(px(12.0)).text_color(t.faint).child("·"))
+        meta = meta
+            .child(div().text_size(px(11.5)).text_color(t.faint).child("·"))
             .child(
                 div()
                     .max_w(px(280.0))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_size(px(12.0))
-                    .text_color(t.muted)
+                    .text_size(px(11.5))
+                    .text_color(t.faint)
                     .child(org_label),
             );
     }
@@ -1484,9 +1486,17 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
     } else {
         format!("Sorted by {}", app.sort.by.name())
     };
-    left = left
-        .child(div().text_size(px(12.0)).text_color(t.faint).child("·"))
-        .child(div().text_size(px(12.0)).text_color(t.muted).child(sort_desc));
+    meta = meta
+        .child(div().text_size(px(11.5)).text_color(t.faint).child("·"))
+        .child(div().text_size(px(11.5)).text_color(t.faint).child(sort_desc));
+
+    let mut left = div()
+        .when(is_glass, |s| s.pl(px(8.0)))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(meta);
 
     if let Some(status) = &app.action_status {
         let is_err = status.starts_with("Error");
@@ -1595,7 +1605,6 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
             })),
         );
 
-    let is_glass = crate::theme::current_material().is_glass();
     div()
         .w_full()
         .h(px(32.0))

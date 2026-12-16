@@ -12,10 +12,10 @@ use gpui::{
 use crate::github::ReviewerCandidate;
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::sort::SortColumn;
-use crate::theme::{REX_THEMES, RexThemeSpec, TRANSPARENT, current_theme, hex};
+use crate::theme::{REX_THEMES, RexThemeSpec, TRANSPARENT, current_theme, hex, with_alpha};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
-use crate::ui::squircle::squircle_surface;
+use crate::ui::squircle::{squircle_border, squircle_fill, squircle_surface};
 use crate::ui::text_input::{
     TextInputState, render_multiline_input, render_single_line_input,
 };
@@ -2323,21 +2323,24 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                 );
             }
             let selected = i == cur_cursor;
-            let is_active = spec.id == t.id;
             let theme_id = spec.id;
 
             let mut swatch = div()
+                .relative()
                 .px_1p5()
                 .py_1()
-                .rounded_sm()
-                .bg(hex(spec.bg))
-                .border_1()
-                .border_color(if selected { hex(spec.accent) } else { t.border })
+                .rounded(px(6.0))
                 .flex()
                 .items_center()
-                .gap_1();
+                .gap_1()
+                .child(squircle_surface(
+                    6.0,
+                    hex(spec.bg),
+                    if selected { hex(spec.accent) } else { t.border },
+                    None,
+                ));
             for dot in spec.swatch_dots() {
-                swatch = swatch.child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot));
+                swatch = swatch.child(div().relative().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot));
             }
 
             rows_col = rows_col.child(
@@ -2356,7 +2359,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                         s.child(squircle_surface(
                             12.0,
                             t.row_selected_fill(),
-                            TRANSPARENT,
+                            t.row_selected_border(),
                             Some(t.row_top_highlight()),
                         ))
                     })
@@ -2367,29 +2370,15 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                     }))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(if selected {
-                                        t.text_bright
-                                    } else {
-                                        t.text_secondary
-                                    })
-                                    .child(spec.name),
-                            )
-                            .when(is_active, |s| {
-                                s.child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(t.accent)
-                                        .child("Active"),
-                                )
-                            }),
+                            .relative()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if selected {
+                                t.text_bright
+                            } else {
+                                t.text_secondary
+                            })
+                            .child(spec.name),
                     )
                     .child(swatch),
             );
@@ -2432,6 +2421,13 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
             .into_any_element()
     };
 
+    let is_glass = crate::theme::current_material().is_glass();
+    let glass_modal_bg = if is_glass {
+        with_alpha(t.modal_surface, if t.is_dark { 0.90 } else { 0.92 })
+    } else {
+        t.modal_surface
+    };
+
     let card = div()
         .id("theme-modal-card")
         .relative()
@@ -2449,93 +2445,115 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
         .shadow(modal_shadow())
         .flex()
         .flex_col()
-        .child(squircle_surface(
+        .child(squircle_fill(
             22.0,
-            t.modal_surface,
-            t.border_strong,
-            Some(t.pane_top_highlight()),
+            glass_modal_bg,
+            if is_glass { t.pane_top_sheen() } else { None },
         ))
         .child(
             div()
-                .id("theme-search-row")
-                .pl_5()
-                .pr_4()
-                .pt_3p5()
-                .pb_2()
-                .cursor(if search_focused {
-                    gpui::CursorStyle::IBeam
-                } else {
-                    gpui::CursorStyle::PointingHand
-                })
-                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(tm) = this.theme_modal.as_mut()
-                        && !tm.search_focused
-                    {
-                        tm.search_focused = true;
-                        tm.input.move_to_end();
-                        cx.notify();
-                    }
-                }))
+                .relative()
+                .m(px(2.0))
+                .rounded(px(20.0))
+                .overflow_hidden()
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(search_row_body)
+                .flex_col()
                 .child(
                     div()
-                        .flex_none()
+                        .id("theme-search-row")
+                        .pl_5()
+                        .pr_4()
+                        .pt_3p5()
+                        .pb_2()
+                        .cursor(if search_focused {
+                            gpui::CursorStyle::IBeam
+                        } else {
+                            gpui::CursorStyle::PointingHand
+                        })
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(tm) = this.theme_modal.as_mut()
+                                && !tm.search_focused
+                            {
+                                tm.search_focused = true;
+                                tm.input.move_to_end();
+                                cx.notify();
+                            }
+                        }))
                         .flex()
                         .items_center()
+                        .justify_between()
                         .gap_2()
-                        .when(!search_focused, |s| {
-                            s.child(
-                                div()
-                                    .relative()
-                                    .h(px(18.0))
-                                    .min_w(px(18.0))
-                                    .px(px(5.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(10.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(t.muted)
-                                    .child(squircle_surface(
-                                        5.0,
-                                        t.keycap_fill(),
-                                        t.keycap_border(),
-                                        None,
-                                    ))
-                                    .child("/"),
-                            )
-                        })
+                        .child(search_row_body)
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(t.faint)
-                                .child(format!("{}/34", list.len())),
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .when(!search_focused, |s| {
+                                    s.child(
+                                        div()
+                                            .relative()
+                                            .h(px(18.0))
+                                            .min_w(px(18.0))
+                                            .px(px(5.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(t.muted)
+                                            .child(squircle_surface(
+                                                5.0,
+                                                t.keycap_fill(),
+                                                t.keycap_border(),
+                                                None,
+                                            ))
+                                            .child("/"),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(t.faint)
+                                        .child(format!("{}/34", list.len())),
+                                ),
                         ),
+                )
+                .child(rows_col)
+                .child(
+                    div()
+                        .px_4()
+                        .pt_2()
+                        .pb_3()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(11.0))
+                        .text_color(t.faint)
+                        .child(if search_focused {
+                            "↑/↓ preview · ↩ apply · Esc done searching"
+                        } else {
+                            "j/k · ↑/↓ preview · / search · ↩ apply · Esc revert"
+                        })
+                        .child(div().text_color(t.muted).child(t.name)),
                 ),
         )
-        .child(rows_col)
-        .child(
-            div()
-                .px_4()
-                .pt_2()
-                .pb_3()
-                .flex()
-                .items_center()
-                .justify_between()
-                .text_size(px(11.0))
-                .text_color(t.faint)
-                .child(if search_focused {
-                    "↑/↓ preview · ↩ apply · Esc done searching"
-                } else {
-                    "j/k · ↑/↓ preview · / search · ↩ apply · Esc revert"
-                })
-                .child(div().text_color(t.muted).child(t.name)),
-        );
+        .child(squircle_border(
+            22.0,
+            if is_glass {
+                Some(t.pane_outer_groove())
+            } else {
+                None
+            },
+            if is_glass {
+                t.pane_border()
+            } else {
+                t.border_strong
+            },
+            Some(t.pane_top_highlight()),
+        ));
 
     let animate = !crate::theme::is_screenshot_mode();
     let card_el: AnyElement = if animate {

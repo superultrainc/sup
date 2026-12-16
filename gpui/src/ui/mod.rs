@@ -5,6 +5,7 @@ pub mod list_view;
 pub mod modals;
 pub mod pr_view;
 pub mod squircle;
+pub mod text_input;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -85,6 +86,7 @@ use crate::ui::modals::{
     PickerModalState, ThemeModalState, allowed_merge_methods, build_palette_items,
 };
 use crate::ui::pr_view::{DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states};
+use crate::ui::text_input::{KeyOutcome, TextInputState};
 
 #[derive(Clone, Debug)]
 pub struct LaunchConfig {
@@ -114,6 +116,7 @@ pub struct SupApp {
 
     pub filter: FilterState,
     pub filter_mode: bool,
+    pub filter_input: TextInputState,
     pub sort: SortState,
 
     pub loading: bool,
@@ -123,7 +126,7 @@ pub struct SupApp {
     pub error: Option<String>,
     pub action_status: Option<String>,
     pub help_mode: bool,
-    pub help_query: String,
+    pub help_input: TextInputState,
     pub help_scroll: ScrollHandle,
     pub merging: HashMap<String, i64>,
 
@@ -159,58 +162,6 @@ pub struct SupApp {
     pub prs_save_scheduled: bool,
     pub was_window_active: bool,
     pub pointer_active: bool,
-}
-
-/// Standard macOS text-field backward deletion:
-/// - `⌘+Backspace`: delete to start of current line (or clear single-line input)
-/// - `⌥+Backspace`: delete previous word
-/// - `Backspace`: delete one character
-fn edit_backspace(buf: &mut String, mods: gpui::Modifiers, multiline: bool) {
-    if mods.platform {
-        if multiline {
-            if buf.ends_with('\n') {
-                buf.pop();
-            } else if let Some(nl) = buf.rfind('\n') {
-                buf.truncate(nl + 1);
-            } else {
-                buf.clear();
-            }
-        } else {
-            buf.clear();
-        }
-    } else if mods.alt {
-        delete_word_backward(buf);
-    } else {
-        buf.pop();
-    }
-}
-
-fn delete_word_backward(buf: &mut String) {
-    while let Some(c) = buf.chars().last() {
-        if c == '\n' {
-            break;
-        }
-        if c.is_whitespace() {
-            buf.pop();
-        } else {
-            break;
-        }
-    }
-    while let Some(c) = buf.chars().last() {
-        if c.is_whitespace() || c == '\n' {
-            break;
-        }
-        buf.pop();
-    }
-}
-
-fn read_clipboard_text(cx: &Context<SupApp>, single_line: bool) -> Option<String> {
-    let raw = cx.read_from_clipboard()?.text()?;
-    if single_line {
-        Some(raw.replace(['\r', '\n'], " "))
-    } else {
-        Some(raw.replace("\r\n", "\n"))
-    }
 }
 
 impl SupApp {
@@ -262,6 +213,7 @@ impl SupApp {
         if let Some(text) = cfg.initial_filter {
             filter.filter_text = text;
         }
+        let initial_filter_text = filter.filter_text.clone();
         let filtered = filter.apply(&prs);
 
         let mut app = Self {
@@ -277,6 +229,7 @@ impl SupApp {
             hovered_row: None,
             filter,
             filter_mode: false,
+            filter_input: TextInputState::with_text(initial_filter_text),
             sort,
             loading,
             refreshing,
@@ -285,7 +238,7 @@ impl SupApp {
             error: None,
             action_status: None,
             help_mode: false,
-            help_query: String::new(),
+            help_input: TextInputState::single_line(),
             help_scroll: ScrollHandle::new(),
             merging: HashMap::new(),
             detail: None,
@@ -668,9 +621,152 @@ impl SupApp {
 
     pub fn clear_all_filters(&mut self, cx: &mut Context<Self>) {
         self.filter_mode = false;
+        self.filter_input.clear();
         self.filter.clear_all();
         self.apply_filter(false);
         cx.notify();
+    }
+
+    pub fn focus_search_input(&mut self, cx: &mut Context<Self>) {
+        if self.filter_input.text != self.filter.filter_text {
+            self.filter_input.set_text(self.filter.filter_text.clone());
+        } else if !self.filter_mode {
+            self.filter_input.move_to_end();
+        }
+        self.filter_mode = true;
+        cx.notify();
+    }
+
+    fn sync_filter_from_input(&mut self) {
+        self.filter.filter_text = self.filter_input.text.clone();
+        self.apply_filter(false);
+    }
+
+    fn active_text_input(&self) -> Option<&TextInputState> {
+        if let Some(p) = self.palette.as_ref() {
+            Some(&p.input)
+        } else if let Some(tm) = self.theme_modal.as_ref() {
+            Some(&tm.input)
+        } else if let Some(pk) = self.picker_modal.as_ref() {
+            Some(&pk.input)
+        } else if let Some(cm) = self.comment_modal.as_ref() {
+            Some(&cm.input)
+        } else if self.help_mode {
+            Some(&self.help_input)
+        } else if let Some(v) = self.detail.as_ref()
+            && let Some(s) = v.search.as_ref()
+            && s.typing
+        {
+            Some(&s.input)
+        } else if self.filter_mode {
+            Some(&self.filter_input)
+        } else {
+            None
+        }
+    }
+
+    fn select_all_active_input(&mut self, cx: &mut Context<Self>) -> bool {
+        let input = if let Some(p) = self.palette.as_mut() {
+            Some(&mut p.input)
+        } else if let Some(tm) = self.theme_modal.as_mut() {
+            Some(&mut tm.input)
+        } else if let Some(pk) = self.picker_modal.as_mut() {
+            Some(&mut pk.input)
+        } else if let Some(cm) = self.comment_modal.as_mut() {
+            Some(&mut cm.input)
+        } else if self.help_mode {
+            Some(&mut self.help_input)
+        } else if let Some(v) = self.detail.as_mut()
+            && let Some(s) = v.search.as_mut()
+            && s.typing
+        {
+            Some(&mut s.input)
+        } else if self.filter_mode {
+            Some(&mut self.filter_input)
+        } else {
+            None
+        };
+        if let Some(inp) = input {
+            inp.select_all();
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn edit_active_input(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut TextInputState) -> bool,
+    ) -> bool {
+        if let Some(p) = self.palette.as_mut() {
+            if f(&mut p.input) {
+                p.cursor = 0;
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+        if let Some(tm) = self.theme_modal.as_mut() {
+            let mut preview_id: Option<&'static str> = None;
+            let changed = f(&mut tm.input);
+            if changed {
+                tm.cursor = 0;
+                let list = tm.filtered();
+                if let Some(first) = list.first() {
+                    preview_id = Some(first.id);
+                }
+            }
+            if let Some(id) = preview_id {
+                self.apply_rex_theme(id, false, cx);
+            } else if changed {
+                cx.notify();
+            }
+            return changed;
+        }
+        if let Some(pk) = self.picker_modal.as_mut() {
+            if f(&mut pk.input) {
+                pk.cursor = 0;
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+        if let Some(cm) = self.comment_modal.as_mut() {
+            if f(&mut cm.input) {
+                cm.refresh_mentions();
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+        if self.help_mode {
+            if f(&mut self.help_input) {
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+        if let Some(v) = self.detail.as_mut()
+            && let Some(s) = v.search.as_mut()
+            && s.typing
+        {
+            if f(&mut s.input) {
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+        if self.filter_mode {
+            if f(&mut self.filter_input) {
+                self.sync_filter_from_input();
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+        false
     }
 
     pub fn open_selected_pr(&mut self, diff_tab: bool, cx: &mut Context<Self>) {
@@ -1622,28 +1718,18 @@ impl SupApp {
                 "escape" => v.search = None,
                 "enter" => {
                     s.typing = false;
-                    if s.query.is_empty() {
+                    if s.input.is_empty() {
                         v.search = None;
                     }
                 }
-                "backspace" => {
-                    edit_backspace(&mut s.query, mods, false);
-                }
-                "w" if mods.control => delete_word_backward(&mut s.query),
-                "u" if mods.control => s.query.clear(),
-                "v" if mods.platform => {
-                    if let Some(pasted) = read_clipboard_text(cx, true) {
-                        s.query.push_str(&pasted);
-                    }
-                }
                 _ => {
-                    if !mods.control
-                        && !mods.platform
-                        && let Some(ch) = key_char
-                        && !ch.chars().any(|c| c.is_control())
-                    {
-                        s.query.push_str(ch);
-                    }
+                    s.input.handle_key(
+                        key,
+                        key_char,
+                        mods,
+                        || cx.read_from_clipboard().and_then(|c| c.text()),
+                        |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                    );
                 }
             }
             cx.notify();
@@ -1889,9 +1975,14 @@ impl SupApp {
             Some("i") => self.open_gallery(cx),
             Some("/") => {
                 if let Some(v) = self.detail.as_mut() {
+                    let existing = v
+                        .search
+                        .as_ref()
+                        .map(|s| s.input.text.clone())
+                        .unwrap_or_default();
                     v.search = Some(DetailSearch {
                         typing: true,
-                        query: String::new(),
+                        input: TextInputState::with_text(existing),
                         match_index: 0,
                     });
                     cx.notify();
@@ -1944,7 +2035,7 @@ impl SupApp {
             Some("c") => self.copy_current_pr_link(cx),
             Some("?") => {
                 self.help_mode = true;
-                self.help_query.clear();
+                self.help_input.clear();
                 self.help_scroll
                     .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
                 cx.notify();
@@ -2277,10 +2368,10 @@ impl SupApp {
     pub fn dismiss_comment_saving_draft(&mut self, cx: &mut Context<Self>) {
         if let Some(cm) = self.comment_modal.take() {
             let k = format!("{} {}", cm.action, cm.pr.key());
-            if cm.body.is_empty() {
+            if cm.input.is_empty() {
                 self.drafts.remove(&k);
             } else {
-                self.drafts.insert(k, cm.body);
+                self.drafts.insert(k, cm.input.text);
             }
             cx.notify();
         }
@@ -2290,7 +2381,7 @@ impl SupApp {
         let Some(cm) = self.comment_modal.as_ref() else {
             return;
         };
-        let body = cm.body.trim().to_string();
+        let body = cm.input.text.trim().to_string();
         if body.is_empty() {
             return;
         }
@@ -2677,56 +2768,48 @@ impl SupApp {
         let mut preview_id: Option<&'static str> = None;
         if let Some(tm) = self.theme_modal.as_mut() {
             let len = tm.filtered().len();
+            let mut should_preview = false;
             match key {
-                "up" => {
+                "up" if !mods.platform => {
                     tm.cursor = tm.cursor.saturating_sub(1);
+                    should_preview = true;
                 }
-                "down" => {
+                "down" if !mods.platform => {
                     if len > 0 {
                         tm.cursor = (tm.cursor + 1).min(len - 1);
                     }
+                    should_preview = true;
                 }
                 "k" if mods.control => {
                     tm.cursor = tm.cursor.saturating_sub(1);
+                    should_preview = true;
                 }
                 "j" if mods.control => {
                     if len > 0 {
                         tm.cursor = (tm.cursor + 1).min(len - 1);
                     }
-                }
-                "backspace" => {
-                    edit_backspace(&mut tm.query, mods, false);
-                    tm.cursor = 0;
-                }
-                "w" if mods.control => {
-                    delete_word_backward(&mut tm.query);
-                    tm.cursor = 0;
-                }
-                "u" if mods.control => {
-                    tm.query.clear();
-                    tm.cursor = 0;
-                }
-                "v" if mods.platform => {
-                    if let Some(pasted) = read_clipboard_text(cx, true) {
-                        tm.query.push_str(&pasted);
-                        tm.cursor = 0;
-                    }
+                    should_preview = true;
                 }
                 _ => {
-                    if !mods.control
-                        && !mods.platform
-                        && let Some(ch) = key_char
-                        && !ch.chars().any(|c| c.is_control())
-                    {
-                        tm.query.push_str(ch);
+                    let outcome = tm.input.handle_key(
+                        key,
+                        key_char,
+                        mods,
+                        || cx.read_from_clipboard().and_then(|c| c.text()),
+                        |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                    );
+                    if outcome == KeyOutcome::Changed {
                         tm.cursor = 0;
+                        should_preview = true;
                     }
                 }
             }
-            let list = tm.filtered();
-            if !list.is_empty() {
-                tm.cursor = tm.cursor.min(list.len() - 1);
-                preview_id = Some(list[tm.cursor].id);
+            if should_preview {
+                let list = tm.filtered();
+                if !list.is_empty() {
+                    tm.cursor = tm.cursor.min(list.len() - 1);
+                    preview_id = Some(list[tm.cursor].id);
+                }
             }
         }
         if let Some(id) = preview_id {
@@ -2742,7 +2825,10 @@ impl SupApp {
         let key_char = event.keystroke.key_char.as_deref();
         let items = build_palette_items(
             self,
-            self.palette.as_ref().map(|p| p.query.as_str()).unwrap_or(""),
+            self.palette
+                .as_ref()
+                .map(|p| p.input.as_str())
+                .unwrap_or(""),
         );
 
         if key == "escape" || ((mods.control || mods.platform) && key == "k") {
@@ -2764,9 +2850,9 @@ impl SupApp {
             return;
         };
         match key {
-            "up" => p.cursor = p.cursor.saturating_sub(1),
+            "up" if !mods.platform => p.cursor = p.cursor.saturating_sub(1),
             "p" if mods.control => p.cursor = p.cursor.saturating_sub(1),
-            "down" => {
+            "down" if !mods.platform => {
                 if !items.is_empty() {
                     p.cursor = (p.cursor + 1).min(items.len() - 1);
                 }
@@ -2776,31 +2862,15 @@ impl SupApp {
                     p.cursor = (p.cursor + 1).min(items.len() - 1);
                 }
             }
-            "backspace" => {
-                edit_backspace(&mut p.query, mods, false);
-                p.cursor = 0;
-            }
-            "w" if mods.control => {
-                delete_word_backward(&mut p.query);
-                p.cursor = 0;
-            }
-            "u" if mods.control => {
-                p.query.clear();
-                p.cursor = 0;
-            }
-            "v" if mods.platform => {
-                if let Some(pasted) = read_clipboard_text(cx, true) {
-                    p.query.push_str(&pasted);
-                    p.cursor = 0;
-                }
-            }
             _ => {
-                if !mods.control
-                    && !mods.platform
-                    && let Some(ch) = key_char
-                    && !ch.chars().any(|c| c.is_control())
+                if p.input.handle_key(
+                    key,
+                    key_char,
+                    mods,
+                    || cx.read_from_clipboard().and_then(|c| c.text()),
+                    |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                ) == KeyOutcome::Changed
                 {
-                    p.query.push_str(ch);
                     p.cursor = 0;
                 }
             }
@@ -2961,27 +3031,16 @@ impl SupApp {
         let Some(cm) = self.comment_modal.as_mut() else {
             return;
         };
-        match key {
-            "enter" => cm.body.push('\n'),
-            "backspace" => {
-                edit_backspace(&mut cm.body, mods, true);
-            }
-            "w" if mods.control => delete_word_backward(&mut cm.body),
-            "u" if mods.control => cm.body.clear(),
-            "v" if mods.platform => {
-                if let Some(pasted) = read_clipboard_text(cx, false) {
-                    cm.body.push_str(&pasted);
-                }
-            }
-            _ => {
-                if !mods.control
-                    && !mods.platform
-                    && let Some(ch) = key_char
-                    && !ch.chars().any(|c| c.is_control())
-                {
-                    cm.body.push_str(ch);
-                }
-            }
+        if key == "enter" {
+            cm.input.insert_str("\n");
+        } else {
+            cm.input.handle_key(
+                key,
+                key_char,
+                mods,
+                || cx.read_from_clipboard().and_then(|c| c.text()),
+                |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            );
         }
         cm.refresh_mentions();
         cx.notify();
@@ -3006,9 +3065,9 @@ impl SupApp {
         };
         let vis = pk.visible();
         match key {
-            "up" => pk.cursor = pk.cursor.saturating_sub(1),
+            "up" if !mods.platform => pk.cursor = pk.cursor.saturating_sub(1),
             "p" if mods.control => pk.cursor = pk.cursor.saturating_sub(1),
-            "down" => {
+            "down" if !mods.platform => {
                 if !vis.is_empty() {
                     pk.cursor = (pk.cursor + 1).min(vis.len() - 1);
                 }
@@ -3018,38 +3077,29 @@ impl SupApp {
                     pk.cursor = (pk.cursor + 1).min(vis.len() - 1);
                 }
             }
-            "space" | "tab" => {
+            "tab" => {
                 if let Some(c) = vis.get(pk.cursor)
                     && !pk.selected.remove(&c.id)
                 {
                     pk.selected.insert(c.id.clone());
                 }
             }
-            "backspace" => {
-                edit_backspace(&mut pk.query, mods, false);
-                pk.cursor = 0;
-            }
-            "w" if mods.control => {
-                delete_word_backward(&mut pk.query);
-                pk.cursor = 0;
-            }
-            "u" if mods.control => {
-                pk.query.clear();
-                pk.cursor = 0;
-            }
-            "v" if mods.platform => {
-                if let Some(pasted) = read_clipboard_text(cx, true) {
-                    pk.query.push_str(&pasted);
-                    pk.cursor = 0;
+            "space" if pk.input.is_empty() => {
+                if let Some(c) = vis.get(pk.cursor)
+                    && !pk.selected.remove(&c.id)
+                {
+                    pk.selected.insert(c.id.clone());
                 }
             }
             _ => {
-                if !mods.control
-                    && !mods.platform
-                    && let Some(ch) = key_char
-                    && !ch.chars().any(|c| c.is_control())
+                if pk.input.handle_key(
+                    key,
+                    key_char,
+                    mods,
+                    || cx.read_from_clipboard().and_then(|c| c.text()),
+                    |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                ) == KeyOutcome::Changed
                 {
-                    pk.query.push_str(ch);
                     pk.cursor = 0;
                 }
             }
@@ -3075,6 +3125,7 @@ impl SupApp {
             || self.theme_modal.is_some()
             || self.comment_modal.is_some()
             || self.picker_modal.is_some()
+            || self.help_mode
             || self.filter_mode
             || self
                 .detail
@@ -3082,15 +3133,20 @@ impl SupApp {
                 .and_then(|v| v.search.as_ref())
                 .is_some_and(|s| s.typing);
 
-        // Let macOS Command shortcuts (Cmd+H, Opt+Cmd+H, Cmd+Q, Cmd+W, Cmd+M, Cmd+N,
-        // Cmd+K, Cmd+,, Cmd+R, Cmd+F, Ctrl+Cmd+F) flow to GPUI's menu & action keymap —
-        // EXCEPT Cmd+Backspace (clear line) and Cmd+V (paste) when a text field is focused!
+        // Let macOS Command shortcuts (Cmd+H, Cmd+Q, Cmd+W, Cmd+M, Cmd+N, Cmd+K, Cmd+,, Cmd+R,
+        // Cmd+F, Cmd+A/C/X/V/Z/Shift+Z) flow cleanly to GPUI's menu & action keymap —
+        // while routing Command text-navigation & deletion keys (Cmd+Backspace, Cmd+Left/Right/Up/Down,
+        // Cmd+Home/End) directly to the focused TextInputState!
         if mods.platform {
             if key == "enter" && self.comment_modal.is_some() {
                 self.submit_comment_modal(cx);
                 return;
             }
-            if !(any_text_input_active && (key == "backspace" || key == "v")) {
+            let text_nav_cmd = matches!(
+                key,
+                "backspace" | "delete" | "left" | "right" | "up" | "down" | "home" | "end"
+            );
+            if !(any_text_input_active && text_nav_cmd) {
                 return;
             }
         }
@@ -3143,46 +3199,32 @@ impl SupApp {
         }
 
         if self.help_mode {
-            match key {
-                "escape" => {
-                    if !self.help_query.is_empty() {
-                        self.help_query.clear();
-                    } else {
-                        self.help_mode = false;
-                    }
-                    cx.notify();
+            if key == "escape" {
+                if !self.help_input.is_empty() {
+                    self.help_input.clear();
+                } else {
+                    self.help_mode = false;
                 }
-                "backspace" => {
-                    edit_backspace(&mut self.help_query, mods, false);
-                    cx.notify();
-                }
-                "w" if mods.control => {
-                    delete_word_backward(&mut self.help_query);
-                    cx.notify();
-                }
-                "u" if mods.control => {
-                    self.help_query.clear();
-                    cx.notify();
-                }
-                "v" if mods.platform => {
-                    if let Some(pasted) = read_clipboard_text(cx, true) {
-                        self.help_query.push_str(&pasted);
-                        cx.notify();
-                    }
-                }
-                _ => {
-                    if key_char == Some("?") && self.help_query.is_empty() {
-                        self.help_mode = false;
-                        cx.notify();
-                    } else if !mods.control
-                        && !mods.platform
-                        && let Some(ch) = key_char
-                        && !ch.chars().any(|c| c.is_control())
-                    {
-                        self.help_query.push_str(ch);
-                        cx.notify();
-                    }
-                }
+                cx.notify();
+                return;
+            }
+            if key_char == Some("?") && self.help_input.is_empty() {
+                self.help_mode = false;
+                cx.notify();
+                return;
+            }
+            if self
+                .help_input
+                .handle_key(
+                    key,
+                    key_char,
+                    mods,
+                    || cx.read_from_clipboard().and_then(|c| c.text()),
+                    |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                )
+                .handled()
+            {
+                cx.notify();
             }
             return;
         }
@@ -3196,45 +3238,30 @@ impl SupApp {
         if self.filter_mode {
             match key {
                 "escape" => {
-                    self.filter_mode = false;
-                    self.filter.filter_text.clear();
-                    self.apply_filter(false);
+                    if !self.filter_input.is_empty() {
+                        self.filter_input.clear();
+                        self.sync_filter_from_input();
+                    } else {
+                        self.filter_mode = false;
+                    }
                     cx.notify();
                 }
                 "enter" => {
                     self.filter_mode = false;
                     cx.notify();
                 }
-                "backspace" => {
-                    edit_backspace(&mut self.filter.filter_text, mods, false);
-                    self.apply_filter(false);
-                    cx.notify();
-                }
-                "w" if mods.control => {
-                    delete_word_backward(&mut self.filter.filter_text);
-                    self.apply_filter(false);
-                    cx.notify();
-                }
-                "u" if mods.control => {
-                    self.filter.filter_text.clear();
-                    self.apply_filter(false);
-                    cx.notify();
-                }
-                "v" if mods.platform => {
-                    if let Some(pasted) = read_clipboard_text(cx, true) {
-                        self.filter.filter_text.push_str(&pasted);
-                        self.apply_filter(false);
-                        cx.notify();
-                    }
-                }
                 _ => {
-                    if !mods.control
-                        && !mods.platform
-                        && let Some(ch) = key_char
-                        && !ch.chars().any(|c| c.is_control())
-                    {
-                        self.filter.filter_text.push_str(ch);
-                        self.apply_filter(false);
+                    let outcome = self.filter_input.handle_key(
+                        key,
+                        key_char,
+                        mods,
+                        || cx.read_from_clipboard().and_then(|c| c.text()),
+                        |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                    );
+                    if outcome == KeyOutcome::Changed {
+                        self.sync_filter_from_input();
+                    }
+                    if outcome.handled() {
                         cx.notify();
                     }
                 }
@@ -3321,12 +3348,11 @@ impl SupApp {
                 }
             }
             Some("/") => {
-                self.filter_mode = true;
-                cx.notify();
+                self.focus_search_input(cx);
             }
             Some("?") => {
                 self.help_mode = true;
-                self.help_query.clear();
+                self.help_input.clear();
                 self.help_scroll
                     .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
                 cx.notify();
@@ -3465,16 +3491,19 @@ impl Render for SupApp {
                 if this.detail_open
                     && let Some(v) = this.detail.as_mut()
                 {
-                    let existing = v.search.as_ref().map(|s| s.query.clone()).unwrap_or_default();
+                    let existing = v
+                        .search
+                        .as_ref()
+                        .map(|s| s.input.text.clone())
+                        .unwrap_or_default();
                     v.search = Some(DetailSearch {
-                        query: existing,
+                        input: TextInputState::with_text(existing),
                         typing: true,
                         match_index: 0,
                     });
                     cx.notify();
                 } else {
-                    this.filter_mode = true;
-                    cx.notify();
+                    this.focus_search_input(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::TogglePreview, _, cx| {
@@ -3501,45 +3530,56 @@ impl Render for SupApp {
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::ToggleShortcuts, _, cx| {
                 this.help_mode = !this.help_mode;
+                if this.help_mode {
+                    this.help_input.clear();
+                    this.help_scroll
+                        .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+                }
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::SelectAll, _, cx| {
+                this.select_all_active_input(cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::Undo, _, cx| {
+                this.edit_active_input(cx, |inp| inp.undo());
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::Redo, _, cx| {
+                this.edit_active_input(cx, |inp| inp.redo());
+            }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::Cut, _, cx| {
+                let mut cut_text: Option<String> = None;
+                this.edit_active_input(cx, |inp| {
+                    cut_text = inp.cut_selection();
+                    cut_text.is_some()
+                });
+                if let Some(text) = cut_text {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::macos_app::Copy, _, cx| {
-                this.copy_current_pr_link(cx);
+                if let Some(sel) = this
+                    .active_text_input()
+                    .and_then(|inp| inp.selected_text())
+                    .map(|s| s.to_string())
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(sel));
+                } else {
+                    this.copy_current_pr_link(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::Paste, _, cx| {
                 let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
                     return;
                 };
-                if let Some(p) = this.palette.as_mut() {
-                    p.query.push_str(text.trim());
-                    p.cursor = 0;
-                    cx.notify();
-                } else if let Some(tm) = this.theme_modal.as_mut() {
-                    tm.query.push_str(text.trim());
-                    tm.cursor = 0;
-                    cx.notify();
-                } else if let Some(pk) = this.picker_modal.as_mut() {
-                    pk.query.push_str(text.trim());
-                    pk.cursor = 0;
-                    cx.notify();
-                } else if let Some(cm) = this.comment_modal.as_mut() {
-                    cm.body.push_str(&text);
-                    cm.refresh_mentions();
-                    cx.notify();
-                } else if let Some(v) = this.detail.as_mut() {
-                    if let Some(s) = v.search.as_mut()
-                        && s.typing
-                    {
-                        s.query.push_str(text.trim());
-                        cx.notify();
-                    }
-                } else if this.filter_mode {
-                    this.filter.filter_text.push_str(text.trim());
-                    this.apply_filter(false);
+                this.edit_active_input(cx, |inp| inp.insert_str(&text));
+            }))
+            .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.filter_mode {
+                    this.filter_mode = false;
                     cx.notify();
                 }
             }))
-            .on_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_move(cx.listener(|this, _, _, cx| {
                 if !this.pointer_active {
                     this.pointer_active = true;

@@ -2,10 +2,9 @@
 //! with virtualized `uniform_list`, official `sup` SVG logo, GPU spinning loader, and top-right filter.
 
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, FontFeatureTag, FontFeatures, FontWeight,
+    AnimationExt, AnyElement, Context, FontFeatureTag, FontFeatures, FontWeight,
     InteractiveElement, IntoElement, ParentElement, SharedString, SpringAnimation, SpringConfig,
     Styled, Window, WindowControlArea, div, list, prelude::*, px,
 };
@@ -21,6 +20,7 @@ use crate::ui::SupApp;
 use crate::ui::squircle::{
     native_pane_glass, squircle_border, squircle_fill, squircle_surface, squircle_surface_clipped,
 };
+use crate::ui::text_input::render_single_line_input;
 
 const COL_GAP: f32 = 20.0;
 
@@ -590,27 +590,6 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                 ),
         );
 
-    let caret_el = |id: &'static str| {
-        let bar = div()
-            .w(px(1.5))
-            .h(px(14.0))
-            .rounded_full()
-            .bg(t.text_secondary);
-        if animate {
-            bar.with_animation(
-                id,
-                Animation::new(Duration::from_millis(1060)).repeat(),
-                |this, delta| {
-                    let phase = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
-                    this.opacity(0.2 + 0.8 * phase)
-                },
-            )
-            .into_any_element()
-        } else {
-            bar.into_any_element()
-        }
-    };
-
     // Filter bar (anchored at top right — ONE persistent continuous-squircle spring capsule so
     // clicking, pressing `/`, and pressing `⌘F` all react identically with smooth spring width!)
     let search_target_w: f32 = if app.filter_mode {
@@ -622,41 +601,23 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
     };
 
     let search_inner: AnyElement = if app.filter_mode {
-        let query_text = if app.filter.filter_text.is_empty() {
-            div()
-                .flex()
-                .items_center()
-                .min_w_0()
-                .flex_1()
-                .child(div().mr_1().child(caret_el("search-caret-empty")))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.faint)
-                        .child("title, #repo, @reviewer…"),
-                )
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .min_w_0()
-                .flex_1()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.text_bright)
-                        .child(app.filter.filter_text.clone()),
-                )
-                .child(div().ml_0p5().child(caret_el("search-caret-text")))
-        };
+        let query_text = render_single_line_input(
+            &app.filter_input,
+            "search-caret",
+            "title, #repo, @reviewer…",
+            px(12.0),
+            14.0,
+            t.text_bright,
+            t.faint,
+            t.accent,
+        );
 
         div()
             .relative()
             .size_full()
             .pl_3p5()
             .pr_2()
+            .cursor(gpui::CursorStyle::IBeam)
             .flex()
             .items_center()
             .justify_between()
@@ -767,6 +728,7 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
                         cx.stop_propagation();
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
+                        this.filter_input.clear();
                         this.filter.filter_text.clear();
                         this.filter.repo_filter_index = None;
                         this.filter.status_filter_index = None;
@@ -834,16 +796,22 @@ fn render_top_bar(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElemen
     let search_shell = div()
         .id("search-pill-shell")
         .relative()
-        .cursor_pointer()
+        .cursor(if app.filter_mode {
+            gpui::CursorStyle::IBeam
+        } else {
+            gpui::CursorStyle::PointingHand
+        })
         .flex_none()
         .w(px(search_target_w))
         .h(px(30.0))
         .rounded(px(15.0))
         .when(app.filter_mode, |s| s.shadow(t.pill_shadow()))
         .when(!app.filter_mode, |s| s.hover(move |h| h.bg(t.surface_hover)))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.filter_mode = true;
-            cx.notify();
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            // Focus immediately on mouse-down (native macOS NSTextField behavior) and stop
+            // propagation so the root click-outside blur handler never fires.
+            cx.stop_propagation();
+            this.focus_search_input(cx);
         }))
         .child(squircle_surface(15.0, search_fill, search_border, None))
         .child(search_inner);
@@ -1604,7 +1572,7 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
         .child(
             hint("ftr-shortcuts", "Shortcuts", "?").on_click(cx.listener(|this, _, _, cx| {
                 this.help_mode = !this.help_mode;
-                this.help_query.clear();
+                this.help_input.clear();
                 this.help_scroll
                     .set_offset(gpui::point(px(0.0), px(0.0)));
                 cx.notify();
@@ -1681,7 +1649,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
         ),
     ];
 
-    let query = app.help_query.trim().to_lowercase();
+    let query = app.help_input.as_str().trim().to_lowercase();
     let mut sections_col = div().flex().flex_col().gap_5();
     let mut matched_any = false;
 
@@ -1804,30 +1772,12 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                 .justify_center()
                 .text_xs()
                 .text_color(t.muted)
-                .child(format!("No shortcuts match \"{}\"", app.help_query.trim())),
+                .child(format!(
+                    "No shortcuts match \"{}\"",
+                    app.help_input.as_str().trim()
+                )),
         );
     }
-
-    let caret = {
-        let bar = div()
-            .w(px(1.5))
-            .h(px(14.0))
-            .rounded_full()
-            .bg(t.text_secondary);
-        if animate {
-            bar.with_animation(
-                "help-filter-caret",
-                Animation::new(Duration::from_millis(1060)).repeat(),
-                |this, delta| {
-                    let phase = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
-                    this.opacity(0.2 + 0.8 * phase)
-                },
-            )
-            .into_any_element()
-        } else {
-            bar.into_any_element()
-        }
-    };
 
     // Superwhisper macOS modal grammar: symmetric 16px outer inset on all 4 sides,
     // 24px continuous squircle shell, 16px continuous SettingsCards, 8px concentric keycaps.
@@ -1877,7 +1827,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                         .hover(move |s| s.bg(t.surface_hover))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.help_mode = false;
-                            this.help_query.clear();
+                            this.help_input.clear();
                             cx.notify();
                         }))
                         .child(x_icon(10.5, t.muted)),
@@ -1890,55 +1840,40 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                 .pb(px(14.0))
                 .child(
                     div()
+                        .relative()
                         .w_full()
                         .h(px(34.0))
                         .px_3p5()
-                        .rounded_full()
-                        .bg(t.chrome_surface())
-                        .border_1()
-                        .border_color(t.border)
+                        .cursor(gpui::CursorStyle::IBeam)
                         .flex()
                         .items_center()
                         .justify_between()
                         .gap_2()
+                        .child(squircle_surface(17.0, t.chrome_surface(), t.border, None))
                         .child(
                             div()
+                                .relative()
                                 .flex()
                                 .items_center()
                                 .gap_2()
                                 .min_w_0()
                                 .flex_1()
                                 .child(search_icon(13.0, t.muted))
-                                .child(if app.help_query.is_empty() {
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .child(div().mr_0p5().child(caret))
-                                        .child(
-                                            div()
-                                                .text_size(px(13.0))
-                                                .text_color(t.faint)
-                                                .child("Filter shortcuts…"),
-                                        )
-                                } else {
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .child(
-                                            div()
-                                                .text_size(px(13.0))
-                                                .text_color(t.text_bright)
-                                                .child(app.help_query.clone()),
-                                        )
-                                        .child(div().ml_0p5().child(caret))
-                                }),
+                                .child(render_single_line_input(
+                                    &app.help_input,
+                                    "help-filter-caret",
+                                    "Filter shortcuts…",
+                                    px(13.0),
+                                    14.5,
+                                    t.text_bright,
+                                    t.faint,
+                                    t.accent,
+                                )),
                         )
-                        .when(!app.help_query.is_empty(), |s| {
+                        .when(!app.help_input.is_empty(), |s| {
                             s.child(
                                 div()
+                                    .relative()
                                     .id("help-clear-query")
                                     .cursor_pointer()
                                     .size(px(20.0))
@@ -1948,7 +1883,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                                     .justify_center()
                                     .hover(move |h| h.bg(t.pill_active_bg()))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.help_query.clear();
+                                        this.help_input.clear();
                                         cx.notify();
                                     }))
                                     .child(x_icon(10.0, t.text_secondary)),
@@ -1980,7 +1915,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
         .justify_center()
         .on_click(cx.listener(|this, _, _, cx| {
             this.help_mode = false;
-            this.help_query.clear();
+            this.help_input.clear();
             cx.notify();
         }))
         .child(if animate {

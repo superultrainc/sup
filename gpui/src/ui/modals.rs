@@ -16,6 +16,9 @@ use crate::theme::{REX_THEMES, RexThemeSpec, TRANSPARENT, current_theme, hex};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
 use crate::ui::squircle::squircle_surface;
+use crate::ui::text_input::{
+    TextInputState, render_multiline_input, render_single_line_input,
+};
 
 fn modal_shadow() -> Vec<gpui::BoxShadow> {
     current_theme().modal_shadow()
@@ -204,7 +207,7 @@ impl ConfirmModalState {
 pub struct CommentModalState {
     pub action: String, // "comment" or "request-changes"
     pub pr: PR,
-    pub body: String,
+    pub input: TextInputState,
     pub people: Vec<ReviewerCandidate>,
     pub matches: Vec<ReviewerCandidate>,
     pub pick: usize,
@@ -215,7 +218,7 @@ impl CommentModalState {
         Self {
             action,
             pr,
-            body: draft,
+            input: TextInputState::multiline(draft),
             people: Vec::new(),
             matches: Vec::new(),
             pick: 0,
@@ -267,9 +270,10 @@ impl CommentModalState {
         self.refresh_mentions();
     }
 
-    pub fn mention_query(&self) -> Option<(&str, usize)> {
-        let bytes = self.body.as_bytes();
-        let mut i = bytes.len();
+    pub fn mention_query(&self) -> Option<(&str, usize, usize)> {
+        let cur = self.input.cursor.min(self.input.text.len());
+        let bytes = self.input.text.as_bytes();
+        let mut i = cur;
         while i > 0 && is_login_byte(bytes[i - 1]) {
             i -= 1;
         }
@@ -282,13 +286,13 @@ impl CommentModalState {
                 return None;
             }
         }
-        Some((&self.body[i..], i))
+        Some((&self.input.text[i..cur], i, cur))
     }
 
     pub fn refresh_mentions(&mut self) {
         self.matches.clear();
         self.pick = 0;
-        let Some((q, _)) = self.mention_query() else {
+        let Some((q, _, _)) = self.mention_query() else {
             return;
         };
         let ql = q.to_lowercase();
@@ -308,15 +312,17 @@ impl CommentModalState {
     }
 
     pub fn accept_mention(&mut self) {
-        let Some((_, start)) = self.mention_query() else {
+        let Some((_, start, end)) = self.mention_query() else {
             return;
         };
         let Some(chosen) = self.matches.get(self.pick).cloned() else {
             return;
         };
-        self.body.truncate(start);
-        self.body.push_str(&chosen.id);
-        self.body.push(' ');
+        let replacement = format!("{} ", chosen.id);
+        self.input.text.replace_range(start..end, &replacement);
+        let next_cur = start + replacement.len();
+        self.input.cursor = next_cur;
+        self.input.anchor = next_cur;
         self.matches.clear();
         self.pick = 0;
     }
@@ -337,7 +343,7 @@ pub struct PickerModalState {
     pub stale: bool,
     pub err: Option<String>,
     pub cands: Vec<ReviewerCandidate>,
-    pub query: String,
+    pub input: TextInputState,
     pub cursor: usize,
     pub selected: HashSet<String>,
     pub initial: HashSet<String>,
@@ -368,7 +374,7 @@ impl PickerModalState {
             stale: !cached.is_empty(),
             err: None,
             cands: Vec::new(),
-            query: String::new(),
+            input: TextInputState::single_line(),
             cursor: 0,
             selected,
             initial,
@@ -430,7 +436,7 @@ impl PickerModalState {
     }
 
     pub fn visible(&self) -> Vec<ReviewerCandidate> {
-        let q = self.query.trim().to_lowercase();
+        let q = self.input.as_str().trim().to_lowercase();
         if q.is_empty() {
             return self.cands.clone();
         }
@@ -511,7 +517,7 @@ pub enum PaletteAction {
 
 #[derive(Clone, Debug)]
 pub struct ThemeModalState {
-    pub query: String,
+    pub input: TextInputState,
     pub cursor: usize,
     pub previous_id: String,
 }
@@ -524,14 +530,14 @@ impl ThemeModalState {
             .position(|s| s.id == cur.id)
             .unwrap_or(0);
         Self {
-            query: String::new(),
+            input: TextInputState::single_line(),
             cursor: idx,
             previous_id: cur.id.to_string(),
         }
     }
 
     pub fn filtered(&self) -> Vec<&'static RexThemeSpec> {
-        let q = self.query.trim().to_lowercase();
+        let q = self.input.as_str().trim().to_lowercase();
         if q.is_empty() {
             return REX_THEMES.iter().collect();
         }
@@ -555,7 +561,7 @@ pub struct PaletteItem {
 
 #[derive(Clone, Debug, Default)]
 pub struct PaletteState {
-    pub query: String,
+    pub input: TextInputState,
     pub cursor: usize,
 }
 
@@ -856,7 +862,7 @@ pub fn render_palette_modal(
     palette: &PaletteState,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
-    let items = build_palette_items(app, &palette.query);
+    let items = build_palette_items(app, palette.input.as_str());
     let max_shown = 12usize;
     let start = if palette.cursor >= max_shown {
         palette.cursor - max_shown + 1
@@ -875,7 +881,7 @@ pub fn render_palette_modal(
                 .justify_center()
                 .text_sm()
                 .text_color(current_theme().muted)
-                .child(format!("No commands match \"{}\"", palette.query)),
+                .child(format!("No commands match \"{}\"", palette.input.as_str())),
         );
     } else {
         let mut last_section: Option<&str> = None;
@@ -997,28 +1003,7 @@ pub fn render_palette_modal(
         }
     }
 
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
-    let pal_caret = |id: &'static str| {
-        let bar = div()
-            .w(px(2.0))
-            .h(px(16.0))
-            .rounded_full()
-            .bg(current_theme().blue);
-        if animate {
-            bar.with_animation(
-                id,
-                Animation::new(Duration::from_millis(1060)).repeat(),
-                |this, delta| {
-                    let phase = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
-                    this.opacity(0.2 + 0.8 * phase)
-                },
-            )
-            .into_any_element()
-        } else {
-            bar.into_any_element()
-        }
-    };
-
+    let t_pal = current_theme();
     let card = div()
         .id("palette-card")
         .relative()
@@ -1030,9 +1015,9 @@ pub fn render_palette_modal(
         .flex_col()
         .child(squircle_surface(
             22.0,
-            current_theme().modal_surface,
-            current_theme().border_strong,
-            Some(current_theme().pane_top_highlight()),
+            t_pal.modal_surface,
+            t_pal.border_strong,
+            Some(t_pal.pane_top_highlight()),
         ))
         .child(
             div()
@@ -1040,38 +1025,25 @@ pub fn render_palette_modal(
                 .pr_4()
                 .pt_3p5()
                 .pb_2p5()
+                .cursor(gpui::CursorStyle::IBeam)
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(if palette.query.is_empty() {
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .child(div().mr_1p5().child(pal_caret("pal-caret-empty")))
-                        .child(
-                            div()
-                                .text_size(px(14.0))
-                                .text_color(current_theme().faint)
-                                .child("Search commands, repositories, or sort…"),
-                        )
-                } else {
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_size(px(14.0))
-                                .text_color(current_theme().text_bright)
-                                .child(palette.query.clone()),
-                        )
-                        .child(div().ml_1().child(pal_caret("pal-caret-text")))
-                })
+                .child(render_single_line_input(
+                    &palette.input,
+                    "pal-caret",
+                    "Search commands, repositories, or sort…",
+                    px(14.0),
+                    16.0,
+                    t_pal.text_bright,
+                    t_pal.faint,
+                    t_pal.accent,
+                ))
                 .child(
                     div()
+                        .flex_none()
                         .text_xs()
-                        .text_color(current_theme().faint)
+                        .text_color(t_pal.faint)
                         .child(format!("{} commands", items.len())),
                 ),
         )
@@ -1128,6 +1100,7 @@ pub fn render_palette_modal(
                 .child(fhint("Close", "Esc"))
         });
 
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
     let card_el: AnyElement = if animate {
         card.with_spring(
             "palette-card-spring",
@@ -1845,19 +1818,19 @@ pub fn render_comment_modal(
                         .max_h(px(260.0))
                         .p_3p5()
                         .rounded(px(12.0))
+                        .cursor(gpui::CursorStyle::IBeam)
                         .child(squircle_surface(12.0, t.chrome_surface(), t.border, None))
-                        .text_size(px(13.0))
-                        .line_height(px(20.0))
-                        .text_color(if cd.body.is_empty() {
-                            t.faint
-                        } else {
-                            t.text_bright
-                        })
-                        .child(if cd.body.is_empty() {
-                            "Write a comment… type @ to mention someone".to_string()
-                        } else {
-                            format!("{}▏", cd.body)
-                        }),
+                        .child(render_multiline_input(
+                            &cd.input,
+                            "comment-caret",
+                            "Write a comment… type @ to mention someone",
+                            px(13.0),
+                            px(20.0),
+                            15.5,
+                            t.text_bright,
+                            t.faint,
+                            t.accent,
+                        )),
                 )
                 .child(mentions_el),
         )
@@ -2156,27 +2129,26 @@ pub fn render_picker_modal(
         )
         .child(
             div()
+                .relative()
                 .mx_4()
                 .mb_2()
                 .px_3p5()
                 .h(px(34.0))
-                .rounded_full()
-                .bg(t.chrome_surface())
-                .border_1()
-                .border_color(t.border)
+                .rounded(px(17.0))
+                .cursor(gpui::CursorStyle::IBeam)
                 .flex()
                 .items_center()
-                .text_size(px(13.0))
-                .text_color(if p.query.is_empty() {
-                    t.faint
-                } else {
-                    t.text_bright
-                })
-                .child(if p.query.is_empty() {
-                    "Filter people or teams…".to_string()
-                } else {
-                    format!("{}▏", p.query)
-                }),
+                .child(squircle_surface(17.0, t.chrome_surface(), t.border, None))
+                .child(render_single_line_input(
+                    &p.input,
+                    "picker-caret",
+                    "Filter people or teams…",
+                    px(13.0),
+                    15.0,
+                    t.text_bright,
+                    t.faint,
+                    t.accent,
+                )),
         )
         .child(list_col)
         .child(
@@ -2422,7 +2394,6 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
         }
     }
 
-    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
     let card = div()
         .id("theme-modal-card")
         .relative()
@@ -2444,48 +2415,24 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                 .pr_4()
                 .pt_3p5()
                 .pb_2()
+                .cursor(gpui::CursorStyle::IBeam)
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(if tm.query.is_empty() {
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .mr_1p5()
-                                .w(px(2.0))
-                                .h(px(15.0))
-                                .rounded_full()
-                                .bg(t.blue),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(t.faint)
-                                .child("Filter Rex themes (dark, light, name)…"),
-                        )
-                } else {
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(t.text_bright)
-                                .child(tm.query.clone()),
-                        )
-                        .child(
-                            div()
-                                .ml_1()
-                                .w(px(2.0))
-                                .h(px(15.0))
-                                .rounded_full()
-                                .bg(t.blue),
-                        )
-                })
+                .gap_2()
+                .child(render_single_line_input(
+                    &tm.input,
+                    "theme-caret",
+                    "Filter Rex themes (dark, light, name)…",
+                    px(14.0),
+                    15.5,
+                    t.text_bright,
+                    t.faint,
+                    t.accent,
+                ))
                 .child(
                     div()
+                        .flex_none()
                         .text_xs()
                         .text_color(t.faint)
                         .child(format!("{}/34", list.len())),
@@ -2506,6 +2453,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                 .child(div().text_color(t.muted).child(t.name)),
         );
 
+    let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
     let card_el: AnyElement = if animate {
         card.with_spring(
             "theme-card-spring",

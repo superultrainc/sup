@@ -2,11 +2,10 @@
 //! inline images, image lightbox gallery, right sidebar, merge readiness card, and split preview.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 
 use chrono::{DateTime, Local, Utc};
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle,
+    AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle,
     InteractiveElement, IntoElement, ObjectFit, ParentElement, ScrollHandle, SharedString,
     SpringAnimation, SpringConfig, Styled, StyledText, UnderlineStyle, Window, WindowControlArea,
     div, img, prelude::*, px,
@@ -28,6 +27,7 @@ use crate::ui::SupApp;
 use crate::ui::diff_view::{DiffViewState, render_diff_tab};
 use crate::ui::modals::{ALL_MERGE_METHODS, MergeMethod, allowed_merge_methods};
 use crate::ui::squircle::{native_pane_glass, squircle_border, squircle_fill, squircle_surface};
+use crate::ui::text_input::{TextInputState, render_single_line_input};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PrTab {
@@ -86,7 +86,7 @@ impl PrTab {
 #[derive(Clone, Debug)]
 pub struct DetailSearch {
     pub typing: bool,
-    pub query: String,
+    pub input: TextInputState,
     #[allow(dead_code)]
     pub match_index: usize,
 }
@@ -1089,60 +1089,61 @@ fn render_tab_bar(
 
     if let Some(s) = search {
         let th = current_theme();
-        let animate = std::env::var_os("SUP_SCREENSHOT").is_none();
-        let tab_caret = |id: &'static str| {
-            let bar = div()
-                .w(px(1.5))
-                .h(px(12.0))
-                .rounded_full()
-                .bg(th.text_secondary);
-            if animate {
-                bar.with_animation(
-                    id,
-                    Animation::new(Duration::from_millis(1060)).repeat(),
-                    |this, delta| {
-                        let phase = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
-                        this.opacity(0.2 + 0.8 * phase)
-                    },
-                )
+        let search_body: AnyElement = if s.typing {
+            render_single_line_input(
+                &s.input,
+                "tab-search-caret",
+                "Search tab…",
+                px(12.0),
+                13.0,
+                th.text_bright,
+                th.faint,
+                th.accent,
+            )
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_xs()
+                .text_color(if s.input.is_empty() {
+                    th.faint
+                } else {
+                    th.text_bright
+                })
+                .child(if s.input.is_empty() {
+                    "Search tab…".to_string()
+                } else {
+                    s.input.text.clone()
+                })
                 .into_any_element()
-            } else {
-                bar.into_any_element()
-            }
         };
         bar = bar.child(
             div()
-                .flex()
-                .items_center()
-                .gap_2()
+                .relative()
+                .min_w(px(160.0))
+                .max_w(px(260.0))
                 .h(px(24.0))
                 .px_3()
-                .rounded_full()
-                .bg(if s.typing { th.control_bg() } else { th.chrome_surface() })
-                .border_1()
-                .border_color(th.border)
+                .rounded(px(12.0))
+                .cursor(gpui::CursorStyle::IBeam)
                 .when(s.typing, |d| d.shadow(th.pill_shadow()))
-                .child(div().text_xs().text_color(th.muted).child("/"))
-                .when(s.typing && s.query.is_empty(), |d| {
-                    d.child(tab_caret("tab-search-caret-empty"))
-                })
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(if s.query.is_empty() {
-                            th.faint
-                        } else {
-                            th.text_bright
-                        })
-                        .child(if s.query.is_empty() {
-                            "Search tab…".to_string()
-                        } else {
-                            s.query.clone()
-                        }),
-                )
-                .when(s.typing && !s.query.is_empty(), |d| {
-                    d.child(tab_caret("tab-search-caret-text"))
-                }),
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(squircle_surface(
+                    12.0,
+                    if s.typing {
+                        th.control_bg()
+                    } else {
+                        th.chrome_surface()
+                    },
+                    th.border,
+                    None,
+                ))
+                .child(div().flex_none().text_xs().text_color(th.muted).child("/"))
+                .child(search_body),
         );
     }
 
@@ -1194,7 +1195,7 @@ fn render_conversation_tab(
         .detail
         .as_ref()
         .and_then(|v| v.search.as_ref())
-        .map(|s| s.query.to_lowercase())
+        .map(|s| s.input.as_str().to_lowercase())
         .filter(|q| !q.is_empty());
 
     let mut timeline = div().flex().flex_col().gap_0().w_full();
@@ -3179,7 +3180,7 @@ fn render_pr_footer(
         div()
             .text_size(px(12.0))
             .text_color(t.text_secondary)
-            .child(format!("Searching: \"{}\"", s.query))
+            .child(format!("Searching: \"{}\"", s.input.as_str()))
     } else {
         div()
     };

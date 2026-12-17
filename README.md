@@ -3,22 +3,65 @@
   <img alt="sup" src="sup-positive.svg" width="200">
 </picture>
 
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white)](https://github.com/superultrainc/sup/releases)
+[![Rust](https://img.shields.io/badge/Rust-GPUI-DEA584?logo=rust&logoColor=white)](gpui/)
 [![Go](https://img.shields.io/badge/Go-1.21-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![Release](https://img.shields.io/github/v/release/superultrainc/sup)](https://github.com/superultrainc/sup/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A terminal UI for browsing and checking out GitHub PRs.
+A fast GitHub PR review client — available as a **native macOS desktop app** (Rust + GPUI) and a **terminal UI** (Go).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshot-dark.png">
-  <img alt="sup screenshot" src="screenshot-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="gpui-screenshot-dark.png">
+  <img alt="Sup for macOS screenshot" src="gpui-screenshot-light.png">
 </picture>
 
 ## Requirements
 
-- [gh](https://cli.github.com/) CLI (authenticated via `gh auth login`). sup reads its token and talks to the GitHub API directly; `gh` itself only runs for checkout and merges into repos that use a merge queue.
+- [gh](https://cli.github.com/) CLI (authenticated via `gh auth login`). Both the macOS app and the terminal UI read your `gh` token and talk to the GitHub API directly; `gh` itself only runs for checkout and merges into repos that use a merge queue.
 
-## Install
+## macOS Desktop App (`Sup.app`)
+
+A native GPU-accelerated macOS desktop app in [`gpui/`](gpui/) that shares the same `gh` auth, keybindings, and disk cache (`~/.cache/sup`) as the CLI.
+
+### Download
+
+Download the signed & notarized Apple Silicon build (`.dmg` or `.zip`) from [GitHub Releases](https://github.com/superultrainc/sup/releases), open the DMG, and drag **Sup** to **Applications**.
+
+### Build from source
+
+Requires Rust (stable) and macOS 13+:
+
+```bash
+gpui/scripts/bundle-macos.sh --out /Applications/Sup.app
+open /Applications/Sup.app
+```
+
+Or try it without GitHub auth using built-in demo data:
+
+```bash
+cargo run --release --manifest-path gpui/Cargo.toml -- --demo
+```
+
+### Desktop highlights
+
+- **Fast & lightweight**: Native Rust + GPUI Metal renderer (~10 MB `.app` bundle, instant cached PR opens, background PR warming, 0% idle CPU).
+- **Liquid Glass & 34 themes**: Dark and light themes (`⌘,` or `⌘K` → Theme), Liquid Glass / Frosted / Opaque materials, configurable UI and code fonts, and a matching dynamic macOS app icon.
+- **Side-by-side preview & full PR view**: Press `Space` for an animated preview pane or `Enter` for the full PR view — Conversation (Markdown, GFM tables, inline images + lightbox), Files changed (split/unified syntax-highlighted diffs with word-level highlights, inline review threads, file tree, binary sizes), Commits, and Checks.
+- **Full review actions**: Approve (`A`), request changes (`D`), comment (`M`), convert to draft / ready (`W`), close (`X`), merge (`m` or top-right split menu), manage reviewers (`r`), and click any PR title to copy it.
+- **Open GitHub PR links in Sup**: Enable via `Help → Open GitHub Links in Sup` (or `⌘K`) so `github.com/<owner>/<repo>/pull/<n>` links open straight in Sup while all other URLs pass through to your browser.
+- **Command Palette & Feedback**: Press `⌘K` for any action, `?` for searchable keyboard shortcuts, or click `Feedback` to file an issue directly in `superultrainc/sup`.
+
+---
+
+## Terminal UI (`sup`)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshot-dark.png">
+  <img alt="sup TUI screenshot" src="screenshot-light.png">
+</picture>
+
+### Install
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/superultrainc/sup/main/install.sh | bash

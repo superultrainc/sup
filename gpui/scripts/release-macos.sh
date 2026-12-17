@@ -11,7 +11,7 @@ set -euo pipefail
 #   --app <path>              Pre-built Sup.app to sign & package (skips cargo build)
 #   --version <ver>           Version string (default: Info.plist CFBundleShortVersionString)
 #   --tag <tag>               GitHub release tag (default: gpui-v<version>)
-#   --target <branch|sha>     Git target for GitHub release (default: feat/gpui)
+#   --target <branch|sha>     Git target for GitHub release (default: main)
 #   --repo <owner/name>       GitHub repo (default: superultrainc/sup)
 #   --identity <name>         Codesign identity (or env SIGN_IDENTITY; required)
 #   --notary-profile <name>   xcrun notarytool keychain profile (or env NOTARY_PROFILE; required)
@@ -23,7 +23,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_IN=""
 VERSION=""
 TAG=""
-TARGET="feat/gpui"
+TARGET="main"
 REPO="superultrainc/sup"
 IDENTITY="${SIGN_IDENTITY:-}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"

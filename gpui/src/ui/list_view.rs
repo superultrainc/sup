@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::assets::{
     chevron_down_icon, chevron_up_icon, comment_icon, search_icon, slash_key_icon,
-    sort_arrows_icon, spinner_icon, star_icon, sup_logo_embossed, x_icon,
+    sort_arrows_icon, spinner_icon, sup_logo_embossed, x_icon,
 };
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
@@ -1698,41 +1698,11 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
             )
     };
 
-    let starred = app.sup_starred;
-    let starring = app.sup_starring;
     let right = div()
         .flex()
         .flex_row()
         .items_center()
         .gap_2p5()
-        .child(
-            div()
-                .id("ftr-star-sup")
-                .cursor_pointer()
-                .px_1p5()
-                .py_0p5()
-                .rounded_md()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .text_color(if starred { t.amber } else { t.faint })
-                .hover(move |s| s.bg(t.surface_hover).text_color(if starred { t.amber } else { t.text_secondary }))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.star_sup_repo(cx);
-                }))
-                .child(if starring {
-                    spinner_icon("ftr-star-spin", 11.0, t.amber).into_any_element()
-                } else {
-                    star_icon(11.5, if starred { t.amber } else { t.faint }, starred)
-                        .into_any_element()
-                })
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .line_height(px(14.0))
-                        .child(if starred { "Starred" } else { "Star" }),
-                ),
-        )
         .child(
             div()
                 .id("ftr-feedback")
@@ -1981,7 +1951,8 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
     let card = div()
         .id("help-card")
         .relative()
-        .on_click(|_, _, _| {})
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(520.0))
         .h(px(580.0))
         .rounded(px(24.0))

@@ -5,6 +5,7 @@ pub mod list_view;
 pub mod modals;
 pub mod pr_view;
 pub mod squircle;
+pub mod star_fx;
 pub mod text_input;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -167,6 +168,10 @@ pub struct SupApp {
     pub feedback_modal: Option<FeedbackModalState>,
     pub sup_starred: bool,
     pub sup_starring: bool,
+    pub star_bursts: Vec<star_fx::StarBurst>,
+    pub star_burst_seq: u64,
+    pub star_combo: u32,
+    pub star_last_click: Option<Instant>,
     pub drafts: HashMap<String, String>,
 
     // Stage e: per-PR disk/memory cache, hover prefetch, warm-up queue, coalesced saves
@@ -290,6 +295,10 @@ impl SupApp {
             feedback_modal: None,
             sup_starred: false,
             sup_starring: false,
+            star_bursts: Vec::new(),
+            star_burst_seq: 0,
+            star_combo: 0,
+            star_last_click: None,
             drafts: HashMap::new(),
             pr_cache: HashMap::new(),
             hover_seq: 0,
@@ -2254,44 +2263,93 @@ impl SupApp {
     }
 
     pub fn star_sup_repo(&mut self, cx: &mut Context<Self>) {
+        let origin = if self.feedback_modal.is_some() {
+            star_fx::StarBurstOrigin::FeedbackModal
+        } else {
+            star_fx::StarBurstOrigin::Global
+        };
+        self.trigger_star_sup(origin, false, cx);
+    }
+
+    pub fn trigger_star_sup(
+        &mut self,
+        origin: star_fx::StarBurstOrigin,
+        open_if_starred: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = Instant::now();
+        if self
+            .star_last_click
+            .is_some_and(|prev| now.saturating_duration_since(prev) < Duration::from_millis(2600))
+        {
+            self.star_combo = self.star_combo.saturating_add(1);
+        } else {
+            self.star_combo = 1;
+        }
+        self.star_last_click = Some(now);
+        self.star_burst_seq = self.star_burst_seq.wrapping_add(1);
+
+        if !crate::theme::is_screenshot_mode() {
+            crate::macos_app::perform_star_haptic();
+            self.star_bursts.push(star_fx::StarBurst {
+                started_at: now,
+                seq: self.star_burst_seq,
+                combo: self.star_combo,
+                origin,
+            });
+            while self.star_bursts.len() > star_fx::MAX_ACTIVE_BURSTS {
+                self.star_bursts.remove(0);
+            }
+        }
+
         if self.sup_starred {
-            crate::url_handler::open_url_in_browser(github::SUP_REPO_URL, true);
-            self.action_status = Some("Opened superultrainc/sup on GitHub".to_string());
+            if open_if_starred {
+                crate::url_handler::open_url_in_browser(github::SUP_REPO_URL, true);
+            }
             cx.notify();
             return;
         }
-        if self.sup_starring {
-            return;
-        }
-        if self.demo_mode {
-            self.sup_starred = true;
-            self.action_status = Some("Starred superultrainc/sup ★".to_string());
-            cx.notify();
+
+        // Optimistic instant star + fireworks so the action feels 0ms responsive!
+        self.sup_starred = true;
+        cx.notify();
+
+        if self.demo_mode || self.sup_starring {
             return;
         }
         self.sup_starring = true;
-        cx.notify();
         cx.spawn(async move |this, cx| {
             let res = run_blocking(github::star_sup_repo).await;
             let _ = this.update(cx, |app, cx| {
                 app.sup_starring = false;
-                match res {
-                    Ok(()) => {
-                        app.sup_starred = true;
-                        app.action_status =
-                            Some("Starred superultrainc/sup ★ — thank you!".to_string());
-                    }
-                    Err(_) => {
-                        // Fine-grained tokens without star scope fall back gracefully to browser.
-                        crate::url_handler::open_url_in_browser(github::SUP_REPO_URL, true);
-                        app.action_status =
-                            Some("Opened superultrainc/sup to star on GitHub".to_string());
-                    }
+                if res.is_err() {
+                    // Fine-grained tokens without star scope fall back gracefully to browser.
+                    app.sup_starred = false;
+                    crate::url_handler::open_url_in_browser(github::SUP_REPO_URL, true);
+                    app.action_status =
+                        Some("Opened superultrainc/sup to star on GitHub".to_string());
+                    cx.notify();
                 }
-                cx.notify();
             });
         })
         .detach();
+    }
+
+    fn step_star_bursts(&mut self, window: &mut Window) {
+        if crate::theme::is_screenshot_mode() {
+            self.star_bursts.clear();
+            return;
+        }
+        if self.star_bursts.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        self.star_bursts.retain(|b| {
+            now.saturating_duration_since(b.started_at).as_secs_f32() < b.origin.duration_secs()
+        });
+        if !self.star_bursts.is_empty() {
+            window.request_animation_frame();
+        }
     }
 
     fn handle_feedback_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -4734,6 +4792,7 @@ impl Render for SupApp {
         self.was_window_active = active_now;
 
         let stage = self.step_stage_spring(window);
+        self.step_star_bursts(window);
         let main_view = if stage >= 1.999 && self.detail_open && self.detail.is_some() {
             pr_view::render_pr_view(self, window, cx)
         } else {
@@ -4950,6 +5009,22 @@ impl Render for SupApp {
         }
         if let Some(fm) = self.feedback_modal.clone() {
             root = root.child(modals::render_feedback_modal(self, &fm, cx));
+        }
+
+        let global_star_samples = star_fx::active_samples(
+            &self.star_bursts,
+            star_fx::StarBurstOrigin::Global,
+            Instant::now(),
+        );
+        if !global_star_samples.is_empty() {
+            let bg = current_theme().bg;
+            let is_light = (0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b) > 0.5;
+            let win_h = window.viewport_size().height.as_f32();
+            if let Some(overlay) =
+                star_fx::global_star_burst_overlay(is_light, win_h, global_star_samples)
+            {
+                root = root.child(overlay);
+            }
         }
 
         root

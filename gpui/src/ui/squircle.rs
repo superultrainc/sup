@@ -752,6 +752,28 @@ pub fn squircle_surface(
         .into_any_element()
 }
 
+/// Continuous-squircle hover overlay bound to a parent `.group(group_name)` so hovering a
+/// squircle button matches its exact corner curve instead of showing a circular pill behind it.
+pub fn squircle_hover_fill(
+    group: impl Into<gpui::SharedString>,
+    radius: f32,
+    fill: impl Into<Background>,
+) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .opacity(0.0)
+        .group_hover(group.into(), |s| s.opacity(1.0))
+        .child(squircle_surface(
+            radius,
+            fill,
+            crate::theme::TRANSPARENT,
+            None,
+        ))
+        .into_any_element()
+}
+
 /// Like [`squircle_surface`], but clips both fill and stroke strictly inside the enclosing
 /// container's continuous squircle (`window.content_mask().bounds` with `outer_radius`) so
 /// scrolling rows NEVER poke out past the outer card's rounded corners!

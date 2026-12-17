@@ -16,7 +16,7 @@ use crate::sort::SortColumn;
 use crate::theme::{THEMES, ThemeSpec, TRANSPARENT, current_theme, hex, with_alpha};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
-use crate::ui::squircle::{squircle_border, squircle_fill, squircle_surface};
+use crate::ui::squircle::{squircle_border, squircle_fill, squircle_hover_fill, squircle_surface};
 use crate::ui::star_fx::{
     StarBurstOrigin, active_samples as active_star_samples, animated_star_icon, star_pill_shimmer,
 };
@@ -3241,14 +3241,16 @@ pub fn render_feedback_modal(
     let mut cat_row = div().flex().items_center().gap_1p5();
     for cat in FeedbackCategory::ALL {
         let active = fm.category == cat;
+        let grp = SharedString::from(format!("fb-cat-grp-{}", cat.label()));
         cat_row = cat_row.child(
             div()
                 .id(SharedString::from(format!("fb-cat-{}", cat.label())))
+                .group(grp.clone())
                 .relative()
                 .cursor_pointer()
                 .h(px(26.0))
                 .px_3()
-                .rounded(px(13.0))
+                .rounded(px(8.5))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3265,7 +3267,8 @@ pub fn render_feedback_modal(
                 })
                 .when(!active, |s| {
                     s.child(squircle_surface(13.0, t.chrome_surface(), t.border, None))
-                        .hover(move |h| h.bg(t.surface_hover).text_color(t.text_bright))
+                        .child(squircle_hover_fill(grp, 13.0, t.surface_hover))
+                        .hover(move |h| h.text_color(t.text_bright))
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -3278,13 +3281,19 @@ pub fn render_feedback_modal(
         );
     }
 
+    let star_hover_bg = if starred {
+        t.amber_bg
+    } else {
+        t.surface_hover
+    };
     let star_btn = div()
         .id("fb-star-sup-btn")
+        .group("fb-star-sup-grp")
         .relative()
         .cursor_pointer()
         .h(px(28.0))
         .px_3()
-        .rounded(px(14.0))
+        .rounded(px(9.0))
         .shadow(t.pill_shadow())
         .flex()
         .items_center()
@@ -3292,20 +3301,14 @@ pub fn render_feedback_modal(
         .text_xs()
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(if starred { t.amber } else { t.text_secondary })
-        .hover(move |s| {
-            s.bg(if starred {
-                t.amber_bg
-            } else {
-                t.surface_hover
-            })
-            .text_color(t.amber)
-        })
+        .hover(move |s| s.text_color(t.amber))
         .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
             let open_repo = ev.modifiers().platform;
             this.trigger_star_sup(StarBurstOrigin::FeedbackModal, open_repo, cx);
         }))
         .child(squircle_surface(14.0, t.control_bg(), t.border, None))
+        .child(squircle_hover_fill("fb-star-sup-grp", 14.0, star_hover_bg))
         .when_some(star_shimmer, |s, el| s.child(el))
         .child(animated_star_icon(
             13.5,

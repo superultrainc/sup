@@ -18,7 +18,8 @@ use crate::sort::SortColumn;
 use crate::theme::{TRANSPARENT, Theme, current_theme, mix, with_alpha};
 use crate::ui::SupApp;
 use crate::ui::squircle::{
-    native_pane_glass, squircle_border, squircle_fill, squircle_surface, squircle_surface_clipped,
+    native_pane_glass, squircle_border, squircle_fill, squircle_hover_fill, squircle_surface,
+    squircle_surface_clipped,
 };
 use crate::ui::text_input::render_single_line_input;
 
@@ -884,6 +885,7 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
     };
     let search_shell = div()
         .id("search-pill-shell")
+        .group("search-pill-grp")
         .relative()
         .cursor(if app.filter_mode {
             gpui::CursorStyle::IBeam
@@ -893,9 +895,8 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
         .flex_none()
         .w(px(search_target_w))
         .h(px(30.0))
-        .rounded(px(15.0))
+        .rounded(px(9.5))
         .when(app.filter_mode, |s| s.shadow(t.pill_shadow()))
-        .when(!app.filter_mode, |s| s.hover(move |h| h.bg(t.surface_hover)))
         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
             // Focus immediately on mouse-down (native macOS NSTextField behavior) and stop
             // propagation so the root click-outside blur handler never fires.
@@ -903,6 +904,9 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
             this.focus_search_input(cx);
         }))
         .child(squircle_surface(15.0, search_fill, search_border, None))
+        .when(!app.filter_mode, |s| {
+            s.child(squircle_hover_fill("search-pill-grp", 15.0, t.surface_hover))
+        })
         .child(search_inner);
 
     let filter_el: AnyElement = if animate {

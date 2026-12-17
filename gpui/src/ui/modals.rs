@@ -9,14 +9,17 @@ use gpui::{
     SharedString, SpringAnimation, SpringConfig, Styled, div, ease_out_quint, prelude::*, px,
 };
 
-use crate::assets::{spinner_icon, star_icon};
+use crate::assets::spinner_icon;
 use crate::github::ReviewerCandidate;
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::sort::SortColumn;
 use crate::theme::{THEMES, ThemeSpec, TRANSPARENT, current_theme, hex, with_alpha};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
-use crate::ui::squircle::{squircle_border, squircle_fill, squircle_surface};
+use crate::ui::squircle::{squircle_border, squircle_fill, squircle_hover_fill, squircle_surface};
+use crate::ui::star_fx::{
+    StarBurstOrigin, active_samples as active_star_samples, animated_star_icon, star_pill_shimmer,
+};
 use crate::ui::text_input::{
     TextInputState, render_multiline_input, render_single_line_input,
 };
@@ -1011,7 +1014,7 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
     actions.push(PaletteItem {
         section: "Sup",
         label: if app.sup_starred {
-            "Starred superultrainc/sup ★ (open on GitHub)".into()
+            "Starred superultrainc/sup ★".into()
         } else {
             "Star superultrainc/sup on GitHub ★".into()
         },
@@ -1238,7 +1241,8 @@ pub fn render_palette_modal(
     let card = div()
         .id("palette-card")
         .relative()
-        .on_click(|_, _, _| {})
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(580.0))
         .rounded(px(22.0))
         .shadow(modal_shadow())
@@ -1714,7 +1718,8 @@ pub fn render_merge_modal(
     let card = div()
         .id("merge-card")
         .relative()
-        .on_click(|_, _, _| {})
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(500.0))
         .rounded(px(22.0))
         .shadow(modal_shadow())
@@ -1802,7 +1807,8 @@ pub fn render_confirm_modal(
     let card = div()
         .id("confirm-card")
         .relative()
-        .on_click(|_, _, _| {})
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(416.0))
         .rounded(px(22.0))
         .shadow(modal_shadow())
@@ -1999,7 +2005,8 @@ pub fn render_comment_modal(
     let card = div()
         .id("comment-card")
         .relative()
-        .on_click(|_, _, _| {})
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(560.0))
         .rounded(px(22.0))
         .shadow(modal_shadow())
@@ -2327,7 +2334,8 @@ pub fn render_picker_modal(
     let card = div()
         .id("picker-card")
         .relative()
-        .on_click(|_, _, _| {})
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(520.0))
         .rounded(px(22.0))
         .shadow(modal_shadow())
@@ -2661,6 +2669,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
         .id("theme-modal-card")
         .relative()
         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
             if let Some(tm) = this.theme_modal.as_mut()
                 && tm.search_focused
             {
@@ -2668,7 +2677,7 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                 cx.notify();
             }
         }))
-        .on_click(|_, _, _| {})
+        .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(460.0))
         .rounded(px(22.0))
         .shadow(modal_shadow())
@@ -3032,6 +3041,7 @@ pub fn render_font_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
         .id("font-modal-card")
         .relative()
         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
             if let Some(fm) = this.font_modal.as_mut()
                 && fm.search_focused
             {
@@ -3039,7 +3049,7 @@ pub fn render_font_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
                 cx.notify();
             }
         }))
-        .on_click(|_, _, _| {})
+        .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(500.0))
         .rounded(px(22.0))
         .shadow(modal_shadow())
@@ -3220,19 +3230,27 @@ pub fn render_feedback_modal(
     let title_focused = fm.focus == FeedbackFocus::Title;
     let details_focused = fm.focus == FeedbackFocus::Details;
     let starred = app.sup_starred;
-    let starring = app.sup_starring;
+    let is_light = (0.2126 * t.bg.r + 0.7152 * t.bg.g + 0.0722 * t.bg.b) > 0.5;
+    let star_samples = active_star_samples(
+        &app.star_bursts,
+        StarBurstOrigin::FeedbackModal,
+        std::time::Instant::now(),
+    );
+    let star_shimmer = star_pill_shimmer(14.0, is_light, &star_samples);
 
     let mut cat_row = div().flex().items_center().gap_1p5();
     for cat in FeedbackCategory::ALL {
         let active = fm.category == cat;
+        let grp = SharedString::from(format!("fb-cat-grp-{}", cat.label()));
         cat_row = cat_row.child(
             div()
                 .id(SharedString::from(format!("fb-cat-{}", cat.label())))
+                .group(grp.clone())
                 .relative()
                 .cursor_pointer()
                 .h(px(26.0))
                 .px_3()
-                .rounded(px(13.0))
+                .rounded(px(8.5))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3249,9 +3267,11 @@ pub fn render_feedback_modal(
                 })
                 .when(!active, |s| {
                     s.child(squircle_surface(13.0, t.chrome_surface(), t.border, None))
-                        .hover(move |h| h.bg(t.surface_hover).text_color(t.text_bright))
+                        .child(squircle_hover_fill(grp, 13.0, t.surface_hover))
+                        .hover(move |h| h.text_color(t.text_bright))
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
                     if let Some(m) = this.feedback_modal.as_mut() {
                         m.category = cat;
                         cx.notify();
@@ -3261,13 +3281,19 @@ pub fn render_feedback_modal(
         );
     }
 
+    let star_hover_bg = if starred {
+        t.amber_bg
+    } else {
+        t.surface_hover
+    };
     let star_btn = div()
         .id("fb-star-sup-btn")
+        .group("fb-star-sup-grp")
         .relative()
         .cursor_pointer()
         .h(px(28.0))
         .px_3()
-        .rounded(px(14.0))
+        .rounded(px(9.0))
         .shadow(t.pill_shadow())
         .flex()
         .items_center()
@@ -3275,16 +3301,23 @@ pub fn render_feedback_modal(
         .text_xs()
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(if starred { t.amber } else { t.text_secondary })
-        .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.star_sup_repo(cx);
+        .hover(move |s| s.text_color(t.amber))
+        .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+            cx.stop_propagation();
+            let open_repo = ev.modifiers().platform;
+            this.trigger_star_sup(StarBurstOrigin::FeedbackModal, open_repo, cx);
         }))
         .child(squircle_surface(14.0, t.control_bg(), t.border, None))
-        .child(if starring {
-            spinner_icon("fb-star-spin", 12.0, t.amber).into_any_element()
-        } else {
-            star_icon(12.5, if starred { t.amber } else { t.muted }, starred).into_any_element()
-        })
+        .child(squircle_hover_fill("fb-star-sup-grp", 14.0, star_hover_bg))
+        .when_some(star_shimmer, |s, el| s.child(el))
+        .child(animated_star_icon(
+            13.5,
+            starred,
+            t.muted,
+            is_light,
+            star_samples,
+            StarBurstOrigin::FeedbackModal,
+        ))
         .child(if starred { "Starred" } else { "Star Sup" });
 
     let title_box = div()
@@ -3399,7 +3432,8 @@ pub fn render_feedback_modal(
     let card = div()
         .id("feedback-card")
         .relative()
-        .on_click(|_, _, _| {})
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(540.0))
         .rounded(px(22.0))
         .shadow(modal_shadow())
@@ -3542,6 +3576,7 @@ pub fn render_feedback_modal(
                                 .text_color(pill.fg)
                                 .hover(move |s| s.bg(pill.hover_overlay))
                                 .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
                                     this.submit_feedback(cx);
                                 }))
                                 .when(fm.submitting, |s| {

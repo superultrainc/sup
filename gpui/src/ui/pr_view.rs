@@ -28,7 +28,9 @@ use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
 use crate::ui::diff_view::{DiffViewState, render_diff_tab};
 use crate::ui::modals::{ALL_MERGE_METHODS, MergeMethod, allowed_merge_methods};
-use crate::ui::squircle::{native_pane_glass, squircle_border, squircle_fill, squircle_surface};
+use crate::ui::squircle::{
+    native_pane_glass, squircle_border, squircle_fill, squircle_hover_fill, squircle_surface,
+};
 use crate::ui::text_input::{TextInputState, render_single_line_input};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -454,22 +456,23 @@ pub fn render_preview_pane(
                         .child(
                             div()
                                 .id("open-full-pr")
+                                .group("open-full-pr-grp")
                                 .relative()
                                 .cursor_pointer()
                                 .h(px(28.0))
                                 .px_3p5()
-                                .rounded(px(14.0))
+                                .rounded(px(9.0))
                                 .shadow(t.pill_shadow())
                                 .flex()
                                 .items_center()
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(t.text_bright)
-                                .hover(move |s| s.bg(t.surface_hover))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.open_selected_pr(false, cx);
                                 }))
                                 .child(squircle_surface(14.0, t.control_bg(), t.border_strong, None))
+                                .child(squircle_hover_fill("open-full-pr-grp", 14.0, t.surface_hover))
                                 .child("Open"),
                         )
                         .child(
@@ -4005,7 +4008,8 @@ fn render_gallery_modal(
             div()
                 .id("gallery-card")
                 .relative()
-                .on_click(|_, _, _| {})
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
                 .p_4()
                 .rounded(px(20.0))
                 .shadow(current_theme().modal_shadow())

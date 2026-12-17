@@ -805,6 +805,31 @@ pub fn arrange_windows_in_front() {
 #[cfg(not(target_os = "macos"))]
 pub fn arrange_windows_in_front() {}
 
+/// Fires a crisp native Force Touch trackpad tap on macOS (`NSHapticFeedbackPatternLevelChange`).
+#[cfg(target_os = "macos")]
+pub fn perform_star_haptic() {
+    use objc2::runtime::AnyObject;
+    use objc2::{MainThreadMarker, class, msg_send};
+
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    unsafe {
+        let performer: *mut AnyObject = msg_send![class!(NSHapticFeedbackManager), defaultPerformer];
+        if !performer.is_null() {
+            // NSHapticFeedbackPatternLevelChange = 2, NSHapticFeedbackPerformanceTimeNow = 1
+            let _: () = msg_send![
+                performer,
+                performFeedbackPattern: 2_isize,
+                performanceTime: 1_usize
+            ];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn perform_star_haptic() {}
+
 /// Called by macOS when clicking the Dock icon or re-launching Sup.app while already running.
 pub fn handle_reopen(default_cfg: LaunchConfig, cx: &mut App) {
     cx.activate(true);

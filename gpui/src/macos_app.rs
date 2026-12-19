@@ -295,6 +295,13 @@ fn sync_window_material_views(
     // Sidebar material gives deep, even behind-window vibrancy without HUDWindow's bright sky bleed.
     let vfx_material = NSVisualEffectMaterial::Sidebar;
 
+    let vfx_state = if crate::theme::is_screenshot_mode() {
+        NSVisualEffectState::Active
+    } else {
+        // Lets WindowServer pause live behind-window blur compositing while Sup is unfocused.
+        NSVisualEffectState::FollowsWindowActiveState
+    };
+
     // 1. Bottom-most behind-window blur backdrop (frosted outer window shell).
     let backdrop = if let Some(existing) = find_subview_by_id(&content_view, BACKDROP_ID) {
         let is_vfx = existing
@@ -306,7 +313,7 @@ fn sync_window_material_views(
             unsafe {
                 let _: () = msg_send![&*existing, setMaterial: vfx_material];
                 let _: () = msg_send![&*existing, setBlendingMode: NSVisualEffectBlendingMode::BehindWindow];
-                let _: () = msg_send![&*existing, setState: NSVisualEffectState::Active];
+                let _: () = msg_send![&*existing, setState: vfx_state];
             }
             existing
         } else {
@@ -315,7 +322,7 @@ fn sync_window_material_views(
             vfx.setAutoresizingMask(mask);
             vfx.setMaterial(vfx_material);
             vfx.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-            vfx.setState(NSVisualEffectState::Active);
+            vfx.setState(vfx_state);
             let tag = NSString::from_str(BACKDROP_ID);
             unsafe {
                 let _: () = msg_send![&*vfx, setIdentifier: &*tag];
@@ -328,7 +335,7 @@ fn sync_window_material_views(
         vfx.setAutoresizingMask(mask);
         vfx.setMaterial(vfx_material);
         vfx.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-        vfx.setState(NSVisualEffectState::Active);
+        vfx.setState(vfx_state);
         let tag = NSString::from_str(BACKDROP_ID);
         unsafe {
             let _: () = msg_send![&*vfx, setIdentifier: &*tag];
@@ -763,7 +770,9 @@ pub fn open_main_window(cfg: LaunchConfig, interactive: bool, cx: &mut App) {
     if interactive {
         cx.activate(true);
     }
-    let task = cx.open_window(options, move |_, cx| cx.new(|cx| SupApp::new(cfg, cx)));
+    let task = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| SupApp::new(cfg, window, cx))
+    });
     if interactive {
         cx.spawn(async move |_| {
             if let Ok(handle) = task.await {

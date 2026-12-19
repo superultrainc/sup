@@ -605,31 +605,27 @@ fn byte_at_char_col(line: &str, target_col: usize) -> usize {
         .unwrap_or(line.len())
 }
 
-/// Renders a crisp 1.5px macOS insertion caret with smooth idle blink (disabled in screenshots).
+/// Renders a crisp 1.5px macOS insertion caret using a 530ms 2-step blink (~1.9 wakeups/s
+/// instead of 30 FPS Metal redraws). Stops blinking when unfocused, occluded, or idle.
 pub fn macos_caret(id: &'static str, height_px: f32, color: Rgba) -> AnyElement {
-    let animate = !crate::theme::is_screenshot_mode();
     let bar = div()
         .w(px(1.5))
         .h(px(height_px))
         .flex_none()
         .rounded_full()
         .bg(color);
-    if animate {
-        bar.with_animation(
-            id,
-            Animation::new(Duration::from_millis(1060))
-                .repeat()
-                .with_max_fps(30.0),
-            |this, delta| {
-                // Crisp macOS NSTextField step-like smooth pulse (mostly solid, gentle dip)
-                let phase = (delta * std::f32::consts::TAU).cos() * 0.5 + 0.5;
-                let a = if phase > 0.35 { 1.0 } else { 0.12 + 0.88 * (phase / 0.35) };
-                this.opacity(a)
-            },
-        )
-        .into_any_element()
-    } else {
-        bar.into_any_element()
+    match crate::power::caret_mode() {
+        crate::power::CaretMode::Blink => bar
+            .with_animation(
+                id,
+                Animation::new(Duration::from_millis(1060))
+                    .repeat()
+                    .with_steps(2),
+                |this, delta| this.opacity(if delta < 0.5 { 1.0 } else { 0.0 }),
+            )
+            .into_any_element(),
+        crate::power::CaretMode::Static => bar.into_any_element(),
+        crate::power::CaretMode::Hidden => bar.opacity(0.0).into_any_element(),
     }
 }
 

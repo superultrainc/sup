@@ -12,6 +12,7 @@ mod macos_app;
 mod markdown;
 mod model;
 mod openarg;
+mod power;
 mod sort;
 mod theme;
 mod ui;
@@ -223,7 +224,9 @@ fn main() {
         }
 
         let options = macos_app::main_window_options(interactive, cx);
-        let task = cx.open_window(options, move |_, cx| cx.new(|cx| SupApp::new(launch_cfg, cx)));
+        let task = cx.open_window(options, move |window, cx| {
+            cx.new(|cx| SupApp::new(launch_cfg, window, cx))
+        });
         cx.spawn(async move |cx| {
             let Ok(handle) = task.await else {
                 return;

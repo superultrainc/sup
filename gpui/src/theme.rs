@@ -1567,6 +1567,20 @@ impl Theme {
         self.glass_tinted_pill(base)
     }
 
+    pub fn glass_blue_pill(&self) -> GlassPillStyle {
+        let base = mix(hex(0x2574ea), self.blue, 0.25);
+        self.glass_tinted_pill(base)
+    }
+
+    /// Crisp blue accent for update indicators, progress bars, and update success states.
+    pub fn update_blue(&self) -> Rgba {
+        if self.is_dark {
+            mix(hex(0x52a2ff), self.blue, 0.22)
+        } else {
+            mix(hex(0x1868db), self.blue, 0.22)
+        }
+    }
+
     /// Short-throw modal elevation + top glass catch-light.
     pub fn modal_shadow(&self) -> Vec<gpui::BoxShadow> {
         let (a_main, a_tight, a_rim) = if self.is_dark {

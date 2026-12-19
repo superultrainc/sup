@@ -9,8 +9,8 @@ use gpui::{
     SharedString, SpringAnimation, SpringConfig, Styled, div, ease_out_quint, prelude::*, px,
 };
 
-use crate::assets::spinner_icon;
-use crate::github::ReviewerCandidate;
+use crate::assets::{check_icon, spinner_icon, update_arrow_icon, x_icon};
+use crate::github::{ReviewerCandidate, format_byte_size};
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::sort::SortColumn;
 use crate::theme::{THEMES, ThemeSpec, TRANSPARENT, current_theme, hex, with_alpha};
@@ -521,8 +521,67 @@ pub enum PaletteAction {
     SetFallbackBrowser(String),
     OpenFeedback,
     StarSupRepo,
+    CheckForUpdates,
     ToggleHelp,
     Quit,
+}
+
+#[derive(Clone, Debug)]
+pub enum UpdatePhase {
+    Checking {
+        current: String,
+    },
+    UpToDate {
+        current: String,
+    },
+    Available {
+        current: String,
+        release: crate::updater::ReleaseInfo,
+        target_issue: Option<String>,
+    },
+    Downloading {
+        release: crate::updater::ReleaseInfo,
+        downloaded: u64,
+        total: u64,
+    },
+    Verifying {
+        release: crate::updater::ReleaseInfo,
+        status: String,
+    },
+    Installing {
+        release: crate::updater::ReleaseInfo,
+    },
+    Error {
+        message: String,
+        release: Option<crate::updater::ReleaseInfo>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct UpdateModalState {
+    pub phase: UpdatePhase,
+}
+
+impl UpdateModalState {
+    pub fn checking(current: String) -> Self {
+        Self {
+            phase: UpdatePhase::Checking { current },
+        }
+    }
+
+    pub fn available(
+        current: String,
+        release: crate::updater::ReleaseInfo,
+        target_issue: Option<String>,
+    ) -> Self {
+        Self {
+            phase: UpdatePhase::Available {
+                current,
+                release,
+                target_issue,
+            },
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -1005,6 +1064,16 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             });
         }
     }
+    actions.push(PaletteItem {
+        section: "Sup",
+        label: if let Some(rel) = &app.available_update {
+            format!("Check for Updates… (v{} available)", rel.version)
+        } else {
+            "Check for Updates…".into()
+        },
+        shortcut: "",
+        action: PaletteAction::CheckForUpdates,
+    });
     actions.push(PaletteItem {
         section: "Sup",
         label: "Send feedback (create issue in superultrainc/sup)…".into(),
@@ -3608,6 +3677,485 @@ pub fn render_feedback_modal(
         .child(if animate {
             card.with_spring(
                 "feedback-modal-pop",
+                SpringAnimation::new(SpringConfig::new(460.0, 32.0, 1.0))
+                    .to(1.0_f32)
+                    .from(0.0_f32)
+                    .with_epsilon(0.005),
+                |this, p| {
+                    let prog = p.clamp(0.0, 1.0);
+                    this.mt(px(-10.0 * (1.0 - prog))).opacity(prog)
+                },
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        })
+        .into_any_element()
+}
+
+fn summarize_release_notes(raw: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let cleaned = trimmed
+            .trim_start_matches(['-', '*', '•'])
+            .trim()
+            .replace("**", "")
+            .replace('`', "");
+        if cleaned.is_empty() {
+            continue;
+        }
+        lines.push(cleaned);
+        if lines.len() >= 4 {
+            break;
+        }
+    }
+    lines
+}
+
+pub fn render_update_modal(
+    um: &UpdateModalState,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let t = current_theme();
+    let animate = !crate::theme::is_screenshot_mode();
+    let blue = t.update_blue();
+    let blue_pill = t.glass_blue_pill();
+
+    let secondary_btn = |id: &'static str, label: &'static str| {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .h(px(30.0))
+            .px_4()
+            .rounded_full()
+            .bg(t.control_bg())
+            .border_1()
+            .border_color(t.border)
+            .shadow(t.pill_shadow())
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(t.text_secondary)
+            .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+            .child(label)
+    };
+
+    let primary_btn = |id: &'static str, label: &'static str| {
+        let pill = blue_pill.clone();
+        div()
+            .id(id)
+            .cursor_pointer()
+            .h(px(30.0))
+            .px_4()
+            .rounded_full()
+            .bg(pill.fill)
+            .border_1()
+            .border_color(pill.border)
+            .shadow(pill.shadow)
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_1p5()
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(pill.fg)
+            .hover(move |s| s.bg(pill.hover_overlay))
+            .child(label)
+    };
+
+    let can_dismiss_backdrop = !matches!(
+        um.phase,
+        UpdatePhase::Verifying { .. } | UpdatePhase::Installing { .. }
+    );
+
+    let (header_icon, title, version_badge): (AnyElement, String, Option<String>) = match &um.phase
+    {
+        UpdatePhase::Checking { .. } => (
+            spinner_icon("upd-check-spin", 15.0, blue).into_any_element(),
+            "Checking for Updates…".into(),
+            None,
+        ),
+        UpdatePhase::UpToDate { current } => (
+            check_icon(15.0, blue).into_any_element(),
+            "Sup is Up to Date".into(),
+            Some(format!("v{current}")),
+        ),
+        UpdatePhase::Available {
+            current, release, ..
+        } => (
+            update_arrow_icon(16.0, blue).into_any_element(),
+            "Update Available".into(),
+            Some(format!("v{current} → v{}", release.version)),
+        ),
+        UpdatePhase::Downloading { release, .. } => (
+            spinner_icon("upd-dl-spin", 15.0, blue).into_any_element(),
+            format!("Downloading Sup v{}…", release.version),
+            None,
+        ),
+        UpdatePhase::Verifying { release, .. } => (
+            spinner_icon("upd-ver-spin", 15.0, blue).into_any_element(),
+            format!("Verifying Sup v{}…", release.version),
+            None,
+        ),
+        UpdatePhase::Installing { release } => (
+            spinner_icon("upd-inst-spin", 15.0, blue).into_any_element(),
+            format!("Installing Sup v{}…", release.version),
+            None,
+        ),
+        UpdatePhase::Error { .. } => (
+            x_icon(15.0, t.red_bright).into_any_element(),
+            "Update Failed".into(),
+            None,
+        ),
+    };
+
+    let body: AnyElement = match &um.phase {
+        UpdatePhase::Checking { current } => div()
+            .text_size(px(12.5))
+            .line_height(px(18.0))
+            .text_color(t.muted)
+            .child(format!(
+                "Looking for newer macOS releases on superultrainc/sup (installed v{current})."
+            ))
+            .into_any_element(),
+        UpdatePhase::UpToDate { current } => div()
+            .text_size(px(12.5))
+            .line_height(px(18.0))
+            .text_color(t.muted)
+            .child(format!(
+                "You're running Sup v{current}, the latest macOS release."
+            ))
+            .into_any_element(),
+        UpdatePhase::Available {
+            release,
+            target_issue,
+            ..
+        } => {
+            let notes = summarize_release_notes(&release.notes);
+            let mut col = div().flex().flex_col().gap_2();
+            if notes.is_empty() {
+                col = col.child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(18.0))
+                        .text_color(t.text_secondary)
+                        .child(format!(
+                            "{} ({}) is ready to download and verify.",
+                            release.name,
+                            format_byte_size(release.zip_size)
+                        )),
+                );
+            } else {
+                let mut list = div().w_full().min_w_0().flex().flex_col().gap_1();
+                for line in notes {
+                    list = list.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_start()
+                            .gap_2()
+                            .text_size(px(12.5))
+                            .line_height(px(18.0))
+                            .text_color(t.text_secondary)
+                            .child(div().flex_none().text_color(blue).child("·"))
+                            .child(div().flex_1().min_w_0().child(line)),
+                    );
+                }
+                col = col.child(list);
+            }
+            if let Some(issue) = target_issue {
+                col = col.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .pt_1()
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(t.amber)
+                        .child(issue.clone()),
+                );
+            }
+            col.into_any_element()
+        }
+        UpdatePhase::Downloading {
+            downloaded, total, ..
+        } => {
+            let pct = if *total > 0 {
+                ((*downloaded as f64 / *total as f64) * 100.0).clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
+            let track_w = 392.0_f32;
+            let fill_w = if *total > 0 {
+                (track_w * (pct as f32 / 100.0)).clamp(6.0, track_w)
+            } else {
+                track_w * 0.25
+            };
+            let size_label = if *total > 0 {
+                format!(
+                    "{} / {}",
+                    format_byte_size(*downloaded),
+                    format_byte_size(*total)
+                )
+            } else {
+                format_byte_size(*downloaded)
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(track_w))
+                        .h(px(5.0))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(with_alpha(blue, if t.is_dark { 0.18 } else { 0.14 }))
+                        .child(div().h_full().w(px(fill_w)).rounded_full().bg(blue)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(11.5))
+                        .font_family(crate::fonts::code_font_family())
+                        .text_color(t.muted)
+                        .child(size_label)
+                        .child(format!("{:.0}%", pct)),
+                )
+                .into_any_element()
+        }
+        UpdatePhase::Verifying { status, .. } => div()
+            .text_size(px(12.5))
+            .line_height(px(18.0))
+            .text_color(t.muted)
+            .child(status.clone())
+            .into_any_element(),
+        UpdatePhase::Installing { .. } => div()
+            .text_size(px(12.5))
+            .line_height(px(18.0))
+            .text_color(t.muted)
+            .child("Replacing Sup.app and relaunching automatically…")
+            .into_any_element(),
+        UpdatePhase::Error { message, .. } => div()
+            .w_full()
+            .min_w_0()
+            .text_size(px(12.5))
+            .line_height(px(18.0))
+            .text_color(t.text_secondary)
+            .child(message.clone())
+            .into_any_element(),
+    };
+
+    let footer: AnyElement = match &um.phase {
+        UpdatePhase::Checking { .. } => div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .child(secondary_btn("upd-cancel-check", "Cancel").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.update_modal = None;
+                    cx.notify();
+                },
+            )))
+            .into_any_element(),
+        UpdatePhase::UpToDate { .. } => div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .child(primary_btn("upd-done", "Done").on_click(cx.listener(|this, _, _, cx| {
+                this.update_modal = None;
+                cx.notify();
+            })))
+            .into_any_element(),
+        UpdatePhase::Available {
+            release,
+            target_issue,
+            ..
+        } => {
+            let rel_for_open = release.html_url.clone();
+            let rel_for_install = release.clone();
+            let mut row = div().flex().items_center().justify_between().gap_2();
+            row = row.child(
+                div()
+                    .id("upd-release-notes-link")
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .text_color(t.muted)
+                    .hover(move |s| s.text_color(blue))
+                    .on_click(cx.listener(move |_, _, _, _| {
+                        crate::url_handler::open_url_in_browser(&rel_for_open, false);
+                    }))
+                    .child("Release notes ↗"),
+            );
+            let mut btns = div().flex().items_center().gap_2();
+            btns = btns.child(secondary_btn("upd-later", "Later").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.update_modal = None;
+                    cx.notify();
+                },
+            )));
+            if target_issue.is_some() {
+                let open_url = release.html_url.clone();
+                btns = btns.child(primary_btn("upd-open-gh", "Open Release").on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        crate::url_handler::open_url_in_browser(&open_url, false);
+                        this.update_modal = None;
+                        cx.notify();
+                    }),
+                ));
+            } else {
+                btns = btns.child(primary_btn("upd-install", "Download & Install").on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.start_update_install(rel_for_install.clone(), cx);
+                    }),
+                ));
+            }
+            row.child(btns).into_any_element()
+        }
+        UpdatePhase::Downloading { .. } => div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .child(secondary_btn("upd-hide", "Hide").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.update_modal = None;
+                    cx.notify();
+                },
+            )))
+            .child(secondary_btn("upd-cancel-dl", "Cancel").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.cancel_update_install(cx);
+                },
+            )))
+            .into_any_element(),
+        UpdatePhase::Verifying { .. } | UpdatePhase::Installing { .. } => div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(t.faint)
+                    .child("Verifying signature before replacing Sup.app…"),
+            )
+            .into_any_element(),
+        UpdatePhase::Error { release, .. } => {
+            let mut btns = div().flex().items_center().justify_end().gap_2();
+            btns = btns.child(secondary_btn("upd-err-close", "Close").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.update_modal = None;
+                    cx.notify();
+                },
+            )));
+            if let Some(rel) = release.clone() {
+                let url = rel.html_url.clone();
+                btns = btns.child(secondary_btn("upd-err-open", "Open Release").on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        crate::url_handler::open_url_in_browser(&url, false);
+                        this.update_modal = None;
+                        cx.notify();
+                    }),
+                ));
+                btns = btns.child(primary_btn("upd-err-retry", "Try Again").on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.start_update_install(rel.clone(), cx);
+                    }),
+                ));
+            } else {
+                btns = btns.child(primary_btn("upd-err-recheck", "Try Again").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.open_check_for_updates(cx);
+                    }),
+                ));
+            }
+            btns.into_any_element()
+        }
+    };
+
+    let card = div()
+        .id("update-modal-card")
+        .relative()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .w(px(440.0))
+        .px_6()
+        .py_5()
+        .rounded(px(22.0))
+        .shadow(modal_shadow())
+        .flex()
+        .flex_col()
+        .gap_3p5()
+        .child(squircle_surface(
+            22.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(header_icon)
+                        .child(
+                            div()
+                                .text_size(px(15.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(t.text_bright)
+                                .child(title),
+                        ),
+                )
+                .when_some(version_badge, |s, badge| {
+                    s.child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_family(crate::fonts::code_font_family())
+                            .text_color(t.muted)
+                            .child(badge),
+                    )
+                }),
+        )
+        .child(body)
+        .child(footer);
+
+    div()
+        .id("update-backdrop")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .bg(t.modal_backdrop())
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if can_dismiss_backdrop {
+                this.update_modal = None;
+                cx.notify();
+            }
+        }))
+        .child(if animate {
+            card.with_spring(
+                "update-modal-pop",
                 SpringAnimation::new(SpringConfig::new(460.0, 32.0, 1.0))
                     .to(1.0_f32)
                     .from(0.0_f32)

@@ -86,6 +86,11 @@ const DRAFT_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fi
 <circle cx="8" cy="8" r="5.5" stroke="#FFFFFF" stroke-width="1.4" stroke-dasharray="2.4 2.1" stroke-linecap="round"/>
 </svg>"##;
 
+const ARROW_UP_CIRCLE_SVG: &[u8] = br##"<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<circle cx="8" cy="8" r="5.75" stroke="#FFFFFF" stroke-width="1.35"/>
+<path d="M8 10.75V5.5M5.75 7.5L8 5.25L10.25 7.5" stroke="#FFFFFF" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"##;
+
 pub struct SupAssets;
 
 impl AssetSource for SupAssets {
@@ -109,6 +114,7 @@ impl AssetSource for SupAssets {
             "icons/arrow-left.svg" => Some(ARROW_LEFT_SVG),
             "icons/slash-key.svg" => Some(SLASH_KEY_SVG),
             "icons/draft.svg" => Some(DRAFT_SVG),
+            "icons/arrow-up-circle.svg" => Some(ARROW_UP_CIRCLE_SVG),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
@@ -134,6 +140,7 @@ impl AssetSource for SupAssets {
             "icons/arrow-left.svg".into(),
             "icons/slash-key.svg".into(),
             "icons/draft.svg".into(),
+            "icons/arrow-up-circle.svg".into(),
         ])
     }
 }
@@ -533,6 +540,15 @@ pub fn slash_key_icon(size_px: f32, color: Rgba) -> impl IntoElement {
 pub fn draft_icon(size_px: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path("icons/draft.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .text_color(color)
+}
+
+pub fn update_arrow_icon(size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path("icons/arrow-up-circle.svg")
         .w(px(size_px))
         .h(px(size_px))
         .flex_none()

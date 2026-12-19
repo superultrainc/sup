@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::assets::{
     chevron_down_icon, chevron_up_icon, comment_icon, search_icon, slash_key_icon,
-    sort_arrows_icon, spinner_icon, sup_logo_embossed, x_icon,
+    sort_arrows_icon, spinner_icon, sup_logo_embossed, update_arrow_icon, x_icon,
 };
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
@@ -1702,11 +1702,125 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
             )
     };
 
+    let blue = t.update_blue();
+    let update_pill: Option<AnyElement> = if let Some(progress_lbl) = &app.update_progress_label {
+        let lbl = progress_lbl.clone();
+        Some(
+            div()
+                .id("ftr-update-progress")
+                .cursor_pointer()
+                .h(px(21.0))
+                .px_2()
+                .rounded_full()
+                .bg(with_alpha(blue, if t.is_dark { 0.16 } else { 0.12 }))
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .hover(move |s| s.bg(with_alpha(blue, if t.is_dark { 0.24 } else { 0.18 })))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.reopen_active_update_modal(cx);
+                }))
+                .child(spinner_icon("ftr-upd-spin", 10.5, blue))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .line_height(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(blue)
+                        .child(lbl),
+                )
+                .into_any_element(),
+        )
+    } else if let Some(rel) = app.available_update.as_ref().filter(|_| !app.update_dismissed) {
+        let ver_label = format!("v{}", rel.version);
+        let rel_for_install = rel.clone();
+        let pill_bg = with_alpha(blue, if t.is_dark { 0.14 } else { 0.10 });
+        let pill_hover = with_alpha(blue, if t.is_dark { 0.22 } else { 0.16 });
+        Some(
+            div()
+                .id("ftr-update-pill")
+                .h(px(21.0))
+                .pl(px(7.0))
+                .pr(px(4.0))
+                .rounded_full()
+                .bg(pill_bg)
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .id("ftr-update-details")
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.5))
+                        .text_color(blue)
+                        .hover(move |s| s.opacity(0.85))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_update_modal_for_available(cx);
+                        }))
+                        .child(update_arrow_icon(11.0, blue))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .line_height(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(ver_label),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .text_color(with_alpha(blue, 0.50))
+                        .child("·"),
+                )
+                .child(
+                    div()
+                        .id("ftr-update-install")
+                        .cursor_pointer()
+                        .px(px(3.0))
+                        .rounded_sm()
+                        .text_size(px(11.0))
+                        .line_height(px(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(blue)
+                        .hover(move |s| s.bg(pill_hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.start_update_install(rel_for_install.clone(), cx);
+                        }))
+                        .child("Install"),
+                )
+                .child(
+                    div()
+                        .id("ftr-update-dismiss")
+                        .cursor_pointer()
+                        .size(px(15.0))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(move |s| s.bg(pill_hover))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.dismiss_available_update(cx);
+                        }))
+                        .child(x_icon(8.5, with_alpha(blue, 0.78))),
+                )
+                .into_any_element(),
+        )
+    } else {
+        None
+    };
+
     let right = div()
         .flex()
         .flex_row()
         .items_center()
         .gap_2p5()
+        .when_some(update_pill, |s, el| {
+            s.child(el)
+                .child(div().text_size(px(11.0)).text_color(t.border_strong).child("·"))
+        })
         .child(
             div()
                 .id("ftr-feedback")

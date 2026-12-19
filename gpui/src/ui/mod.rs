@@ -11,6 +11,7 @@ pub mod text_input;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -87,7 +88,7 @@ use crate::ui::diff_view::{DiffLayout, DiffRow};
 use crate::ui::modals::{
     CommentModalState, ConfirmModalState, FeedbackFocus, FeedbackModalState, FontModalState,
     FontTarget, MergeModalState, PaletteAction, PaletteState, PickerModalState, ThemeModalState,
-    allowed_merge_methods, build_palette_items,
+    UpdateModalState, UpdatePhase, allowed_merge_methods, build_palette_items,
 };
 use crate::ui::pr_view::{DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states};
 use crate::ui::text_input::{KeyOutcome, TextInputState};
@@ -166,6 +167,12 @@ pub struct SupApp {
     pub theme_modal: Option<ThemeModalState>,
     pub font_modal: Option<FontModalState>,
     pub feedback_modal: Option<FeedbackModalState>,
+    pub update_modal: Option<UpdateModalState>,
+    pub available_update: Option<crate::updater::ReleaseInfo>,
+    pub update_dismissed: bool,
+    pub update_progress_label: Option<String>,
+    pub update_active_phase: Option<UpdatePhase>,
+    pub update_cancel: Option<Arc<AtomicBool>>,
     pub sup_starred: bool,
     pub sup_starring: bool,
     pub star_bursts: Vec<star_fx::StarBurst>,
@@ -293,6 +300,12 @@ impl SupApp {
             theme_modal: None,
             font_modal: None,
             feedback_modal: None,
+            update_modal: None,
+            available_update: None,
+            update_dismissed: false,
+            update_progress_label: None,
+            update_active_phase: None,
+            update_cancel: None,
             sup_starred: false,
             sup_starring: false,
             star_bursts: Vec::new(),
@@ -356,8 +369,39 @@ impl SupApp {
                 }
                 "theme" => app.open_theme_modal(cx),
                 "font" | "fonts" => app.open_font_modal(FontTarget::Code, cx),
+                "update" => {
+                    let rel = demo_update_release();
+                    app.available_update = Some(rel.clone());
+                    app.update_modal = Some(UpdateModalState::available(
+                        crate::updater::current_app_version(),
+                        rel,
+                        None,
+                    ));
+                }
+                "update-downloading" => {
+                    let rel = demo_update_release();
+                    app.available_update = Some(rel.clone());
+                    app.update_modal = Some(UpdateModalState {
+                        phase: UpdatePhase::Downloading {
+                            release: rel,
+                            downloaded: 4_120_000,
+                            total: 6_341_971,
+                        },
+                    });
+                }
+                "update-uptodate" => {
+                    app.update_modal = Some(UpdateModalState {
+                        phase: UpdatePhase::UpToDate {
+                            current: crate::updater::current_app_version(),
+                        },
+                    });
+                }
                 _ => {}
             }
+        }
+
+        if app.demo_mode && std::env::var("SUP_DEMO_UPDATE").ok().as_deref() == Some("1") {
+            app.available_update = Some(demo_update_release());
         }
 
         if !app.demo_mode {
@@ -396,6 +440,21 @@ impl SupApp {
                 }
             })
             .detach();
+            // Quiet background update check (at most once per 24h, off UI thread, silent on errors)
+            if !crate::theme::is_screenshot_mode() && !crate::updater::is_update_check_disabled() {
+                cx.spawn(async move |this, cx| {
+                    if let Some(release) =
+                        run_blocking(crate::updater::check_background_startup).await
+                    {
+                        let _ = this.update(cx, |app, cx| {
+                            app.available_update = Some(release);
+                            app.update_dismissed = false;
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
         }
 
         app
@@ -3682,11 +3741,367 @@ impl SupApp {
             }
             PaletteAction::OpenFeedback => self.open_feedback_modal(cx),
             PaletteAction::StarSupRepo => self.star_sup_repo(cx),
+            PaletteAction::CheckForUpdates => self.open_check_for_updates(cx),
             PaletteAction::ToggleHelp => {
                 self.help_mode = !self.help_mode;
                 cx.notify();
             }
             PaletteAction::Quit => cx.quit(),
+        }
+    }
+
+    pub fn open_check_for_updates(&mut self, cx: &mut Context<Self>) {
+        self.help_mode = false;
+        self.palette = None;
+        self.theme_modal = None;
+        self.font_modal = None;
+        self.feedback_modal = None;
+        if let Some(active) = self.update_active_phase.clone() {
+            self.update_modal = Some(UpdateModalState { phase: active });
+            cx.notify();
+            return;
+        }
+        let current = crate::updater::current_app_version();
+        if self.demo_mode {
+            let rel = demo_update_release();
+            self.available_update = Some(rel.clone());
+            self.update_dismissed = false;
+            self.update_modal = Some(UpdateModalState::available(current, rel, None));
+            cx.notify();
+            return;
+        }
+        self.update_modal = Some(UpdateModalState::checking(current.clone()));
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let res = run_blocking(crate::updater::check_latest_live).await;
+            let _ = this.update(cx, |app, cx| {
+                // Respect user cancelling the check modal before the network call finished.
+                if !matches!(
+                    app.update_modal.as_ref().map(|m| &m.phase),
+                    Some(UpdatePhase::Checking { .. })
+                ) {
+                    return;
+                }
+                match res {
+                    Ok(Some(rel)) if crate::updater::is_newer_version(&rel.version, &current) => {
+                        let target_issue = crate::updater::check_current_install_target()
+                            .err()
+                            .map(|e| e.to_string());
+                        app.available_update = Some(rel.clone());
+                        app.update_dismissed = false;
+                        app.update_modal =
+                            Some(UpdateModalState::available(current, rel, target_issue));
+                    }
+                    Ok(_) => {
+                        app.available_update = None;
+                        app.update_modal = Some(UpdateModalState {
+                            phase: UpdatePhase::UpToDate { current },
+                        });
+                    }
+                    Err(e) => {
+                        app.update_modal = Some(UpdateModalState {
+                            phase: UpdatePhase::Error {
+                                message: e.to_string(),
+                                release: None,
+                            },
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_update_modal_for_available(&mut self, cx: &mut Context<Self>) {
+        if let Some(active) = self.update_active_phase.clone() {
+            self.update_modal = Some(UpdateModalState { phase: active });
+            cx.notify();
+            return;
+        }
+        let Some(rel) = self.available_update.clone() else {
+            self.open_check_for_updates(cx);
+            return;
+        };
+        let current = crate::updater::current_app_version();
+        let target_issue = if self.demo_mode {
+            None
+        } else {
+            crate::updater::check_current_install_target()
+                .err()
+                .map(|e| e.to_string())
+        };
+        self.help_mode = false;
+        self.palette = None;
+        self.update_modal = Some(UpdateModalState::available(current, rel, target_issue));
+        cx.notify();
+    }
+
+    pub fn reopen_active_update_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(active) = self.update_active_phase.clone() {
+            self.update_modal = Some(UpdateModalState { phase: active });
+            cx.notify();
+        }
+    }
+
+    pub fn dismiss_available_update(&mut self, cx: &mut Context<Self>) {
+        self.update_dismissed = true;
+        if !self.demo_mode
+            && let Some(rel) = self.available_update.clone()
+        {
+            std::thread::spawn(move || {
+                crate::updater::dismiss_update_version(
+                    &crate::updater::update_cache_path(),
+                    &rel.version,
+                );
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn cancel_update_install(&mut self, cx: &mut Context<Self>) {
+        if let Some(flag) = self.update_cancel.take() {
+            flag.store(true, AtomicOrdering::Relaxed);
+        }
+        self.update_active_phase = None;
+        self.update_progress_label = None;
+        self.update_modal = None;
+        cx.notify();
+    }
+
+    pub fn start_update_install(
+        &mut self,
+        release: crate::updater::ReleaseInfo,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(active) = self.update_active_phase.clone() {
+            self.update_modal = Some(UpdateModalState { phase: active });
+            cx.notify();
+            return;
+        }
+        let current = crate::updater::current_app_version();
+        if self.demo_mode {
+            self.update_modal = Some(UpdateModalState::available(
+                current,
+                release,
+                Some("Demo mode does not modify the installed Sup.app bundle.".to_string()),
+            ));
+            cx.notify();
+            return;
+        }
+        let target_app = match crate::updater::check_current_install_target() {
+            Ok(path) => path,
+            Err(issue) => {
+                self.update_modal = Some(UpdateModalState::available(
+                    current,
+                    release,
+                    Some(issue.to_string()),
+                ));
+                cx.notify();
+                return;
+            }
+        };
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let latest_stage: Arc<Mutex<Option<crate::updater::InstallStage>>> =
+            Arc::new(Mutex::new(None));
+
+        let init_phase = UpdatePhase::Downloading {
+            release: release.clone(),
+            downloaded: 0,
+            total: release.zip_size,
+        };
+        self.update_cancel = Some(cancel.clone());
+        self.update_active_phase = Some(init_phase.clone());
+        self.update_progress_label = Some(format!("Updating v{}…", release.version));
+        self.update_modal = Some(UpdateModalState { phase: init_phase });
+        cx.notify();
+
+        // Sync download/verification progress onto UI thread at ~16Hz while install runs.
+        let sync_done = done.clone();
+        let sync_stage = latest_stage.clone();
+        let sync_rel = release.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(60))
+                    .await;
+                if sync_done.load(AtomicOrdering::Acquire) {
+                    break;
+                }
+                let maybe_stage = sync_stage.lock().unwrap().take();
+                let Some(stage) = maybe_stage else {
+                    continue;
+                };
+                let (phase, lbl) = match stage {
+                    crate::updater::InstallStage::FetchingChecksums => (
+                        UpdatePhase::Downloading {
+                            release: sync_rel.clone(),
+                            downloaded: 0,
+                            total: sync_rel.zip_size,
+                        },
+                        format!("Updating v{}…", sync_rel.version),
+                    ),
+                    crate::updater::InstallStage::Downloading { downloaded, total } => {
+                        let pct = if total > 0 {
+                            ((downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0) as u64
+                        } else {
+                            0
+                        };
+                        (
+                            UpdatePhase::Downloading {
+                                release: sync_rel.clone(),
+                                downloaded,
+                                total,
+                            },
+                            format!("Updating {pct}%"),
+                        )
+                    }
+                    crate::updater::InstallStage::VerifyingChecksum => (
+                        UpdatePhase::Verifying {
+                            release: sync_rel.clone(),
+                            status: "Verifying SHA-256 checksum…".to_string(),
+                        },
+                        "Verifying…".to_string(),
+                    ),
+                    crate::updater::InstallStage::Unpacking => (
+                        UpdatePhase::Verifying {
+                            release: sync_rel.clone(),
+                            status: "Unpacking Sup.app…".to_string(),
+                        },
+                        "Unpacking…".to_string(),
+                    ),
+                    crate::updater::InstallStage::VerifyingSignature => (
+                        UpdatePhase::Verifying {
+                            release: sync_rel.clone(),
+                            status: "Verifying Apple Developer ID signature…".to_string(),
+                        },
+                        "Verifying…".to_string(),
+                    ),
+                    crate::updater::InstallStage::Installing => (
+                        UpdatePhase::Installing {
+                            release: sync_rel.clone(),
+                        },
+                        "Installing…".to_string(),
+                    ),
+                };
+                let ok = this.update(cx, |app, cx| {
+                    app.update_active_phase = Some(phase.clone());
+                    app.update_progress_label = Some(lbl);
+                    if app.update_modal.is_some() {
+                        app.update_modal = Some(UpdateModalState { phase });
+                    }
+                    cx.notify();
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let rel_bg = release.clone();
+        let target_bg = target_app.clone();
+        let cancel_bg = cancel.clone();
+        let stage_bg = latest_stage;
+        let done_bg = done;
+        cx.spawn(async move |this, cx| {
+            let res = run_blocking(move || {
+                let out = crate::updater::download_and_install_to_bundle(
+                    &rel_bg,
+                    &target_bg,
+                    &cancel_bg,
+                    |st| {
+                        *stage_bg.lock().unwrap() = Some(st);
+                    },
+                );
+                done_bg.store(true, AtomicOrdering::Release);
+                out
+            })
+            .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.update_active_phase = None;
+                app.update_progress_label = None;
+                app.update_cancel = None;
+                match res {
+                    Ok(()) => {
+                        if let Err(e) =
+                            crate::updater::spawn_relaunch_helper(&target_app, std::process::id())
+                        {
+                            app.update_modal = Some(UpdateModalState {
+                                phase: UpdatePhase::Error {
+                                    message: format!(
+                                        "Updated Sup.app successfully, but relaunch failed: {e}. Please reopen Sup."
+                                    ),
+                                    release: Some(release),
+                                },
+                            });
+                            cx.notify();
+                        } else {
+                            cx.quit();
+                        }
+                    }
+                    Err(e) => {
+                        if cancel.load(AtomicOrdering::Relaxed) {
+                            app.update_modal = None;
+                        } else {
+                            app.update_modal = Some(UpdateModalState {
+                                phase: UpdatePhase::Error {
+                                    message: e.to_string(),
+                                    release: Some(release),
+                                },
+                            });
+                        }
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn handle_update_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let Some(um) = self.update_modal.clone() else {
+            return;
+        };
+        match key {
+            "escape" => {
+                if !matches!(
+                    um.phase,
+                    UpdatePhase::Verifying { .. } | UpdatePhase::Installing { .. }
+                ) {
+                    self.update_modal = None;
+                    cx.notify();
+                }
+            }
+            "enter" => match um.phase {
+                UpdatePhase::UpToDate { .. } => {
+                    self.update_modal = None;
+                    cx.notify();
+                }
+                UpdatePhase::Available {
+                    release,
+                    target_issue: None,
+                    ..
+                } => {
+                    self.start_update_install(release, cx);
+                }
+                UpdatePhase::Available {
+                    release,
+                    target_issue: Some(_),
+                    ..
+                } => {
+                    crate::url_handler::open_url_in_browser(&release.html_url, false);
+                    self.update_modal = None;
+                    cx.notify();
+                }
+                _ => {}
+            },
+            _ => {}
         }
     }
 
@@ -4520,6 +4935,10 @@ impl SupApp {
             self.handle_feedback_key(event, cx);
             return;
         }
+        if self.update_modal.is_some() {
+            self.handle_update_key(event, cx);
+            return;
+        }
 
         // Ctrl+K / Cmd+K opens Command Palette when not typing in a text prompt
         let text_prompt_active = self.filter_mode
@@ -4874,6 +5293,9 @@ impl Render for SupApp {
             .on_action(cx.listener(|this, _: &crate::macos_app::StarSupRepo, _, cx| {
                 this.star_sup_repo(cx);
             }))
+            .on_action(cx.listener(|this, _: &crate::macos_app::CheckForUpdates, _, cx| {
+                this.open_check_for_updates(cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::macos_app::FocusSearch, _, cx| {
                 if let Some(tm) = this.theme_modal.as_mut() {
                     tm.search_focused = true;
@@ -5010,6 +5432,9 @@ impl Render for SupApp {
         if let Some(fm) = self.feedback_modal.clone() {
             root = root.child(modals::render_feedback_modal(self, &fm, cx));
         }
+        if let Some(um) = self.update_modal.clone() {
+            root = root.child(modals::render_update_modal(&um, cx));
+        }
 
         let global_star_samples = star_fx::active_samples(
             &self.star_bursts,
@@ -5028,6 +5453,21 @@ impl Render for SupApp {
         }
 
         root
+    }
+}
+
+fn demo_update_release() -> crate::updater::ReleaseInfo {
+    crate::updater::ReleaseInfo {
+        tag: "v0.6.0".into(),
+        version: "0.6.0".into(),
+        name: "Sup for macOS 0.6.0".into(),
+        html_url: "https://github.com/superultrainc/sup/releases/tag/v0.6.0".into(),
+        notes: "- Native macOS self-updating with SHA-256 and Developer ID verification\n- Lower idle power draw and faster diff syntax highlighting\n- Smooth 120Hz split preview transitions".into(),
+        published_at: Some(Utc::now()),
+        zip_asset_name: "Sup-0.6.0-macos-arm64.zip".into(),
+        zip_download_url: "https://github.com/superultrainc/sup/releases/download/v0.6.0/Sup-0.6.0-macos-arm64.zip".into(),
+        zip_size: 6_341_971,
+        checksums_download_url: "https://github.com/superultrainc/sup/releases/download/v0.6.0/SHA256SUMS.txt".into(),
     }
 }
 

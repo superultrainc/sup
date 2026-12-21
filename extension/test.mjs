@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -73,7 +74,41 @@ test("detects and strips sup_web=1 bypass parameter cleanly", () => {
 
 test("distinguishes external PR links from in-GitHub browsing", () => {
   assert.equal(isExternalNavigation({ referrer: "", historyLength: 1 }), true);
-  assert.equal(isExternalNavigation({ referrer: "https://linear.app/issue/1", historyLength: 1 }), true);
-  assert.equal(isExternalNavigation({ referrer: "https://github.com/superultrainc/sup/pulls", historyLength: 1 }), false);
+  assert.equal(
+    isExternalNavigation({ referrer: "https://linear.app/issue/1", historyLength: 1 }),
+    true
+  );
+  assert.equal(
+    isExternalNavigation({ referrer: "https://github.com/superultrainc/sup/pulls", historyLength: 1 }),
+    false
+  );
   assert.equal(isExternalNavigation({ referrer: "", historyLength: 5 }), false);
+});
+
+test("declarativeNetRequest regex rules intercept PRs before network and respect bypass/reserved paths", () => {
+  const bgSrc = fs.readFileSync(new URL("./background.js", import.meta.url), "utf8");
+  const extract = (name) => {
+    const m = bgSrc.match(new RegExp(`const ${name} =\\s*"([^"]+)";`));
+    assert.ok(m, `missing ${name}`);
+    return new RegExp(JSON.parse(`"${m[1]}"`));
+  };
+  const prRe = extract("PR_REGEX_FILTER");
+  const bypassRe = extract("BYPASS_REGEX_FILTER");
+  const reservedRe = extract("RESERVED_OWNER_REGEX_FILTER");
+
+  const shouldRedirect = (url) => prRe.test(url) && !bypassRe.test(url) && !reservedRe.test(url);
+
+  assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55"), true);
+  assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/files?w=1"), true);
+  assert.equal(shouldRedirect("https://www.github.com/acme/web/pull/7/changes"), true);
+  assert.equal(shouldRedirect("https://github.com/acme/web/pull/7/commits"), true);
+  assert.equal(shouldRedirect("https://github.com/acme/web/pull/7/checks"), true);
+
+  assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55?sup_web=1"), false);
+  assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/files?w=1&sup_web=1"), false);
+  assert.equal(shouldRedirect("https://github.com/orgs/superultrainc/pull/1"), false);
+  assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/edit"), false);
+  assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/conflicts"), false);
+  assert.equal(shouldRedirect("https://github.com/superultrainc/sup"), false);
+  assert.equal(shouldRedirect("https://meet.google.com/wus-yiht-wnx"), false);
 });

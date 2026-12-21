@@ -10,14 +10,15 @@ set -euo pipefail
 # Options:
 #   --app <path>              Pre-built Sup.app to sign & package (skips cargo build)
 #   --version <ver>           Version string (default: Info.plist CFBundleShortVersionString)
-#   --tag <tag>               GitHub release tag (default: gpui-v<version>)
+#   --tag <tag>               GitHub release tag (default: v<version>)
 #   --target <branch|sha>     Git target for GitHub release (default: main)
 #   --repo <owner/name>       GitHub repo (default: superultrainc/sup)
 #   --identity <name>         Codesign identity (or env SIGN_IDENTITY; required)
 #   --notary-profile <name>   xcrun notarytool keychain profile (or env NOTARY_PROFILE; required)
 #   --out-dir <dir>           Output directory for artifacts (default: ./dist)
 #   --publish                 Upload artifacts to GitHub Releases via gh
-#   --latest                  Mark GitHub release as Latest instead of prerelease
+#   --prerelease              Mark GitHub release as a prerelease (default: Latest)
+#   --latest                  Mark GitHub release as Latest (default)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_IN=""
@@ -29,7 +30,7 @@ IDENTITY="${SIGN_IDENTITY:-}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 OUT_DIR=""
 PUBLISH=0
-PRERELEASE=1
+PRERELEASE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -42,6 +43,7 @@ while [[ $# -gt 0 ]]; do
     --notary-profile) NOTARY_PROFILE="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     --publish) PUBLISH=1; shift ;;
+    --prerelease) PRERELEASE=1; shift ;;
     --latest) PRERELEASE=0; shift ;;
     -h|--help)
       sed -n '4,22p' "$0"
@@ -90,7 +92,7 @@ if [[ -z "$VERSION" ]]; then
   VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_IN/Contents/Info.plist")"
 fi
 if [[ -z "$TAG" ]]; then
-  TAG="gpui-v${VERSION}"
+  TAG="v${VERSION}"
 fi
 if [[ -z "$OUT_DIR" ]]; then
   OUT_DIR="$(pwd)/dist"
@@ -216,7 +218,7 @@ EOF
   if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     gh release upload "$TAG" "$DMG_PATH" "$ZIP_PATH" "$CHECKSUMS_PATH" --repo "$REPO" --clobber
   else
-    RELEASE_FLAGS=(--repo "$REPO" --target "$TARGET" --title "Sup for macOS ${VERSION}" --notes "$NOTES")
+    RELEASE_FLAGS=(--repo "$REPO" --target "$TARGET" --title "${TAG}" --notes "$NOTES")
     if [[ "$PRERELEASE" -eq 1 ]]; then
       RELEASE_FLAGS+=(--prerelease)
     fi

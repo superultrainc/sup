@@ -345,6 +345,138 @@ pub fn request_restore_default_browser() -> Result<String, String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Bundled browser extension installer
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrowserExtensionTarget {
+    pub bundle_id: String,
+    pub name: String,
+    pub extensions_url: &'static str,
+    pub is_firefox: bool,
+    pub is_safari: bool,
+}
+
+pub fn extensions_url_for_browser(bundle_id: &str) -> (&'static str, bool, bool) {
+    match bundle_id.to_ascii_lowercase().as_str() {
+        "org.mozilla.firefox" | "app.zen-browser.zen" => {
+            ("about:debugging#/runtime/this-firefox", true, false)
+        }
+        "com.apple.safari" => ("chrome://extensions", false, true),
+        "com.brave.browser" => ("brave://extensions", false, false),
+        "company.thebrowser.browser" => ("arc://extensions", false, false),
+        "com.microsoft.edgemac" => ("edge://extensions", false, false),
+        "com.vivaldi.vivaldi" => ("vivaldi://extensions", false, false),
+        _ => ("chrome://extensions", false, false),
+    }
+}
+
+pub fn detect_extension_browser() -> BrowserExtensionTarget {
+    let bundle_id = current_system_https_handler_bundle_id()
+        .filter(|id| !id.eq_ignore_ascii_case(SUP_BUNDLE_ID))
+        .unwrap_or_else(fallback_browser_bundle_id);
+    let name = browser_display_name(&bundle_id);
+    let (extensions_url, is_firefox, is_safari) = extensions_url_for_browser(&bundle_id);
+    BrowserExtensionTarget {
+        bundle_id,
+        name,
+        extensions_url,
+        is_firefox,
+        is_safari,
+    }
+}
+
+pub fn extension_install_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join("Library")
+        .join("Application Support")
+        .join("Sup")
+        .join("extension")
+}
+
+fn bundled_extension_source_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::NSBundle;
+        if let Some(res) = NSBundle::mainBundle().resourcePath() {
+            let candidate = PathBuf::from(res.to_string()).join("extension");
+            if candidate.join("manifest.json").is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join("../Resources/extension");
+        if sibling.join("manifest.json").is_file() {
+            return Some(sibling);
+        }
+    }
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(|p| p.join("extension"));
+    dev.filter(|p| p.join("manifest.json").is_file())
+}
+
+fn copy_extension_dir(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    const FILES: &[&str] = &[
+        "manifest.json",
+        "background.js",
+        "content.js",
+        "lib.js",
+        "redirect.html",
+        "redirect.js",
+        "popup.html",
+        "popup.css",
+        "popup.js",
+    ];
+    const ICONS: &[&str] = &["icon-16.png", "icon-32.png", "icon-48.png", "icon-128.png"];
+
+    fs::create_dir_all(dst.join("icons"))
+        .map_err(|e| format!("Could not create extension directory: {e}"))?;
+    for name in FILES {
+        let from = src.join(name);
+        if from.is_file() {
+            fs::copy(&from, dst.join(name))
+                .map_err(|e| format!("Could not copy {name}: {e}"))?;
+        }
+    }
+    for icon in ICONS {
+        let from = src.join("icons").join(icon);
+        if from.is_file() {
+            fs::copy(&from, dst.join("icons").join(icon))
+                .map_err(|e| format!("Could not copy icons/{icon}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Installs (or refreshes) the bundled Sup browser extension into
+/// `~/Library/Application Support/Sup/extension` so users can drag it into their browser.
+pub fn install_bundled_extension() -> Result<PathBuf, String> {
+    let dst = extension_install_dir();
+    if let Some(src) = bundled_extension_source_dir() {
+        copy_extension_dir(&src, &dst)?;
+        return Ok(dst);
+    }
+    if dst.join("manifest.json").is_file() {
+        return Ok(dst);
+    }
+    Err("Bundled extension files not found in Sup.app".to_string())
+}
+
+pub fn reveal_in_finder(path: &std::path::Path) {
+    let _ = Command::new("open").arg("-R").arg(path).spawn();
+}
+
+pub fn open_browser_app(bundle_id: &str) {
+    let _ = Command::new("open").args(["-b", bundle_id]).spawn();
+}
+
 #[cfg(target_os = "macos")]
 fn current_system_https_handler_bundle_id() -> Option<String> {
     use objc2_app_kit::NSWorkspace;
@@ -531,5 +663,38 @@ mod tests {
             with_browser_bypass("https://github.com/acme/sup/pull/42?sup_web=1"),
             "https://github.com/acme/sup/pull/42?sup_web=1"
         );
+    }
+
+    #[test]
+    fn test_extensions_url_for_browser_and_bundle_copy() {
+        assert_eq!(
+            extensions_url_for_browser("net.imput.helium"),
+            ("chrome://extensions", false, false)
+        );
+        assert_eq!(
+            extensions_url_for_browser("company.thebrowser.Browser"),
+            ("arc://extensions", false, false)
+        );
+        assert_eq!(
+            extensions_url_for_browser("com.brave.Browser"),
+            ("brave://extensions", false, false)
+        );
+        assert_eq!(
+            extensions_url_for_browser("org.mozilla.firefox"),
+            ("about:debugging#/runtime/this-firefox", true, false)
+        );
+        assert_eq!(
+            extensions_url_for_browser("com.apple.Safari"),
+            ("chrome://extensions", false, true)
+        );
+
+        let src = bundled_extension_source_dir().expect("repo extension/ should be found");
+        let tmp = std::env::temp_dir().join(format!("sup-ext-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        copy_extension_dir(&src, &tmp).expect("copy_extension_dir should succeed");
+        assert!(tmp.join("manifest.json").is_file());
+        assert!(tmp.join("redirect.html").is_file());
+        assert!(tmp.join("icons/icon-128.png").is_file());
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

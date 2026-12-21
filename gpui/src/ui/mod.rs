@@ -85,9 +85,9 @@ use crate::sort::{SortColumn, SortState, sort_prs};
 use crate::theme::{current_theme, set_theme_by_id};
 use crate::ui::diff_view::{DiffLayout, DiffRow};
 use crate::ui::modals::{
-    CommentModalState, ConfirmModalState, FeedbackFocus, FeedbackModalState, FontModalState,
-    FontTarget, MergeModalState, PaletteAction, PaletteState, PickerModalState, ThemeModalState,
-    allowed_merge_methods, build_palette_items,
+    CommentModalState, ConfirmModalState, ExtensionModalState, FeedbackFocus, FeedbackModalState,
+    FontModalState, FontTarget, MergeModalState, PaletteAction, PaletteState, PickerModalState,
+    ThemeModalState, allowed_merge_methods, build_palette_items,
 };
 use crate::ui::pr_view::{DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states};
 use crate::ui::text_input::{KeyOutcome, TextInputState};
@@ -166,6 +166,7 @@ pub struct SupApp {
     pub theme_modal: Option<ThemeModalState>,
     pub font_modal: Option<FontModalState>,
     pub feedback_modal: Option<FeedbackModalState>,
+    pub extension_modal: Option<ExtensionModalState>,
     pub sup_starred: bool,
     pub sup_starring: bool,
     pub star_bursts: Vec<star_fx::StarBurst>,
@@ -293,6 +294,7 @@ impl SupApp {
             theme_modal: None,
             font_modal: None,
             feedback_modal: None,
+            extension_modal: None,
             sup_starred: false,
             sup_starring: false,
             star_bursts: Vec::new(),
@@ -356,6 +358,7 @@ impl SupApp {
                 }
                 "theme" => app.open_theme_modal(cx),
                 "font" | "fonts" => app.open_font_modal(FontTarget::Code, cx),
+                "extension" => app.open_extension_modal(cx),
                 _ => {}
             }
         }
@@ -2154,6 +2157,7 @@ impl SupApp {
         self.comment_modal = None;
         self.picker_modal = None;
         self.feedback_modal = None;
+        self.extension_modal = None;
 
         match link {
             crate::url_handler::GithubLink::Pr { pr, tab } => {
@@ -2197,6 +2201,14 @@ impl SupApp {
         }
         cx.write_to_clipboard(ClipboardItem::new_string(title));
         self.action_status = Some("Copied PR title".to_string());
+        cx.notify();
+    }
+
+    pub fn open_extension_modal(&mut self, cx: &mut Context<Self>) {
+        self.help_mode = false;
+        self.palette = None;
+        self.feedback_modal = None;
+        self.extension_modal = Some(ExtensionModalState::open());
         cx.notify();
     }
 
@@ -3647,14 +3659,7 @@ impl SupApp {
                 });
                 cx.notify();
             }
-            PaletteAction::OpenBrowserExtension => {
-                crate::url_handler::open_url_in_browser(
-                    crate::url_handler::BROWSER_EXTENSION_URL,
-                    false,
-                );
-                self.action_status = Some("Opened Sup browser extension setup".to_string());
-                cx.notify();
-            }
+            PaletteAction::OpenBrowserExtension => self.open_extension_modal(cx),
             PaletteAction::RestoreDefaultBrowser => {
                 match crate::url_handler::request_restore_default_browser() {
                     Ok(name) => {
@@ -4508,6 +4513,13 @@ impl SupApp {
             self.handle_feedback_key(event, cx);
             return;
         }
+        if self.extension_modal.is_some() {
+            if key == "escape" {
+                self.extension_modal = None;
+                cx.notify();
+            }
+            return;
+        }
 
         // Ctrl+K / Cmd+K opens Command Palette when not typing in a text prompt
         let text_prompt_active = self.filter_mode
@@ -4835,12 +4847,7 @@ impl Render for SupApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::OpenBrowserExtension, _, cx| {
-                crate::url_handler::open_url_in_browser(
-                    crate::url_handler::BROWSER_EXTENSION_URL,
-                    false,
-                );
-                this.action_status = Some("Opened Sup browser extension setup".to_string());
-                cx.notify();
+                this.open_extension_modal(cx);
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::SendFeedback, _, cx| {
                 this.open_feedback_modal(cx);
@@ -4983,6 +4990,9 @@ impl Render for SupApp {
         }
         if let Some(fm) = self.feedback_modal.clone() {
             root = root.child(modals::render_feedback_modal(self, &fm, cx));
+        }
+        if let Some(em) = self.extension_modal.clone() {
+            root = root.child(modals::render_extension_modal(&em, cx));
         }
 
         let global_star_samples = star_fx::active_samples(

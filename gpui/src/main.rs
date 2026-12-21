@@ -254,6 +254,35 @@ fn main() {
                 cx.background_executor()
                     .timer(Duration::from_millis(wait_ms))
                     .await;
+                if let Ok(kind) = std::env::var("SUP_DEMO_AUTH_ERROR") {
+                    let is_device = kind == "device";
+                    let msg = match kind.as_str() {
+                        "missing" | "device" => {
+                            "gh CLI not installed — install GitHub CLI (`brew install gh`) and run `gh auth login`"
+                        }
+                        "unauth" => "not signed in to GitHub CLI — run `gh auth login`",
+                        other => other,
+                    }
+                    .to_string();
+                    let _ = handle.update(cx, |app, _win, cx| {
+                        app.prs.clear();
+                        app.filtered.clear();
+                        app.loading = false;
+                        app.refreshing = false;
+                        app.error = Some(msg);
+                        if is_device {
+                            app.device_auth = Some(ui::DeviceAuthState::Waiting {
+                                user_code: "WXYZ-4829".to_string(),
+                                verification_uri: "https://github.com/login/device".to_string(),
+                            });
+                            app.setup_copied_cmd = Some("WXYZ-4829".to_string());
+                        }
+                        cx.notify();
+                    });
+                    cx.background_executor()
+                        .timer(Duration::from_millis(80))
+                        .await;
+                }
                 if let Some(sy) = std::env::var("SUP_SCREENSHOT_SCROLL_Y")
                     .ok()
                     .and_then(|s| s.parse::<f32>().ok())

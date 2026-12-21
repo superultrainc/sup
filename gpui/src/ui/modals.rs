@@ -520,6 +520,7 @@ pub enum PaletteAction {
     RestoreDefaultBrowser,
     OpenFeedback,
     StarSupRepo,
+    SignOutGithub,
     ToggleHelp,
     Quit,
 }
@@ -996,6 +997,14 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
         shortcut: "",
         action: PaletteAction::StarSupRepo,
     });
+    if crate::github::has_oauth_token() {
+        actions.push(PaletteItem {
+            section: "Account",
+            label: "Sign out of GitHub".into(),
+            shortcut: "",
+            action: PaletteAction::SignOutGithub,
+        });
+    }
     actions.push(PaletteItem {
         section: "General",
         label: "Refresh".into(),

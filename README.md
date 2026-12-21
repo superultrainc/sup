@@ -16,17 +16,20 @@ A fast GitHub PR review client — available as a **native macOS desktop app** (
   <img alt="Sup for macOS screenshot" src="gpui-screenshot-light.png">
 </picture>
 
+[▶ Watch the 1080p60 demo video](https://github.com/superultrainc/sup/releases/download/v1.0.0/sup-demo.mp4)
+
 ## Requirements
 
-- [gh](https://cli.github.com/) CLI (authenticated via `gh auth login`). Both the macOS app and the terminal UI read your `gh` token and talk to the GitHub API directly; `gh` itself only runs for checkout and merges into repos that use a merge queue.
+- **macOS Desktop App (`Sup.app`)**: Sign in directly with GitHub in your browser (OAuth Device Flow) or reuse an existing [`gh`](https://cli.github.com/) CLI login (`gh auth login`). `gh` is only needed for local branch checkout and merge-queue merges.
+- **Terminal UI (`sup`)**: [`gh`](https://cli.github.com/) CLI authenticated via `gh auth login`.
 
 ## macOS Desktop App (`Sup.app`)
 
-A native GPU-accelerated macOS desktop app in [`gpui/`](gpui/) that shares the same `gh` auth, keybindings, and disk cache (`~/.cache/sup`) as the CLI.
+A native GPU-accelerated macOS desktop app in [`gpui/`](gpui/) that shares keybindings, auth, and disk cache (`~/.cache/sup`) with the CLI.
 
 ### Download
 
-Download the signed & notarized Apple Silicon build (`.dmg` or `.zip`) from [GitHub Releases](https://github.com/superultrainc/sup/releases), open the DMG, and drag **Sup** to **Applications**.
+Download the signed & notarized Apple Silicon build (`.dmg` or `.zip`) from [GitHub Releases](https://github.com/superultrainc/sup/releases/latest), open the DMG, and drag **Sup** to **Applications**.
 
 ### Build from source
 
@@ -45,11 +48,11 @@ cargo run --release --manifest-path gpui/Cargo.toml -- --demo
 
 ### Desktop highlights
 
-- **Fast & lightweight**: Native Rust + GPUI Metal renderer (~10 MB `.app` bundle, instant cached PR opens, background PR warming, 0% idle CPU).
+- **Fast & lightweight**: Native Rust + GPUI Metal renderer (~10 MB `.app` bundle, instant cached PR opens, background PR warming, near-0% idle CPU).
 - **Liquid Glass & 34 themes**: Dark and light themes (`⌘,` or `⌘K` → Theme), Liquid Glass / Frosted / Opaque materials, configurable UI and code fonts, and a matching dynamic macOS app icon.
 - **Side-by-side preview & full PR view**: Press `Space` for an animated preview pane or `Enter` for the full PR view — Conversation (Markdown, GFM tables, inline images + lightbox), Files changed (split/unified syntax-highlighted diffs with word-level highlights, inline review threads, file tree, binary sizes), Commits, and Checks.
 - **Full review actions**: Approve (`A`), request changes (`D`), comment (`M`), convert to draft / ready (`W`), close (`X`), merge (`m` or top-right split menu), manage reviewers (`r`), and click any PR title to copy it.
-- **Open GitHub PR links in Sup**: Enable via `Help → Open GitHub Links in Sup` (or `⌘K`) so `github.com/<owner>/<repo>/pull/<n>` links open straight in Sup while all other URLs pass through to your browser.
+- **Open GitHub PR links in Sup**: Install the bundled browser extension via `Help → Browser Extension…` (or `⌘K`) so `github.com/<owner>/<repo>/pull/<n>` links redirect straight to Sup via `sup://` before the page loads.
 - **Command Palette & Feedback**: Press `⌘K` for any action, `?` for searchable keyboard shortcuts, or click `Feedback` to file an issue directly in `superultrainc/sup`.
 
 ---

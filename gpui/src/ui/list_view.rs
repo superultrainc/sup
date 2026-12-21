@@ -10,13 +10,15 @@ use gpui::{
 };
 
 use crate::assets::{
-    chevron_down_icon, chevron_up_icon, comment_icon, search_icon, slash_key_icon,
-    sort_arrows_icon, spinner_icon, sup_logo_embossed, x_icon,
+    check_icon, chevron_down_icon, chevron_up_icon, comment_icon, copy_icon, external_icon,
+    github_icon, refresh_icon, search_icon, slash_key_icon, sort_arrows_icon, spinner_icon,
+    sup_logo_embossed, x_icon,
 };
+use crate::github::{self, GhAuthProblem};
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
 use crate::theme::{TRANSPARENT, Theme, current_theme, mix, with_alpha};
-use crate::ui::SupApp;
+use crate::ui::{DeviceAuthState, SupApp};
 use crate::ui::squircle::{
     native_pane_glass, squircle_border, squircle_fill, squircle_hover_fill, squircle_surface,
     squircle_surface_clipped,
@@ -155,18 +157,28 @@ pub fn render_list_screen(
                 ))
             });
 
+        let show_header = app
+            .error
+            .as_deref()
+            .and_then(github::classify_gh_error)
+            .is_none();
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(table_header)
+            .when(show_header, |s| s.child(table_header))
             .child(table_card)
     } else {
+        let show_header = app
+            .error
+            .as_deref()
+            .and_then(github::classify_gh_error)
+            .is_none();
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(table_header)
+            .when(show_header, |s| s.child(table_header))
             .child(table_body)
     };
 
@@ -1139,6 +1151,420 @@ fn render_table_header(
     row.into_any_element()
 }
 
+fn render_gh_setup_screen(
+    app: &SupApp,
+    _problem: GhAuthProblem,
+    t: Theme,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let primary_bg = t.blue;
+    let primary_hover = mix(t.blue, hex_white(), 0.10);
+    let sec_bg = if t.is_dark {
+        mix(t.bg, t.surface_alt, 0.42)
+    } else {
+        with_alpha(t.surface_alt, 0.92)
+    };
+    let sec_hover = if t.is_dark {
+        mix(t.bg, t.surface_hover, 0.62)
+    } else {
+        with_alpha(t.surface_hover, 0.96)
+    };
+
+    let icon_badge = div()
+        .w(px(48.0))
+        .h(px(48.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .relative()
+        .child(squircle_surface(
+            13.0,
+            if t.is_dark {
+                mix(t.bg, t.surface_alt, 0.45)
+            } else {
+                with_alpha(t.surface_alt, 0.95)
+            },
+            t.border,
+            None,
+        ))
+        .child(github_icon(24.0, t.text_bright));
+
+    let body: AnyElement = match &app.device_auth {
+        Some(DeviceAuthState::RequestingCode) => div()
+            .w_full()
+            .max_w(px(400.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .child(icon_badge)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .mt(px(4.0))
+                    .child(spinner_icon("device-auth-req-spin", 14.0, t.blue))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text)
+                            .child("Connecting to GitHub..."),
+                    ),
+            )
+            .into_any_element(),
+
+        Some(DeviceAuthState::Waiting {
+            user_code,
+            verification_uri,
+        }) => {
+            let code_for_click = user_code.clone();
+            let uri_for_click = verification_uri.clone();
+            let copied = app.setup_copied_cmd.as_deref() == Some(user_code.as_str());
+            let code_border = if copied {
+                with_alpha(t.blue, 0.65)
+            } else {
+                t.border
+            };
+
+            let mut code_row = div()
+                .id("device-code-cells")
+                .group("device-code-grp")
+                .mt(px(4.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.copy_setup_command(code_for_click.clone(), cx);
+                }));
+
+            for ch in user_code.chars() {
+                if ch == '-' {
+                    code_row = code_row.child(
+                        div()
+                            .w(px(14.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .w(px(8.0))
+                                    .h(px(2.0))
+                                    .rounded(px(1.0))
+                                    .bg(t.border_strong),
+                            ),
+                    );
+                } else {
+                    code_row = code_row.child(
+                        div()
+                            .relative()
+                            .w(px(38.0))
+                            .h(px(48.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(squircle_surface(10.0, sec_bg, code_border, None))
+                            .child(squircle_hover_fill("device-code-grp", 10.0, sec_hover))
+                            .child(
+                                div()
+                                    .font_family(crate::fonts::code_font_family())
+                                    .text_size(px(21.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_bright)
+                                    .child(ch.to_string()),
+                            ),
+                    );
+                }
+            }
+
+            let code_for_copy_btn = user_code.clone();
+            let copy_hint = div()
+                .id("device-code-copy-hint")
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.copy_setup_command(code_for_copy_btn.clone(), cx);
+                }))
+                .child(if copied {
+                    check_icon(12.0, t.blue).into_any_element()
+                } else {
+                    copy_icon(12.0, t.muted).into_any_element()
+                })
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_weight(if copied {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if copied { t.blue } else { t.muted })
+                        .child(if copied {
+                            "Copied to clipboard"
+                        } else {
+                            "Click code to copy"
+                        }),
+                );
+
+            div()
+                .w_full()
+                .max_w(px(420.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .child(icon_badge)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_size(px(16.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.text_bright)
+                                .child("Enter this code on GitHub"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(t.muted)
+                                .text_center()
+                                .line_height(px(18.0))
+                                .child("Paste this code at github.com/login/device to finish signing in."),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .child(code_row)
+                        .child(copy_hint),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .mt(px(2.0))
+                        .child(spinner_icon("device-auth-wait-spin", 12.0, t.blue))
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(t.muted)
+                                .child("Waiting for browser authorization..."),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .mt(px(4.0))
+                        .child(
+                            div()
+                                .id("device-open-browser-btn")
+                                .group("device-open-browser-grp")
+                                .relative()
+                                .h(px(34.0))
+                                .px(px(14.0))
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .cursor_pointer()
+                                .child(squircle_fill(
+                                    9.0,
+                                    primary_bg,
+                                    Some(with_alpha(hex_white(), 0.18)),
+                                ))
+                                .child(squircle_hover_fill(
+                                    "device-open-browser-grp",
+                                    9.0,
+                                    primary_hover,
+                                ))
+                                .on_click(move |_, _, _| {
+                                    crate::url_handler::open_url_in_browser(&uri_for_click, true);
+                                })
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(hex_white())
+                                        .child("Open GitHub in Browser"),
+                                )
+                                .child(external_icon(12.0, with_alpha(hex_white(), 0.85))),
+                        )
+                        .child(
+                            div()
+                                .id("device-cancel-btn")
+                                .group("device-cancel-grp")
+                                .relative()
+                                .h(px(34.0))
+                                .px(px(14.0))
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .child(squircle_surface(9.0, sec_bg, t.border, None))
+                                .child(squircle_hover_fill("device-cancel-grp", 9.0, sec_hover))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.cancel_github_device_login(cx);
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(t.text)
+                                        .child("Cancel"),
+                                ),
+                        ),
+                )
+                .into_any_element()
+        }
+
+        failed_or_idle => {
+            let err_msg = match failed_or_idle {
+                Some(DeviceAuthState::Failed(msg)) => Some(msg.clone()),
+                _ => None,
+            };
+
+            div()
+                .w_full()
+                .max_w(px(400.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .child(icon_badge)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_size(px(16.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.text_bright)
+                                .child("Sign in to GitHub"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(t.muted)
+                                .text_center()
+                                .line_height(px(18.0))
+                                .child("Connect your GitHub account in your browser to view, review, and merge pull requests."),
+                        ),
+                )
+                .when_some(err_msg, |d, msg| {
+                    d.child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(t.red)
+                            .text_center()
+                            .child(msg),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .mt(px(4.0))
+                        .child(
+                            div()
+                                .id("setup-signin-btn")
+                                .group("setup-signin-grp")
+                                .relative()
+                                .h(px(36.0))
+                                .px(px(16.0))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .cursor_pointer()
+                                .child(squircle_fill(
+                                    9.5,
+                                    primary_bg,
+                                    Some(with_alpha(hex_white(), 0.18)),
+                                ))
+                                .child(squircle_hover_fill("setup-signin-grp", 9.5, primary_hover))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.start_github_device_login(cx);
+                                }))
+                                .child(github_icon(14.5, hex_white()))
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(hex_white())
+                                        .child("Sign in with GitHub"),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("setup-gh-retry-link")
+                        .mt(px(2.0))
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .cursor_pointer()
+                        .text_size(px(11.5))
+                        .text_color(t.muted)
+                        .hover(move |s| s.text_color(t.text))
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.start_refresh(cx);
+                        }))
+                        .child(if app.refreshing {
+                            spinner_icon("setup-gh-retry-spin", 11.0, t.muted).into_any_element()
+                        } else {
+                            refresh_icon(11.0, t.muted).into_any_element()
+                        })
+                        .child(if app.refreshing {
+                            "Checking GitHub CLI..."
+                        } else {
+                            "Already signed in with gh? Retry (R)"
+                        }),
+                )
+                .into_any_element()
+        }
+    };
+
+    div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(24.0))
+        .pb(px(20.0))
+        .child(body)
+        .into_any_element()
+}
+
+fn hex_white() -> gpui::Rgba {
+    gpui::Rgba {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+    }
+}
+
 fn render_table_body(
     app: &mut SupApp,
     t: Theme,
@@ -1146,25 +1572,64 @@ fn render_table_body(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     if let Some(err) = &app.error {
+        if let Some(problem) = github::classify_gh_error(err) {
+            return render_gh_setup_screen(app, problem, t, cx);
+        }
         return div()
             .flex_1()
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_2()
+            .gap_3()
+            .px(px(24.0))
             .child(
                 div()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.red)
+                    .text_center()
                     .child(format!("Could not load pull requests: {err}")),
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .child("Press R to retry or q to quit."),
+                    .id("error-retry-btn")
+                    .group("error-retry-grp")
+                    .relative()
+                    .h(px(32.0))
+                    .px(px(14.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .child(squircle_surface(
+                        9.0,
+                        with_alpha(t.surface_alt, 0.85),
+                        t.border,
+                        None,
+                    ))
+                    .child(squircle_hover_fill(
+                        "error-retry-grp",
+                        9.0,
+                        with_alpha(t.surface_hover, 0.95),
+                    ))
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.start_refresh(cx);
+                    }))
+                    .child(refresh_icon(12.5, t.text))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text)
+                            .child("Retry"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(t.muted)
+                            .child("R"),
+                    ),
             )
             .into_any_element();
     }

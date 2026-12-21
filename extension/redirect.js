@@ -37,6 +37,7 @@
 
   let closeDisarmed = false;
   let cleanupAutoClose = null;
+  let closed = false;
 
   const disarm = () => {
     closeDisarmed = true;
@@ -48,26 +49,27 @@
 
   openWebEl.addEventListener("click", disarm);
 
+  const sendClose = () => {
+    if (closed || closeDisarmed) return;
+    closed = true;
+    if (cleanupAutoClose) {
+      cleanupAutoClose();
+      cleanupAutoClose = null;
+    }
+    try {
+      chrome.storage.local.set({ hasOpenedSupOnce: true });
+      chrome.runtime.sendMessage({ type: "close-stub-tab" });
+    } catch {
+      // Ignore if extension context invalidated.
+    }
+  };
+
   const armAutoClose = () => {
-    let armed = true;
-    const triggerClose = () => {
-      if (!armed || closeDisarmed) return;
-      armed = false;
-      cleanup();
-      setTimeout(() => {
-        try {
-          chrome.runtime.sendMessage({ type: "close-stub-tab" });
-        } catch {
-          // Ignore if extension context invalidated.
-        }
-      }, 150);
-    };
-    const onBlur = () => triggerClose();
+    const onBlur = () => setTimeout(sendClose, 60);
     const onVisibility = () => {
-      if (document.hidden) triggerClose();
+      if (document.hidden) setTimeout(sendClose, 60);
     };
     const timer = setTimeout(() => {
-      armed = false;
       cleanup();
     }, CLOSE_ARM_MS);
     const cleanup = () => {
@@ -80,16 +82,27 @@
     cleanupAutoClose = cleanup;
   };
 
-  // Delay showing the fallback card so fast handoffs close without visual flicker.
+  // Only show the fallback card if the tab stays open (e.g. first-time browser prompt or Sup not installed).
   setTimeout(() => {
-    cardEl.classList.add("visible");
-  }, 350);
+    if (!closed) {
+      cardEl.classList.add("visible");
+    }
+  }, 1500);
 
   chrome.storage.sync.get(DEFAULTS, (items) => {
     if (items && items.autoCloseTab === false) {
       disarm();
+      return;
     }
+    // After the user approves the one-time browser prompt, always close the stub tab promptly
+    // even if Sup is on another monitor and blur doesn't fire.
+    chrome.storage.local.get({ hasOpenedSupOnce: false }, (local) => {
+      if (local?.hasOpenedSupOnce && !closeDisarmed) {
+        setTimeout(sendClose, 350);
+      }
+    });
   });
+
   // Arm auto-close and dispatch sup:// immediately on tick 0 for zero delay.
   armAutoClose();
   window.location.href = supUrl;

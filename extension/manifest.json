@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Sup — Open GitHub PRs",
+  "version": "0.1.0",
+  "description": "Opens GitHub pull request links directly in the Sup desktop app instead of hijacking your default browser.",
+  "permissions": ["storage", "activeTab"],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Sup — Open GitHub PRs",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://github.com/*", "https://www.github.com/*"],
+      "js": ["lib.js", "content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "sup-pr-links@superultra.com",
+      "strict_min_version": "121.0"
+    }
+  }
+}

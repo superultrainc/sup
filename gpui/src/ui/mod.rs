@@ -62,14 +62,14 @@ fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Bl
 use chrono::Utc;
 use gpui::{
     App, ClipboardItem, Context, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, ScrollHandle, Styled, Window, div,
+    KeyDownEvent, ParentElement, Render, ScrollHandle, Styled, Subscription, Window, div,
 };
 
 use crate::cache::{
-    AUTO_REFRESH_EVERY, FOCUS_REFRESH_AFTER, HOVER_DELAY, PrCacheEntry, WARM_CONCURRENCY,
-    build_warm_queue, detail_fingerprint, load_cached_meta, load_cached_people, load_cached_prs,
-    prune_disk_caches, read_pr_disk_cache, read_pr_disk_meta, read_pr_disk_patch,
-    save_cached_meta, save_cached_people, save_cached_prs, str_hash, update_pr_disk_cache,
+    FOCUS_REFRESH_AFTER, HOVER_DELAY, PrCacheEntry, build_warm_queue, detail_fingerprint,
+    load_cached_meta, load_cached_people, load_cached_prs, prune_disk_caches, read_pr_disk_cache,
+    read_pr_disk_meta, read_pr_disk_patch, save_cached_meta, save_cached_people, save_cached_prs,
+    str_hash, update_pr_disk_cache,
 };
 use crate::demo;
 use crate::diffparse::{DiffFile, parse_unified_diff};
@@ -184,11 +184,16 @@ pub struct SupApp {
     pub prs_dirty: bool,
     pub prs_save_scheduled: bool,
     pub was_window_active: bool,
+    pub window_visible: bool,
+    pub clock_tick_gen: u64,
+    pub auto_refresh_gen: u64,
+    pub caret_idle_gen: u64,
+    _window_subs: Vec<Subscription>,
     pub pointer_active: bool,
 }
 
 impl SupApp {
-    pub fn new(cfg: LaunchConfig, cx: &mut Context<Self>) -> Self {
+    pub fn new(cfg: LaunchConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         let mut orgs = Vec::new();
         let mut current_user = String::new();
@@ -308,9 +313,25 @@ impl SupApp {
             warm_done: 0,
             prs_dirty: false,
             prs_save_scheduled: false,
-            was_window_active: true,
+            was_window_active: window.is_window_active(),
+            window_visible: window.is_visible(),
+            clock_tick_gen: 0,
+            auto_refresh_gen: 0,
+            caret_idle_gen: 0,
+            _window_subs: Vec::new(),
             pointer_active: false,
         };
+        crate::power::set_window_state(app.was_window_active, app.window_visible);
+        crate::power::note_user_input();
+        app._window_subs.push(cx.observe_window_activation(window, |this, window, cx| {
+            this.on_window_power_state_changed(window, cx);
+        }));
+        app._window_subs.push(cx.observe_window_visibility(
+            window,
+            |this, _vis, window, cx| {
+                this.on_window_power_state_changed(window, cx);
+            },
+        ));
 
         if let Some(pr) = cfg.start_pr {
             let full = app
@@ -367,18 +388,8 @@ impl SupApp {
                     prune_disk_caches();
                 })
                 .detach();
-            // Start periodic clock tick (30s) so freshness timestamps stay accurate
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_secs(30))
-                        .await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
+            // Relative timestamp tick runs only while visible so hidden/occluded windows enter App Nap.
+            app.schedule_clock_tick(cx);
             app.start_refresh(cx);
             app.schedule_hover_prefetch(cx);
             if !app.prs.is_empty() {
@@ -397,8 +408,133 @@ impl SupApp {
             })
             .detach();
         }
+        if app.active_text_input().is_some() {
+            app.schedule_caret_idle_stop(cx);
+        }
 
         app
+    }
+
+    /// Syncs macOS window activation/occlusion state with all background timers, animations,
+    /// and speculative warming so unfocused/occluded Sup drops to near-zero wakeups.
+    fn on_window_power_state_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let active_now = window.is_window_active();
+        let visible_now = window.is_visible();
+        let was_active = self.was_window_active;
+        let was_visible = self.window_visible;
+        if active_now == was_active && visible_now == was_visible {
+            return;
+        }
+        self.was_window_active = active_now;
+        self.window_visible = visible_now;
+        crate::power::set_window_state(active_now, visible_now);
+
+        if !was_visible && visible_now {
+            self.schedule_clock_tick(cx);
+            self.pump_warm(cx);
+        } else if was_visible && !visible_now {
+            // Cancel periodic timers while hidden/occluded so macOS can App Nap the process.
+            self.clock_tick_gen = self.clock_tick_gen.wrapping_add(1);
+            self.auto_refresh_gen = self.auto_refresh_gen.wrapping_add(1);
+            self.caret_idle_gen = self.caret_idle_gen.wrapping_add(1);
+        }
+
+        if !was_active && active_now {
+            crate::power::note_user_input();
+            if self.active_text_input().is_some() {
+                self.schedule_caret_idle_stop(cx);
+            }
+            if !self.demo_mode && !self.refreshing {
+                if self
+                    .last_refresh
+                    .is_some_and(|t| t.elapsed() > FOCUS_REFRESH_AFTER)
+                {
+                    self.start_refresh(cx);
+                } else {
+                    self.schedule_auto_refresh(cx);
+                }
+            }
+        } else if was_active && !active_now {
+            // Pause periodic background auto-refresh when unfocused; focus-refresh handles return.
+            self.auto_refresh_gen = self.auto_refresh_gen.wrapping_add(1);
+            self.caret_idle_gen = self.caret_idle_gen.wrapping_add(1);
+        }
+        cx.notify();
+    }
+
+    fn schedule_clock_tick(&mut self, cx: &mut Context<Self>) {
+        if self.demo_mode || !self.window_visible {
+            return;
+        }
+        self.clock_tick_gen = self.clock_tick_gen.wrapping_add(1);
+        let epoch = self.clock_tick_gen;
+        let interval = crate::power::clock_tick_interval(crate::power::current_power_profile());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(interval).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.clock_tick_gen != epoch || !app.window_visible {
+                    return;
+                }
+                cx.notify();
+                app.schedule_clock_tick(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn schedule_auto_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.demo_mode || !self.was_window_active || !self.window_visible {
+            return;
+        }
+        self.auto_refresh_gen = self.auto_refresh_gen.wrapping_add(1);
+        let epoch = self.auto_refresh_gen;
+        let interval = crate::power::auto_refresh_interval(crate::power::current_power_profile());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(interval).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.auto_refresh_gen != epoch
+                    || !app.was_window_active
+                    || !app.window_visible
+                    || app.refreshing
+                {
+                    return;
+                }
+                app.start_refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn schedule_caret_idle_stop(&mut self, cx: &mut Context<Self>) {
+        if !self.was_window_active
+            || !self.window_visible
+            || crate::theme::is_screenshot_mode()
+        {
+            return;
+        }
+        self.caret_idle_gen = self.caret_idle_gen.wrapping_add(1);
+        let epoch = self.caret_idle_gen;
+        let delay = Duration::from_secs(crate::power::CARET_BLINK_IDLE_SECS + 1);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.caret_idle_gen == epoch && crate::power::is_caret_idle() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn note_user_activity(&mut self, cx: &mut Context<Self>) {
+        let was_idle = crate::power::is_caret_idle();
+        crate::power::note_user_input();
+        if self.active_text_input().is_some() {
+            self.schedule_caret_idle_stop(cx);
+            if was_idle {
+                cx.notify();
+            }
+        }
     }
 
     pub fn row_kind(&self, pr: &PR) -> StatusKind {
@@ -552,7 +688,7 @@ impl SupApp {
     /// same smooth, interruptible continuous pathway.
     pub fn step_stage_spring(&mut self, window: &Window) -> f32 {
         let target = self.stage_target();
-        if crate::theme::is_screenshot_mode() {
+        if crate::theme::is_screenshot_mode() || !window.is_visible() {
             self.stage_progress = target;
             self.stage_velocity = 0.0;
             self.stage_last_tick = None;
@@ -693,6 +829,7 @@ impl SupApp {
             self.filter_input.move_to_end();
         }
         self.filter_mode = true;
+        self.note_user_activity(cx);
         cx.notify();
     }
 
@@ -1426,19 +1563,32 @@ impl SupApp {
         }
     }
 
-    /// Queues every listed PR for background warm-up, nearest cursor first (up to `WARM_CONCURRENCY` in flight).
+    /// Queues nearby PRs for background warm-up, throttled by power source and paused while hidden.
     pub fn enqueue_warm(&mut self, cx: &mut Context<Self>) {
-        if self.demo_mode || self.prs.is_empty() {
+        if self.demo_mode || self.prs.is_empty() || !self.window_visible {
+            return;
+        }
+        let (concurrency, max_prs) =
+            crate::power::warm_budget(crate::power::current_power_profile());
+        if concurrency == 0 || max_prs == 0 {
+            self.warm_queue.clear();
+            self.warm_total = 0;
+            self.warm_done = 0;
             return;
         }
         self.warm_queue = build_warm_queue(&self.prs, &self.filtered, self.cursor);
+        self.warm_queue.truncate(max_prs);
         self.warm_total = self.warm_queue.len();
         self.warm_done = 0;
         self.pump_warm(cx);
     }
 
     pub fn pump_warm(&mut self, cx: &mut Context<Self>) {
-        while self.warm_in_flight < WARM_CONCURRENCY {
+        if !self.window_visible {
+            return;
+        }
+        let (concurrency, _) = crate::power::warm_budget(crate::power::current_power_profile());
+        while self.warm_in_flight < concurrency {
             let Some(pr) = self.warm_queue.pop_front() else {
                 break;
             };
@@ -2336,7 +2486,7 @@ impl SupApp {
     }
 
     fn step_star_bursts(&mut self, window: &mut Window) {
-        if crate::theme::is_screenshot_mode() {
+        if crate::theme::is_screenshot_mode() || !window.is_visible() {
             self.star_bursts.clear();
             return;
         }
@@ -2618,16 +2768,8 @@ impl SupApp {
                     app.mark_prs_dirty(cx);
                     app.enqueue_warm(cx);
                 }
-                // Schedule auto-refresh in 2 minutes if no newer refresh started
-                cx.spawn(async move |this2, cx| {
-                    cx.background_executor().timer(AUTO_REFRESH_EVERY).await;
-                    let _ = this2.update(cx, |a, cx| {
-                        if a.refresh_id == rid && !a.refreshing {
-                            a.start_refresh(cx);
-                        }
-                    });
-                })
-                .detach();
+                // Schedule next auto-refresh only while actively focused & visible (scaled by battery/LPM).
+                app.schedule_auto_refresh(cx);
                 cx.notify();
             });
         })
@@ -3003,6 +3145,7 @@ impl SupApp {
     pub fn open_palette(&mut self, cx: &mut Context<Self>) {
         self.help_mode = false;
         self.palette = Some(PaletteState::default());
+        self.note_user_activity(cx);
         cx.notify();
     }
 
@@ -4435,6 +4578,7 @@ impl SupApp {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
         let key_char = event.keystroke.key_char.as_deref();
+        self.note_user_activity(cx);
 
         if mods.control && key == "c" {
             cx.quit();
@@ -4761,23 +4905,15 @@ impl Render for SupApp {
         for img in crate::assets::drain_dropped_logo_images() {
             let _ = window.drop_image(img);
         }
-        if !self.focus_handle.is_focused(window) {
+        let active_now = window.is_window_active();
+        if active_now && !self.focus_handle.is_focused(window) {
             window.focus(&self.focus_handle, cx);
         }
-
-        // Focus refresh: if the window regained activation after > 30s, quietly refresh
-        let active_now = window.is_window_active();
-        if active_now
-            && !self.was_window_active
-            && !self.demo_mode
-            && !self.refreshing
-            && self
-                .last_refresh
-                .is_some_and(|t| t.elapsed() > FOCUS_REFRESH_AFTER)
-        {
-            self.start_refresh(cx);
+        // Keep power/visibility flags synced even if an OS state change precedes observer delivery.
+        let visible_now = window.is_visible();
+        if active_now != self.was_window_active || visible_now != self.window_visible {
+            self.on_window_power_state_changed(window, cx);
         }
-        self.was_window_active = active_now;
 
         let stage = self.step_stage_spring(window);
         self.step_star_bursts(window);
@@ -4944,6 +5080,7 @@ impl Render for SupApp {
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.note_user_activity(cx);
                 if this.filter_mode {
                     this.filter_mode = false;
                     cx.notify();

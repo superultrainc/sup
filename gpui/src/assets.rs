@@ -348,9 +348,25 @@ pub fn spinner_icon(id: impl AsRef<str>, size_px: f32, color: Rgba) -> impl Into
 
     let dot_sz = (size_px * 0.19).max(1.8);
     let gap = (size_px * 0.08).max(1.0);
-    let animate = !crate::theme::is_screenshot_mode();
+    let build_dots = move |mut container: gpui::Div, step: usize| {
+        for row_rings in GRID {
+            let mut row_el = div().flex().flex_row().items_center().gap(px(gap));
+            for ring_idx in row_rings {
+                row_el = row_el.child(
+                    div()
+                        .w(px(dot_sz))
+                        .h(px(dot_sz))
+                        .rounded(px(0.5))
+                        .bg(color)
+                        .opacity(if step == ring_idx { 0.0 } else { 1.0 }),
+                );
+            }
+            container = container.child(row_el);
+        }
+        container
+    };
 
-    let mut container = div()
+    let base = div()
         .flex_none()
         .flex()
         .flex_col()
@@ -358,35 +374,23 @@ pub fn spinner_icon(id: impl AsRef<str>, size_px: f32, color: Rgba) -> impl Into
         .justify_center()
         .gap(px(gap));
 
-    for (r, row_rings) in GRID.iter().enumerate() {
-        let mut row_el = div().flex().flex_row().items_center().gap(px(gap));
-        for (c, &ring_idx) in row_rings.iter().enumerate() {
-            let dot_id = SharedString::from(format!("{id}-d-{r}-{c}"));
-            let dot = div()
-                .w(px(dot_sz))
-                .h(px(dot_sz))
-                .rounded(px(0.5))
-                .bg(color);
-            if animate {
-                row_el = row_el.child(dot.with_animation(
-                    dot_id,
-                    Animation::new(Duration::from_millis(640))
-                        .repeat_synced()
-                        .with_steps(8),
-                    move |this, delta| {
-                        let step = ((delta * 8.0 + 0.01).floor() as usize) % 8;
-                        this.opacity(if step == ring_idx { 0.0 } else { 1.0 })
-                    },
-                ));
-            } else {
-                // Static preview frame matches the classic 7-of-8 Braille glyph
-                row_el = row_el.child(dot.opacity(if ring_idx == 7 { 0.0 } else { 1.0 }));
-            }
-        }
-        container = container.child(row_el);
+    // Single animation per spinner (instead of 8 per-dot timers), paused when window is hidden.
+    if crate::power::should_animate_spinner() {
+        base.with_animation(
+            SharedString::from(id.to_string()),
+            Animation::new(Duration::from_millis(640))
+                .repeat_synced()
+                .with_steps(8),
+            move |container, delta| {
+                let step = ((delta * 8.0 + 0.01).floor() as usize) % 8;
+                build_dots(container, step)
+            },
+        )
+        .into_any_element()
+    } else {
+        // Static preview frame matches the classic 7-of-8 Braille glyph
+        build_dots(base, 7).into_any_element()
     }
-
-    container
 }
 
 pub fn search_icon(size_px: f32, color: Rgba) -> impl IntoElement {

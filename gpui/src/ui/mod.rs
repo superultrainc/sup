@@ -3647,18 +3647,12 @@ impl SupApp {
                 });
                 cx.notify();
             }
-            PaletteAction::EnableGithubLinks => {
-                match crate::url_handler::request_enable_github_link_interception() {
-                    Ok(()) => {
-                        let browser = crate::url_handler::fallback_browser_name();
-                        self.action_status = Some(format!(
-                            "Confirm macOS prompt to open GitHub PRs in Sup (other links → {browser})"
-                        ));
-                    }
-                    Err(e) => {
-                        self.action_status = Some(e);
-                    }
-                }
+            PaletteAction::OpenBrowserExtension => {
+                crate::url_handler::open_url_in_browser(
+                    crate::url_handler::BROWSER_EXTENSION_URL,
+                    false,
+                );
+                self.action_status = Some("Opened Sup browser extension setup".to_string());
                 cx.notify();
             }
             PaletteAction::RestoreDefaultBrowser => {
@@ -3672,12 +3666,6 @@ impl SupApp {
                         self.action_status = Some(e);
                     }
                 }
-                cx.notify();
-            }
-            PaletteAction::SetFallbackBrowser(bid) => {
-                crate::url_handler::set_fallback_browser(&bid);
-                let name = crate::url_handler::browser_display_name(&bid);
-                self.action_status = Some(format!("Fallback browser: {name}"));
                 cx.notify();
             }
             PaletteAction::OpenFeedback => self.open_feedback_modal(cx),
@@ -4846,26 +4834,12 @@ impl Render for SupApp {
                     this.open_font_modal(FontTarget::Code, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::EnableGithubLinks, _, cx| {
-                if crate::url_handler::is_sup_default_browser() {
-                    if let Ok(name) = crate::url_handler::request_restore_default_browser() {
-                        this.action_status = Some(format!(
-                            "Confirm macOS prompt to restore {name} as default browser"
-                        ));
-                    }
-                } else {
-                    match crate::url_handler::request_enable_github_link_interception() {
-                        Ok(()) => {
-                            let browser = crate::url_handler::fallback_browser_name();
-                            this.action_status = Some(format!(
-                                "Confirm macOS prompt to open GitHub PRs in Sup (other links → {browser})"
-                            ));
-                        }
-                        Err(e) => {
-                            this.action_status = Some(e);
-                        }
-                    }
-                }
+            .on_action(cx.listener(|this, _: &crate::macos_app::OpenBrowserExtension, _, cx| {
+                crate::url_handler::open_url_in_browser(
+                    crate::url_handler::BROWSER_EXTENSION_URL,
+                    false,
+                );
+                this.action_status = Some("Opened Sup browser extension setup".to_string());
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::SendFeedback, _, cx| {

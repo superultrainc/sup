@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sup</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon-32.png" alt="Sup" width="20" height="20" class="icon" />
+        <span class="title">Sup</span>
+      </div>
+      <span id="status-badge" class="status">Active</span>
+    </header>
+
+    <button id="open-current" class="primary-btn" type="button" hidden>
+      Open PR in Sup
+    </button>
+
+    <main class="controls">
+      <label class="row">
+        <span class="label-group">
+          <span class="label">Open PR links in Sup</span>
+          <span class="hint">Slack, Calendar, Mail, Terminal</span>
+        </span>
+        <input id="opt-enabled" type="checkbox" class="toggle" />
+      </label>
+
+      <label class="row">
+        <span class="label-group">
+          <span class="label">Close redirected tab</span>
+          <span class="hint">After Sup takes focus</span>
+        </span>
+        <input id="opt-autoclose" type="checkbox" class="toggle" />
+      </label>
+
+      <label class="row">
+        <span class="label-group">
+          <span class="label">Redirect clicks inside GitHub</span>
+          <span class="hint">Otherwise shows an “Open in Sup” button</span>
+        </span>
+        <input id="opt-ingithub" type="checkbox" class="toggle" />
+      </label>
+    </main>
+
+    <script src="lib.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

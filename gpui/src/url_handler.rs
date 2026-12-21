@@ -1,5 +1,6 @@
-//! System-wide GitHub PR URL parsing, macOS default-browser routing, fallback browser
-//! persistence (`~/.cache/sup/browser-bundle-id`), and cold/warm launch URL dispatch.
+//! `sup://` deep-link parsing, cold/warm launch URL dispatch, browser-bypass parameter
+//! injection (`?sup_web=1`), and legacy default-browser restoration for users upgrading
+//! from older builds that registered `http`/`https`.
 
 use std::fs;
 use std::path::PathBuf;
@@ -11,6 +12,7 @@ use crate::model::{Owner, PR, Repository};
 use crate::ui::pr_view::PrTab;
 
 pub const SUP_BUNDLE_ID: &str = "com.superultra.sup";
+pub const BROWSER_EXTENSION_URL: &str = "https://github.com/superultrainc/sup/tree/main/extension";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum GithubLink {
@@ -18,16 +20,36 @@ pub enum GithubLink {
     PrList { repo_filter: Option<String> },
 }
 
-/// Parses a GitHub PR URL (or `sup://` deep link) into a `GithubLink` that Sup handles natively.
-/// Returns `None` for non-PR GitHub URLs (issues, files, actions, settings) and all other websites
-/// so they seamlessly forward to the user's real browser.
+/// Parses a `sup://` deep link or GitHub PR URL into a `GithubLink` that Sup handles natively.
+/// Supported forms:
+/// - `sup://github.com/<owner>/<repo>/pull/<n>[/files|/changes|/commits|/checks]`
+/// - `sup://<owner>/<repo>/pull/<n>[/files|/changes|/commits|/checks]`
+/// - `sup://open?url=<percent-encoded github url>`
+/// - `https://github.com/<owner>/<repo>/pull/<n>[/files|/changes|/commits|/checks]`
 pub fn parse_github_link(raw_url: &str) -> Option<GithubLink> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() {
         return None;
     }
 
-    // Strip query string and #fragment first
+    // Handle `sup://open?url=...` before stripping query params.
+    if let Some(rest) = strip_scheme_ci(trimmed, "sup://")
+        && let Some((head, query_and_frag)) = rest.split_once('?')
+        && head.trim_end_matches('/').eq_ignore_ascii_case("open")
+    {
+        let query = query_and_frag.split('#').next().unwrap_or(query_and_frag);
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=')
+                && k.eq_ignore_ascii_case("url")
+            {
+                let decoded = percent_decode(v);
+                return parse_github_link(&decoded);
+            }
+        }
+        return None;
+    }
+
+    // Strip query string and #fragment
     let without_frag = trimmed.split('#').next().unwrap_or(trimmed);
     let clean = without_frag
         .split('?')
@@ -35,7 +57,7 @@ pub fn parse_github_link(raw_url: &str) -> Option<GithubLink> {
         .unwrap_or(without_frag)
         .trim_end_matches('/');
 
-    // Support custom `sup://` scheme (e.g. `sup://owner/repo/pull/123` or `sup://github.com/owner/repo/pull/123`)
+    // Custom `sup://` scheme (e.g. `sup://owner/repo/pull/123` or `sup://github.com/owner/repo/pull/123`)
     if let Some(rest) = strip_scheme_ci(clean, "sup://") {
         let rest = rest
             .strip_prefix("github.com/")
@@ -61,11 +83,56 @@ pub fn parse_github_link(raw_url: &str) -> Option<GithubLink> {
     parse_github_path(path)
 }
 
+/// Appends `sup_web=1` to GitHub PR URLs opened *from* Sup so the browser extension
+/// leaves them in the browser instead of bouncing them right back to `sup://`.
+pub fn with_browser_bypass(url: &str) -> String {
+    if parse_github_link(url).is_none() || url.contains("sup_web=1") {
+        return url.to_string();
+    }
+    let (before_frag, frag) = match url.split_once('#') {
+        Some((b, f)) => (b, Some(f)),
+        None => (url, None),
+    };
+    let sep = if before_frag.contains('?') { '&' } else { '?' };
+    match frag {
+        Some(f) => format!("{before_frag}{sep}sup_web=1#{f}"),
+        None => format!("{before_frag}{sep}sup_web=1"),
+    }
+}
+
 fn strip_scheme_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
         Some(&s[prefix.len()..])
     } else {
         None
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -169,7 +236,7 @@ pub fn take_pending_links() -> Vec<GithubLink> {
 }
 
 // ---------------------------------------------------------------------------
-// Fallback browser detection, persistence, and macOS default-handler routing
+// Browser launching + legacy default-browser restoration
 // ---------------------------------------------------------------------------
 
 fn browser_pref_path() -> PathBuf {
@@ -181,28 +248,6 @@ fn load_saved_browser_id() -> Option<String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(SUP_BUNDLE_ID))
-}
-
-pub fn set_fallback_browser(bundle_id: &str) {
-    let id = bundle_id.trim();
-    if id.is_empty() || id.eq_ignore_ascii_case(SUP_BUNDLE_ID) {
-        return;
-    }
-    let path = browser_pref_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(path, id);
-}
-
-/// Checks macOS's current default `https` handler; if it's a real browser (not Sup),
-/// remembers it in `~/.cache/sup/browser-bundle-id` so Sup knows where to forward non-PR links.
-pub fn remember_current_browser() {
-    if let Some(cur) = current_system_https_handler_bundle_id()
-        && !cur.eq_ignore_ascii_case(SUP_BUNDLE_ID)
-    {
-        set_fallback_browser(&cur);
-    }
 }
 
 pub fn is_sup_default_browser() -> bool {
@@ -239,7 +284,8 @@ pub fn browser_display_name(bundle_id: &str) -> String {
     bundle_id.rsplit('.').next().unwrap_or(bundle_id).to_string()
 }
 
-/// Returns the bundle ID of the user's real browser (never Sup).
+/// Returns the bundle ID of a real browser (never Sup), used only if Sup is still
+/// set as the system default browser from an older build.
 pub fn fallback_browser_bundle_id() -> String {
     if let Some(saved) = load_saved_browser_id()
         && is_bundle_installed(&saved)
@@ -263,56 +309,25 @@ pub fn fallback_browser_name() -> String {
     browser_display_name(&fallback_browser_bundle_id())
 }
 
-/// Lists installed real browsers on this Mac (excluding Sup) for the Command Palette selector.
-pub fn installed_browsers() -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    let saved = load_saved_browser_id();
-    if let Some(ref s) = saved
-        && is_bundle_installed(s)
-        && !KNOWN_BROWSERS
-            .iter()
-            .any(|(id, _)| id.eq_ignore_ascii_case(s))
-    {
-        out.push((s.clone(), browser_display_name(s)));
-    }
-    for (id, name) in KNOWN_BROWSERS {
-        if is_bundle_installed(id) {
-            out.push(((*id).to_string(), (*name).to_string()));
-        }
-    }
-    out
-}
-
-/// Opens `url` directly in the user's real browser (`open -b <bundle_id>`) so it NEVER loops
-/// back into Sup even when Sup is the system default `http`/`https` handler.
+/// Opens `url` in the user's browser, adding `?sup_web=1` to GitHub PR URLs so the
+/// browser extension leaves them in the browser rather than bouncing back into Sup.
 pub fn open_url_in_browser(url: &str, background: bool) {
-    let browser_id = fallback_browser_bundle_id();
+    let target = with_browser_bypass(url);
     let mut cmd = Command::new("open");
     if background {
         cmd.arg("-g");
     }
-    cmd.args(["-b", &browser_id, url]);
+    if is_sup_default_browser() {
+        let browser_id = fallback_browser_bundle_id();
+        cmd.args(["-b", &browser_id, &target]);
+    } else {
+        cmd.arg(&target);
+    }
     let _ = cmd.spawn();
 }
 
-/// Asks macOS to set Sup.app as the default `http`/`https` handler (triggers macOS's standard
-/// user-consent confirmation dialog). Always saves the current real browser first!
-pub fn request_enable_github_link_interception() -> Result<(), String> {
-    remember_current_browser();
-    #[cfg(target_os = "macos")]
-    {
-        let app_url = sup_app_bundle_url()
-            .ok_or_else(|| "Run Sup from /Applications/Sup.app to enable system link handling".to_string())?;
-        set_default_handler_for_scheme(&app_url, "http");
-        Ok(())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Err("Only supported on macOS".to_string())
-    }
-}
-
-/// Asks macOS to restore the user's saved real browser as the default `http`/`https` handler.
+/// Restores the user's saved real browser as the macOS default `http`/`https` handler
+/// for users upgrading from older Sup builds that registered `http`/`https`.
 pub fn request_restore_default_browser() -> Result<String, String> {
     let browser_id = fallback_browser_bundle_id();
     let name = browser_display_name(&browser_id);
@@ -396,22 +411,6 @@ fn app_name_for_bundle_id(bundle_id: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn sup_app_bundle_url() -> Option<objc2::rc::Retained<objc2_foundation::NSURL>> {
-    use objc2_foundation::{NSBundle, NSString, NSURL};
-
-    let main_bundle = NSBundle::mainBundle();
-    let path = main_bundle.bundlePath().to_string();
-    if path.ends_with(".app") {
-        return Some(NSURL::fileURLWithPath(&NSString::from_str(&path)));
-    }
-    let apps_path = "/Applications/Sup.app";
-    if std::path::Path::new(apps_path).exists() {
-        return Some(NSURL::fileURLWithPath(&NSString::from_str(apps_path)));
-    }
-    app_url_for_bundle_id(SUP_BUNDLE_ID)
-}
-
-#[cfg(target_os = "macos")]
 fn set_default_handler_for_scheme(app_url: &objc2_foundation::NSURL, scheme: &str) {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
@@ -475,6 +474,18 @@ mod tests {
             GithubLink::Pr { tab: PrTab::Files, .. }
         ));
 
+        let sup_open_query = parse_github_link(
+            "sup://open?url=https%3A%2F%2Fgithub.com%2Facme%2Fsup%2Fpull%2F51%2Fcommits",
+        )
+        .expect("sup://open?url=... should work");
+        assert!(matches!(
+            sup_open_query,
+            GithubLink::Pr {
+                tab: PrTab::Commits,
+                ..
+            }
+        ));
+
         let repo_pulls =
             parse_github_link("https://github.com/acme/desktop/pulls")
                 .expect("should parse /pulls");
@@ -498,5 +509,27 @@ mod tests {
         assert!(parse_github_link("https://github.com/acme/sup/blob/main/README.md").is_none());
         assert!(parse_github_link("https://github.com/settings/profile").is_none());
         assert!(parse_github_link("https://github.com/acme/sup/pull/51/conflicts").is_none());
+    }
+
+    #[test]
+    fn test_with_browser_bypass() {
+        assert_eq!(
+            with_browser_bypass("https://github.com/acme/sup/pull/42"),
+            "https://github.com/acme/sup/pull/42?sup_web=1"
+        );
+        assert_eq!(
+            with_browser_bypass("https://github.com/acme/sup/pull/42/files?w=1#diff-1"),
+            "https://github.com/acme/sup/pull/42/files?w=1&sup_web=1#diff-1"
+        );
+        // Non-PR URLs are left untouched
+        assert_eq!(
+            with_browser_bypass("https://github.com/superultrainc/sup"),
+            "https://github.com/superultrainc/sup"
+        );
+        // Idempotent
+        assert_eq!(
+            with_browser_bypass("https://github.com/acme/sup/pull/42?sup_web=1"),
+            "https://github.com/acme/sup/pull/42?sup_web=1"
+        );
     }
 }

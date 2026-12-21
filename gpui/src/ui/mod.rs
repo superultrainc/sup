@@ -105,6 +105,16 @@ pub struct LaunchConfig {
     pub initial_modal: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub enum DeviceAuthState {
+    RequestingCode,
+    Waiting {
+        user_code: String,
+        verification_uri: String,
+    },
+    Failed(String),
+}
+
 pub struct SupApp {
     pub focus_handle: FocusHandle,
     pub demo_mode: bool,
@@ -128,6 +138,9 @@ pub struct SupApp {
     pub refresh_id: u64,
     pub last_refresh: Option<Instant>,
     pub error: Option<String>,
+    pub setup_copied_cmd: Option<String>,
+    pub device_auth: Option<DeviceAuthState>,
+    pub device_auth_session: u64,
     pub action_status: Option<String>,
     pub help_mode: bool,
     pub help_input: TextInputState,
@@ -265,6 +278,9 @@ impl SupApp {
             refresh_id: 0,
             last_refresh,
             error: None,
+            setup_copied_cmd: None,
+            device_auth: None,
+            device_auth_session: 0,
             action_status: None,
             help_mode: false,
             help_input: TextInputState::single_line(),
@@ -2362,6 +2378,171 @@ impl SupApp {
         cx.notify();
     }
 
+    pub fn copy_setup_command(&mut self, cmd: impl Into<String>, cx: &mut Context<Self>) {
+        let cmd = cmd.into();
+        cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
+        self.setup_copied_cmd = Some(cmd.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1600))
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.setup_copied_cmd.as_deref() == Some(cmd.as_str()) {
+                    app.setup_copied_cmd = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn start_github_device_login(&mut self, cx: &mut Context<Self>) {
+        self.device_auth_session = self.device_auth_session.wrapping_add(1);
+        let session = self.device_auth_session;
+        self.device_auth = Some(DeviceAuthState::RequestingCode);
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let start = match run_blocking(github::start_device_flow).await {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.device_auth_session == session {
+                            app.device_auth = Some(DeviceAuthState::Failed(e.to_string()));
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
+            };
+
+            let code_for_ui = start.user_code.clone();
+            let uri_for_ui = start.verification_uri.clone();
+            let uri_to_open = start.verification_uri.clone();
+            let code_to_copy = start.user_code.clone();
+            let still_active = this
+                .update(cx, |app, cx| {
+                    if app.device_auth_session != session {
+                        return false;
+                    }
+                    app.copy_setup_command(code_to_copy, cx);
+                    crate::url_handler::open_url_in_browser(&uri_to_open, true);
+                    app.device_auth = Some(DeviceAuthState::Waiting {
+                        user_code: code_for_ui,
+                        verification_uri: uri_for_ui,
+                    });
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !still_active {
+                return;
+            }
+
+            let deadline = Instant::now() + Duration::from_secs(start.expires_in);
+            let mut interval_secs = start.interval.max(5);
+            let device_code = start.device_code;
+
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(interval_secs))
+                    .await;
+
+                let active = this
+                    .update(cx, |app, _| app.device_auth_session == session)
+                    .unwrap_or(false);
+                if !active {
+                    return;
+                }
+                if Instant::now() >= deadline {
+                    let _ = this.update(cx, |app, cx| {
+                        if app.device_auth_session == session {
+                            app.device_auth = Some(DeviceAuthState::Failed(
+                                "Code expired — click Sign in to request a new one.".to_string(),
+                            ));
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
+
+                let code_clone = device_code.clone();
+                let poll = run_blocking(move || github::poll_device_flow(&code_clone)).await;
+                match poll {
+                    github::DevicePollResult::Pending => {}
+                    github::DevicePollResult::SlowDown(next_iv) => {
+                        interval_secs = next_iv.max(interval_secs + 5);
+                    }
+                    github::DevicePollResult::Authorized(_) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.device_auth_session == session {
+                                app.device_auth = None;
+                                app.error = None;
+                                app.action_status = Some("Signed in to GitHub".to_string());
+                                app.start_refresh(cx);
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                    github::DevicePollResult::Expired => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.device_auth_session == session {
+                                app.device_auth = Some(DeviceAuthState::Failed(
+                                    "Code expired — click Sign in to request a new one.".to_string(),
+                                ));
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                    github::DevicePollResult::Denied => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.device_auth_session == session {
+                                app.device_auth = None;
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                    github::DevicePollResult::Error(msg) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.device_auth_session == session {
+                                app.device_auth = Some(DeviceAuthState::Failed(msg));
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn cancel_github_device_login(&mut self, cx: &mut Context<Self>) {
+        self.device_auth_session = self.device_auth_session.wrapping_add(1);
+        self.device_auth = None;
+        cx.notify();
+    }
+
+    pub fn sign_out_github(&mut self, cx: &mut Context<Self>) {
+        self.device_auth_session = self.device_auth_session.wrapping_add(1);
+        self.device_auth = None;
+        github::sign_out_oauth();
+        self.prs.clear();
+        self.filtered.clear();
+        self.detail = None;
+        self.detail_open = false;
+        self.preview_on = false;
+        self.loading = false;
+        self.refreshing = false;
+        self.error = Some("not signed in to GitHub — sign in to continue".to_string());
+        self.action_status = Some("Signed out of GitHub".to_string());
+        cx.notify();
+    }
+
     pub fn open_feedback_modal(&mut self, cx: &mut Context<Self>) {
         self.help_mode = false;
         self.palette = None;
@@ -3818,6 +3999,7 @@ impl SupApp {
             }
             PaletteAction::OpenFeedback => self.open_feedback_modal(cx),
             PaletteAction::StarSupRepo => self.star_sup_repo(cx),
+            PaletteAction::SignOutGithub => self.sign_out_github(cx),
             PaletteAction::ToggleHelp => {
                 self.help_mode = !self.help_mode;
                 cx.notify();

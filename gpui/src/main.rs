@@ -200,7 +200,6 @@ fn main() {
         fonts::init_fonts(cx);
         let mut launch_cfg = cfg;
         if interactive {
-            url_handler::remember_current_browser();
             app_icon::init_app_icon();
             macos_app::setup_native_app(launch_cfg.clone(), cx);
             macos_app::register_url_dispatcher(cx.to_async(), launch_cfg.clone());

@@ -516,9 +516,8 @@ pub enum PaletteAction {
     SelectTheme(&'static str),
     SelectMaterial(&'static str),
     ToggleMatchIconTheme,
-    EnableGithubLinks,
+    OpenBrowserExtension,
     RestoreDefaultBrowser,
-    SetFallbackBrowser(String),
     OpenFeedback,
     StarSupRepo,
     ToggleHelp,
@@ -711,8 +710,6 @@ pub struct PaletteState {
     pub cursor: usize,
     pub is_default_browser: bool,
     pub fallback_browser_name: String,
-    pub fallback_browser_id: String,
-    pub installed_browsers: Vec<(String, String)>,
 }
 
 impl PaletteState {
@@ -722,8 +719,6 @@ impl PaletteState {
             cursor: 0,
             is_default_browser: crate::url_handler::is_sup_default_browser(),
             fallback_browser_name: crate::url_handler::fallback_browser_name(),
-            fallback_browser_id: crate::url_handler::fallback_browser_bundle_id(),
-            installed_browsers: crate::url_handler::installed_browsers(),
         }
     }
 }
@@ -963,48 +958,28 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             });
         }
     }
-    let (is_def_browser, fallback_name, installed_browsers): (
-        bool,
-        String,
-        Vec<(String, String)>,
-    ) = if let Some(pal) = app.palette.as_ref() {
-        (
-            pal.is_default_browser,
-            pal.fallback_browser_name.clone(),
-            pal.installed_browsers.clone(),
-        )
+    let (is_def_browser, fallback_name): (bool, String) = if let Some(pal) = app.palette.as_ref() {
+        (pal.is_default_browser, pal.fallback_browser_name.clone())
     } else {
         (
             crate::url_handler::is_sup_default_browser(),
             crate::url_handler::fallback_browser_name(),
-            crate::url_handler::installed_browsers(),
         )
     };
     if is_def_browser {
         actions.push(PaletteItem {
             section: "GitHub Links",
-            label: format!("Stop opening GitHub links in Sup (restore {fallback_name})"),
+            label: format!("Restore {fallback_name} as default browser"),
             shortcut: "",
             action: PaletteAction::RestoreDefaultBrowser,
         });
-    } else {
-        actions.push(PaletteItem {
-            section: "GitHub Links",
-            label: "Open GitHub PR links in Sup…".into(),
-            shortcut: "",
-            action: PaletteAction::EnableGithubLinks,
-        });
     }
-    if !q.is_empty() || is_def_browser {
-        for (bid, name) in installed_browsers {
-            actions.push(PaletteItem {
-                section: "GitHub Links",
-                label: format!("Fallback browser: {name}"),
-                shortcut: "",
-                action: PaletteAction::SetFallbackBrowser(bid),
-            });
-        }
-    }
+    actions.push(PaletteItem {
+        section: "Sup",
+        label: "Install browser extension (open GitHub PR links in Sup)…".into(),
+        shortcut: "",
+        action: PaletteAction::OpenBrowserExtension,
+    });
     actions.push(PaletteItem {
         section: "Sup",
         label: "Send feedback (create issue in superultrainc/sup)…".into(),
@@ -1147,10 +1122,6 @@ pub fn render_palette_modal(
             ) || matches!(
                 &it.action,
                 PaletteAction::ToggleMatchIconTheme if crate::app_icon::match_theme_enabled()
-            ) || matches!(
-                &it.action,
-                PaletteAction::SetFallbackBrowser(id)
-                    if id.eq_ignore_ascii_case(&palette.fallback_browser_id)
             );
             let t = current_theme();
             list_col = list_col.child(

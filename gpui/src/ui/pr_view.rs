@@ -239,6 +239,7 @@ pub fn render_pr_detail_parts(
         PrTab::Commits => render_commits_tab(app, detail.as_deref(), loading, err.as_deref(), cx),
         PrTab::Checks => render_checks_tab(app, detail.as_deref(), loading, err.as_deref()),
     };
+    let approve_workflows = render_approve_workflows_btn(app, cx);
 
     let is_glass = crate::theme::current_material().is_glass();
     let (pr_top_bar, pr_title_block) = render_pr_header(
@@ -248,6 +249,8 @@ pub fn render_pr_detail_parts(
         loading,
         preferred_merge_method,
         merge_menu_open,
+        approve_workflows,
+        win_w,
         cx,
     );
     let pane_inner = div()
@@ -807,6 +810,59 @@ fn render_merge_dropdown_overlay(
         .into_any_element()
 }
 
+/// Header pill shown only while the PR has workflow runs waiting for a maintainer.
+fn render_approve_workflows_btn(app: &SupApp, cx: &mut Context<SupApp>) -> Option<AnyElement> {
+    let view = app.detail.as_ref()?;
+    let busy = app.approving_workflows.contains(&view.pr.key());
+    let waiting = view.detail.as_ref()?.runs_awaiting_approval().len();
+    if waiting == 0 {
+        return None;
+    }
+    let t = current_theme();
+    let pill = t.glass_blue_pill();
+    let hover = pill.hover_overlay;
+    let label = if waiting == 1 {
+        "Approve workflows".to_string()
+    } else {
+        format!("Approve {waiting} workflows")
+    };
+    Some(
+        div()
+            .id("pr-approve-workflows-btn")
+            .relative()
+            .h(px(30.0))
+            .px_3p5()
+            .rounded(px(15.0))
+            .shadow(pill.shadow)
+            .flex()
+            .items_center()
+            .text_xs()
+            .line_height(px(14.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(pill.fg)
+            .child(squircle_surface(15.0, pill.fill, pill.border, None))
+            .when(!busy, |s| {
+                s.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(|this, _, _, cx| this.approve_workflows(cx)))
+            })
+            // The hidden label keeps the pill's width while the spinner shows.
+            .child(div().when(busy, |s| s.opacity(0.0)).child(label))
+            .when(busy, |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(spinner_icon("pr-approve-workflows-spin", 13.0, pill.fg)),
+                )
+            })
+            .into_any_element(),
+    )
+}
+
 fn render_pr_header(
     pr: &PR,
     detail: Option<&PrDetail>,
@@ -814,6 +870,8 @@ fn render_pr_header(
     loading: bool,
     preferred_merge_method: Option<&'static str>,
     merge_menu_open: bool,
+    approve_workflows: Option<AnyElement>,
+    win_w: f32,
     cx: &mut Context<SupApp>,
 ) -> (AnyElement, AnyElement) {
     let title = detail
@@ -995,7 +1053,8 @@ fn render_pr_header(
         .items_center()
         .justify_between()
         .gap_3()
-        .child(center_logo)
+        // The approve pill reaches the centered logo in narrow windows.
+        .when(approve_workflows.is_none() || win_w >= 900.0, |s| s.child(center_logo))
         .child(
             div()
                 .relative()
@@ -1065,6 +1124,7 @@ fn render_pr_header(
                 .when(loading, |s| {
                     s.child(div().mr_0p5().child(spinner_icon("pr-hdr-spin", 13.5, t.amber)))
                 })
+                .children(approve_workflows)
                 .child(merge_btn)
                 .child(
                     div()
@@ -1200,7 +1260,7 @@ fn render_tab_bar(
     let conv_count = detail.map(|d| d.comments.nodes.len() + d.review_threads.nodes.len());
     let files_count = detail.map(|d| d.changed_files.max(d.files.nodes.len() as i64) as usize);
     let commits_count = detail.map(|d| d.all_commits.nodes.len());
-    let checks_summary = detail.map(|d| count_checks(d.checks()));
+    let checks_summary = detail.map(count_pr_checks);
     let checks_count = checks_summary.map(|(p, f, pend)| p + f + pend);
 
     // Flush-left tabs aligned on the exact same 24pt rail as Back, title, meta, and cards
@@ -2237,7 +2297,7 @@ fn render_merge_box(d: &PrDetail) -> AnyElement {
 
             let checks = d.checks();
             if !checks.is_empty() {
-                let (passed, failed, pending) = count_checks(&checks);
+                let (passed, failed, pending) = count_pr_checks(d);
                 if failed > 0 {
                     rows.push(StatusRow {
                         ok: -1,
@@ -3788,7 +3848,10 @@ fn render_checks_tab(
             .justify_center()
             .text_sm()
             .text_color(current_theme().muted)
-            .child("No checks reported on the latest commit.")
+            .child(match d.runs_awaiting_approval().len() {
+                0 => "No checks reported on the latest commit.".to_string(),
+                n => format!("{} waiting for approval to run.", plural(n, "workflow")),
+            })
             .into_any_element();
     }
 
@@ -3798,7 +3861,7 @@ fn render_checks_tab(
         0 => 1,
         _ => 2,
     });
-    let (passed, failed, pending) = count_checks(raw_checks);
+    let (passed, failed, pending) = count_pr_checks(d);
     let (title, summary_color) = if failed > 0 {
         ("Some checks were not successful", current_theme().red_bright)
     } else if pending > 0 {
@@ -4178,6 +4241,12 @@ pub fn count_checks(checks: &[CheckContext]) -> (usize, usize, usize) {
         }
     }
     (passed, failed, pending)
+}
+
+/// Check counts for the PR, with runs held for approval counted as pending.
+fn count_pr_checks(d: &PrDetail) -> (usize, usize, usize) {
+    let (passed, failed, pending) = count_checks(d.checks());
+    (passed, failed, pending + d.runs_awaiting_approval().len())
 }
 
 fn check_result_label(result: &str) -> String {

@@ -1557,6 +1557,11 @@ impl Theme {
         self.glass_tinted_pill(base)
     }
 
+    pub fn glass_blue_pill(&self) -> GlassPillStyle {
+        let base = mix(hex(0x2f6fdb), self.blue, 0.30);
+        self.glass_tinted_pill(base)
+    }
+
     pub fn glass_red_pill(&self) -> GlassPillStyle {
         let base = mix(hex(0xc9383a), self.red, 0.35);
         self.glass_tinted_pill(base)

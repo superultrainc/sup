@@ -147,6 +147,7 @@ pub struct SupApp {
     pub help_input: TextInputState,
     pub help_scroll: ScrollHandle,
     pub merging: HashMap<String, i64>,
+    pub approving_workflows: HashSet<String>,
 
     // Stage b & c: PR detail view, diff view, split preview, and bounded LRU caches
     pub detail: Option<PrDetailViewState>,
@@ -293,6 +294,7 @@ impl SupApp {
             help_input: TextInputState::single_line(),
             help_scroll: ScrollHandle::new(),
             merging: HashMap::new(),
+            approving_workflows: HashSet::new(),
             detail: None,
             detail_open: false,
             detail_cache: HashMap::new(),
@@ -404,6 +406,12 @@ impl SupApp {
                 "picker" => {
                     if let Some(pr) = app.current_pr() {
                         app.open_picker_modal(pr, cx);
+                    }
+                }
+                "approve-workflows" => app.approve_workflows(cx),
+                "approving-workflows" => {
+                    if let Some(pr) = app.current_pr() {
+                        app.approving_workflows.insert(pr.key());
                     }
                 }
                 "theme" => app.open_theme_modal(cx),
@@ -3674,6 +3682,71 @@ impl SupApp {
         .detach();
     }
 
+    /// Workflow runs the open PR has waiting for approval; empty while an approval is in flight.
+    pub fn runs_to_approve(&self) -> Vec<i64> {
+        self.detail
+            .as_ref()
+            .filter(|v| !self.approving_workflows.contains(&v.pr.key()))
+            .and_then(|v| v.detail.as_ref())
+            .map(|d| d.runs_awaiting_approval())
+            .unwrap_or_default()
+    }
+
+    pub fn approve_workflows(&mut self, cx: &mut Context<Self>) {
+        let ids = self.runs_to_approve();
+        let Some(pr) = self.detail.as_ref().map(|v| v.pr.clone()) else {
+            return;
+        };
+        if ids.is_empty() {
+            return;
+        }
+        if self.demo_mode {
+            self.workflows_approved(&pr, ids.len());
+            cx.notify();
+            return;
+        }
+        self.action_status = None;
+        self.approving_workflows.insert(pr.key());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let pr_bg = pr.clone();
+            let n = ids.len();
+            let res = run_blocking(move || github::approve_workflow_runs(&pr_bg, &ids)).await;
+            let _ = this.update(cx, |app, cx| {
+                app.approving_workflows.remove(&pr.key());
+                match res {
+                    Ok(()) => app.workflows_approved(&pr, n),
+                    Err(e) => app.action_status = Some(format!("Error: {e}")),
+                }
+                cx.notify();
+            });
+            // GitHub takes a moment to queue the approved runs.
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = this.update(cx, |app, cx| app.fetch_detail_with_opts(pr, false, cx));
+        })
+        .detach();
+    }
+
+    fn workflows_approved(&mut self, pr: &PR, n: usize) {
+        let key = pr.key();
+        if let Some(d) = self.detail_cache.get_mut(&key) {
+            Arc::make_mut(d).queue_approved_runs();
+        }
+        if let Some(d) = self
+            .detail
+            .as_mut()
+            .filter(|v| v.pr.same(pr))
+            .and_then(|v| v.detail.as_mut())
+        {
+            Arc::make_mut(d).queue_approved_runs();
+        }
+        self.action_status = Some(if n == 1 {
+            format!("Approved workflow on #{}", pr.number)
+        } else {
+            format!("Approved {n} workflows on #{}", pr.number)
+        });
+    }
+
     pub fn open_comment_modal(&mut self, action: &str, pr: PR, cx: &mut Context<Self>) {
         let draft_key = format!("{action} {}", pr.key());
         let draft = self.drafts.get(&draft_key).cloned().unwrap_or_default();
@@ -3948,6 +4021,7 @@ impl SupApp {
                     self.open_confirm_modal("approve", pr, cx);
                 }
             }
+            PaletteAction::ApproveWorkflows => self.approve_workflows(cx),
             PaletteAction::RequestChanges => {
                 if let Some(pr) = self.current_pr() {
                     self.open_comment_modal("request-changes", pr, cx);

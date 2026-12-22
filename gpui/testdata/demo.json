@@ -6414,6 +6414,7 @@
         "repository": {
           "mergeCommitAllowed": true,
           "squashMergeAllowed": true,
+          "viewerPermission": "WRITE",
           "rebaseMergeAllowed": true,
           "viewerDefaultMergeMethod": "SQUASH"
         },
@@ -6497,36 +6498,32 @@
           "nodes": [
             {
               "commit": {
+                "checkSuites": {
+                  "nodes": [
+                    {
+                      "conclusion": "ACTION_REQUIRED",
+                      "workflowRun": {
+                        "databaseId": 51101116843,
+                        "workflow": {
+                          "name": "CI"
+                        }
+                      }
+                    },
+                    {
+                      "conclusion": "ACTION_REQUIRED",
+                      "workflowRun": {
+                        "databaseId": 51101116887,
+                        "workflow": {
+                          "name": "Benchmarks"
+                        }
+                      }
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
                     "nodes": [
-                      {
-                        "__typename": "CheckRun",
-                        "name": "Rust / clippy & unit tests",
-                        "conclusion": "SUCCESS",
-                        "status": "COMPLETED",
-                        "checkSuite": {
-                          "workflowRun": {
-                            "workflow": {
-                              "name": "CI"
-                            }
-                          }
-                        }
-                      },
-                      {
-                        "__typename": "CheckRun",
-                        "name": "macOS / arm64 build",
-                        "conclusion": "SUCCESS",
-                        "status": "COMPLETED",
-                        "checkSuite": {
-                          "workflowRun": {
-                            "workflow": {
-                              "name": "CI"
-                            }
-                          }
-                        }
-                      },
                       {
                         "__typename": "CheckRun",
                         "name": "greptile",

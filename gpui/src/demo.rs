@@ -76,6 +76,13 @@ mod tests {
         assert_eq!(data.prs.len(), 65);
         assert_eq!(data.prs[0].pr.number, 1428);
         assert!(!data.prs[0].patch.is_empty());
+        let waiting: Vec<i64> = data
+            .prs
+            .iter()
+            .filter(|e| !e.detail.runs_awaiting_approval().is_empty())
+            .map(|e| e.pr.number)
+            .collect();
+        assert_eq!(waiting, vec![1403]);
         assert!(demo_image_bytes("memory").is_some());
         assert!(demo_image_bytes("stats").is_some());
     }

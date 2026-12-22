@@ -492,6 +492,7 @@ pub enum PaletteAction {
     CheckoutPr,
     MergePr,
     ApprovePr,
+    ApproveWorkflows,
     RequestChanges,
     CommentPr,
     ToggleDraft,
@@ -845,6 +846,19 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             shortcut: "⇧A",
             action: PaletteAction::ApprovePr,
         });
+        let waiting = app.runs_to_approve().len();
+        if in_detail && waiting > 0 {
+            actions.push(PaletteItem {
+                section: "Actions",
+                label: if waiting == 1 {
+                    "Approve workflows to run".into()
+                } else {
+                    format!("Approve {waiting} workflows to run")
+                },
+                shortcut: "",
+                action: PaletteAction::ApproveWorkflows,
+            });
+        }
         actions.push(PaletteItem {
             section: "Actions",
             label: "Request changes".into(),

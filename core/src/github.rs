@@ -1,4 +1,4 @@
-//! Direct GitHub GraphQL & REST client using `gh auth token`, ported from `github.go`, `main.go`, `refresh.go`, `merge.go`, `picker.go`.
+//! Direct GitHub GraphQL and REST client; the token comes from the environment, a saved sign-in, or `gh`.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;

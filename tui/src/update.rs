@@ -1,4 +1,4 @@
-//! `sup update` and the daily release check, ported from `update.go`.
+//! `sup update` and the daily release check.
 
 use std::fs;
 use std::io::{ErrorKind, Read, Write};

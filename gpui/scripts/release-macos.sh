@@ -17,8 +17,8 @@ set -euo pipefail
 #   --notary-profile <name>   xcrun notarytool keychain profile (or env NOTARY_PROFILE; required)
 #   --out-dir <dir>           Output directory for artifacts (default: ./dist)
 #   --publish                 Upload artifacts to GitHub Releases via gh
-#   --prerelease              Mark GitHub release as a prerelease (default: Latest)
-#   --latest                  Mark GitHub release as Latest (default)
+#   --prerelease              Mark a newly created GitHub release as a prerelease
+#   --latest                  Undo --prerelease; the release workflow decides what is Latest
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_IN=""
@@ -218,7 +218,8 @@ EOF
   if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     gh release upload "$TAG" "$DMG_PATH" "$ZIP_PATH" "$CHECKSUMS_PATH" --repo "$REPO" --clobber
   else
-    RELEASE_FLAGS=(--repo "$REPO" --target "$TARGET" --title "${TAG}" --notes "$NOTES")
+    # The release workflow marks it Latest once the CLI archives are attached; `sup update` polls Latest.
+    RELEASE_FLAGS=(--repo "$REPO" --target "$TARGET" --title "${TAG}" --notes "$NOTES" --latest=false)
     if [[ "$PRERELEASE" -eq 1 ]]; then
       RELEASE_FLAGS+=(--prerelease)
     fi

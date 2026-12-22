@@ -70,6 +70,15 @@ const ACTIONS_APP_ID: &str = "15368";
 pub const PR_REFRESH_BATCH: usize = 10;
 const SEARCH_PAGE_SIZE: usize = 100;
 
+/// The API root; tests point it at a local server.
+fn api_root() -> String {
+    #[cfg(test)]
+    if let Some(url) = tests::API_ROOT.with_borrow(Clone::clone) {
+        return url;
+    }
+    DEFAULT_GITHUB_API.to_string()
+}
+
 static HTTP_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 static TOKEN: OnceLock<Mutex<String>> = OnceLock::new();
 
@@ -434,10 +443,18 @@ pub fn refresh_gh_token() -> Result<String> {
     Ok(t)
 }
 
-pub fn invalidate_gh_token() {
-    let _ = fs::remove_file(token_cache_path());
-    let _ = fs::remove_file(oauth_token_path());
-    token_lock().lock().unwrap().clear();
+/// Forgets `bad`, which GitHub rejected. A saved token that isn't `bad` stays,
+/// so an expired `GH_TOKEN` doesn't sign the desktop app out.
+pub fn invalidate_gh_token(bad: &str) {
+    for path in [token_cache_path(), oauth_token_path()] {
+        if fs::read_to_string(&path).is_ok_and(|t| t.trim() == bad) {
+            let _ = fs::remove_file(path);
+        }
+    }
+    let mut token = token_lock().lock().unwrap();
+    if *token == bad {
+        token.clear();
+    }
 }
 
 pub fn is_control(c: char) -> bool {
@@ -482,7 +499,7 @@ pub fn strip_json_controls(b: &[u8]) -> Vec<u8> {
 }
 
 fn graphql_post_once(query: &str, token: &str) -> Result<(u16, Vec<u8>)> {
-    let url = format!("{DEFAULT_GITHUB_API}/graphql");
+    let url = format!("{}/graphql", api_root());
     let body = json!({ "query": query });
     let resp = agent()
         .post(&url)
@@ -511,7 +528,7 @@ pub fn graphql_post(query: &str) -> Result<Vec<u8>> {
     let token = load_gh_token()?;
     let (mut status, mut data) = graphql_post_once(query, &token)?;
     if status == 401 {
-        invalidate_gh_token();
+        invalidate_gh_token(&token);
         let fresh = refresh_gh_token().context("auth refresh failed")?;
         let res = graphql_post_once(query, &fresh)?;
         status = res.0;
@@ -579,7 +596,7 @@ fn github_rest_once(
     body: Option<&serde_json::Value>,
     token: &str,
 ) -> Result<(u16, Vec<u8>)> {
-    let url = format!("{DEFAULT_GITHUB_API}{path}");
+    let url = format!("{}{path}", api_root());
     let mut req = agent()
         .request(method, &url)
         .set("Authorization", &format!("Bearer {token}"))
@@ -621,7 +638,7 @@ pub fn github_rest(method: &str, path: &str, body: Option<&serde_json::Value>) -
     let token = load_gh_token()?;
     let (mut status, mut data) = github_rest_once(method, path, body, &token)?;
     if status == 401 {
-        invalidate_gh_token();
+        invalidate_gh_token(&token);
         let fresh = refresh_gh_token().context("auth refresh failed")?;
         let res = github_rest_once(method, path, body, &fresh)?;
         status = res.0;
@@ -686,7 +703,7 @@ pub fn check_sup_starred() -> Result<bool> {
     let path = format!("/user/starred/{SUP_REPO_SLUG}");
     let (mut status, _) = github_rest_once("GET", &path, None, &token)?;
     if status == 401 {
-        invalidate_gh_token();
+        invalidate_gh_token(&token);
         let fresh = refresh_gh_token().context("auth refresh failed")?;
         let res = github_rest_once("GET", &path, None, &fresh)?;
         status = res.0;
@@ -1003,7 +1020,7 @@ pub fn fetch_pr_detail(pr: &PR) -> Result<(PrDetail, Vec<u8>)> {
 }
 
 pub fn fetch_pr_patch(pr: &PR) -> Result<String> {
-    let url = format!("{DEFAULT_GITHUB_API}{}/pulls/{}", repo_path(pr), pr.number);
+    let url = format!("{}{}/pulls/{}", api_root(), repo_path(pr), pr.number);
     let get = |token: &str| -> Result<(u16, Vec<u8>)> {
         let resp = agent()
             .get(&url)
@@ -1029,7 +1046,7 @@ pub fn fetch_pr_patch(pr: &PR) -> Result<String> {
     let token = load_gh_token()?;
     let (mut status, mut data) = get(&token)?;
     if status == 401 {
-        invalidate_gh_token();
+        invalidate_gh_token(&token);
         let fresh = refresh_gh_token().context("auth refresh failed")?;
         let res = get(&fresh)?;
         status = res.0;
@@ -1712,8 +1729,10 @@ pub fn download_image(raw_url: &str) -> Result<Vec<u8>> {
     let gh_host = is_github_host(&url);
     let token = if gh_host { load_gh_token().ok() } else { None };
     let (mut status, mut bytes) = fetch_once(token.as_deref())?;
-    if status == 401 && gh_host {
-        invalidate_gh_token();
+    if status == 401
+        && let Some(bad) = &token
+    {
+        invalidate_gh_token(bad);
         if let Ok(fresh) = refresh_gh_token() {
             let res = fetch_once(Some(&fresh))?;
             status = res.0;
@@ -1767,11 +1786,13 @@ const DEFAULT_DEV_DIRS: [&str; 9] = [
 
 /// Searches common dev directories for a local clone of `owner/name`, verifying its origin remote.
 pub fn find_repo_path(owner: &str, name: &str) -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let var = |key| std::env::var(key).unwrap_or_default();
+    find_repo_in(Path::new(&var("HOME")), &var("SUP_DEV_DIR"), owner, name)
+}
+
+fn find_repo_in(home: &Path, dev_dir: &str, owner: &str, name: &str) -> Option<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(dev_dir) = std::env::var("SUP_DEV_DIR")
-        && !dev_dir.is_empty()
-    {
+    if !dev_dir.is_empty() {
         candidates.push(PathBuf::from(dev_dir).join(name));
     }
     for d in DEFAULT_DEV_DIRS {
@@ -1917,6 +1938,220 @@ pub fn write_selection_if_env(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::Arc;
+
+    thread_local! {
+        pub static API_ROOT: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    type Request = (String, serde_json::Value);
+
+    /// A local GitHub for this thread: answers each "METHOD /path" with the
+    /// given status and body (`200 {}` when unlisted) and records requests.
+    fn fake_github(replies: &[(&str, u16, &str)]) -> Arc<Mutex<Vec<Request>>> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let root = format!("http://{}", listener.local_addr().unwrap());
+        API_ROOT.set(Some(root));
+        *token_lock().lock().unwrap() = "test-token".into();
+        let replies: Vec<(String, u16, String)> = replies
+            .iter()
+            .map(|(r, status, body)| (r.to_string(), *status, body.to_string()))
+            .collect();
+        let seen: Arc<Mutex<Vec<Request>>> = Arc::default();
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut r = BufReader::new(stream);
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                let route = line.rsplit_once(' ').unwrap().0.to_string();
+                let mut len = 0;
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(n) = h.to_lowercase().strip_prefix("content-length:") {
+                        len = n.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                let json = serde_json::from_slice(&body).unwrap_or_default();
+                log.lock().unwrap().push((route.clone(), json));
+                let reply = replies.iter().find(|x| x.0 == route);
+                let (status, text) = reply.map_or((200, "{}"), |x| (x.1, x.2.as_str()));
+                let _ = write!(
+                    r.get_mut(),
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+            }
+        });
+        seen
+    }
+
+    fn pr7() -> PR {
+        serde_json::from_value(json!({
+            "number": 7, "repository": {"name": "sup", "owner": {"login": "superultrainc"}},
+        }))
+        .unwrap()
+    }
+
+    fn detail(v: serde_json::Value) -> PrDetail {
+        serde_json::from_value(v).unwrap()
+    }
+
+    const PULL: &str = "/repos/superultrainc/sup/pulls/7";
+
+    #[test]
+    fn reviews_go_through_the_api() {
+        let seen = fake_github(&[]);
+        submit_review("request-changes", &pr7(), "please fix").unwrap();
+        let want = json!({"event": "REQUEST_CHANGES", "body": "please fix"});
+        assert_eq!(
+            seen.lock().unwrap()[0],
+            (format!("POST {PULL}/reviews"), want)
+        );
+    }
+
+    #[test]
+    fn reviewer_changes_split_out_teams() {
+        let seen = fake_github(&[]);
+        let add = ["max".to_string(), "superultrainc/backend".to_string()];
+        save_reviewers(&pr7(), &add, &["ben".to_string()]).unwrap();
+        let path = format!("{PULL}/requested_reviewers");
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            (
+                format!("POST {path}"),
+                json!({"reviewers": ["max"], "team_reviewers": ["backend"]})
+            )
+        );
+        assert_eq!(
+            seen[1],
+            (
+                format!("DELETE {path}"),
+                json!({"reviewers": ["ben"], "team_reviewers": []})
+            )
+        );
+    }
+
+    #[test]
+    fn merging_pins_the_head_and_hands_back_the_branch() {
+        let refs = "DELETE /repos/superultrainc/sup/git/refs/heads/feature/x";
+        let seen = fake_github(&[(refs, 422, r#"{"message":"Reference does not exist"}"#)]);
+        let mut d = detail(json!({"headRefOid": "abc123", "headRefName": "feature/x"}));
+        let out = merge_pr(&pr7(), &d, "SQUASH", true, false, false).unwrap();
+        assert_eq!(out.delete_ref.as_deref(), Some("feature/x"));
+        // Already deleted is fine.
+        delete_branch(&pr7(), "feature/x").unwrap();
+        {
+            let seen = seen.lock().unwrap();
+            let want = json!({"merge_method": "squash", "sha": "abc123"});
+            assert_eq!(seen[0], (format!("PUT {PULL}/merge"), want));
+            assert_eq!(seen[1].0, refs);
+        }
+        // A fork's branch isn't ours to delete.
+        d.is_cross_repo = true;
+        let out = merge_pr(&pr7(), &d, "SQUASH", true, false, false).unwrap();
+        assert_eq!(out.delete_ref, None);
+    }
+
+    #[test]
+    fn auto_merge_uses_the_mutation() {
+        let seen = fake_github(&[]);
+        let d = detail(json!({"id": "PR_kwDO123", "headRefOid": "abc"}));
+        merge_pr(&pr7(), &d, "SQUASH", false, true, false).unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].0, "POST /graphql");
+        let query = seen[0].1["query"].as_str().unwrap();
+        for part in ["enablePullRequestAutoMerge", "\"PR_kwDO123\"", "SQUASH"] {
+            assert!(query.contains(part), "{query}");
+        }
+    }
+
+    #[test]
+    fn stacked_merges_fall_back_to_the_async_endpoint() {
+        let merge = format!("PUT {PULL}/merge");
+        let start = format!("PUT {PULL}/merge-async");
+        let poll = format!("GET {PULL}/merge-async/u1");
+        let refused = r#"{"message":"Use the asynchronous merge endpoint instead."}"#;
+        let seen = fake_github(&[
+            (&merge, 422, refused),
+            (
+                &start,
+                200,
+                r#"{"status":"pending","details":{"uuid":"u1"}}"#,
+            ),
+            (&poll, 200, r#"{"status":"merged","details":{}}"#),
+        ]);
+        let d = detail(json!({"headRefOid": "abc123", "headRefName": "feature/x"}));
+        let out = merge_pr(&pr7(), &d, "SQUASH", true, false, false).unwrap();
+        assert_eq!(out.delete_ref.as_deref(), Some("feature/x"));
+        assert!(!out.queued);
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 3);
+            assert_eq!(seen[1].1["merge_method"], "squash");
+            assert_eq!(seen[1].1["sha"], "abc123");
+        }
+
+        let failed = r#"{"status":"failed","details":{"message":"Required checks failed"}}"#;
+        fake_github(&[(&merge, 422, refused), (&start, 200, failed)]);
+        let err = merge_pr(&pr7(), &d, "SQUASH", false, false, false).unwrap_err();
+        assert_eq!(err.to_string(), "Required checks failed");
+    }
+
+    #[test]
+    fn api_errors_say_what_github_said() {
+        let path = format!("{PULL}/merge");
+        let route = format!("PUT {path}");
+        fake_github(&[(
+            &route,
+            422,
+            r#"{"message":"Head branch was modified","errors":[{"message":"Review and try again"}]}"#,
+        )]);
+        let err = github_rest("PUT", &path, Some(&json!({}))).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Head branch was modified: Review and try again"
+        );
+    }
+
+    #[test]
+    fn a_search_error_is_not_an_empty_result() {
+        let reply = r#"{"data":null,"errors":[{"message":"API rate limit exceeded"}]}"#;
+        fake_github(&[("POST /graphql", 200, reply)]);
+        let err = format!("{:#}", fetch_search_page("is:pr", "").err().unwrap());
+        assert!(err.contains("rate limit"), "{err}");
+    }
+
+    #[test]
+    fn repo_lookup_checks_the_origin() {
+        let home = std::env::temp_dir().join(format!("sup-repo-lookup-{}", std::process::id()));
+        let clone = |dir: &Path, origin: &str| {
+            let git = |args: &[&str]| {
+                let out = Command::new("git").args(args).output().unwrap();
+                assert!(out.status.success(), "{out:?}");
+            };
+            let dir = dir.to_str().unwrap();
+            git(&["init", "-q", dir]);
+            git(&["-C", dir, "remote", "add", "origin", origin]);
+        };
+        let other = home.join("other");
+        clone(&other.join("api"), "git@github.com:someone-else/api.git");
+        let ours = home.join("Development").join("api");
+        clone(&ours, "git@github.com-work:acme/api.git");
+        let find = |owner| find_repo_in(&home, other.to_str().unwrap(), owner, "api");
+        assert_eq!(find("acme"), Some(ours));
+        assert_eq!(find("nobody"), None);
+        let _ = fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn test_strip_controls() {

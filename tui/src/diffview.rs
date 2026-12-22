@@ -1,0 +1,614 @@
+//! The Files tab: diffs as cards with highlighted code and review threads.
+
+use std::collections::{BTreeMap, HashMap};
+
+use sup_core::diffparse::{DiffFile, DiffHunk, DiffLine, DiffLineKind, HighlightSpan, Span};
+use sup_core::model::{PrDetail, ReviewThread, login};
+
+use crate::ansi::{self, ellipsis, fit, pad_left, spaces};
+use crate::app::{plural, rel_time};
+use crate::conversation::threads_by_path;
+use crate::images::rich_body;
+use crate::style::{Attrs, Color, bold, fg, sty};
+use crate::theme::theme;
+use crate::ui::{self, NONE};
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Auto,
+    Split,
+    Unified,
+}
+
+impl Layout {
+    pub fn next(self) -> Layout {
+        match self {
+            Layout::Auto => Layout::Split,
+            Layout::Split => Layout::Unified,
+            Layout::Unified => Layout::Auto,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Layout::Auto => "auto",
+            Layout::Split => "split",
+            Layout::Unified => "unified",
+        }
+    }
+
+    pub fn split(self, width: usize) -> bool {
+        match self {
+            Layout::Auto => width >= 150,
+            Layout::Split => true,
+            Layout::Unified => false,
+        }
+    }
+}
+
+const COLLAPSE_LINES: usize = 1500;
+
+pub fn is_collapsed(overrides: Option<&HashMap<String, bool>>, f: &DiffFile) -> bool {
+    match overrides.and_then(|m| m.get(f.path())) {
+        Some(&c) => c,
+        None => f.is_generated() || f.line_count() > COLLAPSE_LINES,
+    }
+}
+
+/// Digits needed for the file's line numbers.
+pub fn num_width(f: &DiffFile) -> usize {
+    let max = f
+        .hunks
+        .iter()
+        .map(|h| (h.old_start + h.old_count).max(h.new_start + h.new_count))
+        .max()
+        .unwrap_or(0);
+    max.to_string().len().max(3)
+}
+
+fn status_color(f: &DiffFile) -> Color {
+    let th = theme();
+    match f.status.as_str() {
+        "added" => th.add_bar,
+        "deleted" => th.del_bar,
+        "renamed" => th.branch_fg,
+        _ => th.thread_border,
+    }
+}
+
+fn status_badge(f: &DiffFile) -> String {
+    bold(status_color(f)).render(f.status_letter())
+}
+
+/// Background, changed-word background, gutter bar and line number colors.
+struct LineColors {
+    bg: Color,
+    emph: Color,
+    bar: Color,
+    num: Color,
+}
+
+fn line_colors(kind: DiffLineKind) -> LineColors {
+    let th = theme();
+    match kind {
+        DiffLineKind::Add => LineColors {
+            bg: th.add_bg,
+            emph: th.add_emph,
+            bar: th.add_bar,
+            num: th.add_num,
+        },
+        DiffLineKind::Del => LineColors {
+            bg: th.del_bg,
+            emph: th.del_emph,
+            bar: th.del_bar,
+            num: th.del_num,
+        },
+        _ => LineColors {
+            bg: NONE,
+            emph: NONE,
+            bar: NONE,
+            num: th.num_fg,
+        },
+    }
+}
+
+/// A line's highlighted text as rows exactly `width` cells wide, wrapped, or
+/// cut with a › when `wrap` is off.
+fn render_code(l: &DiffLine, width: usize, wrap: bool, bg: Color, emph_bg: Color) -> Vec<String> {
+    let width = width.max(2);
+    let cut = !wrap && ansi::width(&l.text) > width;
+    let limit = if cut { width - 1 } else { width };
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    let mut run = String::new();
+    let mut style = Attrs::default();
+    let mut w = 0;
+    let mut at = 0u32;
+    // Spans are sorted and don't overlap, so one cursor over each is enough.
+    let mut spans = l.spans.iter().peekable();
+    let mut emph = l.emph.iter().peekable();
+    let blank = sty(NONE, bg, false, false);
+    for p in ansi::pieces(&l.text) {
+        // Stray escape sequences in code show as text would: not at all.
+        let (g, gw) = match p {
+            ansi::Piece::Text(g, gw) => (g, gw),
+            ansi::Piece::Escape(e) => {
+                at += e.len() as u32;
+                continue;
+            }
+        };
+        while spans.next_if(|s: &&HighlightSpan| s.end <= at).is_some() {}
+        while emph.next_if(|s: &&Span| s.end <= at).is_some() {}
+        let token = spans.peek().filter(|s| s.start <= at);
+        let next = Attrs {
+            fg: token.map_or(theme().text, |s| {
+                Color::Rgb(s.rgba[0], s.rgba[1], s.rgba[2])
+            }),
+            bg: if emph.peek().is_some_and(|s| s.start <= at) {
+                emph_bg
+            } else {
+                bg
+            },
+            bold: token.is_some_and(|s| s.bold()),
+            italic: token.is_some_and(|s| s.italic()),
+            ..Attrs::default()
+        };
+        at += g.len() as u32;
+        let full = w + gw > limit;
+        if full || next != style {
+            style.painter().push(&mut row, &run);
+            run.clear();
+            style = next;
+        }
+        if full {
+            if !wrap {
+                break;
+            }
+            blank.push(&mut row, &spaces(width - w));
+            rows.push(std::mem::take(&mut row));
+            w = 0;
+        }
+        run.push_str(g);
+        w += gw;
+    }
+    style.painter().push(&mut row, &run);
+    if cut {
+        // A wide character may have left a one-cell hole before the marker.
+        blank.push(&mut row, &spaces(limit - w));
+        sty(theme().sep_fg, bg, false, false).push(&mut row, "›");
+        w = width;
+    }
+    blank.push(&mut row, &spaces(width - w));
+    rows.push(row);
+    rows
+}
+
+fn line_no(n: u32, w: usize) -> String {
+    if n == 0 {
+        spaces(w)
+    } else {
+        pad_left(&n.to_string(), w)
+    }
+}
+
+/// Side of the diff and line number a thread hangs off.
+type Anchor = (bool, i64);
+
+/// Turns parsed files into lines for the Files tab.
+pub struct DiffRenderer<'a> {
+    width: usize,
+    split: bool,
+    wrap: bool,
+    pub collapsed: Option<&'a HashMap<String, bool>>,
+    /// Lists the files first; the file tree replaces that on wide screens.
+    pub summary: bool,
+    pub threads: &'a [ReviewThread],
+    pub lines: Vec<String>,
+    pub file_marks: Vec<usize>,
+    pub thread_marks: Vec<usize>,
+}
+
+impl<'a> DiffRenderer<'a> {
+    pub fn new(width: usize, split: bool, wrap: bool) -> DiffRenderer<'a> {
+        DiffRenderer {
+            width,
+            split,
+            wrap,
+            collapsed: None,
+            summary: true,
+            threads: &[],
+            lines: Vec::new(),
+            file_marks: Vec::new(),
+            thread_marks: Vec::new(),
+        }
+    }
+
+    fn inner(&self) -> usize {
+        self.width - 2
+    }
+
+    fn emit(&mut self, s: &str) {
+        self.lines.push(format!(" {s}"));
+    }
+
+    fn row(&mut self, s: &str) {
+        let side = fg(theme().border).render("│");
+        self.lines
+            .push(format!(" {side}{}{side}", fit(s, self.inner())));
+    }
+
+    fn threads_for(&self, f: &DiffFile) -> Vec<&'a ReviewThread> {
+        self.threads
+            .iter()
+            .filter(|t| t.path == f.path() || (!f.old_path.is_empty() && t.path == f.old_path))
+            .collect()
+    }
+
+    pub fn render(&mut self, files: &[DiffFile]) {
+        if files.is_empty() {
+            return self.emit(&ui::meta().render("No file changes."));
+        }
+        if self.summary {
+            self.file_list(files);
+        }
+        for (i, f) in files.iter().enumerate() {
+            if i > 0 || self.summary {
+                self.lines.push(String::new());
+            }
+            self.file_marks.push(self.lines.len());
+            self.file(f);
+        }
+    }
+
+    fn file_list(&mut self, files: &[DiffFile]) {
+        let th = theme();
+        let adds: usize = files.iter().map(|f| f.additions).sum();
+        let dels: usize = files.iter().map(|f| f.deletions).sum();
+        let digits = |n: Option<usize>| n.unwrap_or(0).to_string().len() + 1;
+        let add_w = digits(files.iter().map(|f| f.additions).max());
+        let del_w = digits(files.iter().map(|f| f.deletions).max());
+        let left = ui::text_bold().render("Files changed")
+            + &ui::muted().render(&format!(" {}", files.len()));
+        let right = fg(th.add_bar).render(&format!("+{adds}"))
+            + &fg(th.del_bar).render(&format!(" −{dels}"));
+        let body: Vec<String> = files
+            .iter()
+            .map(|f| {
+                let threads = self.threads_for(f).len();
+                format!(
+                    "{}  {} {}  {}{}",
+                    status_badge(f),
+                    ui::green().render(&pad_left(&format!("+{}", f.additions), add_w)),
+                    ui::red().render(&pad_left(&format!("-{}", f.deletions), del_w)),
+                    ui::path().render(f.path()),
+                    thread_count(threads)
+                )
+            })
+            .collect();
+        for l in ui::header_card(&left, &right, &body, self.width, th.border) {
+            self.emit(&l);
+        }
+    }
+
+    fn file(&mut self, f: &DiffFile) {
+        let bs = fg(theme().border);
+        let threads = self.threads_for(f);
+        let mut name = ui::path().render(f.path());
+        if f.status == "renamed" && f.old_path != f.new_path {
+            name = ui::meta().render(&format!("{} → ", f.old_path)) + &name;
+        }
+        let title = format!(
+            "{} {name}  {} {}{}",
+            status_badge(f),
+            ui::green().render(&format!("+{}", f.additions)),
+            ui::red().render(&format!("-{}", f.deletions)),
+            thread_count(threads.len())
+        );
+        let title = ansi::truncate(&title, self.width.saturating_sub(6).max(1), "…");
+        let fill = self.width.saturating_sub(5 + ansi::width(&title));
+        self.emit(&format!(
+            "{}{title}{}",
+            bs.render("╭─ "),
+            bs.render(&format!(" {}╮", "─".repeat(fill)))
+        ));
+        self.file_body(f, &threads);
+        self.emit(&bs.render(&format!("╰{}╯", "─".repeat(self.inner()))));
+    }
+
+    fn file_body(&mut self, f: &DiffFile, threads: &[&ReviewThread]) {
+        let note = if f.binary {
+            Some("  Binary file not shown".to_string())
+        } else if f.hunks.is_empty() {
+            Some("  No content changes".to_string())
+        } else if is_collapsed(self.collapsed, f) {
+            let why = if f.is_generated() {
+                "generated file"
+            } else {
+                "large diff"
+            };
+            Some(format!(
+                "  ▸ Collapsed: {why} · {} · x to expand",
+                plural(f.line_count(), "line")
+            ))
+        } else {
+            None
+        };
+        if let Some(note) = note {
+            return self.row(&ui::meta().render(&note));
+        }
+
+        let mut waiting: BTreeMap<Anchor, Vec<&ReviewThread>> = BTreeMap::new();
+        for t in threads {
+            match t.line {
+                Some(line) => waiting
+                    .entry((t.diff_side == "LEFT", line))
+                    .or_default()
+                    .push(t),
+                None => {
+                    let label = match t.original_line {
+                        Some(n) => format!("outdated · was line {n}"),
+                        None => "outdated".to_string(),
+                    };
+                    self.thread(t, &label);
+                }
+            }
+        }
+
+        let nw = num_width(f);
+        let mut prev_end = 1;
+        for h in &f.hunks {
+            self.separator(h.new_start.saturating_sub(prev_end), &h.header);
+            prev_end = h.new_start + h.new_count;
+            // A one-sided file would leave half the split empty.
+            if self.split && f.status != "added" && f.status != "deleted" {
+                self.split_hunk(h, nw, &mut waiting);
+                continue;
+            }
+            for l in &h.lines {
+                for row in self.unified_rows(l, nw) {
+                    self.row(&row);
+                }
+                if l.kind != DiffLineKind::Del {
+                    self.place(&mut waiting, (false, l.new_no.into()));
+                }
+                if l.kind != DiffLineKind::Add {
+                    self.place(&mut waiting, (true, l.old_no.into()));
+                }
+            }
+        }
+        // Threads on lines outside the hunks still get shown.
+        for ((_, line), threads) in waiting {
+            for t in threads {
+                self.thread(t, &format!("line {line}"));
+            }
+        }
+    }
+
+    /// Draws the threads waiting for this line.
+    fn place(&mut self, waiting: &mut BTreeMap<Anchor, Vec<&ReviewThread>>, at: Anchor) {
+        for t in waiting.remove(&at).unwrap_or_default() {
+            self.thread(t, "");
+        }
+    }
+
+    fn separator(&mut self, gap: usize, header: &str) {
+        if gap == 0 && header.is_empty() {
+            return;
+        }
+        let mut text = if gap > 0 {
+            let noun = if gap == 1 { "line" } else { "lines" };
+            format!("  ⋯ {gap} unchanged {noun}")
+        } else {
+            "  ⋯".to_string()
+        };
+        if !header.is_empty() {
+            text += &format!("   {header}");
+        }
+        let th = theme();
+        let row = sty(th.sep_fg, th.sep_bg, false, false).render(&fit(&text, self.inner()));
+        self.row(&row);
+    }
+
+    /// One line of code as rows exactly `inner()` wide.
+    pub fn unified_rows(&self, l: &DiffLine, nw: usize) -> Vec<String> {
+        let nums = format!("{} {}", line_no(l.old_no, nw), line_no(l.new_no, nw));
+        self.code_rows(l, &nums, self.inner())
+    }
+
+    fn code_rows(&self, l: &DiffLine, nums: &str, width: usize) -> Vec<String> {
+        let c = line_colors(l.kind);
+        let bar = if c.bar == NONE {
+            " ".to_string()
+        } else {
+            sty(c.bar, c.bg, false, false).render("▌")
+        };
+        let num = sty(c.num, c.bg, false, false);
+        let room = width.saturating_sub(nums.len() + 4);
+        render_code(l, room, self.wrap, c.bg, c.emph)
+            .into_iter()
+            .enumerate()
+            .map(|(i, code)| {
+                let gutter = if i == 0 {
+                    format!(" {nums}  ")
+                } else {
+                    spaces(nums.len() + 3)
+                };
+                format!("{bar}{}{code}", num.render(&gutter))
+            })
+            .collect()
+    }
+
+    fn split_hunk(
+        &mut self,
+        h: &DiffHunk,
+        nw: usize,
+        waiting: &mut BTreeMap<Anchor, Vec<&ReviewThread>>,
+    ) {
+        let mut lines = &h.lines[..];
+        while let Some(first) = lines.first() {
+            let run =
+                |lines: &[DiffLine], kind| lines.iter().take_while(|l| l.kind == kind).count();
+            let dels = run(lines, DiffLineKind::Del);
+            let adds = run(&lines[dels..], DiffLineKind::Add);
+            if dels + adds == 0 {
+                self.split_row(Some(first), Some(first), nw, waiting);
+                lines = &lines[1..];
+                continue;
+            }
+            let (old, rest) = lines.split_at(dels);
+            let (new, rest) = rest.split_at(adds);
+            for i in 0..dels.max(adds) {
+                self.split_row(old.get(i), new.get(i), nw, waiting);
+            }
+            lines = rest;
+        }
+    }
+
+    fn split_row(
+        &mut self,
+        old: Option<&DiffLine>,
+        new: Option<&DiffLine>,
+        nw: usize,
+        waiting: &mut BTreeMap<Anchor, Vec<&ReviewThread>>,
+    ) {
+        let left_w = (self.inner() - 1) / 2;
+        let right_w = self.inner() - 1 - left_w;
+        let side = |l: Option<&DiffLine>, no: fn(&DiffLine) -> u32, w: usize| {
+            let bg = l.map_or(theme().empty_bg, |l| line_colors(l.kind).bg);
+            let blank = sty(NONE, bg, false, false).render(&spaces(w));
+            let rows = l.map_or(Vec::new(), |l| self.code_rows(l, &line_no(no(l), nw), w));
+            (rows, blank)
+        };
+        let (left, left_blank) = side(old, |l| l.old_no, left_w);
+        let (right, right_blank) = side(new, |l| l.new_no, right_w);
+        let div = fg(theme().divider).render("│");
+        for i in 0..left.len().max(right.len()) {
+            let l = left.get(i).unwrap_or(&left_blank);
+            let r = right.get(i).unwrap_or(&right_blank);
+            self.row(&format!("{l}{div}{r}"));
+        }
+        if let Some(l) = old {
+            self.place(waiting, (true, l.old_no.into()));
+        }
+        if let Some(l) = new {
+            self.place(waiting, (false, l.new_no.into()));
+        }
+    }
+
+    /// A review thread as a card inside the file's card.
+    fn thread(&mut self, t: &ReviewThread, label: &str) {
+        let Some(first) = t.comments.nodes.first() else {
+            return;
+        };
+        let th = theme();
+        let muted = ui::muted();
+        let width = self.inner() - 4;
+        self.thread_marks.push(self.lines.len());
+
+        let who = |c: &sup_core::model::Comment| ui::text_bold().render(login(&c.author));
+        let mut left =
+            who(first) + &muted.render(&format!(" commented {}", rel_time(first.created_at)));
+        if !label.is_empty() {
+            left += &muted.render(&format!(" · {label}"));
+        }
+        let (right, border) = if t.is_resolved {
+            (fg(th.add_bar).render("✓ Resolved"), th.border)
+        } else {
+            (String::new(), th.thread_border)
+        };
+        let mut body = Vec::new();
+        for (i, c) in t.comments.nodes.iter().enumerate() {
+            if i > 0 {
+                body.push(fg(th.divider).render(&"┄".repeat(width - 4)));
+                body.push(who(c) + &muted.render(&format!(" {}", rel_time(c.created_at))));
+            }
+            let md = rich_body(&c.body, width - 4);
+            if md.is_empty() {
+                body.push(sty(th.muted, NONE, false, true).render("(empty)"));
+            }
+            body.extend(md);
+        }
+        self.row("");
+        for l in ui::header_card(&left, &right, &body, width, border) {
+            self.row(&format!("  {l}"));
+        }
+        self.row("");
+    }
+}
+
+fn thread_count(n: usize) -> String {
+    if n == 0 {
+        return String::new();
+    }
+    ui::orange().render(&format!("  ◆ {n}"))
+}
+
+/// The Files tab's left column: files under their folders, with the one at
+/// the top of the diff highlighted. Each row says which file it stands for.
+pub fn file_tree(
+    files: &[DiffFile],
+    current: Option<usize>,
+    d: Option<&PrDetail>,
+    width: usize,
+    height: usize,
+) -> Vec<(String, Option<usize>)> {
+    let th = theme();
+    let threads = threads_by_path(d);
+    let mut rows = Vec::new();
+    let mut prev_dir = "";
+    let mut current_row = 0;
+    for (i, f) in files.iter().enumerate() {
+        let (dir, name) = f.path().rsplit_once('/').unwrap_or(("", f.path()));
+        if dir != prev_dir && !dir.is_empty() {
+            let label = ellipsis(&format!("▾ {dir}"), width - 1);
+            rows.push((ui::muted().render(&label), None));
+        }
+        prev_dir = dir;
+        let on = current == Some(i);
+        if on {
+            current_row = rows.len();
+        }
+        let bg = if on { th.sel_bg } else { NONE };
+        let on_bg = |c: Color, bold: bool| sty(c, bg, bold, false);
+        let mut stats = String::new();
+        if let Some(n) = threads.get(f.path()) {
+            stats += &on_bg(th.thread_border, false).render(&format!("◆{n} "));
+        }
+        stats += &on_bg(th.add_bar, false).render(&format!("+{}", f.additions));
+        stats += &on_bg(th.del_bar, false).render(&format!(" −{}", f.deletions));
+
+        let slot = if on {
+            on_bg(th.accent, true).render("▎")
+        } else {
+            on_bg(NONE, false).render(" ")
+        };
+        let indent = if dir.is_empty() { "" } else { "  " };
+        let room = width.saturating_sub(indent.len() + 6 + ansi::width(&stats));
+        let left = format!(
+            "{slot}{}{}{}",
+            on_bg(th.text, false).render(indent),
+            on_bg(status_color(f), true).render(f.status_letter()),
+            on_bg(th.text, on).render(&format!(" {}", ellipsis(name, room.max(4))))
+        );
+        let gap = width.saturating_sub(ansi::width(&left) + ansi::width(&stats) + 1);
+        let line = format!(
+            "{left}{}{stats}{}",
+            on_bg(NONE, false).render(&spaces(gap.max(1))),
+            on_bg(NONE, false).render(" ")
+        );
+        rows.push((ansi::truncate(&line, width, ""), Some(i)));
+    }
+
+    let title =
+        bold(th.muted).render(" Files ") + &ui::chip(&files.len().to_string(), th.text, th.chip_bg);
+    let mut out = vec![(title, None), (String::new(), None)];
+    let room = height.saturating_sub(out.len()).max(1);
+    // Keep the current file near the middle of a list that doesn't fit.
+    let start = if current_row >= room {
+        (current_row - room / 2).min(rows.len() - room)
+    } else {
+        0
+    };
+    out.extend(rows.into_iter().skip(start).take(room));
+    out
+}

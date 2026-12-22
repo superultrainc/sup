@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "gpui"]
+members = ["core", "gpui", "tui"]
 
 [workspace.package]
 version = "1.0.1"

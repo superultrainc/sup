@@ -12,6 +12,7 @@ mod macos_app;
 mod markdown;
 mod model;
 mod openarg;
+mod power;
 mod sort;
 mod theme;
 mod ui;
@@ -201,7 +202,6 @@ fn main() {
         fonts::init_fonts(cx);
         let mut launch_cfg = cfg;
         if interactive {
-            url_handler::remember_current_browser();
             app_icon::init_app_icon();
             macos_app::setup_native_app(launch_cfg.clone(), cx);
             macos_app::register_url_dispatcher(cx.to_async(), launch_cfg.clone());
@@ -224,7 +224,9 @@ fn main() {
         }
 
         let options = macos_app::main_window_options(interactive, cx);
-        let task = cx.open_window(options, move |_, cx| cx.new(|cx| SupApp::new(launch_cfg, cx)));
+        let task = cx.open_window(options, move |window, cx| {
+            cx.new(|cx| SupApp::new(launch_cfg, window, cx))
+        });
         cx.spawn(async move |cx| {
             let Ok(handle) = task.await else {
                 return;
@@ -253,6 +255,35 @@ fn main() {
                 cx.background_executor()
                     .timer(Duration::from_millis(wait_ms))
                     .await;
+                if let Ok(kind) = std::env::var("SUP_DEMO_AUTH_ERROR") {
+                    let is_device = kind == "device";
+                    let msg = match kind.as_str() {
+                        "missing" | "device" => {
+                            "gh CLI not installed — install GitHub CLI (`brew install gh`) and run `gh auth login`"
+                        }
+                        "unauth" => "not signed in to GitHub CLI — run `gh auth login`",
+                        other => other,
+                    }
+                    .to_string();
+                    let _ = handle.update(cx, |app, _win, cx| {
+                        app.prs.clear();
+                        app.filtered.clear();
+                        app.loading = false;
+                        app.refreshing = false;
+                        app.error = Some(msg);
+                        if is_device {
+                            app.device_auth = Some(ui::DeviceAuthState::Waiting {
+                                user_code: "WXYZ-4829".to_string(),
+                                verification_uri: "https://github.com/login/device".to_string(),
+                            });
+                            app.setup_copied_cmd = Some("WXYZ-4829".to_string());
+                        }
+                        cx.notify();
+                    });
+                    cx.background_executor()
+                        .timer(Duration::from_millis(80))
+                        .await;
+                }
                 if let Some(sy) = std::env::var("SUP_SCREENSHOT_SCROLL_Y")
                     .ok()
                     .and_then(|s| s.parse::<f32>().ok())

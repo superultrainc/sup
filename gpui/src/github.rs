@@ -17,6 +17,8 @@ use crate::model::{Actor, PR, PrDetail, Repository, null_as_default};
 use crate::openarg::slug_from_remote;
 
 pub const DEFAULT_GITHUB_API: &str = "https://api.github.com";
+/// Public OAuth App Client ID for RFC 8628 GitHub Device Flow (no client secret).
+pub const GITHUB_OAUTH_CLIENT_ID: &str = "Ov23liYj10DkyfUevqXZ";
 
 const PR_ROW_FIELDS: &str = r#"number title headRefName headRefOid updatedAt isDraft additions deletions
 	author { login } reviewDecision isInMergeQueue autoMergeRequest { enabledAt }
@@ -106,11 +108,92 @@ fn token_cache_path() -> PathBuf {
     cache_dir().join("token")
 }
 
+fn oauth_token_path() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".config")
+        });
+    let dir = base.join("sup");
+    let _ = fs::create_dir_all(&dir);
+    dir.join("oauth_token")
+}
+
+fn write_secret_file(path: &PathBuf, value: &str) {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        #[cfg(target_os = "macos")]
+        const O_NOFOLLOW: i32 = 0x0100;
+        #[cfg(not(target_os = "macos"))]
+        const O_NOFOLLOW: i32 = 0x20000;
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .custom_flags(O_NOFOLLOW)
+            .mode(0o600)
+            .open(path)
+        {
+            let _ = f.write_all(value.as_bytes());
+        }
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = fs::write(path, value);
+    }
+}
+
+pub fn has_oauth_token() -> bool {
+    fs::read_to_string(oauth_token_path())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+}
+
+pub fn save_oauth_token(token: &str) {
+    let t = token.trim().to_string();
+    if t.is_empty() {
+        return;
+    }
+    write_secret_file(&oauth_token_path(), &t);
+    *token_lock().lock().unwrap() = t;
+}
+
+pub fn sign_out_oauth() {
+    let _ = fs::remove_file(oauth_token_path());
+    let _ = fs::remove_file(token_cache_path());
+    token_lock().lock().unwrap().clear();
+}
+
 pub fn load_gh_token() -> Result<String> {
     {
         let guard = token_lock().lock().unwrap();
         if !guard.is_empty() {
             return Ok(guard.clone());
+        }
+    }
+    for key in ["GH_TOKEN", "GITHUB_TOKEN"] {
+        if let Ok(raw) = std::env::var(key) {
+            let t = raw.trim().to_string();
+            if !t.is_empty() {
+                *token_lock().lock().unwrap() = t.clone();
+                return Ok(t);
+            }
+        }
+    }
+    if let Ok(raw) = fs::read_to_string(oauth_token_path()) {
+        let t = raw.trim().to_string();
+        if !t.is_empty() {
+            *token_lock().lock().unwrap() = t.clone();
+            return Ok(t);
         }
     }
     if let Ok(raw) = fs::read_to_string(token_cache_path()) {
@@ -140,20 +223,201 @@ pub fn cached_gh_token_optional() -> Option<String> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceFlowStart {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DevicePollResult {
+    Pending,
+    SlowDown(u64),
+    Authorized(String),
+    Expired,
+    Denied,
+    Error(String),
+}
+
+fn parse_device_start_json(bytes: &[u8]) -> Result<DeviceFlowStart> {
+    #[derive(Deserialize)]
+    struct Resp {
+        #[serde(default)]
+        device_code: String,
+        #[serde(default)]
+        user_code: String,
+        #[serde(default)]
+        verification_uri: String,
+        #[serde(default)]
+        expires_in: u64,
+        #[serde(default)]
+        interval: u64,
+        #[serde(default)]
+        error: String,
+        #[serde(default)]
+        error_description: String,
+    }
+    let r: Resp = serde_json::from_slice(bytes).context("invalid GitHub device code response")?;
+    if !r.error.is_empty() {
+        let msg = if r.error_description.is_empty() {
+            r.error
+        } else {
+            r.error_description
+        };
+        bail!("{msg}");
+    }
+    if r.device_code.is_empty() || r.user_code.is_empty() {
+        bail!("GitHub did not return a device code");
+    }
+    Ok(DeviceFlowStart {
+        device_code: r.device_code,
+        user_code: r.user_code,
+        verification_uri: if r.verification_uri.is_empty() {
+            "https://github.com/login/device".to_string()
+        } else {
+            r.verification_uri
+        },
+        expires_in: if r.expires_in == 0 { 900 } else { r.expires_in },
+        interval: r.interval.max(5),
+    })
+}
+
+fn parse_device_poll_json(bytes: &[u8]) -> DevicePollResult {
+    #[derive(Deserialize)]
+    struct Resp {
+        #[serde(default)]
+        access_token: String,
+        #[serde(default)]
+        error: String,
+        #[serde(default)]
+        error_description: String,
+        #[serde(default)]
+        interval: u64,
+    }
+    let Ok(r) = serde_json::from_slice::<Resp>(bytes) else {
+        return DevicePollResult::Error("invalid response from GitHub".to_string());
+    };
+    if !r.access_token.is_empty() {
+        return DevicePollResult::Authorized(r.access_token);
+    }
+    match r.error.as_str() {
+        "authorization_pending" => DevicePollResult::Pending,
+        "slow_down" => DevicePollResult::SlowDown(r.interval.max(10)),
+        "expired_token" => DevicePollResult::Expired,
+        "access_denied" => DevicePollResult::Denied,
+        "" => DevicePollResult::Pending,
+        other => {
+            let msg = if r.error_description.is_empty() {
+                other.to_string()
+            } else {
+                r.error_description
+            };
+            DevicePollResult::Error(msg)
+        }
+    }
+}
+
+pub fn start_device_flow() -> Result<DeviceFlowStart> {
+    let resp = agent()
+        .post("https://github.com/login/device/code")
+        .set("Accept", "application/json")
+        .send_form(&[
+            ("client_id", GITHUB_OAUTH_CLIENT_ID),
+            ("scope", "repo read:org"),
+        ]);
+    let mut bytes = Vec::new();
+    match resp {
+        Ok(r) => {
+            r.into_reader().read_to_end(&mut bytes)?;
+        }
+        Err(ureq::Error::Status(status, r)) => {
+            let _ = r.into_reader().read_to_end(&mut bytes);
+            if let Ok(parsed) = parse_device_start_json(&bytes) {
+                return Ok(parsed);
+            }
+            bail!("GitHub sign-in request failed (HTTP {status})");
+        }
+        Err(e) => bail!("Could not reach GitHub: {e}"),
+    }
+    parse_device_start_json(&bytes)
+}
+
+pub fn poll_device_flow(device_code: &str) -> DevicePollResult {
+    let resp = agent()
+        .post("https://github.com/login/oauth/access_token")
+        .set("Accept", "application/json")
+        .send_form(&[
+            ("client_id", GITHUB_OAUTH_CLIENT_ID),
+            ("device_code", device_code),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ]);
+    let mut bytes = Vec::new();
+    match resp {
+        Ok(r) => {
+            if let Err(e) = r.into_reader().read_to_end(&mut bytes) {
+                return DevicePollResult::Error(format!("read failed: {e}"));
+            }
+        }
+        Err(ureq::Error::Status(_, r)) => {
+            let _ = r.into_reader().read_to_end(&mut bytes);
+        }
+        Err(e) => return DevicePollResult::Error(format!("network error: {e}")),
+    }
+    let res = parse_device_poll_json(&bytes);
+    if let DevicePollResult::Authorized(ref token) = res {
+        save_oauth_token(token);
+    }
+    res
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GhAuthProblem {
+    CliMissing,
+    NotAuthenticated,
+}
+
+/// Classifies a top-level load error as a GitHub CLI install or auth issue so the
+/// UI can render guided setup steps instead of a raw error line.
+pub fn classify_gh_error(err: &str) -> Option<GhAuthProblem> {
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("gh cli not installed")
+        || lower.contains("failed to run `gh auth token`")
+        || lower.contains("no such file or directory")
+    {
+        return Some(GhAuthProblem::CliMissing);
+    }
+    if lower.contains("not signed in to github")
+        || lower.contains("failed to read gh auth token")
+        || lower.contains("empty token from `gh auth token`")
+        || lower.contains("gh auth login")
+        || lower.contains("not logged into any github hosts")
+    {
+        return Some(GhAuthProblem::NotAuthenticated);
+    }
+    None
+}
+
 pub fn refresh_gh_token() -> Result<String> {
-    let out = Command::new("gh")
-        .args(["auth", "token"])
-        .output()
-        .context("failed to run `gh auth token`")?;
+    let out = match Command::new("gh").args(["auth", "token"]).output() {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            bail!("gh CLI not installed — install GitHub CLI (`brew install gh`) and run `gh auth login`");
+        }
+        Err(e) => return Err(e).context("failed to run `gh auth token`"),
+    };
     if !out.status.success() {
-        bail!(
-            "failed to read gh auth token ({}). Run: gh auth login",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if stderr.is_empty() {
+            bail!("not signed in to GitHub CLI — run `gh auth login`");
+        }
+        bail!("not signed in to GitHub CLI ({stderr}) — run `gh auth login`");
     }
     let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if t.is_empty() {
-        bail!("empty token from `gh auth token`");
+        bail!("not signed in to GitHub CLI — empty token from `gh auth token`");
     }
     *token_lock().lock().unwrap() = t.clone();
     let path = token_cache_path();
@@ -168,6 +432,7 @@ pub fn refresh_gh_token() -> Result<String> {
 
 pub fn invalidate_gh_token() {
     let _ = fs::remove_file(token_cache_path());
+    let _ = fs::remove_file(oauth_token_path());
     token_lock().lock().unwrap().clear();
 }
 
@@ -532,6 +797,9 @@ pub fn search_shards(orgs: &[String], mine_mode: bool) -> Vec<String> {
         shards.push(format!("org:{o} is:pr is:open"));
         mine.push_str(&format!(" -org:{o}"));
     }
+    // Include open PRs in personal repos regardless of author (e.g. bots, collaborators, other accounts)
+    shards.push("user:@me is:pr is:open".to_string());
+    mine.push_str(" -user:@me");
     shards.push(mine);
     shards
 }
@@ -1518,33 +1786,62 @@ pub fn find_worktree_path(repo_path: &PathBuf, branch: &str) -> Option<PathBuf> 
     None
 }
 
-/// Checks out `pr` locally via `gh pr checkout` (or returns existing worktree path).
+/// Checks out `pr` locally via `gh pr checkout` if installed, otherwise plain `git fetch` + `git checkout`.
 pub fn checkout_pr(pr: &PR) -> Result<PathBuf> {
     let slug = pr.slug();
     let Some(repo_path) = find_repo_path(&pr.repository.owner.login, &pr.repository.name) else {
-        bail!(
-            "No clone of {slug} found (clone with `gh repo clone {slug}` or set SUP_DEV_DIR)"
-        );
+        bail!("No clone of {slug} found (clone {slug} or set SUP_DEV_DIR)");
     };
     if let Some(wt) = find_worktree_path(&repo_path, &pr.head_ref_name) {
         return Ok(wt);
     }
-    let out = Command::new("gh")
+    match Command::new("gh")
         .args(["pr", "checkout", &pr.number.to_string(), "--repo", &slug])
         .current_dir(&repo_path)
-        .output()?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        bail!(
-            "gh pr checkout failed: {}",
-            if stderr.is_empty() {
-                out.status.to_string()
-            } else {
-                stderr
+        .output()
+    {
+        Ok(out) if out.status.success() => return Ok(repo_path),
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            bail!(
+                "gh pr checkout failed: {}",
+                if stderr.is_empty() {
+                    out.status.to_string()
+                } else {
+                    stderr
+                }
+            );
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Pure-git fallback when GitHub CLI isn't installed
+            let refspec = format!("pull/{}/head", pr.number);
+            let fetch = Command::new("git")
+                .args(["fetch", "origin", &refspec])
+                .current_dir(&repo_path)
+                .output()
+                .context("failed to run `git fetch`")?;
+            if !fetch.status.success() {
+                let stderr = String::from_utf8_lossy(&fetch.stderr).trim().to_string();
+                bail!("git fetch failed: {stderr}");
             }
-        );
+            let branch = if pr.head_ref_name.is_empty() {
+                format!("pr-{}", pr.number)
+            } else {
+                pr.head_ref_name.clone()
+            };
+            let co = Command::new("git")
+                .args(["checkout", "-B", &branch, "FETCH_HEAD"])
+                .current_dir(&repo_path)
+                .output()
+                .context("failed to run `git checkout`")?;
+            if !co.status.success() {
+                let stderr = String::from_utf8_lossy(&co.stderr).trim().to_string();
+                bail!("git checkout failed: {stderr}");
+            }
+            Ok(repo_path)
+        }
+        Err(e) => Err(e.into()),
     }
-    Ok(repo_path)
 }
 
 /// Writes checkout path to `SUP_SELECTION_FILE` (without following symlinks) if configured.
@@ -1610,5 +1907,75 @@ mod tests {
         assert!(!is_github_host("http://api.github.com/repos/a/b"));
         assert!(!is_github_host("http://raw.githubusercontent.com/a/b"));
         assert!(!is_github_host("https://example.com/a.png"));
+    }
+
+    #[test]
+    fn test_classify_gh_error() {
+        assert_eq!(
+            classify_gh_error("failed to run `gh auth token`"),
+            Some(GhAuthProblem::CliMissing)
+        );
+        assert_eq!(
+            classify_gh_error(
+                "gh CLI not installed — install GitHub CLI (`brew install gh`) and run `gh auth login`"
+            ),
+            Some(GhAuthProblem::CliMissing)
+        );
+        assert_eq!(
+            classify_gh_error("not signed in to GitHub CLI — run `gh auth login`"),
+            Some(GhAuthProblem::NotAuthenticated)
+        );
+        assert_eq!(
+            classify_gh_error("failed to read gh auth token (no token). Run: gh auth login"),
+            Some(GhAuthProblem::NotAuthenticated)
+        );
+        assert_eq!(classify_gh_error("HTTP 502 Bad Gateway"), None);
+    }
+
+    #[test]
+    fn test_parse_device_flow_responses() {
+        let start = parse_device_start_json(
+            br#"{"device_code":"dev123","user_code":"WXYZ-4829","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#,
+        )
+        .unwrap();
+        assert_eq!(start.device_code, "dev123");
+        assert_eq!(start.user_code, "WXYZ-4829");
+        assert_eq!(start.interval, 5);
+
+        assert_eq!(
+            parse_device_poll_json(br#"{"error":"authorization_pending"}"#),
+            DevicePollResult::Pending
+        );
+        assert_eq!(
+            parse_device_poll_json(br#"{"error":"slow_down","interval":10}"#),
+            DevicePollResult::SlowDown(10)
+        );
+        assert_eq!(
+            parse_device_poll_json(br#"{"error":"expired_token"}"#),
+            DevicePollResult::Expired
+        );
+        assert_eq!(
+            parse_device_poll_json(br#"{"error":"access_denied"}"#),
+            DevicePollResult::Denied
+        );
+        assert_eq!(
+            parse_device_poll_json(br#"{"access_token":"gho_testtoken123"}"#),
+            DevicePollResult::Authorized("gho_testtoken123".to_string())
+        );
+    }
+
+    #[test]
+    fn test_search_shards_include_personal_repos_and_external_authored_prs() {
+        let orgs = vec!["acme".to_string(), "beta".to_string()];
+        assert_eq!(
+            search_shards(&orgs, false),
+            vec![
+                "org:acme is:pr is:open",
+                "org:beta is:pr is:open",
+                "user:@me is:pr is:open",
+                "author:@me is:pr is:open -org:acme -org:beta -user:@me",
+            ]
+        );
+        assert_eq!(search_shards(&orgs, true), vec!["involves:@me is:pr is:open"]);
     }
 }

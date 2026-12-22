@@ -52,6 +52,9 @@ func searchShards() []string {
 		s = append(s, "org:"+o+" is:pr is:open")
 		mine += " -org:" + o
 	}
+	// Include open PRs in personal repos regardless of author (bots, collaborators, other accounts)
+	s = append(s, "user:@me is:pr is:open")
+	mine += " -user:@me"
 	return append(s, mine)
 }
 

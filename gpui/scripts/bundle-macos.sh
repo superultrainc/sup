@@ -71,6 +71,18 @@ else
   fi
 fi
 
+# Bundle the browser extension so users can install it straight from Sup without cloning the repo
+if [[ -d "$ROOT_DIR/extension" ]]; then
+  EXT_DST="$STAGE/Contents/Resources/extension"
+  mkdir -p "$EXT_DST/icons"
+  for f in manifest.json background.js content.js lib.js redirect.html redirect.js popup.html popup.css popup.js; do
+    if [[ -f "$ROOT_DIR/extension/$f" ]]; then
+      cp "$ROOT_DIR/extension/$f" "$EXT_DST/$f"
+    fi
+  done
+  cp "$ROOT_DIR/extension/icons/"*.png "$EXT_DST/icons/" 2>/dev/null || true
+fi
+
 xattr -cr "$STAGE"
 
 if [[ "$NO_SIGN" -eq 0 ]]; then

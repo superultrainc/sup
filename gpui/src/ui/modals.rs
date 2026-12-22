@@ -518,12 +518,12 @@ pub enum PaletteAction {
     SelectTheme(&'static str),
     SelectMaterial(&'static str),
     ToggleMatchIconTheme,
-    EnableGithubLinks,
+    OpenBrowserExtension,
     RestoreDefaultBrowser,
-    SetFallbackBrowser(String),
     OpenFeedback,
     StarSupRepo,
     CheckForUpdates,
+    SignOutGithub,
     ToggleHelp,
     Quit,
 }
@@ -782,8 +782,6 @@ pub struct PaletteState {
     pub cursor: usize,
     pub is_default_browser: bool,
     pub fallback_browser_name: String,
-    pub fallback_browser_id: String,
-    pub installed_browsers: Vec<(String, String)>,
 }
 
 impl PaletteState {
@@ -793,8 +791,6 @@ impl PaletteState {
             cursor: 0,
             is_default_browser: crate::url_handler::is_sup_default_browser(),
             fallback_browser_name: crate::url_handler::fallback_browser_name(),
-            fallback_browser_id: crate::url_handler::fallback_browser_bundle_id(),
-            installed_browsers: crate::url_handler::installed_browsers(),
         }
     }
 }
@@ -1034,47 +1030,21 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             });
         }
     }
-    let (is_def_browser, fallback_name, installed_browsers): (
-        bool,
-        String,
-        Vec<(String, String)>,
-    ) = if let Some(pal) = app.palette.as_ref() {
-        (
-            pal.is_default_browser,
-            pal.fallback_browser_name.clone(),
-            pal.installed_browsers.clone(),
-        )
+    let (is_def_browser, fallback_name): (bool, String) = if let Some(pal) = app.palette.as_ref() {
+        (pal.is_default_browser, pal.fallback_browser_name.clone())
     } else {
         (
             crate::url_handler::is_sup_default_browser(),
             crate::url_handler::fallback_browser_name(),
-            crate::url_handler::installed_browsers(),
         )
     };
     if is_def_browser {
         actions.push(PaletteItem {
             section: "GitHub Links",
-            label: format!("Stop opening GitHub links in Sup (restore {fallback_name})"),
+            label: format!("Restore {fallback_name} as default browser"),
             shortcut: "",
             action: PaletteAction::RestoreDefaultBrowser,
         });
-    } else {
-        actions.push(PaletteItem {
-            section: "GitHub Links",
-            label: "Open GitHub PR links in Sup…".into(),
-            shortcut: "",
-            action: PaletteAction::EnableGithubLinks,
-        });
-    }
-    if !q.is_empty() || is_def_browser {
-        for (bid, name) in installed_browsers {
-            actions.push(PaletteItem {
-                section: "GitHub Links",
-                label: format!("Fallback browser: {name}"),
-                shortcut: "",
-                action: PaletteAction::SetFallbackBrowser(bid),
-            });
-        }
     }
     actions.push(PaletteItem {
         section: "Sup",
@@ -1085,6 +1055,12 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
         },
         shortcut: "",
         action: PaletteAction::CheckForUpdates,
+    });
+    actions.push(PaletteItem {
+        section: "Sup",
+        label: "Install browser extension (open GitHub PR links in Sup)…".into(),
+        shortcut: "",
+        action: PaletteAction::OpenBrowserExtension,
     });
     actions.push(PaletteItem {
         section: "Sup",
@@ -1102,6 +1078,14 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
         shortcut: "",
         action: PaletteAction::StarSupRepo,
     });
+    if crate::github::has_oauth_token() {
+        actions.push(PaletteItem {
+            section: "Account",
+            label: "Sign out of GitHub".into(),
+            shortcut: "",
+            action: PaletteAction::SignOutGithub,
+        });
+    }
     actions.push(PaletteItem {
         section: "General",
         label: "Refresh".into(),
@@ -1228,10 +1212,6 @@ pub fn render_palette_modal(
             ) || matches!(
                 &it.action,
                 PaletteAction::ToggleMatchIconTheme if crate::app_icon::match_theme_enabled()
-            ) || matches!(
-                &it.action,
-                PaletteAction::SetFallbackBrowser(id)
-                    if id.eq_ignore_ascii_case(&palette.fallback_browser_id)
             );
             let t = current_theme();
             list_col = list_col.child(
@@ -4285,6 +4265,463 @@ pub fn render_update_modal(
             )
             .into_any_element()
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct ExtensionModalState {
+    pub path: Option<std::path::PathBuf>,
+    pub browser: crate::url_handler::BrowserExtensionTarget,
+    pub copied_url: bool,
+    pub copied_path: bool,
+    pub err: Option<String>,
+}
+
+impl ExtensionModalState {
+    pub fn open() -> Self {
+        let browser = crate::url_handler::detect_extension_browser();
+        match crate::url_handler::install_bundled_extension() {
+            Ok(path) => Self {
+                path: Some(path),
+                browser,
+                copied_url: false,
+                copied_path: false,
+                err: None,
+            },
+            Err(e) => Self {
+                path: None,
+                browser,
+                copied_url: false,
+                copied_path: false,
+                err: Some(e),
+            },
+        }
+    }
+}
+
+pub fn render_extension_modal(
+    em: &ExtensionModalState,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let t = current_theme();
+    let animate = !crate::theme::is_screenshot_mode();
+    let pill = t.glass_tinted_pill(t.blue);
+    let ext_url = em.browser.extensions_url;
+    let browser_name = em.browser.name.clone();
+    let browser_bundle = em.browser.bundle_id.clone();
+    let ext_path = em.path.clone();
+    let copied_url = em.copied_url;
+    let copied_path = em.copied_path;
+
+    let step_badge = |n: &'static str| {
+        div()
+            .flex_none()
+            .w(px(20.0))
+            .h(px(20.0))
+            .rounded_full()
+            .bg(t.control_bg())
+            .border_1()
+            .border_color(t.border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(11.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(t.text_secondary)
+            .child(n)
+    };
+
+    let open_browser_label = if copied_url {
+        "✓ Copied".to_string()
+    } else if em.browser.is_safari {
+        "Copy URL".to_string()
+    } else {
+        format!("Open {browser_name}")
+    };
+
+    let (step1_title, step1_sub) = if em.browser.is_firefox {
+        (
+            format!("Open {ext_url} in {browser_name}"),
+            "Paste the copied URL into the address bar".to_string(),
+        )
+    } else if em.browser.is_safari {
+        (
+            format!("Open {ext_url} in a Chromium browser"),
+            "Turn on Developer mode in the top right".to_string(),
+        )
+    } else {
+        (
+            format!("Open {ext_url} in {browser_name}"),
+            "Paste into the address bar and turn on Developer mode".to_string(),
+        )
+    };
+
+    let (step2_title, step2_sub) = if em.browser.is_firefox {
+        (
+            "Load manifest.json from the revealed folder",
+            "Click Load Temporary Add-on… in Firefox",
+        )
+    } else {
+        (
+            "Drag the extension folder onto that tab",
+            "Or click Load unpacked and paste the copied path",
+        )
+    };
+
+    let step1_bundle = browser_bundle.clone();
+    let step1_is_safari = em.browser.is_safari;
+    let step1_row = div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .flex_1()
+                .min_w_0()
+                .child(div().mt(px(1.0)).child(step_badge("1")))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_bright)
+                                .child(step1_title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(t.muted)
+                                .child(step1_sub),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .id("ext-copy-url-btn")
+                .flex_none()
+                .cursor_pointer()
+                .h(px(26.0))
+                .px_3()
+                .rounded(px(8.0))
+                .bg(t.control_bg())
+                .border_1()
+                .border_color(if copied_url { t.blue } else { t.border })
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(11.5))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if copied_url {
+                    t.blue
+                } else {
+                    t.text_secondary
+                })
+                .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(ext_url.to_string()));
+                    if !step1_is_safari {
+                        crate::url_handler::open_browser_app(&step1_bundle);
+                    }
+                    if let Some(m) = this.extension_modal.as_mut() {
+                        m.copied_url = true;
+                    }
+                    this.action_status = Some(format!("Copied {ext_url} — paste in address bar"));
+                    cx.notify();
+                }))
+                .child(open_browser_label),
+        );
+
+    let step2_path = ext_path.clone();
+    let step2_row = div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .flex_1()
+                .min_w_0()
+                .child(div().mt(px(1.0)).child(step_badge("2")))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_bright)
+                                .child(step2_title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(t.muted)
+                                .child(step2_sub),
+                        ),
+                ),
+        )
+        .when_some(step2_path, |s, path| {
+            s.child(
+                div()
+                    .id("ext-copy-path-btn")
+                    .flex_none()
+                    .cursor_pointer()
+                    .h(px(26.0))
+                    .px_3()
+                    .rounded(px(8.0))
+                    .bg(t.control_bg())
+                    .border_1()
+                    .border_color(if copied_path { t.blue } else { t.border })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(if copied_path {
+                        t.blue
+                    } else {
+                        t.text_secondary
+                    })
+                    .hover(move |h| h.bg(t.surface_hover).text_color(t.text_bright))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                            path.to_string_lossy().into_owned(),
+                        ));
+                        if let Some(m) = this.extension_modal.as_mut() {
+                            m.copied_path = true;
+                        }
+                        cx.notify();
+                    }))
+                    .child(if copied_path { "✓ Copied" } else { "Copy Path" }),
+            )
+        });
+
+    let step3_row = div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap_3()
+        .child(div().mt(px(1.0)).child(step_badge("3")))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(t.text_bright)
+                        .child("Click any GitHub PR link"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(t.muted)
+                        .child("Check Always allow on the first browser prompt"),
+                ),
+        );
+
+    let reveal_path = ext_path.clone();
+    let card = div()
+        .id("extension-card")
+        .relative()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .w(px(540.0))
+        .rounded(px(22.0))
+        .shadow(modal_shadow())
+        .flex()
+        .flex_col()
+        .child(squircle_surface(
+            22.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ))
+        .child(
+            div()
+                .px_6()
+                .pt_5()
+                .pb_3p5()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_size(px(15.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.text_bright)
+                        .child("Browser Extension"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child("Open GitHub PR links from Slack, Calendar, Mail, and Terminal in Sup"),
+                ),
+        )
+        .child(
+            div()
+                .px_6()
+                .pb_4()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(step1_row)
+                .child(step2_row)
+                .child(step3_row)
+                .when(em.browser.is_safari, |s| {
+                    s.child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(t.muted)
+                            .child("Supports Chrome, Helium, Arc, Dia, Brave, Edge, Vivaldi, and Firefox."),
+                    )
+                })
+                .when_some(em.err.clone(), |s, err| {
+                    s.child(div().text_xs().text_color(t.red_bright).child(err))
+                }),
+        )
+        .child(
+            div()
+                .px_6()
+                .pt_1()
+                .pb_5()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(t.faint)
+                        .child("Esc to close"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("ext-done-btn")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(t.control_bg())
+                                .border_1()
+                                .border_color(t.border)
+                                .shadow(t.pill_shadow())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
+                                .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.extension_modal = None;
+                                    cx.notify();
+                                }))
+                                .child("Done"),
+                        )
+                        .child(
+                            div()
+                                .id("ext-reveal-btn")
+                                .cursor_pointer()
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_full()
+                                .bg(pill.fill)
+                                .border_1()
+                                .border_color(pill.border)
+                                .shadow(pill.shadow)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(pill.fg)
+                                .hover(move |s| s.bg(pill.hover_overlay))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(ref p) = reveal_path {
+                                        crate::url_handler::reveal_in_finder(p);
+                                        this.action_status = Some(
+                                            "Revealed extension folder — drag it into your browser"
+                                                .to_string(),
+                                        );
+                                    } else {
+                                        crate::url_handler::open_url_in_browser(
+                                            crate::url_handler::BROWSER_EXTENSION_URL,
+                                            false,
+                                        );
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(if ext_path.is_some() {
+                                    "Reveal in Finder"
+                                } else {
+                                    "Open Setup Guide"
+                                }),
+                        ),
+                ),
+        );
+
+    div()
+        .id("extension-backdrop")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .bg(t.modal_backdrop())
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.extension_modal = None;
+            cx.notify();
+        }))
+        .child(if animate {
+            card.with_spring(
+                "extension-modal-pop",
+                SpringAnimation::new(SpringConfig::new(460.0, 32.0, 1.0))
+                    .to(1.0_f32)
+                    .from(0.0_f32)
+                    .with_epsilon(0.005),
+                |this, p| {
+                    let prog = p.clamp(0.0, 1.0);
+                    this.mt(px(-10.0 * (1.0 - prog))).opacity(prog)
+                },
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        })
+        .into_any_element()
 }
 
 #[cfg(test)]

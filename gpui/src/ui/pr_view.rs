@@ -1431,7 +1431,7 @@ fn render_conversation_tab(
         .map(|s| s.input.as_str().to_lowercase())
         .filter(|q| !q.is_empty());
 
-    let mut timeline = div().flex().flex_col().gap_0().w_full();
+    let mut timeline = div().flex().flex_col().gap_0().w_full().min_w_0();
 
     if !show_sidebar {
         timeline = timeline.child(render_compact_sidebar(pr, d)).child(div().h(px(14.0)));
@@ -1446,7 +1446,6 @@ fn render_conversation_tab(
         &d.body,
         true,
         true,
-        show_sidebar,
         search_q.as_deref(),
         cx,
     ));
@@ -1541,7 +1540,6 @@ fn render_conversation_tab(
                     body,
                     *author == author_login,
                     false,
-                    false,
                     search_q.as_deref(),
                     cx,
                 ));
@@ -1620,10 +1618,11 @@ fn render_conversation_tab(
     }
 
     // GitHub wide-screen layout: full-width scroll canvas (so wheel scrolling works in outer margins)
-    // wrapping a centered 1280px container where the ~920px conversation column and 280px right
-    // sidebar sit comfortably side-by-side with a clean 32px gutter.
+    // wrapping a centered 1280px container where the conversation column and 280px right sidebar
+    // sit side-by-side without ever pushing the sidebar off the right edge.
     let mut container = div()
         .w_full()
+        .min_w_0()
         .max_w(px(PR_CONTAINER_MAX_W))
         .px_6()
         .pt_5()
@@ -1632,7 +1631,7 @@ fn render_conversation_tab(
         .flex_row()
         .items_start()
         .gap(px(32.0))
-        .child(div().flex_1().min_w_0().child(timeline));
+        .child(div().flex_1().min_w_0().overflow_x_hidden().child(timeline));
 
     if show_sidebar {
         container = container.child(render_right_sidebar(pr, d));
@@ -1641,11 +1640,19 @@ fn render_conversation_tab(
     div()
         .id("pr-conv-scroll")
         .flex_1()
+        .min_w_0()
         .min_h_0()
         .w_full()
         .overflow_y_scroll()
         .track_scroll(&scroll_handle)
-        .child(div().w_full().flex().justify_center().child(container))
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .justify_center()
+                .child(container),
+        )
         .into_any_element()
 }
 
@@ -1657,7 +1664,6 @@ fn render_comment_card(
     body: &str,
     is_author: bool,
     is_description: bool,
-    allow_two_col: bool,
     search_q: Option<&str>,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
@@ -1668,11 +1674,6 @@ fn render_comment_card(
 
     let parsed = parse_markdown_cached(body);
     let blocks = &parsed.blocks;
-    let image_indices: Vec<usize> = blocks
-        .iter()
-        .enumerate()
-        .filter_map(|(i, b)| matches!(b, MdBlock::Image { .. }).then_some(i))
-        .collect();
 
     let body_el = if blocks.is_empty() && is_description {
         div()
@@ -1681,39 +1682,11 @@ fn render_comment_card(
             .text_color(th.faint)
             .child("No description provided.")
             .into_any_element()
-    } else if is_description
-        && allow_two_col
-        && image_indices.len() == 1
-        && blocks.len() > 1
-    {
-        // Two-column editorial layout for chart/screenshot + explanatory prose:
-        // 480pt visual on left, 28pt gutter, comfortable prose measure on right.
-        let img_idx = image_indices[0];
-        let img_el = match &blocks[img_idx] {
-            MdBlock::Image { url, alt, width } => {
-                render_inline_image(app, img_idx, url, alt, *width, cx)
-            }
-            _ => div().into_any_element(),
-        };
-        div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(28.0))
-            .child(div().w(px(440.0)).flex_none().child(img_el))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .max_w(px(520.0))
-                    .child(render_markdown_blocks(app, blocks, Some(img_idx), cx)),
-            )
-            .into_any_element()
     } else {
         div()
             .w_full()
-            .child(render_markdown_blocks(app, blocks, None, cx))
+            .min_w_0()
+            .child(render_markdown_blocks(app, blocks, cx))
             .into_any_element()
     };
 
@@ -1722,6 +1695,7 @@ fn render_comment_card(
     let mut card = if is_description {
         div()
             .w_full()
+            .min_w_0()
             .pb_5()
             .border_b_1()
             .border_color(if highlighted { th.accent } else { th.divider })
@@ -1732,6 +1706,7 @@ fn render_comment_card(
         div()
             .relative()
             .w_full()
+            .min_w_0()
             .px_4()
             .py(px(12.0))
             .rounded(px(12.0))
@@ -1881,7 +1856,7 @@ fn render_review_item(
                 .pl_5()
                 .pr_4()
                 .py_3()
-                .child(render_markdown_blocks(app, blocks, None, cx)),
+                .child(render_markdown_blocks(app, blocks, cx)),
         )
         .into_any_element()
 }
@@ -2074,7 +2049,7 @@ fn render_thread_item(
                                 .child(rel_time(c.created_at)),
                         ),
                 )
-                .child(render_markdown_blocks(app, blocks, None, cx)),
+                .child(render_markdown_blocks(app, blocks, cx)),
         );
     }
 
@@ -2590,15 +2565,11 @@ fn render_compact_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
 pub(crate) fn render_markdown_blocks(
     app: &SupApp,
     blocks: &[MdBlock],
-    skip_idx: Option<usize>,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
-    let mut col = div().flex().flex_col().gap_2p5().w_full();
+    let mut col = div().flex().flex_col().gap_2p5().w_full().min_w_0();
 
     for (bi, block) in blocks.iter().enumerate() {
-        if skip_idx == Some(bi) {
-            continue;
-        }
         match block {
             MdBlock::Heading { level, text } => {
                 let (sz, lh, pt) = match level {
@@ -2779,6 +2750,22 @@ fn push_styled_span(
                 start..end,
                 HighlightStyle {
                     color: Some(th.text_bright.into()),
+                    font_weight: Some(FontWeight::BOLD),
+                    ..Default::default()
+                },
+            ));
+        }
+        InlineSpan::BoldCode(c) => {
+            let start = full.len();
+            full.push('\u{200A}');
+            full.push_str(c);
+            full.push('\u{200A}');
+            let end = full.len();
+            highlights.push((
+                start..end,
+                HighlightStyle {
+                    color: Some(th.text_bright.into()),
+                    background_color: Some(th.chip_bg.into()),
                     font_weight: Some(FontWeight::BOLD),
                     ..Default::default()
                 },
@@ -2988,9 +2975,9 @@ fn render_inline_image(
     let url_owned = url.to_string();
     match app.image_cache.get(url) {
         Some(ImageEntry::Ready(loaded)) => {
-            // Render at 2x Retina crispness (max 440x184pt) seamlessly on card surface
-            let max_w = css_width.map(|w| w.min(440) as f32).unwrap_or(440.0);
-            let max_h = 184.0_f32;
+            // Render inline images crisply in document order, bounded to fit both full view and split preview
+            let max_w = css_width.map(|w| w.min(560) as f32).unwrap_or(560.0);
+            let max_h = 300.0_f32;
             let nat_w = (loaded.width as f32 / loaded.scale.max(0.5)).max(1.0);
             let nat_h = (loaded.height as f32 / loaded.scale.max(0.5)).max(1.0);
             let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
@@ -3095,6 +3082,7 @@ fn table_cell_plain_text(cell: &str) -> String {
             InlineSpan::Text(s)
             | InlineSpan::Code(s)
             | InlineSpan::Bold(s)
+            | InlineSpan::BoldCode(s)
             | InlineSpan::Italic(s) => out.push_str(s),
             InlineSpan::Link { label, .. } => out.push_str(label),
             InlineSpan::Image { alt, .. } => out.push_str(alt),

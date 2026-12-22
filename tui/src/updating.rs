@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::time::{Duration, Instant};
 
 use sup_core::github::format_byte_size;
 
@@ -98,8 +99,7 @@ impl App {
                     update::skip_release(&tag);
                 }
             }
-            (Update::Installing(_, progress), "c") if !progress.installing.load(Relaxed) => {
-                progress.cancelled.store(true, Relaxed);
+            (Update::Installing(_, progress), "c") if progress.cancel() => {
                 self.dialog = None;
                 self.status = "Update cancelled".into();
             }
@@ -108,6 +108,17 @@ impl App {
                 self.quitting = true;
             }
             _ => {}
+        }
+    }
+
+    /// Lets a file replacement that has begun finish before sup exits.
+    pub fn finish_install(&self) {
+        if let Update::Installing(_, p) = &self.update {
+            p.cancel();
+            let give_up = Instant::now() + Duration::from_secs(5);
+            while p.installing() && Instant::now() < give_up {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
     }
 
@@ -127,8 +138,7 @@ impl App {
     }
 
     pub fn handle_update_installed(&mut self, tag: String, r: Res<PathBuf>) {
-        let cancelled =
-            matches!(&self.update, Update::Installing(_, p) if p.cancelled.load(Relaxed));
+        let cancelled = matches!(&self.update, Update::Installing(_, p) if p.cancelled());
         let shown = matches!(self.dialog, Some(Dialog::Update));
         match r {
             Ok(exe) => {
@@ -138,7 +148,13 @@ impl App {
                 }
                 self.update = Update::Installed(tag, exe);
             }
-            Err(_) if cancelled => self.update = Update::Idle,
+            Err(_) if cancelled => {
+                self.update = Update::Idle;
+                // Opened again meanwhile: start over with a check.
+                if shown {
+                    self.open_update();
+                }
+            }
             Err(e) => {
                 if !shown {
                     self.status = format!("Error updating sup: {e}");
@@ -210,7 +226,10 @@ impl App {
             Update::Installing(release, p) => {
                 let mut body = titled(&format!("Updating to {}", release.tag));
                 let (done, total) = (p.done.load(Relaxed), p.total.load(Relaxed));
-                if p.installing.load(Relaxed) {
+                if p.cancelled() {
+                    body.push(busy("Cancelling…"));
+                    (body, ui::cancel_button("Hide"))
+                } else if p.installing() {
                     body.push(busy("Installing…"));
                     (body, ui::cancel_button("Hide"))
                 } else {

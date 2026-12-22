@@ -55,6 +55,9 @@ impl App {
         // The rest of this refresh would fail the same way, and is ignored.
         self.refreshing = false;
         self.loading = false;
+        if !was {
+            self.status = "Error: your GitHub login stopped working · R to sign in".into();
+        }
         if !was && !self.typing() && self.palette.is_none() && !self.help {
             self.open_sign_in();
         }
@@ -63,6 +66,10 @@ impl App {
     /// Forgets the browser login and everything it loaded.
     pub fn sign_out(&mut self) {
         github::sign_out_oauth();
+        // The next login may be someone else's; these would show before it refreshes.
+        for path in [cache::prs_cache_path(), cache::meta_cache_path()] {
+            let _ = std::fs::remove_file(path);
+        }
         self.signed_out = true;
         self.clear_session();
         self.err = Some("not signed in to GitHub".into());
@@ -97,11 +104,7 @@ impl App {
             }
             ("enter" | "o", SignIn::Waiting { flow, .. }) => self.open_sign_in_page(flow.clone()),
             ("c", SignIn::Waiting { flow, .. }) => {
-                let code = flow.user_code.clone();
-                self.task(move || {
-                    let _ = sys::copy(&code);
-                    None
-                });
+                let _ = sys::copy(&flow.user_code);
             }
             ("esc" | "q", SignIn::Prompt(_)) => {
                 self.dialog = None;
@@ -116,8 +119,9 @@ impl App {
 
     /// Copies the code and opens GitHub's page to paste it into.
     fn open_sign_in_page(&mut self, flow: DeviceFlowStart) {
+        // Here, not on the thread: it may write to the terminal.
+        let _ = sys::copy(&flow.user_code);
         self.task(move || {
-            let _ = sys::copy(&flow.user_code);
             let _ = sys::open_url_in_front(&flow.verification_uri);
             None
         });

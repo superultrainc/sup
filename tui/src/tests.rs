@@ -1456,11 +1456,46 @@ fn a_cancelled_update_leaves_no_error() {
     s.update(Msg::UpdateChecked(Ok(Some((release("v8.0.0"), None)))));
     s.press(&["enter", "c"]);
     s.shows("Update cancelled");
+    // Opened again before the download has stopped.
+    run_command(&mut s, "check for updates");
+    s.shows("Cancelling…");
+    s.cmds.clear();
     s.update(Msg::UpdateInstalled(
         "v8.0.0".into(),
         Err("cancelled".into()),
     ));
     s.hides("Error");
+    s.shows("Asking GitHub…");
+    assert!(
+        s.cmds.iter().any(|c| matches!(c, Cmd::Task(_))),
+        "a new check"
+    );
+}
+
+#[test]
+fn sizes_for_an_older_commit_are_ignored() {
+    let mut s = demo_pr(0, 140, 60);
+    let key = s.current_pr().unwrap().key();
+    let sizes = || Ok(HashMap::from([("a".to_string(), FileByteSizes::default())]));
+    s.update(Msg::BinarySizes(key.clone(), "older".into(), sizes()));
+    assert!(s.entry(&key).sizes.is_none());
+    let head = s.entry(&key).head.clone();
+    s.update(Msg::BinarySizes(key.clone(), head, sizes()));
+    assert!(s.entry(&key).sizes.is_some());
+}
+
+#[test]
+fn losing_the_login_while_typing_says_so() {
+    let mut s = live(sample_rows());
+    s.start_refresh();
+    let id = s.refresh_id;
+    s.press(&["/"]);
+    s.update(Msg::Discovered(
+        id,
+        Err("graphql 401: Bad credentials".into()),
+    ));
+    assert!(s.dialog.is_none());
+    s.shows("your GitHub login stopped working");
 }
 
 #[test]
@@ -1602,6 +1637,9 @@ fn replies_after_signing_out_are_dropped() {
     s.clear_session();
     s.update(Msg::Rows(Some(id), Ok(rows.clone())));
     s.update(Msg::Rows(None, Ok(rows)));
+    s.update(Msg::Meta(vec!["old-org".into()], "old-user".into()));
+    s.update(Msg::Detail(detail_msg(&sample_rows()[0], "private")));
+    assert!(s.current_user.is_empty() && s.cache.is_empty());
     assert!(s.prs.is_empty());
     assert!(!s.prs_dirty, "the saved list isn't wiped");
 }

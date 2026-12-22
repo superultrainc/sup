@@ -47,6 +47,7 @@ impl App {
         self.status.clear();
         let draft = self.feedback_draft.take().unwrap_or_default();
         self.dialog = Some(Dialog::Feedback(draft));
+        self.spin();
     }
 
     pub fn handle_feedback_key(&mut self, key: Key) {
@@ -133,10 +134,7 @@ impl App {
                 }
                 self.status =
                     format!("✓ Feedback submitted (#{number} in {SUP_REPO_SLUG}) · link copied");
-                self.task(move || {
-                    let _ = sys::copy(&url);
-                    None
-                });
+                let _ = sys::copy(&url);
             }
             Err(e) if is_open && !self.quitting => f.err = Some(e),
             Err(e) => {

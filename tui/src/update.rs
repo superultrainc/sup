@@ -3,7 +3,10 @@
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicU8, AtomicU64,
+    Ordering::{AcqRel, Acquire, Relaxed, Release as Publish},
+};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -83,9 +86,34 @@ pub struct Progress {
     pub done: AtomicU64,
     /// Size of the download, or 0 until it's known.
     pub total: AtomicU64,
-    /// Set once the download is checked; from here it can't be stopped.
-    pub installing: AtomicBool,
-    pub cancelled: AtomicBool,
+    state: AtomicU8,
+}
+
+const DOWNLOADING: u8 = 0;
+const INSTALLING: u8 = 1;
+const CANCELLED: u8 = 2;
+const ENDED: u8 = 3;
+
+impl Progress {
+    /// One value, so a cancel and the install can't both win.
+    fn leave_download(&self, to: u8) -> bool {
+        self.state
+            .compare_exchange(DOWNLOADING, to, AcqRel, Acquire)
+            .is_ok()
+    }
+
+    /// Stops the download; false once the file is being replaced.
+    pub fn cancel(&self) -> bool {
+        self.leave_download(CANCELLED)
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.state.load(Acquire) == CANCELLED
+    }
+
+    pub fn installing(&self) -> bool {
+        self.state.load(Acquire) == INSTALLING
+    }
 }
 
 impl Release {
@@ -202,7 +230,7 @@ fn download_counted(agent: &ureq::Agent, url: &str, progress: &Progress) -> Resu
     let mut body = resp.into_reader().take(MAX_DOWNLOAD);
     let (mut data, mut chunk) = (Vec::new(), vec![0; 64 << 10]);
     loop {
-        if progress.cancelled.load(Relaxed) {
+        if progress.cancelled() {
             bail!("cancelled");
         }
         let n = body.read(&mut chunk)?;
@@ -450,12 +478,12 @@ fn install(release: &Release, exe: &Path, progress: &Progress) -> Result<()> {
     let agent = http_agent(Duration::from_secs(120));
     let name = asset_name(std::env::consts::OS, std::env::consts::ARCH);
     let bin = download_release(&agent, release, &name, progress)?;
-    progress.installing.store(true, Relaxed);
-    // After the flag, so a cancel either lands here or isn't offered any more.
-    if progress.cancelled.load(Relaxed) {
+    if !progress.leave_download(INSTALLING) {
         bail!("cancelled");
     }
-    replace_binary(exe, &bin).with_context(|| format!("replacing {}", exe.display()))
+    let replaced = replace_binary(exe, &bin);
+    progress.state.store(ENDED, Publish);
+    replaced.with_context(|| format!("replacing {}", exe.display()))
 }
 
 /// This program's file, if `sup update` may replace it.
@@ -897,7 +925,7 @@ mod tests {
         let release = fetch_latest_release(&agent(), &base, None).unwrap();
 
         let progress = Progress::default();
-        progress.cancelled.store(true, Relaxed);
+        assert!(progress.cancel());
         let err = install(&release, &exe, &progress).unwrap_err();
         assert_eq!(err.to_string(), "cancelled");
         assert_eq!(fs::read(&exe).unwrap(), b"old");
@@ -907,7 +935,7 @@ mod tests {
         assert_eq!(fs::read(&exe).unwrap(), b"new");
         assert_eq!(progress.done.load(Relaxed), size);
         assert_eq!(progress.total.load(Relaxed), size);
-        assert!(progress.installing.load(Relaxed));
+        assert!(!progress.cancel(), "too late to cancel");
     }
 
     #[test]

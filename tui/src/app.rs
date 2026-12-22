@@ -139,7 +139,8 @@ pub enum Msg {
     WorkflowsApproved(PR, usize, Res<()>),
     /// Refetches a PR's detail.
     Refetch(PR),
-    BinarySizes(String, Res<BinarySizes>),
+    /// PR key, head commit, sizes.
+    BinarySizes(String, String, Res<BinarySizes>),
     CopyTitle(PR),
     Sort(usize),
     RepoJump(Option<usize>),
@@ -253,6 +254,8 @@ pub struct App {
     /// The newer release, if there is one.
     pub update_tag: Option<String>,
     pub signed_out: bool,
+    /// Signed out on purpose, so replies to that login's requests are dropped.
+    forgotten: bool,
     /// Counts sign-in attempts, so replies to a cancelled one are ignored.
     pub sign_in_id: u64,
     /// The PR named on the command line, held until there's a login.
@@ -325,6 +328,7 @@ impl App {
             update: Update::Idle,
             update_tag: None,
             signed_out: cfg.signed_out,
+            forgotten: false,
             sign_in_id: 0,
             open_later: None,
             approving: HashSet::new(),
@@ -431,6 +435,7 @@ impl App {
     /// Starts over as a freshly signed-in user.
     pub fn signed_in(&mut self, user: String, orgs: Vec<String>) {
         self.signed_out = false;
+        self.forgotten = false;
         self.err = None;
         self.current_user = user;
         if !self.keeps_orgs() {
@@ -450,7 +455,11 @@ impl App {
         self.refresh_id += 1;
         self.set_prs(Vec::new());
         self.detail = None;
+        self.forgotten = true;
         self.preview_on = false;
+        self.preview = None;
+        self.current_user.clear();
+        self.approving.clear();
         self.cache.clear();
         self.warm_queue.clear();
         self.loading = false;
@@ -555,6 +564,18 @@ impl App {
             }
             // Loaded with a login that has since gone.
             Msg::Discovered(..) | Msg::Rows(..) if self.signed_out => {}
+            Msg::Warm(_) if self.forgotten => self.warm_in_flight -= 1,
+            Msg::Detail(_)
+            | Msg::Patch(_)
+            | Msg::PatchParsed(..)
+            | Msg::Disk(_)
+            | Msg::BinarySizes(..)
+            | Msg::People(_)
+            | Msg::Meta(..)
+            | Msg::StarChecked(_)
+            | Msg::Hover(..)
+            | Msg::Refetch(_)
+                if self.forgotten => {}
             Msg::Discovered(id, r) => self.handle_discovered(id, r),
             Msg::Rows(id, r) => self.handle_rows(id, r),
             Msg::ClockTick => self.after(Duration::from_secs(30), Msg::ClockTick),
@@ -649,11 +670,15 @@ impl App {
                 self.entry(&pr.key()).detail_at = None;
                 self.fetch_missing(&pr);
             }
-            Msg::BinarySizes(key, r) => {
+            Msg::BinarySizes(key, head, r) => {
                 let e = self.entry(&key);
+                // A newer commit has its own request.
+                if e.head != head {
+                    return;
+                }
                 // A failure counts as an answer, so it isn't asked again for this commit.
                 let sizes = Arc::new(r.unwrap_or_default());
-                e.sizes = Some((e.head.clone(), sizes.clone()));
+                e.sizes = Some((head, sizes.clone()));
                 if let Some(v) = self.open_view(&key) {
                     v.set_sizes(sizes);
                 }
@@ -1108,7 +1133,7 @@ impl App {
             } else {
                 text_err(github::fetch_binary_file_sizes(&pr, &base, &head, &files))
             };
-            Some(Msg::BinarySizes(key, r))
+            Some(Msg::BinarySizes(key, head, r))
         });
     }
 
@@ -1605,6 +1630,9 @@ impl App {
     }
 
     pub fn refresh_open_pr(&mut self) {
+        if self.signed_out {
+            return self.open_sign_in();
+        }
         let Some(v) = &mut self.detail else { return };
         v.loading = true;
         v.diff_loading = true;

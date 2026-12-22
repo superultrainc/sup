@@ -337,6 +337,7 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
     };
     input.stop();
     drop(screen);
+    app.finish_install();
     finish_writes(&mut app, &tx, &rx);
     result.map(|()| app)
 }

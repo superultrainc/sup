@@ -55,6 +55,10 @@ pub fn restart(exe: &Path) -> std::io::Error {
 
 /// Copies text with the system tool, or asks the terminal to when there's none.
 pub fn copy(text: &str) -> Result<(), String> {
+    // Tests must not touch the developer's clipboard.
+    if cfg!(test) {
+        return Ok(());
+    }
     let has = |var| std::env::var_os(var).is_some_and(|v| !v.is_empty());
     let mut tools: Vec<&[&str]> = Vec::new();
     if cfg!(target_os = "macos") {

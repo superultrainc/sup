@@ -116,6 +116,8 @@ pub enum Msg {
     Checkout,
 }
 
+// Only a few exist at a time, so their size doesn't matter.
+#[allow(clippy::large_enum_variant)]
 pub enum Cmd {
     /// Runs on its own thread.
     Task(Box<dyn FnOnce() -> Option<Msg> + Send>),
@@ -1537,3 +1539,7 @@ pub fn commas(n: i64) -> String {
 pub fn clip(s: &str, max: usize) -> String {
     ansi::truncate(s, max, "")
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

@@ -1,7 +1,7 @@
 //! The browser, the clipboard, and checking out a PR.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use base64::Engine;
@@ -84,7 +84,7 @@ pub fn selection_path() -> PathBuf {
 }
 
 /// Won't follow a symlink, so a planted one can't redirect the write.
-fn write_selection(dir: &str) -> std::io::Result<()> {
+fn write_selection(path: &Path, dir: &str) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .write(true)
@@ -92,7 +92,7 @@ fn write_selection(dir: &str) -> std::io::Result<()> {
         .truncate(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(selection_path())?
+        .open(path)?
         .write_all(dir.as_bytes())
 }
 
@@ -127,11 +127,38 @@ pub fn checkout(pr: &PR) -> Result<(), String> {
             return Err(format!("Error: gh pr checkout failed: {status}"));
         }
     }
-    if let Err(e) = write_selection(&target.to_string_lossy()) {
+    if let Err(e) = write_selection(&selection_path(), &target.to_string_lossy()) {
         eprintln!(
             "Checked out at {} (couldn't tell the shell to cd there: {e})",
             target.display()
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_file_ignores_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("zshrc");
+        std::fs::write(&victim, "keep me").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        assert!(write_selection(&link, "/somewhere").is_err());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
+
+        let real = dir.path().join("real");
+        write_selection(&real, "/repo/path").unwrap();
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "/repo/path");
+    }
+
+    #[test]
+    fn only_web_links_are_opened() {
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "-a Calculator"] {
+            assert!(open_url(url).is_err(), "{url}");
+        }
+    }
 }

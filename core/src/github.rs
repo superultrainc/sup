@@ -1875,35 +1875,57 @@ pub fn checkout_pr(pr: &PR) -> Result<PathBuf> {
             );
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            // Pure-git fallback when GitHub CLI isn't installed
-            let refspec = format!("pull/{}/head", pr.number);
-            let fetch = Command::new("git")
-                .args(["fetch", "origin", &refspec])
-                .current_dir(&repo_path)
-                .output()
-                .context("failed to run `git fetch`")?;
-            if !fetch.status.success() {
-                let stderr = String::from_utf8_lossy(&fetch.stderr).trim().to_string();
-                bail!("git fetch failed: {stderr}");
-            }
-            let branch = if pr.head_ref_name.is_empty() {
-                format!("pr-{}", pr.number)
-            } else {
-                pr.head_ref_name.clone()
-            };
-            let co = Command::new("git")
-                .args(["checkout", "-B", &branch, "FETCH_HEAD"])
-                .current_dir(&repo_path)
-                .output()
-                .context("failed to run `git checkout`")?;
-            if !co.status.success() {
-                let stderr = String::from_utf8_lossy(&co.stderr).trim().to_string();
-                bail!("git checkout failed: {stderr}");
-            }
+            git_checkout_pr(&repo_path, pr.number, &pr.head_ref_name)?;
             Ok(repo_path)
         }
         Err(e) => Err(e.into()),
     }
+}
+
+/// Checks out a PR with git alone, for when the GitHub CLI isn't installed.
+/// An existing branch only moves forward, so its own commits are never dropped.
+fn git_checkout_pr(repo: &Path, number: i64, head: &str) -> Result<()> {
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .output()
+            .context("failed to run git")
+    };
+    let error = |out: &std::process::Output| {
+        let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if text.is_empty() {
+            out.status.to_string()
+        } else {
+            text
+        }
+    };
+    // A fork's PR often comes from its main; that isn't this clone's main.
+    let branch = match head {
+        "" | "main" | "master" => format!("pr-{number}"),
+        h if h.starts_with('-') => format!("pr-{number}"),
+        h => h.to_string(),
+    };
+    let fetch = git(&["fetch", "origin", &format!("refs/pull/{number}/head")])?;
+    if !fetch.status.success() {
+        bail!("git fetch failed: {}", error(&fetch));
+    }
+    let local = format!("refs/heads/{branch}");
+    if git(&["show-ref", "--verify", "--quiet", &local])?
+        .status
+        .success()
+        && !git(&["merge-base", "--is-ancestor", &local, "FETCH_HEAD"])?
+            .status
+            .success()
+    {
+        bail!("your branch {branch} has commits that aren't in the PR, so it was left alone");
+    }
+    // Safe to reset: everything on the branch is in the PR.
+    let co = git(&["checkout", "-B", &branch, "FETCH_HEAD", "--"])?;
+    if !co.status.success() {
+        bail!("git checkout failed: {}", error(&co));
+    }
+    Ok(())
 }
 
 /// Writes checkout path to `SUP_SELECTION_FILE` (without following symlinks) if configured.
@@ -1938,6 +1960,59 @@ pub fn write_selection_if_env(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkout_without_gh_never_drops_local_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let (origin, clone) = (dir.path().join("origin"), dir.path().join("clone"));
+        let git = |at: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ])
+                .args(args)
+                .current_dir(at)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        let commit = |at: &Path, msg: &str| {
+            git(at, &["commit", "-q", "--allow-empty", "-m", msg]);
+            git(at, &["rev-parse", "HEAD"])
+        };
+        fs::create_dir(&origin).unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        let base = commit(&origin, "base");
+        git(dir.path(), &["clone", "-q", "origin", "clone"]);
+        let pr1 = commit(&origin, "pr 1");
+        git(&origin, &["update-ref", "refs/pull/7/head", &pr1]);
+        let at = |r: &str| git(&clone, &["rev-parse", r]);
+
+        // A new branch, then one that's behind the PR.
+        git_checkout_pr(&clone, 7, "fix").unwrap();
+        assert_eq!((at("fix"), at("HEAD")), (pr1.clone(), pr1));
+        git(&clone, &["checkout", "-q", "main"]);
+        let pr2 = commit(&origin, "pr 2");
+        git(&origin, &["update-ref", "refs/pull/7/head", &pr2]);
+        git_checkout_pr(&clone, 7, "fix").unwrap();
+        assert_eq!(at("fix"), pr2);
+
+        // One with a commit of its own is left alone.
+        let mine = commit(&clone, "unpushed");
+        git(&clone, &["checkout", "-q", "main"]);
+        let err = git_checkout_pr(&clone, 7, "fix").unwrap_err().to_string();
+        assert!(err.contains("commits that aren't in the PR"), "{err}");
+        assert_eq!((at("fix"), at("HEAD")), (mine, base.clone()));
+
+        // A PR from a fork's main doesn't move ours.
+        git_checkout_pr(&clone, 7, "main").unwrap();
+        assert_eq!((at("main"), at("pr-7")), (base, pr2));
+    }
     use std::cell::RefCell;
     use std::io::{BufRead, BufReader, Write};
     use std::sync::Arc;

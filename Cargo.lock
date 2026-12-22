@@ -5107,6 +5107,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "smol_str",
+ "tempfile",
  "ureq",
 ]
 

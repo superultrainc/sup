@@ -24,3 +24,6 @@ ureq = { version = "2", default-features = false, features = ["gzip", "json"] }
 
 [build-dependencies]
 flate2.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

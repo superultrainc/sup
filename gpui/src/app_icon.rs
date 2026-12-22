@@ -6,11 +6,12 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-use gpui::Rgba;
+use gpui::{RenderImage, Rgba};
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-use image::{ColorType, ImageEncoder, RgbaImage};
+use image::{ColorType, Frame, ImageEncoder, RgbaImage};
+use smallvec::SmallVec;
 
 use crate::github::cache_dir;
 use crate::theme::{Theme, current_theme};
@@ -387,6 +388,40 @@ fn apply_platform_icon_png(png_bytes: &[u8], themed: bool, sync_bundle: bool) {
 
 #[cfg(not(target_os = "macos"))]
 fn apply_platform_icon_png(_png_bytes: &[u8], _themed: bool, _sync_bundle: bool) {}
+
+/// Cached @2x Retina (128×128) GPUI `RenderImage` of Sup's theme-matched Machined Titanium icon
+/// for native macOS dialogs (such as the Software Update sheet).
+pub fn cached_themed_icon_image() -> Arc<RenderImage> {
+    static CACHE: OnceLock<Mutex<Option<(&'static str, bool, Arc<RenderImage>)>>> = OnceLock::new();
+    let theme = current_theme();
+    let matched = match_theme_enabled();
+    let mu = CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = mu.lock().unwrap();
+    if let Some((id, m, img_arc)) = guard.as_ref()
+        && *id == theme.id
+        && *m == matched
+    {
+        return img_arc.clone();
+    }
+
+    let rgba = if matched {
+        render_themed_icon_rgba(&theme)
+    } else {
+        decode_base_icon_rgba()
+    };
+    let mut resized =
+        image::imageops::resize(&rgba, 128, 128, image::imageops::FilterType::Lanczos3);
+    // GPUI Metal atlas expects BGRA pixel order.
+    for px in resized.pixels_mut() {
+        px.0.swap(0, 2);
+    }
+    let rendered = Arc::new(RenderImage::new(SmallVec::from_elem(
+        Frame::new(resized),
+        1,
+    )));
+    *guard = Some((theme.id, matched, rendered.clone()));
+    rendered
+}
 
 #[cfg(test)]
 mod tests {

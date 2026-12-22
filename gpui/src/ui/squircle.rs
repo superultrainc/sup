@@ -724,6 +724,36 @@ pub fn squircle_border(
         .into_any_element()
 }
 
+/// Recessed capsule bevel overlay (dark top lip → lit bottom lip) painted over both the track
+/// and 1pt-inset fill so the groove rims the fill.
+pub fn inset_capsule_bevel(top: Rgba, bottom: Rgba, stroke_w: f32) -> AnyElement {
+    let grad: Background = linear_gradient(
+        180.0,
+        linear_color_stop(top, 0.0),
+        linear_color_stop(bottom, 1.0),
+    );
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .child(
+            canvas(
+                move |_bounds, _window, _cx| {},
+                move |bounds, _, window, _cx| {
+                    let r = (bounds.size.height.as_f32() * 0.5).max(1.0);
+                    let inset = stroke_w * 0.5;
+                    if let Some(stroke_path) =
+                        build_squircle_path(bounds, r, inset, Some(stroke_w))
+                    {
+                        window.paint_path(stroke_path, grad);
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
+}
+
 /// Renders an absolute full-bleed Apple continuous squircle surface (GPU vector fill + single
 /// razor-sharp 1px symmetric specular rim) behind a container's children.
 pub fn squircle_surface(

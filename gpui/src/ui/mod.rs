@@ -381,20 +381,18 @@ impl SupApp {
                 "update-downloading" => {
                     let rel = demo_update_release();
                     app.available_update = Some(rel.clone());
-                    app.update_modal = Some(UpdateModalState {
-                        phase: UpdatePhase::Downloading {
+                    app.update_modal = Some(UpdateModalState::with_phase(
+                        UpdatePhase::Downloading {
                             release: rel,
                             downloaded: 4_120_000,
                             total: 6_341_971,
                         },
-                    });
+                    ));
                 }
                 "update-uptodate" => {
-                    app.update_modal = Some(UpdateModalState {
-                        phase: UpdatePhase::UpToDate {
-                            current: crate::updater::current_app_version(),
-                        },
-                    });
+                    app.update_modal = Some(UpdateModalState::with_phase(UpdatePhase::UpToDate {
+                        current: crate::updater::current_app_version(),
+                    }));
                 }
                 _ => {}
             }
@@ -3750,6 +3748,34 @@ impl SupApp {
         }
     }
 
+    pub fn close_update_modal(&mut self, cx: &mut Context<Self>) {
+        if crate::theme::is_screenshot_mode() {
+            self.update_modal = None;
+            cx.notify();
+            return;
+        }
+        let Some(um) = self.update_modal.as_mut() else {
+            return;
+        };
+        if um.closing {
+            return;
+        }
+        um.closing = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(145))
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.update_modal.as_ref().is_some_and(|m| m.closing) {
+                    app.update_modal = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn open_check_for_updates(&mut self, cx: &mut Context<Self>) {
         self.help_mode = false;
         self.palette = None;
@@ -3757,7 +3783,7 @@ impl SupApp {
         self.font_modal = None;
         self.feedback_modal = None;
         if let Some(active) = self.update_active_phase.clone() {
-            self.update_modal = Some(UpdateModalState { phase: active });
+            self.update_modal = Some(UpdateModalState::with_phase(active));
             cx.notify();
             return;
         }
@@ -3795,17 +3821,15 @@ impl SupApp {
                     }
                     Ok(_) => {
                         app.available_update = None;
-                        app.update_modal = Some(UpdateModalState {
-                            phase: UpdatePhase::UpToDate { current },
-                        });
+                        app.update_modal = Some(UpdateModalState::with_phase(
+                            UpdatePhase::UpToDate { current },
+                        ));
                     }
                     Err(e) => {
-                        app.update_modal = Some(UpdateModalState {
-                            phase: UpdatePhase::Error {
-                                message: e.to_string(),
-                                release: None,
-                            },
-                        });
+                        app.update_modal = Some(UpdateModalState::with_phase(UpdatePhase::Error {
+                            message: e.to_string(),
+                            release: None,
+                        }));
                     }
                 }
                 cx.notify();
@@ -3816,7 +3840,7 @@ impl SupApp {
 
     pub fn open_update_modal_for_available(&mut self, cx: &mut Context<Self>) {
         if let Some(active) = self.update_active_phase.clone() {
-            self.update_modal = Some(UpdateModalState { phase: active });
+            self.update_modal = Some(UpdateModalState::with_phase(active));
             cx.notify();
             return;
         }
@@ -3840,7 +3864,7 @@ impl SupApp {
 
     pub fn reopen_active_update_modal(&mut self, cx: &mut Context<Self>) {
         if let Some(active) = self.update_active_phase.clone() {
-            self.update_modal = Some(UpdateModalState { phase: active });
+            self.update_modal = Some(UpdateModalState::with_phase(active));
             cx.notify();
         }
     }
@@ -3866,8 +3890,7 @@ impl SupApp {
         }
         self.update_active_phase = None;
         self.update_progress_label = None;
-        self.update_modal = None;
-        cx.notify();
+        self.close_update_modal(cx);
     }
 
     pub fn start_update_install(
@@ -3876,7 +3899,7 @@ impl SupApp {
         cx: &mut Context<Self>,
     ) {
         if let Some(active) = self.update_active_phase.clone() {
-            self.update_modal = Some(UpdateModalState { phase: active });
+            self.update_modal = Some(UpdateModalState::with_phase(active));
             cx.notify();
             return;
         }
@@ -3916,7 +3939,7 @@ impl SupApp {
         self.update_cancel = Some(cancel.clone());
         self.update_active_phase = Some(init_phase.clone());
         self.update_progress_label = Some(format!("Updating v{}…", release.version));
-        self.update_modal = Some(UpdateModalState { phase: init_phase });
+        self.update_modal = Some(UpdateModalState::with_phase(init_phase));
         cx.notify();
 
         // Sync download/verification progress onto UI thread at ~16Hz while install runs.
@@ -3990,8 +4013,10 @@ impl SupApp {
                 let ok = this.update(cx, |app, cx| {
                     app.update_active_phase = Some(phase.clone());
                     app.update_progress_label = Some(lbl);
-                    if app.update_modal.is_some() {
-                        app.update_modal = Some(UpdateModalState { phase });
+                    if let Some(um) = app.update_modal.as_mut()
+                        && !um.closing
+                    {
+                        um.phase = phase;
                     }
                     cx.notify();
                 });
@@ -4031,14 +4056,14 @@ impl SupApp {
                         if let Err(e) =
                             crate::updater::spawn_relaunch_helper(&target_app, std::process::id())
                         {
-                            app.update_modal = Some(UpdateModalState {
-                                phase: UpdatePhase::Error {
+                            app.update_modal = Some(UpdateModalState::with_phase(
+                                UpdatePhase::Error {
                                     message: format!(
                                         "Updated Sup.app successfully, but relaunch failed: {e}. Please reopen Sup."
                                     ),
                                     release: Some(release),
                                 },
-                            });
+                            ));
                             cx.notify();
                         } else {
                             cx.quit();
@@ -4046,16 +4071,16 @@ impl SupApp {
                     }
                     Err(e) => {
                         if cancel.load(AtomicOrdering::Relaxed) {
-                            app.update_modal = None;
+                            app.close_update_modal(cx);
                         } else {
-                            app.update_modal = Some(UpdateModalState {
-                                phase: UpdatePhase::Error {
+                            app.update_modal = Some(UpdateModalState::with_phase(
+                                UpdatePhase::Error {
                                     message: e.to_string(),
                                     release: Some(release),
                                 },
-                            });
+                            ));
+                            cx.notify();
                         }
-                        cx.notify();
                     }
                 }
             });
@@ -4068,20 +4093,21 @@ impl SupApp {
         let Some(um) = self.update_modal.clone() else {
             return;
         };
+        if um.closing {
+            return;
+        }
         match key {
             "escape" => {
                 if !matches!(
                     um.phase,
                     UpdatePhase::Verifying { .. } | UpdatePhase::Installing { .. }
                 ) {
-                    self.update_modal = None;
-                    cx.notify();
+                    self.close_update_modal(cx);
                 }
             }
             "enter" => match um.phase {
                 UpdatePhase::UpToDate { .. } => {
-                    self.update_modal = None;
-                    cx.notify();
+                    self.close_update_modal(cx);
                 }
                 UpdatePhase::Available {
                     release,
@@ -4096,8 +4122,7 @@ impl SupApp {
                     ..
                 } => {
                     crate::url_handler::open_url_in_browser(&release.html_url, false);
-                    self.update_modal = None;
-                    cx.notify();
+                    self.close_update_modal(cx);
                 }
                 _ => {}
             },

@@ -1567,18 +1567,15 @@ impl Theme {
         self.glass_tinted_pill(base)
     }
 
-    pub fn glass_blue_pill(&self) -> GlassPillStyle {
-        let base = mix(hex(0x2574ea), self.blue, 0.25);
-        self.glass_tinted_pill(base)
-    }
-
-    /// Crisp blue accent for update indicators, progress bars, and update success states.
-    pub fn update_blue(&self) -> Rgba {
-        if self.is_dark {
-            mix(hex(0x52a2ff), self.blue, 0.22)
-        } else {
-            mix(hex(0x1868db), self.blue, 0.22)
+    /// Theme-adaptive primary Liquid Glass capsule pill tinted with the active theme's `accent`,
+    /// automatically choosing dark or light ink text for contrast across all 34 themes.
+    pub fn glass_accent_pill(&self) -> GlassPillStyle {
+        let mut style = self.glass_tinted_pill(self.accent);
+        let lum = 0.2126 * self.accent.r + 0.7152 * self.accent.g + 0.0722 * self.accent.b;
+        if lum > 0.54 {
+            style.fg = mix(self.bg, hex(0x000000), 0.35);
         }
+        style
     }
 
     /// Short-throw modal elevation + top glass catch-light.

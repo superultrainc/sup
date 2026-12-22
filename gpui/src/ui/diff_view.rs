@@ -1788,7 +1788,6 @@ fn render_inline_diff_thread(
                         .child(crate::ui::pr_view::render_markdown_blocks(
                             app,
                             &parsed.blocks,
-                            None,
                             cx,
                         ))
                 }),

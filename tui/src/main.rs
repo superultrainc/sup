@@ -1,0 +1,276 @@
+//! `sup`: your GitHub pull requests in the terminal.
+
+mod ansi;
+mod app;
+mod checks;
+mod comment;
+mod conversation;
+mod demo;
+mod detail;
+mod diffview;
+mod gallery;
+mod images;
+mod imgtable;
+mod input;
+mod kitty;
+mod list;
+mod markdown;
+mod merge;
+mod palette;
+mod picker;
+mod style;
+mod sys;
+mod term;
+mod theme;
+mod ui;
+mod update;
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::process::ExitCode;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use sup_core::github::{self, MetaCache};
+use sup_core::{cache, openarg};
+
+use app::{App, Cmd, Config, Msg, env};
+
+const USAGE: &str = "\
+Usage: sup [options] [PR]
+
+  PR                 #123, a PR URL, owner/repo#123, or repo 123
+  -m, --mine         only PRs that involve you
+  --demo             sample data, no GitHub access
+  --zsh-completion   print the zsh completion script
+  -v, --version      print the version
+  -h, --help         show this help
+
+Commands:
+  sup update         install the latest release
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn error(e: anyhow::Error) -> String {
+    format!("Error: {e:#}")
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    if let [only] = args {
+        match only.as_str() {
+            "update" => return update::run_update().map_err(error),
+            "--version" | "-v" => {
+                println!("sup {}", update::current_version());
+                return Ok(());
+            }
+            "--help" | "-h" => {
+                print!("{USAGE}");
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    let (mut demo, mut mine) = (false, false);
+    let mut pr_args = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        match arg.as_str() {
+            "--demo" => demo = true,
+            "--mine" | "-m" => mine = true,
+            "--complete" => {
+                let repo = args.get(i + 1).map_or("", String::as_str);
+                let prs = cache::load_cached_prs().unwrap_or_default();
+                for line in openarg::completions(repo, &prs, &cached_orgs()) {
+                    println!("{line}");
+                }
+                return Ok(());
+            }
+            "--zsh-completion" => {
+                print!("{}", openarg::zsh_completion("sup"));
+                return Ok(());
+            }
+            flag if flag.starts_with('-') => {
+                return Err(format!("Error: unknown option {flag}\n\n{USAGE}"));
+            }
+            _ => pr_args.push(arg.clone()),
+        }
+    }
+    let open = if pr_args.is_empty() {
+        None
+    } else if demo {
+        let prs: Vec<_> = demo::stubs().iter().map(github::PrStub::as_pr).collect();
+        let orgs = [demo::ORG.to_string()];
+        Some(openarg::parse_pr_args(&pr_args, &prs, &orgs).map_err(error)?)
+    } else {
+        let prs = cache::load_cached_prs().unwrap_or_default();
+        Some(openarg::parse_pr_args(&pr_args, &prs, &cached_orgs()).map_err(error)?)
+    };
+
+    let (orgs, current_user) = if demo {
+        (vec![demo::ORG.to_string()], demo::USER.to_string())
+    } else {
+        github::load_gh_token().map_err(error)?;
+        who_and_where(mine)?
+    };
+    let app = run_ui(Config {
+        demo,
+        mine,
+        orgs,
+        current_user,
+        open,
+    })
+    .map_err(|e| format!("Error: {e}"))?;
+    if app.prs_dirty {
+        cache::save_cached_prs(&app.prs);
+    }
+    if demo {
+        return Ok(());
+    }
+    match &app.checkout {
+        Some(pr) => sys::checkout(pr),
+        None => {
+            // No stale folder for the shell wrapper to cd into.
+            let _ = std::fs::remove_file(sys::selection_path());
+            Ok(())
+        }
+    }
+}
+
+fn cached_orgs() -> Vec<String> {
+    cache::load_cached_meta()
+        .map(|m| m.orgs)
+        .unwrap_or_default()
+}
+
+/// The orgs to list and the user's login, from the cache when it has them; the
+/// UI refreshes both in the background.
+fn who_and_where(mine: bool) -> Result<(Vec<String>, String), String> {
+    let meta = cache::load_cached_meta().unwrap_or(MetaCache {
+        orgs: Vec::new(),
+        current_user: String::new(),
+    });
+    let from_env: Vec<String> = env("SUP_ORG")
+        .split(',')
+        .map(|o| o.trim().to_string())
+        .filter(|o| !o.is_empty())
+        .collect();
+    let fixed = mine || !from_env.is_empty();
+    if fixed && !meta.current_user.is_empty() {
+        return Ok((from_env, meta.current_user));
+    }
+    if !fixed && !meta.orgs.is_empty() {
+        return Ok((meta.orgs, meta.current_user));
+    }
+    let (user, orgs) = github::fetch_viewer().map_err(error)?;
+    let orgs = if fixed { from_env } else { orgs };
+    cache::save_cached_meta(&MetaCache {
+        orgs: orgs.clone(),
+        current_user: user.clone(),
+    });
+    // With no orgs, the search still covers your own repos and PRs.
+    Ok((orgs, user))
+}
+
+/// A message due later. Ordered by time, then by when it was queued.
+struct Timer(Instant, u64, Msg);
+
+impl PartialEq for Timer {
+    fn eq(&self, o: &Timer) -> bool {
+        (self.0, self.1) == (o.0, o.1)
+    }
+}
+impl Eq for Timer {}
+impl PartialOrd for Timer {
+    fn partial_cmp(&self, o: &Timer) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Timer {
+    fn cmp(&self, o: &Timer) -> std::cmp::Ordering {
+        (self.0, self.1).cmp(&(o.0, o.1))
+    }
+}
+
+fn run_ui(cfg: Config) -> std::io::Result<App> {
+    let caps = term::query_caps(env);
+    style::set_profile(style::detect_profile(env));
+    theme::set_light(caps.light);
+    images::configure(caps.kitty, caps.cell_px);
+    if !cfg.demo {
+        std::thread::spawn(cache::prune_disk_caches);
+    }
+
+    let mut screen = term::Screen::open(&caps)?;
+    let (tx, rx) = mpsc::channel();
+    let mut input = term::Input::start(tx.clone());
+    let mut app = App::new(cfg);
+    let (w, h) = screen.size();
+    app.update(Msg::Resize(w, h));
+    app.start();
+
+    let mut timers: BinaryHeap<Reverse<Timer>> = BinaryHeap::new();
+    let mut seq = 0;
+    let result = loop {
+        for cmd in std::mem::take(&mut app.cmds) {
+            match cmd {
+                Cmd::After(d, msg) => {
+                    seq += 1;
+                    timers.push(Reverse(Timer(Instant::now() + d, seq, msg)));
+                }
+                Cmd::Task(task) => {
+                    let tx = tx.clone();
+                    std::thread::spawn(move || {
+                        if let Some(msg) = task() {
+                            let _ = tx.send(msg);
+                        }
+                    });
+                }
+            }
+        }
+        if let Err(e) = screen.draw(&kitty::take_pending(), app.view()) {
+            break Err(e);
+        }
+        // Wait for something to happen, then take everything already waiting,
+        // so a burst of replies or key repeats draws one frame.
+        let wait = timers.peek().map_or(Duration::from_secs(3600), |t| {
+            t.0.0.saturating_duration_since(Instant::now())
+        });
+        let mut next = match rx.recv_timeout(wait) {
+            Ok(m) => Some(m),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => break Ok(()),
+        };
+        let burst_ends = Instant::now() + Duration::from_millis(12);
+        while let Some(msg) = next {
+            if let Msg::Resize(w, h) = msg {
+                screen.resize(w, h);
+            }
+            app.update(msg);
+            next = if app.quitting || Instant::now() > burst_ends {
+                None
+            } else {
+                rx.try_recv().ok()
+            };
+        }
+        while timers.peek().is_some_and(|t| t.0.0 <= Instant::now()) {
+            if let Some(Reverse(Timer(_, _, msg))) = timers.pop() {
+                app.update(msg);
+            }
+        }
+        if app.quitting {
+            break Ok(());
+        }
+    };
+    input.stop();
+    term::restore();
+    result.map(|()| app)
+}

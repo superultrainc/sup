@@ -70,7 +70,7 @@ Status legend: **done**, **todo**, **dropped** (with reason).
 | Merge PR modal (`m`: allowed methods respecting repo + branch protection/rulesets, delete branch `b`, auto-merge `a`, admin bypass `!`, REST merge + `merge-async` polling + `gh pr merge` merge-queue fallback) | Full GPUI merge modal with keyboard & click controls + background merge tracking (`ui/modals.rs`, `github.rs`) | done | Stage d |
 | Open in browser (`o` current PR, `O` all filtered PRs) & Copy link (`c`) | Native `open -g` + GPUI clipboard (`cx.write_to_clipboard`) | done | Stage a/b |
 | Review actions: Approve (`A` + confirm), Request changes (`D` modal), Comment (`M` modal) with `@` mention completion & draft persistence | GPUI confirm modal + multiline comment editor modal with `@` completion & per-PR drafts (`ui/modals.rs`) | done | Stage d |
-| Approve held GitHub Actions runs (fork / first-time contributor PRs) | Header button and `⌘K` command, shown only when the head commit has `ACTION_REQUIRED` check suites and the viewer can write (`github.rs`, `ui/pr_view.rs`) | done | GPUI only |
+| Approve held GitHub Actions runs (fork / first-time contributor PRs) | Merge box and Checks tab row with a button, plus a `⌘K` command, shown only when the head commit has `ACTION_REQUIRED` check suites and the viewer can write (`github.rs`, `ui/pr_view.rs`) | done | GPUI only |
 | Draft/Ready toggle (`W` + confirm) and Close PR (`X` + confirm) | GPUI confirm modal + GraphQL/REST mutations (`ui/modals.rs`, `github.rs`) | done | Stage d |
 | Reviewer picker modal (`r` in PR view, cached people per org, multi-select `space`, optimistic update) | GPUI reviewer picker modal with search, checkboxes & optimistic updates (`ui/modals.rs`, `cache.rs`) | done | Stage d |
 

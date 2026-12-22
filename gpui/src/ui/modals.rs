@@ -846,15 +846,10 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             shortcut: "⇧A",
             action: PaletteAction::ApprovePr,
         });
-        let waiting = app.runs_to_approve().len();
-        if in_detail && waiting > 0 {
+        if in_detail && !app.runs_to_approve().is_empty() {
             actions.push(PaletteItem {
                 section: "Actions",
-                label: if waiting == 1 {
-                    "Approve workflows to run".into()
-                } else {
-                    format!("Approve {waiting} workflows to run")
-                },
+                label: "Approve workflows to run".into(),
                 shortcut: "",
                 action: PaletteAction::ApproveWorkflows,
             });

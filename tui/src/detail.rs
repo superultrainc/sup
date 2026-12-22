@@ -9,7 +9,7 @@ use sup_core::images::find_images;
 use sup_core::model::{PR, PrDetail, login};
 
 use crate::ansi::{self, ellipsis, fit};
-use crate::app::{App, clip, commas};
+use crate::app::{App, BinarySizes, clip, commas};
 use crate::checks;
 use crate::diffview::{self, DiffRenderer, Layout};
 use crate::picker::ReviewerPicker;
@@ -30,7 +30,7 @@ pub enum Tab {
 impl Tab {
     pub const ALL: [Tab; 4] = [Tab::Conversation, Tab::Files, Tab::Commits, Tab::Checks];
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         ["Conversation", "Files changed", "Commits", "Checks"][self as usize]
     }
 
@@ -115,6 +115,8 @@ pub struct DetailView {
     pub diff: Option<Arc<Vec<DiffFile>>>,
     pub diff_loading: bool,
     pub diff_err: Option<String>,
+    /// Sizes of the diff's binary files.
+    pub sizes: Arc<BinarySizes>,
     layout: Layout,
     wrap: bool,
     /// Overrides the default collapse rule, by path.
@@ -140,6 +142,7 @@ impl DetailView {
             diff: None,
             diff_loading: true,
             diff_err: None,
+            sizes: Arc::default(),
             layout: Layout::Auto,
             wrap: true,
             collapsed: HashMap::new(),
@@ -279,6 +282,7 @@ impl DetailView {
         r.collapsed = Some(&self.collapsed);
         r.summary = self.tree_width() == 0;
         r.threads = threads;
+        r.sizes = Some(&self.sizes);
         r.render(&diff);
         let (lines, marks) = (r.lines, r.file_marks);
         self.thread_marks = r.thread_marks;
@@ -292,6 +296,11 @@ impl DetailView {
 
     pub fn set_diff(&mut self, files: Arc<Vec<DiffFile>>) {
         self.diff = Some(files);
+        self.invalidate(&[Tab::Files]);
+    }
+
+    pub fn set_sizes(&mut self, sizes: Arc<BinarySizes>) {
+        self.sizes = sizes;
         self.invalidate(&[Tab::Files]);
     }
 

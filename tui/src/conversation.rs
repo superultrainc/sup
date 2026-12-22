@@ -1,5 +1,6 @@
 //! The Conversation tab: description, timeline, merge box and sidebar.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
@@ -440,21 +441,21 @@ fn merge_box(d: &PrDetail, width: usize) -> Vec<String> {
     out
 }
 
-fn merge_box_rows(d: &PrDetail) -> Vec<(Verdict, &'static str, String)> {
+fn merge_box_rows(d: &PrDetail) -> Vec<(Verdict, Cow<'static, str>, String)> {
     let none = String::new;
     match d.state.as_str() {
         "MERGED" => {
             let title = "Pull request successfully merged and closed";
-            return vec![(Verdict::Merged, title, none())];
+            return vec![(Verdict::Merged, title.into(), none())];
         }
-        "CLOSED" => return vec![(Verdict::Bad, "Closed with unmerged commits", none())],
+        "CLOSED" => return vec![(Verdict::Bad, "Closed with unmerged commits".into(), none())],
         _ => {}
     }
     let mut rows = Vec::new();
     if d.is_draft {
         rows.push((
             Verdict::Pending,
-            "This pull request is still a draft",
+            "This pull request is still a draft".into(),
             "Mark it ready to notify reviewers and allow merging".to_string(),
         ));
     }
@@ -479,7 +480,7 @@ fn merge_box_rows(d: &PrDetail) -> Vec<(Verdict, &'static str, String)> {
     rows.push(match d.review_decision.as_deref().unwrap_or_default() {
         "CHANGES_REQUESTED" => (
             Verdict::Bad,
-            "Changes requested",
+            "Changes requested".into(),
             sub(
                 &blockers,
                 plural(blockers.len(), "review") + " requesting changes",
@@ -487,7 +488,7 @@ fn merge_box_rows(d: &PrDetail) -> Vec<(Verdict, &'static str, String)> {
         ),
         _ if !blockers.is_empty() => (
             Verdict::Bad,
-            "Changes requested",
+            "Changes requested".into(),
             sub(
                 &blockers,
                 plural(blockers.len(), "review") + " requesting changes",
@@ -495,24 +496,23 @@ fn merge_box_rows(d: &PrDetail) -> Vec<(Verdict, &'static str, String)> {
         ),
         "REVIEW_REQUIRED" => (
             Verdict::Pending,
-            "Review required",
+            "Review required".into(),
             "At least 1 approving review is required to merge".to_string(),
         ),
         decision if decision == "APPROVED" || !approvers.is_empty() => (
             Verdict::Good,
-            "Changes approved",
+            "Changes approved".into(),
             sub(&approvers, plural(approvers.len(), "approving review")),
         ),
-        _ => (Verdict::Pending, "No reviews yet", none()),
+        _ => (Verdict::Pending, "No reviews yet".into(), none()),
     });
 
-    let checks = d.checks();
-    if !checks.is_empty() {
-        let c = checks::count(checks);
+    let c = checks::count_pr(d);
+    if c != checks::Counts::default() {
         rows.push(if c.failed > 0 {
             (
                 Verdict::Bad,
-                "Some checks were not successful",
+                "Some checks were not successful".into(),
                 format!(
                     "{} failing, {} successful, {} pending",
                     c.failed, c.passed, c.pending
@@ -521,30 +521,38 @@ fn merge_box_rows(d: &PrDetail) -> Vec<(Verdict, &'static str, String)> {
         } else if c.pending > 0 {
             (
                 Verdict::Pending,
-                "Some checks haven't completed yet",
+                "Some checks haven't completed yet".into(),
                 format!("{} pending, {} successful", c.pending, c.passed),
             )
         } else {
             (
                 Verdict::Good,
-                "All checks have passed",
+                "All checks have passed".into(),
                 plural(c.passed, "successful check"),
             )
         });
     }
 
+    if let Some((title, why)) = checks::held_workflows(d) {
+        rows.push((Verdict::Pending, title.into(), why.into()));
+    }
+
     rows.push(match d.mergeable.as_str() {
         "MERGEABLE" => (
             Verdict::Good,
-            "This branch has no conflicts with the base branch",
+            "This branch has no conflicts with the base branch".into(),
             none(),
         ),
         "CONFLICTING" => (
             Verdict::Bad,
-            "This branch has conflicts that must be resolved",
+            "This branch has conflicts that must be resolved".into(),
             none(),
         ),
-        _ => (Verdict::Pending, "Checking for ability to merge…", none()),
+        _ => (
+            Verdict::Pending,
+            "Checking for ability to merge…".into(),
+            none(),
+        ),
     });
     rows
 }

@@ -1,8 +1,9 @@
-//! `sup update` and the daily release check.
+//! `sup update`, the daily release check, and what the update dialog runs.
 
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -10,7 +11,10 @@ use chrono::{DateTime, TimeDelta, Utc};
 use flate2::read::MultiGzDecoder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sup_core::github::{DEFAULT_GITHUB_API, cache_dir, cached_gh_token_optional, load_gh_token};
+use sup_core::github::{
+    DEFAULT_GITHUB_API, cache_dir, cached_gh_token_optional, load_gh_token, strip_controls,
+};
+use sup_core::model::null_as_default;
 
 const RELEASE_REPO: &str = "superultrainc/sup";
 const UPDATE_CHECK_HOURS: i64 = 24;
@@ -54,7 +58,7 @@ fn asset_name(os: &str, arch: &str) -> String {
     format!("sup_{os}_{arch}.tar.gz")
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Asset {
     #[serde(default)]
     name: String,
@@ -62,15 +66,47 @@ struct Asset {
     url: String,
 }
 
-#[derive(Deserialize)]
-struct Release {
+#[derive(Clone, Deserialize)]
+pub struct Release {
     #[serde(default, rename = "tag_name")]
-    tag: String,
+    pub tag: String,
+    /// Release notes, in Markdown.
+    #[serde(default, rename = "body", deserialize_with = "null_as_default")]
+    pub notes: String,
     #[serde(default)]
     assets: Vec<Asset>,
 }
 
+/// How far an install has got, read by the UI while it runs.
+#[derive(Default)]
+pub struct Progress {
+    pub done: AtomicU64,
+    /// Size of the download, or 0 until it's known.
+    pub total: AtomicU64,
+    /// Set once the download is checked; from here it can't be stopped.
+    pub installing: AtomicBool,
+    pub cancelled: AtomicBool,
+}
+
 impl Release {
+    /// Stands in for a real release in `--demo`.
+    pub fn demo() -> Release {
+        Release {
+            tag: "v9.9.9".into(),
+            notes: "- Update from inside the terminal app\n- Star sup and send feedback from the \
+                    command palette\n- Approve held workflows"
+                .into(),
+            assets: Vec::new(),
+        }
+    }
+
+    pub fn url(&self) -> String {
+        format!(
+            "https://github.com/{RELEASE_REPO}/releases/tag/{}",
+            self.tag
+        )
+    }
+
     fn asset(&self, name: &str) -> Option<&Asset> {
         self.assets.iter().find(|a| a.name == name)
     }
@@ -133,7 +169,11 @@ fn fetch_latest_release(agent: &ureq::Agent, api: &str, token: Option<&str>) -> 
     if release.tag.is_empty() {
         bail!("latest release has no tag");
     }
-    // The tag is printed to the terminal.
+    // The tag and notes are printed to the terminal.
+    let release = Release {
+        notes: strip_controls(&release.notes),
+        ..release
+    };
     if release.tag.chars().any(char::is_control) {
         bail!("latest release has a malformed tag");
     }
@@ -146,6 +186,31 @@ fn download(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
         Ok(r) => bail!("download {url}: HTTP {}", r.status()),
         Err(ureq::Error::Status(status, _)) => bail!("download {url}: HTTP {status}"),
         Err(e) => Err(e.into()),
+    }
+}
+
+/// The same, counting bytes as they arrive and stopping when cancelled.
+fn download_counted(agent: &ureq::Agent, url: &str, progress: &Progress) -> Result<Vec<u8>> {
+    let resp = match agent.get(url).call() {
+        Ok(r) if r.status() == 200 => r,
+        Ok(r) => bail!("download {url}: HTTP {}", r.status()),
+        Err(ureq::Error::Status(status, _)) => bail!("download {url}: HTTP {status}"),
+        Err(e) => return Err(e.into()),
+    };
+    let total = resp.header("Content-Length").and_then(|n| n.parse().ok());
+    progress.total.store(total.unwrap_or(0), Relaxed);
+    let mut body = resp.into_reader().take(MAX_DOWNLOAD);
+    let (mut data, mut chunk) = (Vec::new(), vec![0; 64 << 10]);
+    loop {
+        if progress.cancelled.load(Relaxed) {
+            bail!("cancelled");
+        }
+        let n = body.read(&mut chunk)?;
+        if n == 0 {
+            return Ok(data);
+        }
+        data.extend_from_slice(&chunk[..n]);
+        progress.done.store(data.len() as u64, Relaxed);
     }
 }
 
@@ -180,7 +245,12 @@ fn extract_binary(archive: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// Fetches `name`, checks it against checksums.txt and returns the binary inside.
-fn download_release(agent: &ureq::Agent, release: &Release, name: &str) -> Result<Vec<u8>> {
+fn download_release(
+    agent: &ureq::Agent,
+    release: &Release,
+    name: &str,
+    progress: &Progress,
+) -> Result<Vec<u8>> {
     let tag = &release.tag;
     let asset = release
         .asset(name)
@@ -191,7 +261,7 @@ fn download_release(agent: &ureq::Agent, release: &Release, name: &str) -> Resul
     let sums = download(agent, &sums.url)?;
     let want = checksum_for(&String::from_utf8_lossy(&sums), name)
         .ok_or_else(|| anyhow!("checksums.txt has no entry for {name}"))?;
-    let archive = download(agent, &asset.url)?;
+    let archive = download_counted(agent, &asset.url, progress)?;
     let got: String = Sha256::digest(&archive)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -249,6 +319,9 @@ struct UpdateCheck {
     checked: DateTime<Utc>,
     #[serde(default)]
     latest: String,
+    /// The release the user chose to skip; the Go app ignores this.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    skipped: String,
 }
 
 fn load_update_check(path: &Path) -> Option<UpdateCheck> {
@@ -256,11 +329,18 @@ fn load_update_check(path: &Path) -> Option<UpdateCheck> {
 }
 
 fn save_update_check(path: &Path, checked: DateTime<Utc>, latest: &str) {
-    let check = UpdateCheck {
-        checked,
-        latest: latest.to_string(),
-    };
-    if let Ok(data) = serde_json::to_vec(&check) {
+    write_update_check(
+        path,
+        &UpdateCheck {
+            checked,
+            latest: latest.to_string(),
+            skipped: load_update_check(path).map_or(String::new(), |c| c.skipped),
+        },
+    );
+}
+
+fn write_update_check(path: &Path, check: &UpdateCheck) {
+    if let Ok(data) = serde_json::to_vec(check) {
         let _ = fs::write(path, data);
     }
 }
@@ -293,6 +373,9 @@ fn newer_release(
         return None;
     }
     let tag = latest_known_release(path, now, fetch);
+    if load_update_check(path).is_some_and(|c| !tag.is_empty() && c.skipped == tag) {
+        return None;
+    }
     // The cache file is shared, so what it holds is checked like an API reply.
     (!tag.chars().any(char::is_control) && newer_version(&tag, current)).then_some(tag)
 }
@@ -322,42 +405,61 @@ struct Updater<'a> {
 }
 
 impl Updater<'_> {
-    fn run(&self) -> Result<()> {
-        let Updater { current, exe, .. } = *self;
-        let dir = exe.parent().unwrap_or(Path::new("."));
-        let agent = http_agent(Duration::from_secs(120));
+    /// The latest release, if it's newer than this build.
+    fn check(&self) -> Result<Option<Release>> {
+        let agent = http_agent(Duration::from_secs(30));
         let release = fetch_latest_release(&agent, self.api, self.token)
             .map_err(|e| anyhow!("checking the latest release: {e:#}"))?;
-        let tag = &release.tag;
-        save_update_check(self.check_path, Utc::now(), tag);
-        if !newer_version(tag, current) {
+        save_update_check(self.check_path, Utc::now(), &release.tag);
+        Ok(newer_version(&release.tag, self.current).then_some(release))
+    }
+
+    fn run(&self) -> Result<()> {
+        let Updater { current, exe, .. } = *self;
+        let Some(release) = self.check()? else {
             println!("sup {current} is already the latest version.");
             return Ok(());
-        }
-
+        };
+        let tag = &release.tag;
         // Fail on permissions before downloading anything.
-        match create_temp(dir) {
-            Ok((probe, _)) => {
-                let _ = fs::remove_file(probe);
-            }
-            Err(e) if e.kind() == ErrorKind::PermissionDenied => bail!(
-                "no write permission to {}.\nReinstall to ~/.local/bin (no sudo needed):\n  curl -sSL https://raw.githubusercontent.com/{RELEASE_REPO}/main/install.sh | bash",
-                dir.display()
-            ),
-            Err(e) => return Err(e.into()),
-        }
-
+        check_writable(exe)?;
         println!("Updating sup {current} → {tag}...");
-        let name = asset_name(std::env::consts::OS, std::env::consts::ARCH);
-        let bin = download_release(&agent, &release, &name)?;
-        replace_binary(exe, &bin).with_context(|| format!("replacing {}", exe.display()))?;
+        install(&release, exe, &Progress::default())?;
         println!("Updated {} to {tag}.", exe.display());
         Ok(())
     }
 }
 
-/// `sup update`.
-pub fn run_update() -> Result<()> {
+fn check_writable(exe: &Path) -> Result<()> {
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    match create_temp(dir) {
+        Ok((probe, _)) => {
+            let _ = fs::remove_file(probe);
+            Ok(())
+        }
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => bail!(
+            "no write permission to {}.\nReinstall to ~/.local/bin (no sudo needed):\n  curl -sSL https://raw.githubusercontent.com/{RELEASE_REPO}/main/install.sh | bash",
+            dir.display()
+        ),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Downloads a release, verifies it and puts it in place of `exe`.
+fn install(release: &Release, exe: &Path, progress: &Progress) -> Result<()> {
+    let agent = http_agent(Duration::from_secs(120));
+    let name = asset_name(std::env::consts::OS, std::env::consts::ARCH);
+    let bin = download_release(&agent, release, &name, progress)?;
+    progress.installing.store(true, Relaxed);
+    // After the flag, so a cancel either lands here or isn't offered any more.
+    if progress.cancelled.load(Relaxed) {
+        bail!("cancelled");
+    }
+    replace_binary(exe, &bin).with_context(|| format!("replacing {}", exe.display()))
+}
+
+/// This program's file, if `sup update` may replace it.
+fn own_binary() -> Result<PathBuf> {
     let exe = fs::canonicalize(std::env::current_exe()?)?;
     let cargo_home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
     if exe
@@ -368,6 +470,54 @@ pub fn run_update() -> Result<()> {
             "sup was installed with `cargo install`; update it with:\n  cargo install --git https://github.com/{RELEASE_REPO} sup --locked"
         );
     }
+    Ok(exe)
+}
+
+/// A newer release, and why it can't be installed from here, if it can't.
+pub type Found = Option<(Release, Option<String>)>;
+
+/// Asks GitHub now, whatever the daily check last said.
+pub fn check_now() -> Result<Found> {
+    let token = cached_gh_token_optional();
+    let found = Updater {
+        api: DEFAULT_GITHUB_API,
+        token: token.as_deref(),
+        current: current_version(),
+        exe: Path::new(""),
+        check_path: &update_check_path(),
+    }
+    .check()?;
+    Ok(found.map(|release| {
+        let blocked = own_binary().and_then(|exe| check_writable(&exe));
+        (release, blocked.err().map(|e| format!("{e:#}")))
+    }))
+}
+
+/// Installs over this program and returns its path, to restart from.
+pub fn install_now(release: &Release, progress: &Progress) -> Result<PathBuf> {
+    let exe = own_binary()?;
+    install(release, &exe, progress)?;
+    Ok(exe)
+}
+
+/// Stops the footer hint for one release.
+pub fn skip_release(tag: &str) {
+    skip_release_in(&update_check_path(), tag);
+}
+
+fn skip_release_in(path: &Path, tag: &str) {
+    let mut check = load_update_check(path).unwrap_or(UpdateCheck {
+        checked: Utc::now(),
+        latest: tag.to_string(),
+        skipped: String::new(),
+    });
+    check.skipped = tag.to_string();
+    write_update_check(path, &check);
+}
+
+/// `sup update`.
+pub fn run_update() -> Result<()> {
+    let exe = own_binary()?;
     // The token is optional; it only raises the rate limit.
     let token = load_gh_token().ok();
     Updater {
@@ -495,6 +645,7 @@ mod tests {
     fn missing_asset_or_checksums_is_refused() {
         let release = |names: &[&str]| Release {
             tag: "v1.0.0".into(),
+            notes: String::new(),
             assets: names
                 .iter()
                 .map(|n| Asset {
@@ -504,7 +655,7 @@ mod tests {
                 .collect(),
         };
         let err = |r: Release| {
-            download_release(&agent(), &r, "sup_linux_amd64.tar.gz")
+            download_release(&agent(), &r, "sup_linux_amd64.tar.gz", &Progress::default())
                 .unwrap_err()
                 .to_string()
         };
@@ -526,16 +677,16 @@ mod tests {
         let release = fetch_latest_release(&agent(), &base, None).unwrap();
         assert_eq!(release.tag, "v1.2.3");
         assert_eq!(
-            download_release(&agent(), &release, name).unwrap(),
+            download_release(&agent(), &release, name, &Progress::default()).unwrap(),
             b"binary"
         );
 
         *sums.lock().unwrap() = format!("{}  {name}\n", "0".repeat(64));
-        let err = download_release(&agent(), &release, name).unwrap_err();
+        let err = download_release(&agent(), &release, name, &Progress::default()).unwrap_err();
         assert!(err.to_string().contains("checksum mismatch"), "{err}");
 
         *sums.lock().unwrap() = "abc  other.tar.gz\n".into();
-        let err = download_release(&agent(), &release, name).unwrap_err();
+        let err = download_release(&agent(), &release, name, &Progress::default()).unwrap_err();
         assert!(err.to_string().contains("no entry"), "{err}");
     }
 
@@ -728,6 +879,52 @@ mod tests {
         updater.run().unwrap();
         assert_eq!(fs::read(&exe).unwrap(), b"new");
         assert_eq!(load_update_check(&check_path).unwrap().latest, "v1.2.3");
+    }
+
+    #[test]
+    fn downloads_report_progress_and_can_be_cancelled() {
+        let name = asset_name(std::env::consts::OS, std::env::consts::ARCH);
+        let archive = tar_gz(&[("sup", tar::EntryType::Regular, b"new")]);
+        let (size, sums) = (archive.len() as u64, sums_line(&archive, &name));
+        let (base, _) = serve(move |path, _, base| match path {
+            "/a" => ok(archive.clone()),
+            "/sums" => ok(sums.clone()),
+            _ => ok(release_json("v1.2.3", base, &name)),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("sup");
+        fs::write(&exe, "old").unwrap();
+        let release = fetch_latest_release(&agent(), &base, None).unwrap();
+
+        let progress = Progress::default();
+        progress.cancelled.store(true, Relaxed);
+        let err = install(&release, &exe, &progress).unwrap_err();
+        assert_eq!(err.to_string(), "cancelled");
+        assert_eq!(fs::read(&exe).unwrap(), b"old");
+
+        let progress = Progress::default();
+        install(&release, &exe, &progress).unwrap();
+        assert_eq!(fs::read(&exe).unwrap(), b"new");
+        assert_eq!(progress.done.load(Relaxed), size);
+        assert_eq!(progress.total.load(Relaxed), size);
+        assert!(progress.installing.load(Relaxed));
+    }
+
+    #[test]
+    fn a_skipped_release_gives_no_hint_until_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("update-check.json");
+        let now = Utc::now();
+        let hint = |hours, tag: &str| {
+            newer_release("1.0.0", &path, now + TimeDelta::hours(hours), || {
+                Ok(tag.to_string())
+            })
+        };
+        assert_eq!(hint(0, "v1.1.0").as_deref(), Some("v1.1.0"));
+        skip_release_in(&path, "v1.1.0");
+        assert_eq!(hint(1, "unused"), None);
+        assert_eq!(hint(25, "v1.1.0"), None, "still skipped after a new check");
+        assert_eq!(hint(50, "v1.2.0").as_deref(), Some("v1.2.0"));
     }
 
     #[test]

@@ -183,7 +183,11 @@ impl App {
             out.push(String::new());
             out.push(format!("  Error: {}", ellipsis(e, row_w.saturating_sub(7))));
             out.push(String::new());
-            out.push(ui::meta().render("  Press R to retry, q to quit."));
+            out.push(ui::meta().render(if self.signed_out {
+                "  Press R to sign in, q to quit."
+            } else {
+                "  Press R to retry, q to quit."
+            }));
             return out;
         }
         if self.loading {

@@ -20,7 +20,7 @@ A fast GitHub PR review client — available as a **native macOS desktop app** (
 ## Requirements
 
 - **macOS Desktop App (`Sup.app`)**: Sign in directly with GitHub in your browser (OAuth Device Flow) or reuse an existing [`gh`](https://cli.github.com/) CLI login (`gh auth login`). `gh` is only needed for local branch checkout and merge-queue merges.
-- **Terminal UI (`sup`)**: [`gh`](https://cli.github.com/) CLI authenticated via `gh auth login`.
+- **Terminal UI (`sup`)**: The same: it reuses your `gh` login, or signs you in from the browser on first run. `gh` is only needed for checkout and merge-queue merges.
 
 ## macOS Desktop App (`Sup.app`)
 
@@ -110,7 +110,9 @@ sup update     # Download the latest release, verify its checksum, replace this 
 sup --version
 ```
 
-Once a day sup checks GitHub in the background and shows `sup vX.Y.Z available · sup update` in the footer. It never installs on its own. Set `SUP_NO_UPDATE_CHECK=1` to turn the check off. If you installed with `cargo install`, run that command again instead.
+Or pick "Check for updates…" from the `ctrl+k` palette to see what's new, install it and restart in place.
+
+Once a day sup checks GitHub in the background and shows `sup vX.Y.Z available · sup update` in the footer. It never installs on its own, and you can skip a version from the palette's dialog. Set `SUP_NO_UPDATE_CHECK=1` to turn the check off. If you installed with `cargo install`, run that command again instead.
 
 Tab completion (zsh) suggests PRs from the last listing; `sup web <tab>` lists just that repo's PRs. `install.sh` sets it up; otherwise add this to `~/.zshrc` after `compinit`:
 ```bash
@@ -120,6 +122,8 @@ source <(sup --zsh-completion)
 **Zero config required** - sup automatically detects your GitHub organizations.
 
 Select a PR and press Enter to open it. To check it out locally, pick "Checkout PR" from the `ctrl+k` palette.
+
+The palette also has the rarer commands: approve held GitHub Actions workflows on the open PR, copy a PR's title, send feedback (opens an issue in this repo), star sup, and sign out.
 
 PRs are listed most recently updated first, with drafts at the bottom. To sort by any column, type `sort` in the `ctrl+k` palette; pick the same column again to reverse it. The header marks the sorted column.
 

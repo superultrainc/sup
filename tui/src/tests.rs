@@ -50,6 +50,7 @@ fn session(width: usize, height: usize) -> Session {
         orgs: vec![demo::ORG.into()],
         current_user: demo::USER.into(),
         open: None,
+        signed_out: false,
     });
     app.update(Msg::Resize(width, height));
     Session { app, _demo: lock }
@@ -1266,4 +1267,389 @@ fn the_merge_dialog_says_why_the_pr_did_not_load() {
         result: Err("no network".into()),
     }));
     s.shows("Error: no network");
+}
+
+// --- features shared with the desktop app ---
+
+/// Opens the palette, types `query` and runs the first match.
+fn run_command(s: &mut App, query: &str) {
+    s.press(&["ctrl+k", query, "enter"]);
+}
+
+fn held_pr(width: usize, height: usize) -> Session {
+    let i = load_demo()
+        .prs
+        .iter()
+        .position(|e| !e.detail.runs_awaiting_approval().is_empty())
+        .unwrap();
+    demo_pr(i, width, height)
+}
+
+#[test]
+fn held_workflows_are_approved_from_the_palette() {
+    let mut s = held_pr(140, 200);
+    let pr = s.current_pr().unwrap().clone();
+    let n = s.runs_to_approve(&pr).len();
+    let row = format!("{} awaiting approval", plural(n, "workflow"));
+    s.shows(&row);
+    s.press(&["4"]);
+    s.shows(&row);
+    run_command(&mut s, "approve workflows");
+    s.shows(&format!(
+        "Approve {} on PR #{}?",
+        plural(n, "workflow"),
+        pr.number
+    ));
+    s.press(&["esc"]);
+    assert_eq!(s.writes, 0);
+    s.shows(&row);
+
+    run_command(&mut s, "approve workflows");
+    s.press(&["y"]);
+    assert_eq!(s.writes, 1);
+    assert!(s.runs_to_approve(&pr).is_empty(), "in flight");
+    s.settle();
+    assert_eq!(s.writes, 0);
+    s.hides("awaiting approval");
+    s.shows("✓ Approved");
+    s.shows("Queued");
+    // GitHub's answer can't bring the held runs back in the demo.
+    s.update(Msg::Refetch(pr));
+    s.settle();
+    s.hides("awaiting approval");
+    s.press(&["ctrl+k", "approve workflows"]);
+    s.shows("0 commands");
+}
+
+#[test]
+fn a_failed_workflow_approval_keeps_the_row() {
+    let mut s = held_pr(140, 200);
+    let pr = s.current_pr().unwrap().clone();
+    run_command(&mut s, "approve workflows");
+    s.press(&["y"]);
+    s.cmds.clear();
+    s.update(Msg::WorkflowsApproved(
+        pr.clone(),
+        1,
+        Err("no access".into()),
+    ));
+    s.shows("Error: no access");
+    s.shows("awaiting approval");
+    assert!(!s.runs_to_approve(&pr).is_empty());
+}
+
+#[test]
+fn feedback_needs_a_summary_and_keeps_a_draft() {
+    let mut s = demo_list(120, 40);
+    run_command(&mut s, "send feedback");
+    s.shows("Opens an issue in superultrainc/sup");
+    s.press(&["ctrl+s"]);
+    s.shows("Please enter a short summary");
+    s.press(&["q?", "tab", "two", "enter", "lines"]);
+    s.shows("q?");
+    s.shows("lines");
+    s.press(&["esc"]);
+    s.hides("Send feedback");
+    run_command(&mut s, "send feedback");
+    s.shows("q?");
+    s.press(&["ctrl+s"]);
+    s.shows("feedback issue simulated");
+    assert_eq!(s.writes, 0);
+    run_command(&mut s, "send feedback");
+    s.shows("Short summary…");
+}
+
+#[test]
+fn rejected_feedback_keeps_its_text() {
+    let mut s = live(sample_rows());
+    run_command(&mut s, "send feedback");
+    s.press(&["It broke", "ctrl+s", "ctrl+s"]);
+    assert_eq!(s.writes, 1, "sent once");
+    s.shows("Sending…");
+    s.cmds.clear();
+    s.update(Msg::FeedbackSent(
+        "It broke\n\n".into(),
+        Err("Not Found".into()),
+    ));
+    assert_eq!(s.writes, 0);
+    s.shows("Not Found");
+    s.shows("It broke");
+
+    // Closed while it was being sent: the draft goes once GitHub has it.
+    s.press(&["ctrl+s", "esc"]);
+    s.cmds.clear();
+    let url = "https://github.com/superultrainc/sup/issues/7".to_string();
+    s.update(Msg::FeedbackSent(String::new(), Ok((7, url))));
+    s.shows("✓ Feedback submitted (#7 in superultrainc/sup)");
+    s.cmds.clear();
+    run_command(&mut s, "send feedback");
+    s.hides("It broke");
+}
+
+#[test]
+fn starring_shows_at_once_and_falls_back_to_the_browser() {
+    let mut s = live(sample_rows());
+    run_command(&mut s, "star superultrainc");
+    s.shows("✓ Starred superultrainc/sup");
+    assert_eq!(s.writes, 1);
+    s.press(&["ctrl+k", "starred"]);
+    s.shows("Starred superultrainc/sup ★");
+    s.press(&["esc"]);
+    s.cmds.clear();
+    s.update(Msg::StarSaved(Err("Resource not accessible".into())));
+    assert!(!s.starred);
+    s.shows("Opened superultrainc/sup to star on GitHub");
+}
+
+fn release(tag: &str) -> update::Release {
+    let mut r = update::Release::demo();
+    r.tag = tag.into();
+    r
+}
+
+#[test]
+fn an_update_installs_and_offers_a_restart() {
+    let mut s = live(sample_rows());
+    run_command(&mut s, "check for updates");
+    s.shows("Asking GitHub…");
+    s.update(Msg::UpdateChecked(Ok(Some((release("v8.0.0"), None)))));
+    s.shows("sup v8.0.0 is available");
+    s.shows("Approve held workflows");
+    s.press(&["enter"]);
+    s.shows("Downloading");
+    // Hidden, it carries on; opening it again shows the same install.
+    s.press(&["esc"]);
+    run_command(&mut s, "check for updates");
+    s.shows("Updating to v8.0.0");
+    s.cmds.clear();
+    s.update(Msg::UpdateInstalled("v8.0.0".into(), Ok("/bin/sup".into())));
+    s.shows("sup v8.0.0 is installed");
+    assert!(s.update_hint.is_empty());
+    s.press(&["enter"]);
+    assert!(s.quitting);
+    assert_eq!(s.restart.as_deref(), Some(std::path::Path::new("/bin/sup")));
+}
+
+#[test]
+fn updates_that_cannot_install_say_why() {
+    let mut s = live(sample_rows());
+    run_command(&mut s, "check for updates");
+    let why = "no write permission to /usr/bin.\nReinstall it".to_string();
+    s.update(Msg::UpdateChecked(Ok(Some((release("v8.0.0"), Some(why))))));
+    s.shows("no write permission to /usr/bin.");
+    s.cmds.clear();
+    s.press(&["enter"]);
+    assert!(s.cmds.is_empty(), "nothing to install");
+
+    s.update(Msg::UpdateChecked(Err("offline".into())));
+    s.shows("offline");
+    s.update(Msg::UpdateChecked(Ok(None)));
+    s.shows("sup is up to date");
+    s.press(&["esc"]);
+    s.hides("sup is up to date");
+}
+
+#[test]
+fn a_cancelled_update_leaves_no_error() {
+    let mut s = live(sample_rows());
+    run_command(&mut s, "check for updates");
+    s.update(Msg::UpdateChecked(Ok(Some((release("v8.0.0"), None)))));
+    s.press(&["enter", "c"]);
+    s.shows("Update cancelled");
+    s.update(Msg::UpdateInstalled(
+        "v8.0.0".into(),
+        Err("cancelled".into()),
+    ));
+    s.hides("Error");
+}
+
+#[test]
+fn the_demo_never_installs() {
+    let mut s = demo_list(120, 40);
+    run_command(&mut s, "update");
+    s.press(&["enter"]);
+    s.shows("update simulated");
+    assert!(!s.cmds.iter().any(|c| matches!(c, Cmd::Task(_))));
+}
+
+fn signed_out() -> Session {
+    let mut s = session(120, 40);
+    s.app = App::new(Config {
+        demo: false,
+        mine: false,
+        orgs: Vec::new(),
+        current_user: String::new(),
+        open: Some(sample_rows()[0].clone()),
+        signed_out: true,
+    });
+    s.update(Msg::Resize(120, 40));
+    s
+}
+
+fn device_flow() -> github::DeviceFlowStart {
+    github::DeviceFlowStart {
+        device_code: "secret-device-code".into(),
+        user_code: "ABCD-1234".into(),
+        verification_uri: "https://github.com/login/device".into(),
+        expires_in: 900,
+        interval: 5,
+    }
+}
+
+#[test]
+fn starting_without_a_login_signs_in_from_the_browser() {
+    use github::DevicePollResult::{Authorized, Pending, SlowDown};
+    let mut s = signed_out();
+    s.start();
+    assert!(!s.refreshing, "nothing to fetch with yet");
+    s.shows("Sign in to GitHub");
+    s.press(&["enter"]);
+    s.shows("Asking GitHub for a code…");
+    let id = s.sign_in_id;
+    s.update(Msg::SignIn(id, SignInStep::Started(Ok(device_flow()))));
+    s.shows("ABCD-1234");
+    s.shows("https://github.com/login/device");
+    s.hides("secret-device-code");
+
+    s.cmds.clear();
+    let wait = |s: &App| {
+        s.cmds
+            .iter()
+            .find_map(|c| match c {
+                Cmd::After(d, Msg::SignIn(..)) => Some(d.as_secs()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    s.update(Msg::SignIn(id, SignInStep::Polled(Pending)));
+    assert_eq!(wait(&s), 5);
+    s.cmds.clear();
+    s.update(Msg::SignIn(id, SignInStep::Polled(SlowDown(5))));
+    assert_eq!(wait(&s), 10);
+
+    s.update(Msg::SignIn(id, SignInStep::Polled(Authorized("t".into()))));
+    s.shows("Loading your account…");
+    s.cmds.clear();
+    let who = ("octo".to_string(), vec!["acme".to_string()]);
+    s.update(Msg::SignIn(id, SignInStep::Viewer(Ok(who))));
+    assert_eq!(s.status, "✓ Signed in to GitHub");
+    assert!(s.refreshing && !s.signed_out);
+    assert_eq!(s.current_user, "octo");
+    // The PR from the command line opens now.
+    assert!(
+        s.cmds
+            .iter()
+            .any(|c| matches!(c, Cmd::After(_, Msg::OpenPr(_))))
+    );
+}
+
+#[test]
+fn a_cancelled_sign_in_ignores_late_answers() {
+    use github::DevicePollResult::{Authorized, Denied, Expired};
+    let mut s = signed_out();
+    s.press(&["enter"]);
+    let id = s.sign_in_id;
+    s.update(Msg::SignIn(id, SignInStep::Started(Ok(device_flow()))));
+    s.press(&["esc"]);
+    s.update(Msg::SignIn(id, SignInStep::Polled(Authorized("t".into()))));
+    s.hides("Loading your account…");
+    assert!(s.signed_out);
+
+    for (end, says) in [(Expired, "The code expired"), (Denied, "was cancelled")] {
+        s.press(&["enter"]);
+        let id = s.sign_in_id;
+        s.update(Msg::SignIn(id, SignInStep::Started(Ok(device_flow()))));
+        s.update(Msg::SignIn(id, SignInStep::Polled(end)));
+        s.shows(says);
+    }
+    s.press(&["esc"]);
+    assert!(s.quitting, "nothing behind the dialog");
+}
+
+#[test]
+fn a_rejected_login_asks_to_sign_in_again() {
+    let mut s = live(sample_rows());
+    s.start_refresh();
+    let id = s.refresh_id;
+    let bad = r#"graphql 401: {"message":"Bad credentials"}"#;
+    s.update(Msg::Discovered(id, Err(bad.into())));
+    s.shows("Sign in to GitHub");
+    assert!(!s.refreshing, "no spinner for replies that no longer count");
+    // The list is still there to go back to.
+    s.press(&["esc"]);
+    assert!(!s.quitting);
+    s.press(&["R"]);
+    s.shows("Sign in to GitHub");
+}
+
+#[test]
+fn other_errors_do_not_ask_to_sign_in() {
+    for e in [
+        "graphql 502: bad gateway",
+        "graphql request failed: timed out",
+    ] {
+        assert!(!needs_sign_in(e), "{e}");
+    }
+}
+
+#[test]
+fn replies_after_signing_out_are_dropped() {
+    let mut s = live(sample_rows());
+    let rows = s.prs.clone();
+    s.start_refresh();
+    let id = s.refresh_id;
+    s.signed_out = true;
+    s.clear_session();
+    s.update(Msg::Rows(Some(id), Ok(rows.clone())));
+    s.update(Msg::Rows(None, Ok(rows)));
+    assert!(s.prs.is_empty());
+    assert!(!s.prs_dirty, "the saved list isn't wiped");
+}
+
+#[test]
+fn binary_files_show_their_sizes() {
+    let mut s = demo_pr(0, 140, 60);
+    let patch =
+        "diff --git a/a.png b/a.png\nindex 1..2 100644\nBinary files a/a.png and b/a.png differ\n";
+    let key = s.current_pr().unwrap().key();
+    let e = s.entry(&key);
+    e.patch = Some(patch.into());
+    e.files = None;
+    s.ensure_parsed(&key);
+    s.settle();
+    s.press(&["2"]);
+    s.shows("Binary file · 2.4 KB → 4.9 KB (+2.4 KB)");
+}
+
+#[test]
+fn every_new_dialog_fits_small_screens() {
+    for (w, h) in [(60, 18), (80, 24), (200, 60)] {
+        let mut s = live(sample_rows());
+        s.update(Msg::Resize(w, h));
+        // The list behind may be wider; the screen cuts that.
+        let check = |s: &App, what: &str| {
+            let front = match s.dialog.as_ref().unwrap() {
+                Dialog::Feedback(f) => s.feedback_view(f),
+                Dialog::Update => s.update_view(),
+                Dialog::SignIn(d) => s.sign_in_view(d),
+            };
+            assert!(front.len() <= h, "{what} at {w}x{h}: {} rows", front.len());
+            for row in front {
+                assert!(ansi::width(&row) <= w, "{what} at {w}x{h}: {row}");
+            }
+        };
+        s.open_feedback();
+        check(&s, "feedback");
+        s.shows("Submit");
+        s.open_update();
+        s.update(Msg::UpdateChecked(Ok(Some((release("v8.0.0"), None)))));
+        check(&s, "update");
+        s.shows("Install");
+        s.open_sign_in();
+        check(&s, "sign in");
+        let id = s.sign_in_id;
+        s.update(Msg::SignIn(id, SignInStep::Started(Ok(device_flow()))));
+        check(&s, "code");
+        s.shows("ABCD-1234");
+    }
 }

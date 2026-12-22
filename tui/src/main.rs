@@ -9,6 +9,7 @@ mod demo;
 mod detail;
 mod diffview;
 mod editor;
+mod feedback;
 mod gallery;
 mod images;
 mod imgtable;
@@ -19,16 +20,18 @@ mod markdown;
 mod merge;
 mod palette;
 mod picker;
+mod signin;
 mod style;
 mod sys;
 mod term;
 mod theme;
 mod ui;
 mod update;
+mod updating;
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::io::Write as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -117,11 +120,22 @@ fn run(args: &[String]) -> Result<(), String> {
         Some(openarg::parse_pr_args(&pr_args, &prs, &cached_orgs()).map_err(error)?)
     };
 
+    let mut signed_out = false;
     let (orgs, current_user) = if demo {
         (vec![demo::ORG.to_string()], demo::USER.to_string())
     } else {
-        github::load_gh_token().map_err(error)?;
-        who_and_where(mine)?
+        match github::load_gh_token()
+            .map_err(error)
+            .and_then(|_| who_and_where(mine))
+        {
+            Ok(who) => who,
+            // Sign in from the UI, unless there's nobody there to do it.
+            Err(e) if signin::needs_sign_in(&e) && std::io::stdout().is_terminal() => {
+                signed_out = true;
+                (orgs_from_env(), String::new())
+            }
+            Err(e) => return Err(e),
+        }
     };
     let app = run_ui(Config {
         demo,
@@ -129,10 +143,14 @@ fn run(args: &[String]) -> Result<(), String> {
         orgs,
         current_user,
         open,
+        signed_out,
     })
     .map_err(|e| format!("Error: {e}"))?;
     if app.prs_dirty {
         cache::save_cached_prs(&app.prs);
+    }
+    if let Some(exe) = &app.restart {
+        return Err(format!("Error: couldn't restart: {}", sys::restart(exe)));
     }
     if demo {
         return Ok(());
@@ -153,6 +171,14 @@ fn cached_orgs() -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn orgs_from_env() -> Vec<String> {
+    env("SUP_ORG")
+        .split(',')
+        .map(|o| o.trim().to_string())
+        .filter(|o| !o.is_empty())
+        .collect()
+}
+
 /// The orgs to list and the user's login, from the cache when it has them; the
 /// UI refreshes both in the background.
 fn who_and_where(mine: bool) -> Result<(Vec<String>, String), String> {
@@ -160,11 +186,7 @@ fn who_and_where(mine: bool) -> Result<(Vec<String>, String), String> {
         orgs: Vec::new(),
         current_user: String::new(),
     });
-    let from_env: Vec<String> = env("SUP_ORG")
-        .split(',')
-        .map(|o| o.trim().to_string())
-        .filter(|o| !o.is_empty())
-        .collect();
+    let from_env = orgs_from_env();
     let fixed = mine || !from_env.is_empty();
     if fixed && !meta.current_user.is_empty() {
         return Ok((from_env, meta.current_user));

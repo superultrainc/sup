@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -75,11 +75,12 @@ static TOKEN: OnceLock<Mutex<String>> = OnceLock::new();
 
 fn agent() -> &'static ureq::Agent {
     HTTP_AGENT.get_or_init(|| {
-        let tls = std::sync::Arc::new(
-            ureq::native_tls::TlsConnector::new().expect("macOS native TLS connector"),
-        );
-        ureq::AgentBuilder::new()
-            .tls_connector(tls)
+        let builder = ureq::AgentBuilder::new();
+        #[cfg(feature = "native-tls")]
+        let builder = builder.tls_connector(std::sync::Arc::new(
+            ureq::native_tls::TlsConnector::new().expect("system TLS connector"),
+        ));
+        builder
             .timeout(Duration::from_secs(30))
             .max_idle_connections(16)
             .max_idle_connections_per_host(12)
@@ -221,11 +222,7 @@ pub fn cached_gh_token_optional() -> Option<String> {
     }
     let raw = fs::read_to_string(token_cache_path()).ok()?;
     let t = raw.trim().to_string();
-    if t.is_empty() {
-        None
-    } else {
-        Some(t)
-    }
+    if t.is_empty() { None } else { Some(t) }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -409,7 +406,9 @@ pub fn refresh_gh_token() -> Result<String> {
     let out = match Command::new("gh").args(["auth", "token"]).output() {
         Ok(out) => out,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            bail!("gh CLI not installed — install GitHub CLI (`brew install gh`) and run `gh auth login`");
+            bail!(
+                "gh CLI not installed — install GitHub CLI (`brew install gh`) and run `gh auth login`"
+            );
         }
         Err(e) => return Err(e).context("failed to run `gh auth token`"),
     };
@@ -457,15 +456,15 @@ pub fn strip_json_controls(b: &[u8]) -> Vec<u8> {
     while i < b.len() {
         let c = b[i];
         if c == b'\\' && i + 1 < b.len() {
-            if b[i + 1] == b'u' && i + 6 <= b.len() {
-                if let Ok(hex_str) = std::str::from_utf8(&b[i + 2..i + 6])
-                    && let Ok(v) = u32::from_str_radix(hex_str, 16)
-                    && let Some(ch) = char::from_u32(v)
-                    && is_control(ch)
-                {
-                    i += 6;
-                    continue;
-                }
+            if b[i + 1] == b'u'
+                && i + 6 <= b.len()
+                && let Ok(hex_str) = std::str::from_utf8(&b[i + 2..i + 6])
+                && let Ok(v) = u32::from_str_radix(hex_str, 16)
+                && let Some(ch) = char::from_u32(v)
+                && is_control(ch)
+            {
+                i += 6;
+                continue;
             }
             out.push(c);
             out.push(b[i + 1]);
@@ -618,11 +617,7 @@ fn github_rest_once(
     }
 }
 
-pub fn github_rest(
-    method: &str,
-    path: &str,
-    body: Option<&serde_json::Value>,
-) -> Result<Vec<u8>> {
+pub fn github_rest(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<Vec<u8>> {
     let token = load_gh_token()?;
     let (mut status, mut data) = github_rest_once(method, path, body, &token)?;
     if status == 401 {
@@ -643,6 +638,7 @@ pub const SUP_REPO_URL: &str = "https://github.com/superultrainc/sup";
 
 /// Creates a GitHub issue in `superultrainc/sup` using the authenticated user's GitHub token.
 pub fn create_sup_feedback_issue(
+    app_version: &str,
     category: &str,
     title: &str,
     details: &str,
@@ -659,7 +655,7 @@ pub fn create_sup_feedback_issue(
     let details_trimmed = details.trim();
     let env_footer = format!(
         "---\n*Submitted from Sup v{} ({} {})*",
-        env!("CARGO_PKG_VERSION"),
+        app_version,
         std::env::consts::OS,
         std::env::consts::ARCH
     );
@@ -1418,7 +1414,7 @@ fn gh_merge(
 pub fn delete_branch(pr: &PR, branch: &str) -> Result<()> {
     let encoded: String = branch
         .split('/')
-        .map(|seg| urlencoding(seg))
+        .map(urlencoding)
         .collect::<Vec<_>>()
         .join("/");
     let res = github_rest(
@@ -1736,7 +1732,10 @@ fn is_github_host(url: &str) -> bool {
         return false;
     };
     let host = rest.split('/').next().unwrap_or("");
-    matches!(host, "github.com" | "api.github.com" | "raw.githubusercontent.com")
+    matches!(
+        host,
+        "github.com" | "api.github.com" | "raw.githubusercontent.com"
+    )
 }
 
 /// Maps `https://github.com/owner/repo/blob/...` or `/raw/...` to `raw.githubusercontent.com`.
@@ -1842,7 +1841,7 @@ pub fn checkout_pr(pr: &PR) -> Result<PathBuf> {
         .current_dir(&repo_path)
         .output()
     {
-        Ok(out) if out.status.success() => return Ok(repo_path),
+        Ok(out) if out.status.success() => Ok(repo_path),
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
             bail!(
@@ -1887,7 +1886,7 @@ pub fn checkout_pr(pr: &PR) -> Result<PathBuf> {
 }
 
 /// Writes checkout path to `SUP_SELECTION_FILE` (without following symlinks) if configured.
-pub fn write_selection_if_env(dir: &PathBuf) {
+pub fn write_selection_if_env(dir: &Path) {
     let Ok(path) = std::env::var("SUP_SELECTION_FILE") else {
         return;
     };
@@ -1921,7 +1920,10 @@ mod tests {
 
     #[test]
     fn test_strip_controls() {
-        assert_eq!(strip_controls("hello\x1b[31mworld\n\t\r"), "hello[31mworld\n\t\r");
+        assert_eq!(
+            strip_controls("hello\x1b[31mworld\n\t\r"),
+            "hello[31mworld\n\t\r"
+        );
         let j = br#"{"a":"ok\u001b[0m\n\t","b":"hi"}"#;
         let cleaned = strip_json_controls(j);
         assert_eq!(
@@ -1947,7 +1949,11 @@ mod tests {
             let seen = std::cell::RefCell::new(Vec::new());
             let res = approve_runs_with(&[1, 2, 3], |id| {
                 seen.borrow_mut().push(id);
-                if fail.contains(&id) { Err(anyhow!("{msg}")) } else { Ok(()) }
+                if fail.contains(&id) {
+                    Err(anyhow!("{msg}"))
+                } else {
+                    Ok(())
+                }
             });
             assert_eq!(seen.into_inner(), vec![1, 2, 3]);
             res.map_err(|e| e.to_string())
@@ -1959,7 +1965,10 @@ mod tests {
         );
         assert_eq!(
             run(&[1], "Not Found"),
-            Err("approved 2 of 3 workflows: workflow run not found, or no access to approve it".into())
+            Err(
+                "approved 2 of 3 workflows: workflow run not found, or no access to approve it"
+                    .into()
+            )
         );
     }
 
@@ -2051,6 +2060,9 @@ mod tests {
                 "author:@me is:pr is:open -org:acme -org:beta -user:@me",
             ]
         );
-        assert_eq!(search_shards(&orgs, true), vec!["involves:@me is:pr is:open"]);
+        assert_eq!(
+            search_shards(&orgs, true),
+            vec!["involves:@me is:pr is:open"]
+        );
     }
 }

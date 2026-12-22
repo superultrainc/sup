@@ -100,7 +100,10 @@ fn compare_prerelease(a: &str, b: &str) -> Ordering {
 pub fn parse_release_tag(raw: &str) -> Option<SemVer> {
     let s = raw.trim();
     let s = s.strip_prefix("gpui-").unwrap_or(s);
-    let s = s.strip_prefix('v').or_else(|| s.strip_prefix('V')).unwrap_or(s);
+    let s = s
+        .strip_prefix('v')
+        .or_else(|| s.strip_prefix('V'))
+        .unwrap_or(s);
     // Drop +build metadata per SemVer 2.0.0.
     let s = s.split('+').next().unwrap_or(s);
     let (core, pre) = match s.split_once('-') {
@@ -554,7 +557,8 @@ pub fn parse_sha256sums(content: &str, asset_name: &str) -> Option<String> {
 }
 
 pub fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
+    let mut file =
+        File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -681,7 +685,10 @@ pub fn verify_bundle_signature(running_app: &Path, staged_app: &Path) -> Result<
         .context("failed to run codesign --verify")?;
     if !verify.status.success() {
         let err = String::from_utf8_lossy(&verify.stderr);
-        bail!("downloaded Sup.app failed code signature verification: {}", err.trim());
+        bail!(
+            "downloaded Sup.app failed code signature verification: {}",
+            err.trim()
+        );
     }
 
     let staged_info = inspect_codesign(staged_app)?;
@@ -946,7 +953,10 @@ fn download_zip_with_progress(
     let mut downloaded: u64 = 0;
     let mut last_reported: u64 = 0;
 
-    on_progress(InstallStage::Downloading { downloaded: 0, total });
+    on_progress(InstallStage::Downloading {
+        downloaded: 0,
+        total,
+    });
 
     loop {
         if cancel.load(AtomicOrdering::Relaxed) {
@@ -1182,7 +1192,8 @@ mod tests {
             ),
         ];
 
-        let picked = select_latest_macos_release(&releases, "arm64").expect("should pick gpui-v0.3.0");
+        let picked =
+            select_latest_macos_release(&releases, "arm64").expect("should pick gpui-v0.3.0");
         assert_eq!(picked.tag, "gpui-v0.3.0");
         assert_eq!(picked.version, "0.3.0");
         assert_eq!(picked.zip_asset_name, "Sup-0.3.0-macos-arm64.zip");
@@ -1194,7 +1205,10 @@ mod tests {
             false,
             false,
             vec![
-                ("Sup-0.7.0-macos-universal.zip", "https://example.com/070-uni.zip"),
+                (
+                    "Sup-0.7.0-macos-universal.zip",
+                    "https://example.com/070-uni.zip",
+                ),
                 ("SHA256SUMS.txt", "https://example.com/070-sums.txt"),
             ],
         ));
@@ -1347,10 +1361,15 @@ TeamIdentifier=EVIL999999
             .is_none()
         );
         assert!(
-            check_for_update_throttled(&cache_err, t0 + chrono::Duration::minutes(5), "0.3.0", || {
-                err_fetches += 1;
-                Ok(Some(rel_050.clone()))
-            })
+            check_for_update_throttled(
+                &cache_err,
+                t0 + chrono::Duration::minutes(5),
+                "0.3.0",
+                || {
+                    err_fetches += 1;
+                    Ok(Some(rel_050.clone()))
+                }
+            )
             .is_none()
         );
         assert_eq!(err_fetches, 1);
@@ -1365,7 +1384,9 @@ TeamIdentifier=EVIL999999
             Some(PathBuf::from("/Applications/Sup.app"))
         );
         assert_eq!(
-            app_bundle_from_exe(Path::new("/Users/duck/Development/sup/target/release/sup-gpui")),
+            app_bundle_from_exe(Path::new(
+                "/Users/duck/Development/sup/target/release/sup-gpui"
+            )),
             None
         );
 
@@ -1438,7 +1459,10 @@ TeamIdentifier=EVIL999999
         let ro_res = check_install_target_bundle(&ro_app);
         // Restore permissions before cleanup even if assertion fails.
         let _ = fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755));
-        assert!(matches!(ro_res, Err(TargetIssue::ReadOnlyInstallDir { .. })));
+        assert!(matches!(
+            ro_res,
+            Err(TargetIssue::ReadOnlyInstallDir { .. })
+        ));
 
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -1465,7 +1489,11 @@ TeamIdentifier=EVIL999999
 </dict></plist>"#,
         )
         .unwrap();
-        fs::write(mock_app.join("Contents/MacOS/sup-gpui"), b"#!/bin/sh\necho old\n").unwrap();
+        fs::write(
+            mock_app.join("Contents/MacOS/sup-gpui"),
+            b"#!/bin/sh\necho old\n",
+        )
+        .unwrap();
         fs::set_permissions(
             mock_app.join("Contents/MacOS/sup-gpui"),
             fs::Permissions::from_mode(0o755),
@@ -1536,7 +1564,10 @@ TeamIdentifier=EVIL999999
             .arg(&mock_app)
             .output()
             .unwrap();
-        assert!(verify.status.success(), "installed bundle must pass codesign --verify");
+        assert!(
+            verify.status.success(),
+            "installed bundle must pass codesign --verify"
+        );
         let cs = inspect_codesign(&mock_app).unwrap();
         assert_eq!(cs.team_id.as_deref(), Some(OFFICIAL_TEAM_ID));
         assert_eq!(cs.identifier.as_deref(), Some(SUP_BUNDLE_ID));

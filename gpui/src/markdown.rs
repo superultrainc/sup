@@ -316,10 +316,7 @@ fn convert_html_tables(s: &str) -> String {
                         .unwrap_or(TableAlign::Left);
                     let raw_cell = cell_cap.get(3).map(|m| m.as_str()).unwrap_or("");
                     let with_br = html_br_re().replace_all(raw_cell, "\u{2028}");
-                    let flat = with_br
-                        .replace('\r', " ")
-                        .replace('\n', " ")
-                        .replace('|', "\\|");
+                    let flat = with_br.replace(['\r', '\n'], " ").replace('|', "\\|");
                     cells.push((flat.trim().to_string(), align));
                 }
                 if !cells.is_empty() {
@@ -334,12 +331,14 @@ fn convert_html_tables(s: &str) -> String {
                 return String::new();
             }
             let first_is_header = rows[0].0;
-            let (header_cells, body_rows): (Vec<(String, TableAlign)>, &[(bool, Vec<(String, TableAlign)>)]) =
-                if first_is_header {
-                    (rows[0].1.clone(), &rows[1..])
-                } else {
-                    (vec![(String::new(), TableAlign::Left); ncol], &rows[..])
-                };
+            let (header_cells, body_rows): (
+                Vec<(String, TableAlign)>,
+                &[(bool, Vec<(String, TableAlign)>)],
+            ) = if first_is_header {
+                (rows[0].1.clone(), &rows[1..])
+            } else {
+                (vec![(String::new(), TableAlign::Left); ncol], &rows[..])
+            };
             let mut out = String::from("\n\n|");
             for c in 0..ncol {
                 let text = header_cells.get(c).map(|(t, _)| t.as_str()).unwrap_or("");
@@ -352,7 +351,12 @@ fn convert_html_tables(s: &str) -> String {
                 let align = header_cells
                     .get(c)
                     .map(|(_, a)| *a)
-                    .or_else(|| body_rows.first().and_then(|(_, r)| r.get(c)).map(|(_, a)| *a))
+                    .or_else(|| {
+                        body_rows
+                            .first()
+                            .and_then(|(_, r)| r.get(c))
+                            .map(|(_, a)| *a)
+                    })
                     .unwrap_or(TableAlign::Left);
                 let sep = match align {
                     TableAlign::Left => " --- |",
@@ -671,7 +675,7 @@ fn split_table_row(line: &str) -> Vec<String> {
                 break;
             }
         }
-        if backslashes % 2 == 0 {
+        if backslashes.is_multiple_of(2) {
             s = &s[..s.len() - 1];
         }
     }
@@ -752,7 +756,9 @@ fn is_table_start(lines: &[&str], i: usize) -> bool {
         return false;
     };
     let headers = split_table_row(hdr);
-    !headers.is_empty() && !aligns.is_empty() && (headers.len() == aligns.len() || hdr.starts_with('|'))
+    !headers.is_empty()
+        && !aligns.is_empty()
+        && (headers.len() == aligns.len() || hdr.starts_with('|'))
 }
 
 fn parse_table_at(lines: &[&str], start: usize) -> Option<(MdTable, usize)> {
@@ -850,7 +856,10 @@ fn parse_bullet(s: &str) -> Option<(Option<bool>, &str)> {
         .strip_prefix("- ")
         .or_else(|| s.strip_prefix("* "))
         .or_else(|| s.strip_prefix("+ "))?;
-    if let Some(t) = rest.strip_prefix("[x] ").or_else(|| rest.strip_prefix("[X] ")) {
+    if let Some(t) = rest
+        .strip_prefix("[x] ")
+        .or_else(|| rest.strip_prefix("[X] "))
+    {
         return Some((Some(true), t));
     }
     if let Some(t) = rest.strip_prefix("[ ] ") {
@@ -1020,8 +1029,20 @@ mod tests {
         assert_eq!(blocks.len(), 6);
         assert!(matches!(&blocks[0], MdBlock::Heading { level: 2, text } if text == "Summary"));
         assert!(matches!(&blocks[1], MdBlock::Paragraph(p) if p == "Hello `world`."));
-        assert!(matches!(&blocks[2], MdBlock::Bullet { checked: Some(true), .. }));
-        assert!(matches!(&blocks[3], MdBlock::Bullet { checked: Some(false), .. }));
+        assert!(matches!(
+            &blocks[2],
+            MdBlock::Bullet {
+                checked: Some(true),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &blocks[3],
+            MdBlock::Bullet {
+                checked: Some(false),
+                ..
+            }
+        ));
         assert!(matches!(&blocks[4], MdBlock::Image { url, .. } if url == "demo:memory"));
         assert!(matches!(&blocks[5], MdBlock::CodeBlock { lang, .. } if lang == "go"));
     }
@@ -1040,7 +1061,9 @@ mod tests {
             }
         );
 
-        let nested = parse_inline("**`AdaptiveAudioLevel`** and **see `bar` now** and [`baz`](https://x.io)");
+        let nested = parse_inline(
+            "**`AdaptiveAudioLevel`** and **see `bar` now** and [`baz`](https://x.io)",
+        );
         assert_eq!(
             nested,
             vec![
@@ -1107,13 +1130,23 @@ Adds opt-in streaming preview.
             let spans = parse_inline(text);
             assert!(spans.iter().any(|s| matches!(s, InlineSpan::Image { alt, url, .. } if alt == "P1" && url.contains("p1.svg?v=9"))));
             assert!(spans.iter().any(|s| matches!(s, InlineSpan::Image { alt, url, .. } if alt == "Security" && url.contains("Security.svg?v=2"))));
-            assert!(spans.iter().any(|s| matches!(s, InlineSpan::Bold(b) if b == "Retry skips error check")));
-            assert!(spans.iter().any(|s| matches!(s, InlineSpan::Link { label, .. } if label == "▶")));
+            assert!(
+                spans
+                    .iter()
+                    .any(|s| matches!(s, InlineSpan::Bold(b) if b == "Retry skips error check"))
+            );
+            assert!(
+                spans
+                    .iter()
+                    .any(|s| matches!(s, InlineSpan::Link { label, .. } if label == "▶"))
+            );
         } else {
             panic!("expected numbered block at index 2, got {:?}", blocks);
         }
         assert!(matches!(&blocks[3], MdBlock::Heading { level: 3, text } if text == "Summary"));
-        assert!(matches!(&blocks[4], MdBlock::Paragraph(p) if p == "Adds opt-in streaming preview."));
+        assert!(
+            matches!(&blocks[4], MdBlock::Paragraph(p) if p == "Adds opt-in streaming preview.")
+        );
     }
 
     #[test]
@@ -1134,7 +1167,9 @@ Key | Value
 </table>"#;
         let blocks = parse_markdown(md);
         assert_eq!(blocks.len(), 4, "got {:?}", blocks);
-        assert!(matches!(&blocks[0], MdBlock::Paragraph(p) if p == "Intro paragraph right before table"));
+        assert!(
+            matches!(&blocks[0], MdBlock::Paragraph(p) if p == "Intro paragraph right before table")
+        );
 
         if let MdBlock::Table(t) = &blocks[1] {
             assert_eq!(t.headers, vec!["", "Take", "Before", "After", "Change"]);

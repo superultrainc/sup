@@ -172,11 +172,7 @@ fn sup_logo_mask() -> &'static LogoMask {
 /// titlebar mark: single upper-left light source (azimuth ~327°), razor-sharp `0.5pt` (`1px @2x`)
 /// directional inner top-left wall shadow, deep recessed cavity floor, and strictly directional
 /// `0.5pt` lower-right refractive bevel lip with zero blur and zero shaka-finger ghosting.
-fn build_debossed_logo_image(
-    is_dark: bool,
-    bg: Rgba,
-    fg: Rgba,
-) -> Arc<RenderImage> {
+fn build_debossed_logo_image(is_dark: bool, bg: Rgba, fg: Rgba) -> Arc<RenderImage> {
     let m = sup_logo_mask();
     let (w, h) = (m.w, m.h);
     let sample = |x: isize, y: isize| -> f32 {

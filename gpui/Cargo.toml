@@ -1,7 +1,7 @@
 [package]
 name = "sup-gpui"
-version = "1.0.1"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 publish = false
 
 [[bin]]
@@ -13,27 +13,31 @@ path = "src/main.rs"
 screenshot = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
+sup-core = { path = "../core", default-features = false, features = ["native-tls"] }
 # Pinned to the rev Zed itself builds against (zed main, 2026-12-15).
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "8b275c12f6cf8a08607308fdada607dc163741e9", default-features = false, features = ["font-kit"] }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "8b275c12f6cf8a08607308fdada607dc163741e9", default-features = false, features = ["font-kit", "runtime_shaders"] }
-anyhow = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-chrono = { version = "0.4", default-features = false, features = ["serde", "clock", "std"] }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
 ureq = { version = "2", default-features = false, features = ["native-tls", "gzip", "json"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image.workspace = true
 resvg = { version = "0.49", default-features = false, features = ["text"] }
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-regex-lite = "0.1"
+regex-lite.workspace = true
 smallvec = "1"
-sha1 = "0.10"
+smol_str = "0.3"
 sha2 = "0.10"
-
-[build-dependencies]
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppearance", "NSApplication", "NSColor", "NSDockTile", "NSGraphics", "NSImage", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSGeometry", "NSString", "NSURL"] }
 raw-window-handle = "0.6"
+
+# Judgement-call lints the existing UI code trips; fixing them would only churn it.
+[lints.clippy]
+if_same_then_else = "allow"
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"

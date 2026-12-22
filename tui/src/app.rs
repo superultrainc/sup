@@ -531,6 +531,11 @@ impl App {
         let at = self.cursor;
         let selected = self.filtered.get(at).cloned();
         self.apply_filter();
+        // On the first load results land out of order; following a row nobody
+        // picked would carry the cursor to the bottom.
+        if at == 0 && self.last_refresh.is_none() && !self.preview_on {
+            return;
+        }
         if let Some(pr) = selected {
             self.cursor = self
                 .filtered

@@ -395,6 +395,15 @@ fn the_cursor_stays_on_its_pr_when_the_list_changes() {
     assert!(s.current_pr().unwrap().same(&at));
 }
 
+#[test]
+fn the_cursor_starts_at_the_top_while_results_land() {
+    let mut s = live(sample_rows());
+    let mut newer = s.filtered[3].clone();
+    newer.updated_at = Some(Utc::now());
+    s.update(Msg::Rows(None, Ok(vec![newer])));
+    assert_eq!(s.cursor, 0);
+}
+
 // --- refresh ---
 
 fn stub(pr: &PR, updated: DateTime<Utc>) -> PrStub {

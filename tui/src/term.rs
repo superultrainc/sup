@@ -355,6 +355,10 @@ impl Screen {
         std::panic::set_hook(Box::new(move |info| {
             restore();
             default_hook(info);
+            // A worker's panic would otherwise leave the app running without its screen.
+            if std::thread::current().name() != Some("main") {
+                std::process::exit(101);
+            }
         }));
         let mut out = io::stdout();
         out.write_all(ENTER.as_bytes())?;

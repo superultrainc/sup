@@ -67,7 +67,7 @@ use gpui::{
 };
 
 use crate::cache::{
-    FOCUS_REFRESH_AFTER, HOVER_DELAY, PrCacheEntry, build_warm_queue, detail_fingerprint,
+    FOCUS_REFRESH_AFTER, HOVER_DELAY, MAX_WARM_PRS, PrCacheEntry, build_warm_queue, detail_fingerprint,
     load_cached_meta, load_cached_people, load_cached_prs, prune_disk_caches, read_pr_disk_cache,
     read_pr_disk_meta, read_pr_disk_patch, save_cached_meta, save_cached_people, save_cached_prs,
     str_hash, update_pr_disk_cache,
@@ -1645,7 +1645,7 @@ impl SupApp {
             self.warm_done = 0;
             return;
         }
-        self.warm_queue = build_warm_queue(&self.prs, &self.filtered, self.cursor);
+        self.warm_queue = build_warm_queue(&self.prs, &self.filtered, self.cursor, MAX_WARM_PRS);
         self.warm_queue.truncate(max_prs);
         self.warm_total = self.warm_queue.len();
         self.warm_done = 0;

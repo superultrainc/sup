@@ -492,6 +492,7 @@ pub enum PaletteAction {
     CheckoutPr,
     MergePr,
     ApprovePr,
+    ApproveWorkflows,
     RequestChanges,
     CommentPr,
     ToggleDraft,
@@ -845,6 +846,14 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             shortcut: "⇧A",
             action: PaletteAction::ApprovePr,
         });
+        if in_detail && !app.runs_to_approve().is_empty() {
+            actions.push(PaletteItem {
+                section: "Actions",
+                label: "Approve workflows to run".into(),
+                shortcut: "",
+                action: PaletteAction::ApproveWorkflows,
+            });
+        }
         actions.push(PaletteItem {
             section: "Actions",
             label: "Request changes".into(),
@@ -4753,6 +4762,7 @@ mod tests {
                 squash_merge_allowed: squash,
                 rebase_merge_allowed: rebase,
                 viewer_default_merge_method: "SQUASH".into(),
+                ..Default::default()
             },
             base_ref: Some(BaseRef {
                 rules: Nodes { nodes: rules },

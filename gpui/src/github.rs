@@ -33,7 +33,7 @@ const PR_DETAIL_QUERY: &str = r#"{
 			baseRefName headRefName additions deletions changedFiles reviewDecision mergeable
 			id isCrossRepository headRefOid updatedAt mergeStateStatus viewerCanMergeAsAdmin
 			autoMergeRequest { mergeMethod }
-			repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod }
+			repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod viewerPermission }
 			baseRef {
 				rules(first: 50) { nodes { type parameters { ... on PullRequestParameters { allowedMergeMethods } } } }
 				branchProtectionRule { requiresLinearHistory }
@@ -47,7 +47,9 @@ const PR_DETAIL_QUERY: &str = r#"{
 			} } }
 			reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name slug } } } }
 			files(first: 100) { nodes { path additions deletions } }
-			commits(last: 1) { totalCount nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
+			commits(last: 1) { totalCount nodes { commit {
+				checkSuites(first: 100, filterBy: { appId: __ACTIONS_APP_ID__ }) { nodes { conclusion workflowRun { databaseId workflow { name } } } }
+				statusCheckRollup { state contexts(first: 100) { nodes {
 				__typename
 				... on CheckRun { name conclusion status checkSuite { workflowRun { workflow { name } } } }
 				... on StatusContext { context state }
@@ -61,6 +63,9 @@ const PR_DETAIL_QUERY: &str = r#"{
 		}
 	}
 }"#;
+
+/// The GitHub Actions app on github.com.
+const ACTIONS_APP_ID: &str = "15368";
 
 pub const PR_REFRESH_BATCH: usize = 10;
 const SEARCH_PAGE_SIZE: usize = 100;
@@ -956,7 +961,8 @@ pub fn fetch_pr_detail(pr: &PR) -> Result<(PrDetail, Vec<u8>)> {
     let q = PR_DETAIL_QUERY
         .replace("__OWNER__", &owner)
         .replace("__NAME__", &name)
-        .replace("__NUMBER__", &pr.number.to_string());
+        .replace("__NUMBER__", &pr.number.to_string())
+        .replace("__ACTIONS_APP_ID__", ACTIONS_APP_ID);
     let out = graphql_post(&q)?;
 
     #[derive(Deserialize)]
@@ -1163,6 +1169,42 @@ pub fn submit_review(action: &str, pr: &PR, body: &str) -> Result<()> {
         Some(&payload),
     )?;
     Ok(())
+}
+
+fn approve_run_path(pr: &PR, run_id: i64) -> String {
+    format!("{}/actions/runs/{run_id}/approve", repo_path(pr))
+}
+
+/// Approves every held workflow run, trying them all even if one fails.
+pub fn approve_workflow_runs(pr: &PR, run_ids: &[i64]) -> Result<()> {
+    approve_runs_with(run_ids, |id| {
+        github_rest("POST", &approve_run_path(pr, id), None).map(|_| ())
+    })
+}
+
+fn approve_runs_with(run_ids: &[i64], approve: impl Fn(i64) -> Result<()>) -> Result<()> {
+    let errs: Vec<String> = run_ids
+        .iter()
+        .filter_map(|&id| approve(id).err())
+        .map(|e| e.to_string())
+        .collect();
+    let Some(first) = errs.first() else {
+        return Ok(());
+    };
+    // GitHub answers a bare 404 both for a missing run and for a token without access.
+    let reason = if first == "Not Found" {
+        "workflow run not found, or no access to approve it"
+    } else {
+        first
+    };
+    if errs.len() == run_ids.len() {
+        bail!("{reason}");
+    }
+    bail!(
+        "approved {} of {} workflows: {reason}",
+        run_ids.len() - errs.len(),
+        run_ids.len()
+    );
 }
 
 pub fn close_pr(pr: &PR) -> Result<()> {
@@ -1885,6 +1927,39 @@ mod tests {
         assert_eq!(
             String::from_utf8(cleaned).unwrap(),
             r#"{"a":"ok[0m\n\t","b":"hi"}"#
+        );
+    }
+
+    #[test]
+    fn test_approve_run_path() {
+        let mut pr = PR::default();
+        pr.repository.owner.login = "acme".into();
+        pr.repository.name = "web".into();
+        assert_eq!(
+            approve_run_path(&pr, 51107601153),
+            "/repos/acme/web/actions/runs/51107601153/approve"
+        );
+    }
+
+    #[test]
+    fn test_approve_runs_tries_all_and_reports_failures() {
+        let run = |fail: &[i64], msg: &str| {
+            let seen = std::cell::RefCell::new(Vec::new());
+            let res = approve_runs_with(&[1, 2, 3], |id| {
+                seen.borrow_mut().push(id);
+                if fail.contains(&id) { Err(anyhow!("{msg}")) } else { Ok(()) }
+            });
+            assert_eq!(seen.into_inner(), vec![1, 2, 3]);
+            res.map_err(|e| e.to_string())
+        };
+        assert_eq!(run(&[], ""), Ok(()));
+        assert_eq!(
+            run(&[1, 2, 3], "Must have admin rights to Repository."),
+            Err("Must have admin rights to Repository.".into())
+        );
+        assert_eq!(
+            run(&[1], "Not Found"),
+            Err("approved 2 of 3 workflows: workflow run not found, or no access to approve it".into())
         );
     }
 

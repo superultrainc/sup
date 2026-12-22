@@ -908,7 +908,7 @@ pub fn setup_native_app(default_cfg: LaunchConfig, cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("Switch Theme…", OpenThemePicker),
                 MenuItem::action("Change Font…", OpenFontPicker),
-                MenuItem::action("Browser Extension (GitHub PR Links)…", OpenBrowserExtension),
+                MenuItem::action("Open GitHub PR Links in Sup…", OpenBrowserExtension),
                 MenuItem::action("Command Palette…", OpenCommandPalette),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),

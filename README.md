@@ -51,7 +51,11 @@ cargo run --release --manifest-path gpui/Cargo.toml -- --demo
 - **Liquid Glass & 34 themes**: Dark and light themes (`⌘,` or `⌘K` → Theme), Liquid Glass / Frosted / Opaque materials, configurable UI and code fonts, and a matching dynamic macOS app icon.
 - **Side-by-side preview & full PR view**: Press `Space` for an animated preview pane or `Enter` for the full PR view — Conversation (Markdown, GFM tables, inline images + lightbox), Files changed (split/unified syntax-highlighted diffs with word-level highlights, inline review threads, file tree, binary sizes), Commits, and Checks.
 - **Full review actions**: Approve (`A`), request changes (`D`), comment (`M`), convert to draft / ready (`W`), close (`X`), merge (`m` or top-right split menu), manage reviewers (`r`), and click any PR title to copy it.
-- **Open GitHub PR links in Sup**: Install the bundled browser extension via `Help → Browser Extension…` (or `⌘K`) so `github.com/<owner>/<repo>/pull/<n>` links redirect straight to Sup via `sup://` before the page loads.
+- **Open GitHub PR links in Sup**: Sup offers to set this up after you sign in, or use `Sup → Open GitHub PR Links in Sup…` (or `⌘K`). The browser extension redirects `github.com/<owner>/<repo>/pull/<n>` links straight to Sup via `sup://` before the page loads.
+- **Claude Code links open in Sup**: The same screen can add a rule to `~/.claude/CLAUDE.md` so PR links in Claude Code go straight to Sup, with no browser in between. To add it by hand, paste:
+  ```md
+  In Claude Code, write GitHub PR links in chat as `[repo #123](sup://github.com/owner/repo/pull/123)` so they open in Sup. Keep https links in PRs, commits and anything teammates read.
+  ```
 - **Command Palette & Feedback**: Press `⌘K` for any action, `?` for searchable keyboard shortcuts, or click `Feedback` to file an issue directly in `superultrainc/sup`.
 
 ---

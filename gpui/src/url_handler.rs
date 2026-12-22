@@ -362,6 +362,23 @@ pub struct BrowserExtensionTarget {
     pub is_safari: bool,
 }
 
+/// Chrome Web Store item ID, assigned on first upload. Until it is set, the modal walks through Load unpacked.
+const CHROME_STORE_ID: Option<&str> = None;
+
+impl BrowserExtensionTarget {
+    pub fn store_url(&self) -> Option<String> {
+        if self.is_firefox || self.is_safari {
+            return None;
+        }
+        CHROME_STORE_ID.map(|id| format!("https://chromewebstore.google.com/detail/{id}"))
+    }
+}
+
+/// True until the setup modal has run once: opening it copies the extension here.
+pub fn link_setup_unseen() -> bool {
+    !extension_install_dir().join("manifest.json").is_file()
+}
+
 pub fn extensions_url_for_browser(bundle_id: &str) -> (&'static str, bool, bool) {
     match bundle_id.to_ascii_lowercase().as_str() {
         "org.mozilla.firefox" | "app.zen-browser.zen" => {
@@ -478,6 +495,11 @@ pub fn reveal_in_finder(path: &std::path::Path) {
 
 pub fn open_browser_app(bundle_id: &str) {
     let _ = Command::new("open").args(["-b", bundle_id]).spawn();
+}
+
+/// Opens `url` unchanged (no `sup_web=1`), so the extension can redirect a PR link.
+pub fn open_url_in_app(bundle_id: &str, url: &str) {
+    let _ = Command::new("open").args(["-b", bundle_id, url]).spawn();
 }
 
 #[cfg(target_os = "macos")]

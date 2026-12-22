@@ -2378,7 +2378,9 @@ impl SupApp {
         self.comment_modal = None;
         self.picker_modal = None;
         self.feedback_modal = None;
-        self.extension_modal = None;
+        if self.extension_modal.take().is_some() {
+            self.action_status = Some("It works: GitHub PR links open in Sup".to_string());
+        }
 
         match link {
             crate::url_handler::GithubLink::Pr { pr, tab } => {
@@ -2431,6 +2433,50 @@ impl SupApp {
         self.feedback_modal = None;
         self.extension_modal = Some(ExtensionModalState::open());
         cx.notify();
+    }
+
+    /// Offers link setup once, after GitHub works, and never over something the user is doing.
+    fn offer_link_setup(&mut self, cx: &mut Context<Self>) {
+        static OFFERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let busy = self.detail_open
+            || self.preview_on
+            || self.filter_mode
+            || self.help_mode
+            || self.palette.is_some()
+            || self.merge_modal.is_some()
+            || self.confirm_modal.is_some()
+            || self.comment_modal.is_some()
+            || self.picker_modal.is_some()
+            || self.theme_modal.is_some()
+            || self.font_modal.is_some()
+            || self.feedback_modal.is_some()
+            || self.update_modal.is_some();
+        if busy
+            || crate::theme::is_screenshot_mode()
+            || !crate::url_handler::link_setup_unseen()
+            || OFFERED.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return;
+        }
+        let em = ExtensionModalState::open();
+        OFFERED.store(true, std::sync::atomic::Ordering::Relaxed);
+        // Safari can't run the extension, so there is only something to offer if Claude Code is here
+        if !em.browser.is_safari || em.claude.is_some() {
+            self.extension_modal = Some(em);
+            cx.notify();
+        }
+    }
+
+    /// Opens a real PR in the browser; with the extension on, it comes straight back to Sup.
+    pub fn try_pr_link(&self) {
+        let Some(em) = &self.extension_modal else {
+            return;
+        };
+        let url = match self.prs.first() {
+            Some(pr) if !self.demo_mode => pr.url(),
+            _ => format!("{}/pull/55", github::SUP_REPO_URL),
+        };
+        crate::url_handler::open_url_in_app(&em.browser.bundle_id, &url);
     }
 
     pub fn copy_setup_command(&mut self, cmd: impl Into<String>, cx: &mut Context<Self>) {
@@ -2958,6 +3004,8 @@ impl SupApp {
 
                 if !discover_failed {
                     app.prs.retain(|p| discovered_keys.contains(&p.key()));
+                    // as the list appears: waiting for every PR's details would interrupt later
+                    app.offer_link_setup(cx);
                 }
 
                 sort_prs(&mut app.prs, app.sort);

@@ -31,6 +31,7 @@ func TestRefreshFetchesOnlyChangedRows(t *testing.T) {
 
 	orgs = []string{"superultrainc"}
 	m.startRefresh()
+	m.handleDiscovered(discoveredMsg{refreshID: m.refreshID}) // the user:@me shard, empty
 	m.handleDiscovered(discoveredMsg{refreshID: m.refreshID}) // the author:@me shard, empty
 	cmd := m.handleDiscovered(discoveredMsg{refreshID: m.refreshID, stubs: discovered})
 
@@ -99,7 +100,12 @@ func TestSearchShardsIncludeOwnPRsOutsideOrgs(t *testing.T) {
 	defer func() { orgs, mineMode = old, oldMine }()
 	orgs, mineMode = []string{"acme", "beta"}, false
 	got := searchShards()
-	want := []string{"org:acme is:pr is:open", "org:beta is:pr is:open", "author:@me is:pr is:open -org:acme -org:beta"}
+	want := []string{
+		"org:acme is:pr is:open",
+		"org:beta is:pr is:open",
+		"user:@me is:pr is:open",
+		"author:@me is:pr is:open -org:acme -org:beta -user:@me",
+	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("got %q", got)
 	}

@@ -1,0 +1,25 @@
+[package]
+name = "sup-core"
+description = "GitHub client, cache, filtering and diff logic shared by the sup TUI and desktop app"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+# Each app picks its TLS stack: the desktop app uses the system's, the TUI links statically.
+native-tls = ["ureq/native-tls"]
+rustls = ["ureq/tls", "ureq/native-certs"]
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+flate2.workspace = true
+regex-lite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+smol_str = "0.3"
+ureq = { version = "2", default-features = false, features = ["gzip", "json"] }
+
+[build-dependencies]
+flate2.workspace = true

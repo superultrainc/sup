@@ -27,7 +27,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
-  (cd "$ROOT_DIR" && cargo build --release)
+  (cd "$ROOT_DIR" && cargo build --release -p sup-gpui)
 fi
 
 BIN="$TARGET_DIR/release/sup-gpui"

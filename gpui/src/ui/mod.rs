@@ -2637,7 +2637,14 @@ impl SupApp {
 
         cx.spawn(async move |this, cx| {
             let res =
-                run_blocking(move || github::create_sup_feedback_issue(cat, &title, &details))
+                run_blocking(move || {
+                    github::create_sup_feedback_issue(
+                        env!("CARGO_PKG_VERSION"),
+                        cat,
+                        &title,
+                        &details,
+                    )
+                })
                     .await;
             let _ = this.update(cx, |app, cx| match res {
                 Ok((num, url)) => {

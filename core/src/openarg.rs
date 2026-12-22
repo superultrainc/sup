@@ -203,13 +203,18 @@ pub fn completions(repo: &str, prs: &[PR], orgs: &[String]) -> Vec<String> {
     out
 }
 
-pub const ZSH_COMPLETION: &str = r#"_sup() {
+/// zsh completion for `bin`. It reads the local cache only, so tab stays instant.
+pub fn zsh_completion(bin: &str) -> String {
+    ZSH_COMPLETION.replace("@BIN@", bin)
+}
+
+const ZSH_COMPLETION: &str = r#"_sup() {
   local -a prs
   _arguments '(-m --mine)'{-m,--mine}'[show PRs involving you]' \
-    '1:PR:{prs=(${(f)"$(command sup-gpui --complete 2>/dev/null)"}); _describe PR prs}' \
-    '2:PR:{prs=(${(f)"$(command sup-gpui --complete $line[1] 2>/dev/null)"}); _describe PR prs}'
+    '1:PR:{prs=(${(f)"$(command @BIN@ --complete 2>/dev/null)"}); _describe PR prs}' \
+    '2:PR:{prs=(${(f)"$(command @BIN@ --complete $line[1] 2>/dev/null)"}); _describe PR prs}'
 }
-compdef _sup sup-gpui
+compdef _sup @BIN@
 "#;
 
 #[cfg(test)]

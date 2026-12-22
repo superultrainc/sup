@@ -70,11 +70,12 @@ static TOKEN: OnceLock<Mutex<String>> = OnceLock::new();
 
 fn agent() -> &'static ureq::Agent {
     HTTP_AGENT.get_or_init(|| {
-        let tls = std::sync::Arc::new(
-            ureq::native_tls::TlsConnector::new().expect("macOS native TLS connector"),
-        );
-        ureq::AgentBuilder::new()
-            .tls_connector(tls)
+        let builder = ureq::AgentBuilder::new();
+        #[cfg(feature = "native-tls")]
+        let builder = builder.tls_connector(std::sync::Arc::new(
+            ureq::native_tls::TlsConnector::new().expect("system TLS connector"),
+        ));
+        builder
             .timeout(Duration::from_secs(30))
             .max_idle_connections(16)
             .max_idle_connections_per_host(12)
@@ -638,6 +639,7 @@ pub const SUP_REPO_URL: &str = "https://github.com/superultrainc/sup";
 
 /// Creates a GitHub issue in `superultrainc/sup` using the authenticated user's GitHub token.
 pub fn create_sup_feedback_issue(
+    app_version: &str,
     category: &str,
     title: &str,
     details: &str,
@@ -654,7 +656,7 @@ pub fn create_sup_feedback_issue(
     let details_trimmed = details.trim();
     let env_footer = format!(
         "---\n*Submitted from Sup v{} ({} {})*",
-        env!("CARGO_PKG_VERSION"),
+        app_version,
         std::env::consts::OS,
         std::env::consts::ARCH
     );

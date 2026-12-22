@@ -13,7 +13,7 @@ path = "src/main.rs"
 screenshot = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
-sup-core = { path = "../core", features = ["native-tls"] }
+sup-core = { path = "../core", default-features = false, features = ["native-tls"] }
 # Pinned to the rev Zed itself builds against (zed main, 2026-12-15).
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "8b275c12f6cf8a08607308fdada607dc163741e9", default-features = false, features = ["font-kit"] }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "8b275c12f6cf8a08607308fdada607dc163741e9", default-features = false, features = ["font-kit", "runtime_shaders"] }

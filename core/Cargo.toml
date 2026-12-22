@@ -6,6 +6,7 @@ edition.workspace = true
 publish = false
 
 [features]
+default = ["rustls"]
 # Each app picks its TLS stack: the desktop app uses the system's, the TUI links statically.
 native-tls = ["ureq/native-tls"]
 rustls = ["ureq/tls", "ureq/native-certs"]

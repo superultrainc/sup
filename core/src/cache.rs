@@ -236,11 +236,8 @@ pub fn read_pr_disk_cache(key: &str) -> Option<LoadedDiskCache> {
         inner: BufReader::with_capacity(64 * 1024, file),
     };
     let de: DiskDetailOnly = serde_json::from_reader(reader).ok()?;
-    let raw = de
-        .detail
-        .as_ref()
-        .map(|rv| rv.get().as_bytes())
-        .unwrap_or(&[]);
+    // The reader drops raw control bytes; escaped ones (\u001b) need the full strip.
+    let raw = &strip_json_controls(de.detail.as_ref().map_or(b"", |rv| rv.get().as_bytes()))[..];
     let fp = if raw.is_empty() {
         0
     } else {

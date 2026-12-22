@@ -1,11 +1,11 @@
-//! GitHub data, shaped like the GraphQL replies and the Go TUI's cache files so both share ~/.cache/sup.
+//! GitHub data, shaped like the GraphQL replies and the cache files both apps share in ~/.cache/sup.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub type Time = DateTime<Utc>;
 
-/// Deserializes JSON `null` as `T::default()` (Go slices serialize as `null` when nil).
+/// Deserializes JSON `null` as `T::default()` (caches written by the old Go app hold `null` for empty lists).
 pub fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,

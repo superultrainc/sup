@@ -1,0 +1,110 @@
+# .github/workflows/build.yml: the one build that both CI and Release use.
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version stamped into the binary, without "v". Empty keeps the Cargo version.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.asset }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { runner: macos-15, target: aarch64-apple-darwin, asset: darwin_arm64 }
+          - { runner: macos-15-intel, target: x86_64-apple-darwin, asset: darwin_amd64 }
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, asset: linux_amd64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: linux_arm64 }
+    env:
+      SUP_VERSION: ${{ inputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+
+      - name: Install musl tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          {
+            echo "CC_x86_64_unknown_linux_musl=musl-gcc"
+            echo "CC_aarch64_unknown_linux_musl=musl-gcc"
+          } >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --locked -p sup --target "$TARGET"
+
+      - name: Check static linking
+        if: runner.os == 'Linux'
+        run: |
+          bin="target/$TARGET/release/sup"
+          file "$bin"
+          file "$bin" | grep -Eq 'statically linked|static-pie linked'
+          out="$(ldd "$bin" 2>&1 || true)"
+          echo "$out"
+          echo "$out" | grep -Eq 'not a dynamic executable|statically linked'
+
+      - name: Package
+        run: |
+          mkdir -p stage dist
+          cp "target/$TARGET/release/sup" LICENSE README.md stage/
+          COPYFILE_DISABLE=1 tar -czf "dist/sup_${{ matrix.asset }}.tar.gz" -C stage LICENSE README.md sup
+
+      - name: Smoke test the archived binary
+        run: |
+          mkdir smoke
+          tar -xzf "dist/sup_${{ matrix.asset }}.tar.gz" -C smoke sup
+          out="$(smoke/sup --version)"
+          echo "$out"
+          if [ -n "$SUP_VERSION" ]; then
+            test "$out" = "sup $SUP_VERSION"
+          else
+            case "$out" in "sup "?*) ;; *) exit 1 ;; esac
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.asset }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  checksums:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+
+      - name: Write checksums.txt
+        working-directory: dist
+        run: |
+          for name in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
+            test -s "sup_$name.tar.gz"
+          done
+          sha256sum sup_*.tar.gz > checksums.txt
+          cat checksums.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/*
+          if-no-files-found: error

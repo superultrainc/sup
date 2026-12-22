@@ -1,4 +1,4 @@
-//! PR list sorting, ported 1:1 from `sort.go`.
+//! PR list sorting.
 
 use std::cmp::Ordering;
 

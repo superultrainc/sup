@@ -1,4 +1,4 @@
-//! Composable PR list filtering, ported 1:1 from `main.go` and `filter_test.go`.
+//! Composable PR list filtering.
 
 use std::collections::HashSet;
 

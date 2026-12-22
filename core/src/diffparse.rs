@@ -1,4 +1,4 @@
-//! Unified diff parser and word-level LCS differ, ported 1:1 from `diffparse.go`.
+//! Unified diff parser and word-level LCS differ.
 
 use std::path::Path;
 

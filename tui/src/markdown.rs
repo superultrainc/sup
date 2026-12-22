@@ -1,4 +1,4 @@
-//! Renders GitHub markdown to styled terminal lines, laid out like the Go app's glamour renderer.
+//! Renders GitHub markdown to styled terminal lines.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

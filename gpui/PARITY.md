@@ -1,6 +1,6 @@
 # sup GPUI Feature Parity Inventory
 
-Maps every feature of the Go TUI (`main.go`, `prview.go`, `diffview.go`, `conversation.go`, `merge.go`, `palette.go`, `picker.go`, `comment.go`, `prcache.go`, `warm.go`, `refresh.go`, `sort.go`, `search.go`, `openarg.go`, `images.go`, `gallery.go`, `preview.go`, `update.go`) to its GPUI equivalent in `gpui/`.
+Maps every feature of the terminal app to its GPUI equivalent in `gpui/`.
 
 Status legend: **done**, **todo**, **dropped** (with reason).
 
@@ -14,7 +14,7 @@ Status legend: **done**, **todo**, **dropped** (with reason).
 | `--demo` mode with offline mock PRs, details, diffs, images | Embedded `gpui/testdata/demo.json` + `gpui/testdata/images/*.png` (`demo.rs`) | done | Stage a/b/c |
 | Open PR from CLI arg (`42`, `owner/repo#42`, `repo 42`, URL) | Ported `openarg` parser (`openarg.rs`) + opens directly into PR view | done | Stage a/b |
 | `sup --zsh-completion` / `--complete` | Ported `completions()` logic in `openarg.rs` + CLI flags | done | Stage a |
-| `sup update` / daily update check | Dropped | dropped | Desktop app updates are handled separately from Go binary self-update |
+| `sup update` / daily update check | Dropped | dropped | Desktop app updates are handled separately from the terminal app's `sup update` |
 | `SUP_SELECTION_FILE` shell auto-cd wrapper | Kept for CLI checkout invocation + desktop status pill with checked-out path (`github.rs`, `ui/mod.rs`) | done | Stage d |
 
 ## PR List (Stage a)
@@ -24,7 +24,7 @@ Status legend: **done**, **todo**, **dropped** (with reason).
 | Tabular PR list (`STATUS`, `REPO`, `#`, `TITLE`, `AUTHOR`, `REVIEWER`, `BRANCH`, `+/-`) | Virtualized `uniform_list` table with 34 built-in themes (21 Dark + 13 Light, default Cinder Peak), official `sup` SVG logo, top-right filter bar, borderless text controls, GPU spinning loader, and `#` directly left of `TITLE` | done | Stage a |
 | Status badges (`Draft`, `Approved`, `Denied`, `Commented`, `Review`, `Open`, `Loading`, `Merging`) | Pure colored typographic status labels without brackets, dots, or pills, matching TUI semantics & rank | done | Stage a |
 | Sort by any column (natural + reverse toggle, header `↓`/`↑` marker) | Clickable column headers + `SortState` (drafts-last default) + command palette sort entries | done | Stage a/d |
-| Composable filtering: `/`, `#repo`, `@reviewer`, `!author`, status name, free text | Inline filter bar (`/`), AND-composed filter logic ported 1:1 from `main.go` (`filter.rs`) | done | Stage a |
+| Composable filtering: `/`, `#repo`, `@reviewer`, `!author`, status name, free text | Inline filter bar (`/`), AND-composed filter logic shared with the terminal app (`core/src/filter.rs`) | done | Stage a |
 | Quick filter keys: `s`/`S` status cycle, `p`/`P` repo cycle, `a` my PRs, `r` my reviews, `Esc` clear | Same keybindings + clickable toolbar filter buttons & chips | done | Stage a |
 | Keyboard navigation: `j`/`k`/`↓`/`↑`, `g`/`G`, `Enter`/`v`, `d` | Same keybindings with auto-scroll into view | done | Stage a |
 | Mouse navigation: click to select, second/double click to open, wheel scroll, click header to sort | Native GPUI mouse handlers on rows & headers | done | Stage a |
@@ -52,7 +52,7 @@ Status legend: **done**, **todo**, **dropped** (with reason).
 
 | TUI Feature | GPUI Equivalent | Status | Notes |
 |---|---|---|---|
-| Unified diff parser (`diffparse.go`: status, binary, renames, blank context lines, tab expansion, word-level LCS diff) | Ported 1:1 in `diffparse.rs` with unit tests | done | Stage c |
+| Unified diff parser (status, binary, renames, blank context lines, tab expansion, word-level LCS diff) | `core/src/diffparse.rs`, with unit tests | done | Stage c |
 | Syntax highlighting (Chroma) | `syntect` syntax highlighting (parallel per-file, cached per PR) with word-diff emphasis spans (`highlight.rs`) | done | Stage c |
 | Side-by-side (split) and unified layouts (`s` cycles auto / split / unified) | Split and unified virtualized rows with `s` toggle, segmented switcher & auto threshold | done | Stage c |
 | Fast on big diffs | Virtualized GPUI `list(ListState)` over flat `DiffRow` items + background parsing | done | Stage c |
@@ -78,7 +78,7 @@ Status legend: **done**, **todo**, **dropped** (with reason).
 
 | TUI Feature | GPUI Equivalent | Status | Notes |
 |---|---|---|---|
-| Shared disk cache (`~/.cache/sup/prs.json`, `meta.json`, `prs/<key>.json`, `people/<owner>.json`, `img/<sha1>`) | Shared schema & paths matching Go TUI (`cache.rs`, `images.rs`) | done | Stage e |
+| Shared disk cache (`~/.cache/sup/prs.json`, `meta.json`, `prs/<key>.json`, `people/<owner>.json`, `img/<sha1>`) | Shared schema & paths with the terminal app (`core/src/cache.rs`, `images.rs`) | done | Stage e |
 | Two-step refresh: parallel shard discovery (desc+asc) → partial rows → aliased batch fetch of changed/new PRs → prune closed | Implemented in `ui/mod.rs` + `github.rs` using dedicated blocking I/O threads | done | Stage a/e |
 | Coalesced list cache saves (`500ms` debounce) | Debounced background atomic write (`mark_prs_dirty`, `save_cached_prs`) | done | Stage e |
 | Auto-refresh (every 2m) + focus refresh (after 30s) + freshness footer | GPUI periodic timers (`2m` refresh, `30s` clock tick) + window activation focus refresh | done | Stage e |

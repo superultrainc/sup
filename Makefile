@@ -1,26 +1,35 @@
-.PHONY: dev build test fmt install clean extension-zip
-
-dev:
-	go run . --demo
+.PHONY: dev build test fmt lint install clean extension-zip
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -X main.version=$(VERSION)
+TARGET_DIR := $(or $(CARGO_TARGET_DIR),target)
+
+dev:
+	cargo run -p sup -- --demo
 
 build:
-	go build -ldflags "$(LDFLAGS)" -o sup .
+	SUP_VERSION=$(VERSION) cargo build --release --locked -p sup
+	rm -f sup
+	cp $(TARGET_DIR)/release/sup sup
 
+# gpui only builds on macOS; `cargo test --workspace` covers it there.
 test:
-	go test ./...
+	cargo test --locked -p sup-core -p sup
 
 fmt:
-	gofmt -w .
+	cargo fmt --all
+
+lint:
+	cargo fmt --all --check
+	cargo clippy --locked -p sup-core -p sup --all-targets -- -D warnings
 
 # Matches install.sh's default location, which is what ends up on PATH.
 INSTALL_DIR ?= $(HOME)/.local/bin
 
-install:
+# Rename into place: overwriting a running or signed binary in place breaks it on macOS.
+install: build
 	mkdir -p $(INSTALL_DIR)
-	go build -ldflags "$(LDFLAGS)" -o $(INSTALL_DIR)/sup .
+	cp sup $(INSTALL_DIR)/.sup.new
+	mv -f $(INSTALL_DIR)/.sup.new $(INSTALL_DIR)/sup
 
 clean:
 	rm -f sup sup-extension.zip

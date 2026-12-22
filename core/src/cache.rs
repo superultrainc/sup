@@ -1,6 +1,5 @@
 //! Shared `~/.cache/sup` persistence, per-PR disk cache, freshness rules, warm ordering, and pruning.
-//! File paths and JSON schemas match the Go TUI (`main.go`, `prcache.go`, `warm.go`, `picker.go`)
-//! so `sup` and `sup-gpui` share `~/.cache/sup` seamlessly.
+//! Both apps, and installs of the old Go app, read and write these files, so keep paths and JSON compatible.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};

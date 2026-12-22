@@ -101,8 +101,7 @@ pub fn resolve_picture_tags(body: &str, is_dark: bool) -> String {
                 } else {
                     media_light_re().is_match(tag)
                 };
-                if matches_theme
-                    && let Some(src) = srcset_re().captures(tag).and_then(|c| c.get(1))
+                if matches_theme && let Some(src) = srcset_re().captures(tag).and_then(|c| c.get(1))
                 {
                     let url = src
                         .as_str()
@@ -119,10 +118,7 @@ pub fn resolve_picture_tags(body: &str, is_dark: bool) -> String {
                     }
                 }
             }
-            let img_tag = html_img_re()
-                .find(inner)
-                .map(|m| m.as_str())
-                .unwrap_or("");
+            let img_tag = html_img_re().find(inner).map(|m| m.as_str()).unwrap_or("");
             let alt = img_alt_re()
                 .captures(img_tag)
                 .and_then(|c| c.get(1))
@@ -483,7 +479,15 @@ pub fn is_inline_badge_image(alt: &str, url: &str) -> bool {
     url_path.ends_with(".svg")
         && matches!(
             alt_l.as_str(),
-            "p0" | "p1" | "p2" | "p3" | "p4" | "security" | "performance" | "logic" | "style" | "bug"
+            "p0" | "p1"
+                | "p2"
+                | "p3"
+                | "p4"
+                | "security"
+                | "performance"
+                | "logic"
+                | "style"
+                | "bug"
         )
 }
 
@@ -584,7 +588,10 @@ pub fn is_previewable_image_path(path: &str) -> bool {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg")
+    matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
+    )
 }
 
 /// Resolves `(before_url, after_url)` for a diff file if it is a previewable image.
@@ -714,8 +721,8 @@ pub fn load_image<T>(
         .strip_prefix("demo:")
         .or_else(|| key.strip_prefix("demo:"))
     {
-        let bytes = demo::demo_image_bytes(name)
-            .ok_or_else(|| anyhow!("unknown demo image {name:?}"))?;
+        let bytes =
+            demo::demo_image_bytes(name).ok_or_else(|| anyhow!("unknown demo image {name:?}"))?;
         return decode(bytes);
     }
 

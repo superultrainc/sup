@@ -6,14 +6,8 @@ use crate::model::{
     PR, get_all_reviewer_names, get_requested_reviewer_names, status_label_for_filter,
 };
 
-pub const STATUS_FILTERS: [&str; 6] = [
-    "approved",
-    "denied",
-    "review",
-    "commented",
-    "open",
-    "draft",
-];
+pub const STATUS_FILTERS: [&str; 6] =
+    ["approved", "denied", "review", "commented", "open", "draft"];
 
 pub fn index_of_status(name: &str) -> Option<usize> {
     STATUS_FILTERS.iter().position(|&s| s == name)
@@ -53,9 +47,7 @@ fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
         let first = nb[0];
         let limit = hb.len() - nb.len();
         for i in 0..=limit {
-            if hb[i].to_ascii_lowercase() == first
-                && hb[i..i + nb.len()].eq_ignore_ascii_case(nb)
-            {
+            if hb[i].to_ascii_lowercase() == first && hb[i..i + nb.len()].eq_ignore_ascii_case(nb) {
                 return true;
             }
         }
@@ -138,11 +130,11 @@ impl PrFilter {
                         contains_ignore_case(name, q)
                     })
                 })
-                || pr
-                    .reviews
-                    .nodes
-                    .iter()
-                    .any(|r| r.author.as_ref().is_some_and(|a| contains_ignore_case(&a.login, q)));
+                || pr.reviews.nodes.iter().any(|r| {
+                    r.author
+                        .as_ref()
+                        .is_some_and(|a| contains_ignore_case(&a.login, q))
+                });
             if !direct_hit {
                 // Only allocate combined search string if query has spaces (cross-field match)
                 if !q.contains(' ') {

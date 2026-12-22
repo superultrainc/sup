@@ -13,7 +13,7 @@ use crate::assets::spinner_icon;
 use crate::github::{ReviewerCandidate, format_byte_size};
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::sort::SortColumn;
-use crate::theme::{THEMES, ThemeSpec, TRANSPARENT, current_theme, hex, with_alpha};
+use crate::theme::{THEMES, TRANSPARENT, ThemeSpec, current_theme, hex, with_alpha};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
 use crate::ui::squircle::{
@@ -22,9 +22,7 @@ use crate::ui::squircle::{
 use crate::ui::star_fx::{
     StarBurstOrigin, active_samples as active_star_samples, animated_star_icon, star_pill_shimmer,
 };
-use crate::ui::text_input::{
-    TextInputState, render_multiline_input, render_single_line_input,
-};
+use crate::ui::text_input::{TextInputState, render_multiline_input, render_single_line_input};
 
 fn modal_shadow() -> Vec<gpui::BoxShadow> {
     current_theme().modal_shadow()
@@ -99,11 +97,20 @@ pub fn allowed_merge_methods(d: &PrDetail) -> Vec<MergeMethod> {
 
 pub fn merge_state(d: &PrDetail) -> (i8, &'static str) {
     match d.merge_state_status.as_str() {
-        "CLEAN" => (1, "This branch has no conflicts and all requirements are met"),
+        "CLEAN" => (
+            1,
+            "This branch has no conflicts and all requirements are met",
+        ),
         "HAS_HOOKS" => (1, "Ready to merge (pre-receive hooks will run)"),
-        "UNSTABLE" => (0, "Some checks are failing or pending, but merging is allowed"),
+        "UNSTABLE" => (
+            0,
+            "Some checks are failing or pending, but merging is allowed",
+        ),
         "BEHIND" => (0, "This branch is out of date with the base branch"),
-        "BLOCKED" => (-1, "Merging is blocked: required reviews or checks aren't satisfied"),
+        "BLOCKED" => (
+            -1,
+            "Merging is blocked: required reviews or checks aren't satisfied",
+        ),
         "DIRTY" => (-1, "This branch has conflicts that must be resolved"),
         "DRAFT" => (-1, "This pull request is still a draft"),
         _ => (0, "Checking whether this branch can be merged…"),
@@ -231,7 +238,12 @@ impl CommentModalState {
         }
     }
 
-    pub fn set_people(&mut self, cands: Vec<ReviewerCandidate>, d: Option<&PrDetail>, current_user: &str) {
+    pub fn set_people(
+        &mut self,
+        cands: Vec<ReviewerCandidate>,
+        d: Option<&PrDetail>,
+        current_user: &str,
+    ) {
         let mut seen = HashSet::new();
         if !current_user.is_empty() {
             seen.insert(current_user.to_string());
@@ -261,7 +273,10 @@ impl CommentModalState {
                 }
             }
         }
-        let names: HashMap<&str, &str> = cands.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+        let names: HashMap<&str, &str> = cands
+            .iter()
+            .map(|c| (c.id.as_str(), c.name.as_str()))
+            .collect();
         for p in &mut out {
             if let Some(n) = names.get(p.id.as_str()) {
                 p.name = (*n).to_string();
@@ -708,10 +723,7 @@ impl FontModalState {
             FontTarget::Ui => crate::fonts::current_ui_font_id(),
         };
         let list = self.filtered();
-        self.cursor = list
-            .iter()
-            .position(|o| o.id == active_id)
-            .unwrap_or(0);
+        self.cursor = list.iter().position(|o| o.id == active_id).unwrap_or(0);
     }
 
     pub fn filtered(&self) -> Vec<&crate::fonts::FontOption> {
@@ -741,10 +753,7 @@ pub struct ThemeModalState {
 impl ThemeModalState {
     pub fn new() -> Self {
         let cur = current_theme();
-        let idx = THEMES
-            .iter()
-            .position(|s| s.id == cur.id)
-            .unwrap_or(0);
+        let idx = THEMES.iter().position(|s| s.id == cur.id).unwrap_or(0);
         Self {
             input: TextInputState::single_line(),
             search_focused: false,
@@ -989,7 +998,10 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
     });
     actions.push(PaletteItem {
         section: "Appearance",
-        label: format!("Change code font… ({})", crate::fonts::current_code_font_name()),
+        label: format!(
+            "Change code font… ({})",
+            crate::fonts::current_code_font_name()
+        ),
         shortcut: "",
         action: PaletteAction::OpenFontPicker(FontTarget::Code),
     });
@@ -1241,21 +1253,17 @@ pub fn render_palette_modal(
                         this.run_palette_action(action.clone(), cx);
                     }))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(if selected {
-                                        t.text_bright
-                                    } else {
-                                        t.text_secondary
-                                    })
-                                    .child(it.label.clone()),
-                            ),
+                        div().flex().items_center().gap_2().child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(if selected {
+                                    t.text_bright
+                                } else {
+                                    t.text_secondary
+                                })
+                                .child(it.label.clone()),
+                        ),
                     )
                     .when(is_active_choice, |s| {
                         s.child(
@@ -1461,8 +1469,8 @@ pub fn render_merge_modal(
     let methods = detail.map(allowed_merge_methods).unwrap_or_default();
     let selected_method = md.selected_method(detail);
     let block_reason = md.block_reason(detail);
-    let can_admin = detail
-        .is_some_and(|d| d.viewer_can_merge_as_admin && d.merge_state_status == "BLOCKED");
+    let can_admin =
+        detail.is_some_and(|d| d.viewer_can_merge_as_admin && d.merge_state_status == "BLOCKED");
     let branch_name = detail
         .map(|d| d.head_ref_name.as_str())
         .filter(|s| !s.is_empty())
@@ -1487,8 +1495,20 @@ pub fn render_merge_modal(
                 current_theme().border,
                 None,
             ))
-            .child(div().w(px(8.0)).h(px(8.0)).rounded_full().flex_none().bg(accent))
-            .child(div().text_xs().text_color(current_theme().text).child(state_text)),
+            .child(
+                div()
+                    .w(px(8.0))
+                    .h(px(8.0))
+                    .rounded_full()
+                    .flex_none()
+                    .bg(accent),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(current_theme().text)
+                    .child(state_text),
+            ),
     );
 
     if let Some(d) = detail
@@ -1548,12 +1568,22 @@ pub fn render_merge_modal(
                             .h(px(14.0))
                             .rounded_full()
                             .border_1()
-                            .border_color(if is_sel { current_theme().accent } else { current_theme().border_strong })
+                            .border_color(if is_sel {
+                                current_theme().accent
+                            } else {
+                                current_theme().border_strong
+                            })
                             .flex()
                             .items_center()
                             .justify_center()
                             .when(is_sel, |s| {
-                                s.child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(current_theme().accent))
+                                s.child(
+                                    div()
+                                        .w(px(7.0))
+                                        .h(px(7.0))
+                                        .rounded_full()
+                                        .bg(current_theme().accent),
+                                )
                             }),
                     )
                     .child(
@@ -1591,7 +1621,11 @@ pub fn render_merge_modal(
                             .w(px(15.0))
                             .h(px(15.0))
                             .rounded_xs()
-                            .bg(if checked { current_theme().add_bg } else { current_theme().bg })
+                            .bg(if checked {
+                                current_theme().add_bg
+                            } else {
+                                current_theme().bg
+                            })
                             .border_1()
                             .border_color(if checked {
                                 current_theme().green
@@ -1606,9 +1640,20 @@ pub fn render_merge_modal(
                             .text_color(current_theme().green_bright)
                             .child(if checked { "✓" } else { "" }),
                     )
-                    .child(div().text_xs().text_color(current_theme().text).child(label)),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(current_theme().text)
+                            .child(label),
+                    ),
             )
-            .child(div().text_xs().font_family(crate::fonts::code_font_family()).text_color(current_theme().faint).child(shortcut))
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(crate::fonts::code_font_family())
+                    .text_color(current_theme().faint)
+                    .child(shortcut),
+            )
     };
 
     let mut opts = div()
@@ -1676,7 +1721,12 @@ pub fn render_merge_modal(
             .items_center()
             .justify_between()
             .gap_3()
-            .child(div().text_xs().text_color(current_theme().red_bright).child(reason))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(current_theme().red_bright)
+                    .child(reason),
+            )
             .child(
                 div()
                     .id("merge-cancel-blocked")
@@ -1715,63 +1765,61 @@ pub fn render_merge_modal(
                     .text_color(current_theme().faint)
                     .child("↑↓ method · Enter / y confirm"),
             )
-            .child(
-                {
-                    let t = current_theme();
-                    let green_pill = t.glass_green_pill();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("merge-cancel")
-                                .cursor_pointer()
-                                .h(px(30.0))
-                                .px_4()
-                                .rounded_full()
-                                .bg(t.control_bg())
-                                .border_1()
-                                .border_color(t.border)
-                                .shadow(t.pill_shadow())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(t.text_secondary)
-                                .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.merge_modal = None;
-                                    cx.notify();
-                                }))
-                                .child("Cancel"),
-                        )
-                        .child(
-                            div()
-                                .id("merge-confirm")
-                                .cursor_pointer()
-                                .h(px(30.0))
-                                .px_4()
-                                .rounded_full()
-                                .bg(green_pill.fill)
-                                .border_1()
-                                .border_color(green_pill.border)
-                                .shadow(green_pill.shadow)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(green_pill.fg)
-                                .hover(move |s| s.bg(green_pill.hover_overlay))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.confirm_merge(cx);
-                                }))
-                                .child(confirm_label),
-                        )
-                },
-            )
+            .child({
+                let t = current_theme();
+                let green_pill = t.glass_green_pill();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("merge-cancel")
+                            .cursor_pointer()
+                            .h(px(30.0))
+                            .px_4()
+                            .rounded_full()
+                            .bg(t.control_bg())
+                            .border_1()
+                            .border_color(t.border)
+                            .shadow(t.pill_shadow())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(t.text_secondary)
+                            .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.merge_modal = None;
+                                cx.notify();
+                            }))
+                            .child("Cancel"),
+                    )
+                    .child(
+                        div()
+                            .id("merge-confirm")
+                            .cursor_pointer()
+                            .h(px(30.0))
+                            .px_4()
+                            .rounded_full()
+                            .bg(green_pill.fill)
+                            .border_1()
+                            .border_color(green_pill.border)
+                            .shadow(green_pill.shadow)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(green_pill.fg)
+                            .hover(move |s| s.bg(green_pill.hover_overlay))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_merge(cx);
+                            }))
+                            .child(confirm_label),
+                    )
+            })
     };
 
     let t = current_theme();
@@ -1853,10 +1901,7 @@ pub fn render_merge_modal(
         .into_any_element()
 }
 
-pub fn render_confirm_modal(
-    cm: &ConfirmModalState,
-    cx: &mut Context<SupApp>,
-) -> AnyElement {
+pub fn render_confirm_modal(cm: &ConfirmModalState, cx: &mut Context<SupApp>) -> AnyElement {
     let t = current_theme();
     let pill = match cm.action.as_str() {
         "approve" => t.glass_green_pill(),
@@ -1904,12 +1949,11 @@ pub fn render_confirm_modal(
                         .text_color(t.text)
                         .child(cm.pr.title.clone()),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.muted)
-                        .child(format!("{} · {}", cm.pr.slug(), cm.pr.author_login())),
-                )
+                .child(div().text_xs().text_color(t.muted).child(format!(
+                    "{} · {}",
+                    cm.pr.slug(),
+                    cm.pr.author_login()
+                )))
                 .child(
                     div()
                         .mt_4()
@@ -2000,17 +2044,18 @@ pub fn render_confirm_modal(
         .into_any_element()
 }
 
-pub fn render_comment_modal(
-    cd: &CommentModalState,
-    cx: &mut Context<SupApp>,
-) -> AnyElement {
+pub fn render_comment_modal(cd: &CommentModalState, cx: &mut Context<SupApp>) -> AnyElement {
     let is_rc = cd.action == "request-changes";
     let title = if is_rc {
         format!("Request changes on PR #{}", cd.pr.number)
     } else {
         format!("Comment on PR #{}", cd.pr.number)
     };
-    let submit_label = if is_rc { "Request changes" } else { "Post comment" };
+    let submit_label = if is_rc {
+        "Request changes"
+    } else {
+        "Post comment"
+    };
 
     let mut mentions_el = div();
     if !cd.matches.is_empty() {
@@ -2029,7 +2074,11 @@ pub fn render_comment_modal(
                     .cursor_pointer()
                     .px_3()
                     .py_1p5()
-                    .bg(if sel { current_theme().row_selected } else { current_theme().bg })
+                    .bg(if sel {
+                        current_theme().row_selected
+                    } else {
+                        current_theme().bg
+                    })
                     .flex()
                     .items_center()
                     .gap_2()
@@ -2044,11 +2093,20 @@ pub fn render_comment_modal(
                         div()
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(if sel { current_theme().accent } else { current_theme().text_bright })
+                            .text_color(if sel {
+                                current_theme().accent
+                            } else {
+                                current_theme().text_bright
+                            })
                             .child(format!("@{}", c.id)),
                     )
                     .when(!c.name.is_empty(), |s| {
-                        s.child(div().text_xs().text_color(current_theme().muted).child(c.name.clone()))
+                        s.child(
+                            div()
+                                .text_xs()
+                                .text_color(current_theme().muted)
+                                .child(c.name.clone()),
+                        )
                     }),
             );
         }
@@ -2162,12 +2220,7 @@ pub fn render_comment_modal(
                                     t.keycap_border(),
                                     None,
                                 ))
-                                .child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(t.muted)
-                                        .child("⌘↩"),
-                                ),
+                                .child(div().text_size(px(10.0)).text_color(t.muted).child("⌘↩")),
                         ),
                 )
                 .child(
@@ -2338,7 +2391,11 @@ pub fn render_picker_modal(
                                     .w(px(15.0))
                                     .h(px(15.0))
                                     .rounded_xs()
-                                    .bg(if checked { current_theme().add_bg } else { current_theme().bg })
+                                    .bg(if checked {
+                                        current_theme().add_bg
+                                    } else {
+                                        current_theme().bg
+                                    })
                                     .border_1()
                                     .border_color(if checked {
                                         current_theme().green
@@ -2365,7 +2422,12 @@ pub fn render_picker_modal(
                                     .child(c.id.clone()),
                             )
                             .when(!c.name.is_empty(), |s| {
-                                s.child(div().text_xs().text_color(current_theme().muted).child(c.name.clone()))
+                                s.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(current_theme().muted)
+                                        .child(c.name.clone()),
+                                )
                             }),
                     )
                     .child(
@@ -2377,10 +2439,20 @@ pub fn render_picker_modal(
                                 s.child(div().text_xs().text_color(col).child(lbl))
                             })
                             .when(c.suggested, |s| {
-                                s.child(div().text_xs().text_color(current_theme().amber).child("Suggested"))
+                                s.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(current_theme().amber)
+                                        .child("Suggested"),
+                                )
                             })
                             .when(c.team, |s| {
-                                s.child(div().text_xs().text_color(current_theme().purple).child("Team"))
+                                s.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(current_theme().purple)
+                                        .child("Team"),
+                                )
                             }),
                     ),
             );
@@ -2638,7 +2710,14 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                     None,
                 ));
             for dot in spec.swatch_dots() {
-                swatch = swatch.child(div().relative().w(px(7.0)).h(px(7.0)).rounded_full().bg(dot));
+                swatch = swatch.child(
+                    div()
+                        .relative()
+                        .w(px(7.0))
+                        .h(px(7.0))
+                        .rounded_full()
+                        .bg(dot),
+                );
             }
 
             rows_col = rows_col.child(
@@ -2729,15 +2808,18 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
     let card = div()
         .id("theme-modal-card")
         .relative()
-        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-            cx.stop_propagation();
-            if let Some(tm) = this.theme_modal.as_mut()
-                && tm.search_focused
-            {
-                tm.search_focused = false;
-                cx.notify();
-            }
-        }))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                if let Some(tm) = this.theme_modal.as_mut()
+                    && tm.search_focused
+                {
+                    tm.search_focused = false;
+                    cx.notify();
+                }
+            }),
+        )
         .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(460.0))
         .rounded(px(22.0))
@@ -2769,16 +2851,19 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
                         } else {
                             gpui::CursorStyle::PointingHand
                         })
-                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(tm) = this.theme_modal.as_mut()
-                                && !tm.search_focused
-                            {
-                                tm.search_focused = true;
-                                tm.input.move_to_end();
-                                cx.notify();
-                            }
-                        }))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(tm) = this.theme_modal.as_mut()
+                                    && !tm.search_focused
+                                {
+                                    tm.search_focused = true;
+                                    tm.input.move_to_end();
+                                    cx.notify();
+                                }
+                            }),
+                        )
                         .flex()
                         .items_center()
                         .justify_between()
@@ -3062,7 +3147,9 @@ pub fn render_font_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
                     Some(t.row_top_highlight()),
                 ))
             })
-            .when(!active, |s| s.hover(move |h| h.text_color(t.text_secondary)))
+            .when(!active, |s| {
+                s.hover(move |h| h.text_color(t.text_secondary))
+            })
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.switch_font_modal_target(tgt, cx);
@@ -3077,12 +3164,7 @@ pub fn render_font_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
         .flex()
         .items_center()
         .gap_0p5()
-        .child(squircle_surface(
-            12.5,
-            t.chrome_surface(),
-            t.border,
-            None,
-        ))
+        .child(squircle_surface(12.5, t.chrome_surface(), t.border, None))
         .child(seg_btn("font-tab-code", "Code", FontTarget::Code))
         .child(seg_btn("font-tab-ui", "Interface", FontTarget::Ui));
 
@@ -3101,15 +3183,18 @@ pub fn render_font_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
     let card = div()
         .id("font-modal-card")
         .relative()
-        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-            cx.stop_propagation();
-            if let Some(fm) = this.font_modal.as_mut()
-                && fm.search_focused
-            {
-                fm.search_focused = false;
-                cx.notify();
-            }
-        }))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                if let Some(fm) = this.font_modal.as_mut()
+                    && fm.search_focused
+                {
+                    fm.search_focused = false;
+                    cx.notify();
+                }
+            }),
+        )
         .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(500.0))
         .rounded(px(22.0))
@@ -3160,16 +3245,19 @@ pub fn render_font_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
                         } else {
                             gpui::CursorStyle::PointingHand
                         })
-                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(fm) = this.font_modal.as_mut()
-                                && !fm.search_focused
-                            {
-                                fm.search_focused = true;
-                                fm.input.move_to_end();
-                                cx.notify();
-                            }
-                        }))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(fm) = this.font_modal.as_mut()
+                                    && !fm.search_focused
+                                {
+                                    fm.search_focused = true;
+                                    fm.input.move_to_end();
+                                    cx.notify();
+                                }
+                            }),
+                        )
                         .flex()
                         .items_center()
                         .justify_between()
@@ -3202,12 +3290,11 @@ pub fn render_font_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
                                             .child("/"),
                                     )
                                 })
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(t.faint)
-                                        .child(format!("{}/{}", list.len(), total_count)),
-                                ),
+                                .child(div().text_xs().text_color(t.faint).child(format!(
+                                    "{}/{}",
+                                    list.len(),
+                                    total_count
+                                ))),
                         ),
                 )
                 .child(rows_col)
@@ -3342,11 +3429,7 @@ pub fn render_feedback_modal(
         );
     }
 
-    let star_hover_bg = if starred {
-        t.amber_bg
-    } else {
-        t.surface_hover
-    };
+    let star_hover_bg = if starred { t.amber_bg } else { t.surface_hover };
     let star_btn = div()
         .id("fb-star-sup-btn")
         .group("fb-star-sup-grp")
@@ -3528,10 +3611,9 @@ pub fn render_feedback_modal(
                                 .child("Send Feedback"),
                         )
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(t.muted)
-                                .child("Opens an issue in superultrainc/sup with your GitHub account"),
+                            div().text_xs().text_color(t.muted).child(
+                                "Opens an issue in superultrainc/sup with your GitHub account",
+                            ),
                         ),
                 )
                 .child(star_btn),
@@ -3562,7 +3644,12 @@ pub fn render_feedback_modal(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().text_size(px(11.5)).text_color(t.faint).child("Submit"))
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(t.faint)
+                                .child("Submit"),
+                        )
                         .child(
                             div()
                                 .relative()
@@ -3579,14 +3666,14 @@ pub fn render_feedback_modal(
                                     t.keycap_border(),
                                     None,
                                 ))
-                                .child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(t.muted)
-                                        .child("⌘↩"),
-                                ),
+                                .child(div().text_size(px(10.0)).text_color(t.muted).child("⌘↩")),
                         )
-                        .child(div().text_size(px(11.0)).text_color(t.faint).child("· Tab next field")),
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(t.faint)
+                                .child("· Tab next field"),
+                        ),
                 )
                 .child(
                     div()
@@ -3779,11 +3866,7 @@ fn render_inset_progress_bar(
     let inner_el: AnyElement = match fraction {
         Some(frac) => {
             let target_w = (inner_max * frac.clamp(0.0, 1.0)).max(0.0);
-            let bar = div()
-                .h_full()
-                .w(px(target_w))
-                .rounded_full()
-                .bg(fill_color);
+            let bar = div().h_full().w(px(target_w)).rounded_full().bg(fill_color);
             if animate {
                 // Critically damped zero-bounce spring so streaming chunks glide without restarting.
                 bar.with_spring(
@@ -3801,11 +3884,7 @@ fn render_inset_progress_bar(
         None => {
             let seg_w = inner_max * 0.34;
             let travel = (inner_max - seg_w).max(0.0);
-            let pill = div()
-                .h_full()
-                .w(px(seg_w))
-                .rounded_full()
-                .bg(fill_color);
+            let pill = div().h_full().w(px(seg_w)).rounded_full().bg(fill_color);
             if animate {
                 pill.with_animation(
                     "upd-inset-indeterminate",
@@ -3849,10 +3928,7 @@ fn render_inset_progress_bar(
         .into_any_element()
 }
 
-pub fn render_update_modal(
-    um: &UpdateModalState,
-    cx: &mut Context<SupApp>,
-) -> AnyElement {
+pub fn render_update_modal(um: &UpdateModalState, cx: &mut Context<SupApp>) -> AnyElement {
     let t = current_theme();
     let animate = !crate::theme::is_screenshot_mode();
     let accent_pill = t.glass_accent_pill();
@@ -3945,9 +4021,10 @@ pub fn render_update_modal(
                 },
             )
         }
-        UpdatePhase::Verifying { release, status } => {
-            (format!("Updating to Sup {}", release.version), status.clone())
-        }
+        UpdatePhase::Verifying { release, status } => (
+            format!("Updating to Sup {}", release.version),
+            status.clone(),
+        ),
         UpdatePhase::Installing { release } => (
             format!("Installing Sup {}", release.version),
             "Relaunching automatically…".into(),
@@ -4069,19 +4146,21 @@ pub fn render_update_modal(
             .flex()
             .items_center()
             .gap_2()
-            .child(sec_btn("upd-cancel-check", "Cancel").on_click(cx.listener(
-                |this, _, _, cx| {
+            .child(
+                sec_btn("upd-cancel-check", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                     this.close_update_modal(cx);
-                },
-            )))
+                })),
+            )
             .into_any_element(),
         UpdatePhase::UpToDate { .. } => div()
             .w_full()
             .flex()
             .items_center()
-            .child(pri_btn("upd-done", "Done").on_click(cx.listener(|this, _, _, cx| {
-                this.close_update_modal(cx);
-            })))
+            .child(
+                pri_btn("upd-done", "Done").on_click(cx.listener(|this, _, _, cx| {
+                    this.close_update_modal(cx);
+                })),
+            )
             .into_any_element(),
         UpdatePhase::Available {
             release,
@@ -4118,14 +4197,16 @@ pub fn render_update_modal(
             .flex()
             .items_center()
             .gap_2()
-            .child(sec_btn("upd-hide", "Hide").on_click(cx.listener(|this, _, _, cx| {
-                this.close_update_modal(cx);
-            })))
-            .child(sec_btn("upd-cancel-dl", "Cancel").on_click(cx.listener(
-                |this, _, _, cx| {
+            .child(
+                sec_btn("upd-hide", "Hide").on_click(cx.listener(|this, _, _, cx| {
+                    this.close_update_modal(cx);
+                })),
+            )
+            .child(
+                sec_btn("upd-cancel-dl", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                     this.cancel_update_install(cx);
-                },
-            )))
+                })),
+            )
             .into_any_element(),
         UpdatePhase::Verifying { .. } | UpdatePhase::Installing { .. } => div()
             .w_full()
@@ -4152,11 +4233,13 @@ pub fn render_update_modal(
                     },
                 )));
             } else {
-                row = row.child(pri_btn("upd-err-recheck", "Try Again").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.open_check_for_updates(cx);
-                    },
-                )));
+                row = row.child(
+                    pri_btn("upd-err-recheck", "Try Again").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.open_check_for_updates(cx);
+                        },
+                    )),
+                );
             }
             row.into_any_element()
         }
@@ -4298,10 +4381,7 @@ impl ExtensionModalState {
     }
 }
 
-pub fn render_extension_modal(
-    em: &ExtensionModalState,
-    cx: &mut Context<SupApp>,
-) -> AnyElement {
+pub fn render_extension_modal(em: &ExtensionModalState, cx: &mut Context<SupApp>) -> AnyElement {
     let t = current_theme();
     let animate = !crate::theme::is_screenshot_mode();
     let pill = t.glass_tinted_pill(t.blue);
@@ -4421,11 +4501,7 @@ pub fn render_extension_modal(
                 .justify_center()
                 .text_size(px(11.5))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(if copied_url {
-                    t.blue
-                } else {
-                    t.text_secondary
-                })
+                .text_color(if copied_url { t.blue } else { t.text_secondary })
                 .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -4512,7 +4588,11 @@ pub fn render_extension_modal(
                         }
                         cx.notify();
                     }))
-                    .child(if copied_path { "✓ Copied" } else { "Copy Path" }),
+                    .child(if copied_path {
+                        "✓ Copied"
+                    } else {
+                        "Copy Path"
+                    }),
             )
         });
 
@@ -4545,151 +4625,146 @@ pub fn render_extension_modal(
         );
 
     let reveal_path = ext_path.clone();
-    let card = div()
-        .id("extension-card")
-        .relative()
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .w(px(540.0))
-        .rounded(px(22.0))
-        .shadow(modal_shadow())
-        .flex()
-        .flex_col()
-        .child(squircle_surface(
-            22.0,
-            t.modal_surface,
-            t.border_strong,
-            Some(t.pane_top_highlight()),
-        ))
-        .child(
-            div()
-                .px_6()
-                .pt_5()
-                .pb_3p5()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_size(px(15.5))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(t.text_bright)
-                        .child("Browser Extension"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.muted)
-                        .child("Open GitHub PR links from Slack, Calendar, Mail, and Terminal in Sup"),
-                ),
-        )
-        .child(
-            div()
-                .px_6()
-                .pb_4()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(step1_row)
-                .child(step2_row)
-                .child(step3_row)
-                .when(em.browser.is_safari, |s| {
-                    s.child(
+    let card =
+        div()
+            .id("extension-card")
+            .relative()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .w(px(540.0))
+            .rounded(px(22.0))
+            .shadow(modal_shadow())
+            .flex()
+            .flex_col()
+            .child(squircle_surface(
+                22.0,
+                t.modal_surface,
+                t.border_strong,
+                Some(t.pane_top_highlight()),
+            ))
+            .child(
+                div()
+                    .px_6()
+                    .pt_5()
+                    .pb_3p5()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
                         div()
-                            .text_size(px(11.5))
-                            .text_color(t.muted)
-                            .child("Supports Chrome, Helium, Arc, Dia, Brave, Edge, Vivaldi, and Firefox."),
+                            .text_size(px(15.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.text_bright)
+                            .child("Browser Extension"),
                     )
-                })
-                .when_some(em.err.clone(), |s, err| {
-                    s.child(div().text_xs().text_color(t.red_bright).child(err))
-                }),
-        )
-        .child(
-            div()
-                .px_6()
-                .pt_1()
-                .pb_5()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(t.faint)
-                        .child("Esc to close"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("ext-done-btn")
-                                .cursor_pointer()
-                                .h(px(30.0))
-                                .px_4()
-                                .rounded_full()
-                                .bg(t.control_bg())
-                                .border_1()
-                                .border_color(t.border)
-                                .shadow(t.pill_shadow())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(t.text_secondary)
-                                .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.extension_modal = None;
-                                    cx.notify();
-                                }))
-                                .child("Done"),
-                        )
-                        .child(
-                            div()
-                                .id("ext-reveal-btn")
-                                .cursor_pointer()
-                                .h(px(30.0))
-                                .px_4()
-                                .rounded_full()
-                                .bg(pill.fill)
-                                .border_1()
-                                .border_color(pill.border)
-                                .shadow(pill.shadow)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(pill.fg)
-                                .hover(move |s| s.bg(pill.hover_overlay))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    if let Some(ref p) = reveal_path {
-                                        crate::url_handler::reveal_in_finder(p);
-                                        this.action_status = Some(
+                    .child(div().text_xs().text_color(t.muted).child(
+                        "Open GitHub PR links from Slack, Calendar, Mail, and Terminal in Sup",
+                    )),
+            )
+            .child(
+                div()
+                    .px_6()
+                    .pb_4()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(step1_row)
+                    .child(step2_row)
+                    .child(step3_row)
+                    .when(em.browser.is_safari, |s| {
+                        s.child(div().text_size(px(11.5)).text_color(t.muted).child(
+                            "Supports Chrome, Helium, Arc, Dia, Brave, Edge, Vivaldi, and Firefox.",
+                        ))
+                    })
+                    .when_some(em.err.clone(), |s, err| {
+                        s.child(div().text_xs().text_color(t.red_bright).child(err))
+                    }),
+            )
+            .child(
+                div()
+                    .px_6()
+                    .pt_1()
+                    .pb_5()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(t.faint)
+                            .child("Esc to close"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("ext-done-btn")
+                                    .cursor_pointer()
+                                    .h(px(30.0))
+                                    .px_4()
+                                    .rounded_full()
+                                    .bg(t.control_bg())
+                                    .border_1()
+                                    .border_color(t.border)
+                                    .shadow(t.pill_shadow())
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(t.text_secondary)
+                                    .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.extension_modal = None;
+                                        cx.notify();
+                                    }))
+                                    .child("Done"),
+                            )
+                            .child(
+                                div()
+                                    .id("ext-reveal-btn")
+                                    .cursor_pointer()
+                                    .h(px(30.0))
+                                    .px_4()
+                                    .rounded_full()
+                                    .bg(pill.fill)
+                                    .border_1()
+                                    .border_color(pill.border)
+                                    .shadow(pill.shadow)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(pill.fg)
+                                    .hover(move |s| s.bg(pill.hover_overlay))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if let Some(ref p) = reveal_path {
+                                            crate::url_handler::reveal_in_finder(p);
+                                            this.action_status = Some(
                                             "Revealed extension folder — drag it into your browser"
                                                 .to_string(),
                                         );
+                                        } else {
+                                            crate::url_handler::open_url_in_browser(
+                                                crate::url_handler::BROWSER_EXTENSION_URL,
+                                                false,
+                                            );
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(if ext_path.is_some() {
+                                        "Reveal in Finder"
                                     } else {
-                                        crate::url_handler::open_url_in_browser(
-                                            crate::url_handler::BROWSER_EXTENSION_URL,
-                                            false,
-                                        );
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(if ext_path.is_some() {
-                                    "Reveal in Finder"
-                                } else {
-                                    "Open Setup Guide"
-                                }),
-                        ),
-                ),
-        );
+                                        "Open Setup Guide"
+                                    }),
+                            ),
+                    ),
+            );
 
     div()
         .id("extension-backdrop")
@@ -4767,11 +4842,17 @@ mod tests {
     #[test]
     fn test_allowed_merge_methods_respects_linear_history_and_rulesets() {
         let d = detail_with(true, true, true, true, vec![]);
-        let ids: Vec<&str> = allowed_merge_methods(&d).into_iter().map(|m| m.id).collect();
+        let ids: Vec<&str> = allowed_merge_methods(&d)
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
         assert_eq!(ids, vec!["SQUASH", "REBASE"]);
 
         let d2 = detail_with(true, true, true, false, vec!["SQUASH"]);
-        let ids2: Vec<&str> = allowed_merge_methods(&d2).into_iter().map(|m| m.id).collect();
+        let ids2: Vec<&str> = allowed_merge_methods(&d2)
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
         assert_eq!(ids2, vec!["SQUASH"]);
     }
 

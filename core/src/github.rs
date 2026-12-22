@@ -217,11 +217,7 @@ pub fn cached_gh_token_optional() -> Option<String> {
     }
     let raw = fs::read_to_string(token_cache_path()).ok()?;
     let t = raw.trim().to_string();
-    if t.is_empty() {
-        None
-    } else {
-        Some(t)
-    }
+    if t.is_empty() { None } else { Some(t) }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -405,7 +401,9 @@ pub fn refresh_gh_token() -> Result<String> {
     let out = match Command::new("gh").args(["auth", "token"]).output() {
         Ok(out) => out,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            bail!("gh CLI not installed — install GitHub CLI (`brew install gh`) and run `gh auth login`");
+            bail!(
+                "gh CLI not installed — install GitHub CLI (`brew install gh`) and run `gh auth login`"
+            );
         }
         Err(e) => return Err(e).context("failed to run `gh auth token`"),
     };
@@ -453,15 +451,16 @@ pub fn strip_json_controls(b: &[u8]) -> Vec<u8> {
     while i < b.len() {
         let c = b[i];
         if c == b'\\' && i + 1 < b.len() {
-            if b[i + 1] == b'u' && i + 6 <= b.len()
+            if b[i + 1] == b'u'
+                && i + 6 <= b.len()
                 && let Ok(hex_str) = std::str::from_utf8(&b[i + 2..i + 6])
-                    && let Ok(v) = u32::from_str_radix(hex_str, 16)
-                    && let Some(ch) = char::from_u32(v)
-                    && is_control(ch)
-                {
-                    i += 6;
-                    continue;
-                }
+                && let Ok(v) = u32::from_str_radix(hex_str, 16)
+                && let Some(ch) = char::from_u32(v)
+                && is_control(ch)
+            {
+                i += 6;
+                continue;
+            }
             out.push(c);
             out.push(b[i + 1]);
             i += 2;
@@ -613,11 +612,7 @@ fn github_rest_once(
     }
 }
 
-pub fn github_rest(
-    method: &str,
-    path: &str,
-    body: Option<&serde_json::Value>,
-) -> Result<Vec<u8>> {
+pub fn github_rest(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<Vec<u8>> {
     let token = load_gh_token()?;
     let (mut status, mut data) = github_rest_once(method, path, body, &token)?;
     if status == 401 {
@@ -1695,7 +1690,10 @@ fn is_github_host(url: &str) -> bool {
         return false;
     };
     let host = rest.split('/').next().unwrap_or("");
-    matches!(host, "github.com" | "api.github.com" | "raw.githubusercontent.com")
+    matches!(
+        host,
+        "github.com" | "api.github.com" | "raw.githubusercontent.com"
+    )
 }
 
 /// Maps `https://github.com/owner/repo/blob/...` or `/raw/...` to `raw.githubusercontent.com`.
@@ -1880,7 +1878,10 @@ mod tests {
 
     #[test]
     fn test_strip_controls() {
-        assert_eq!(strip_controls("hello\x1b[31mworld\n\t\r"), "hello[31mworld\n\t\r");
+        assert_eq!(
+            strip_controls("hello\x1b[31mworld\n\t\r"),
+            "hello[31mworld\n\t\r"
+        );
         let j = br#"{"a":"ok\u001b[0m\n\t","b":"hi"}"#;
         let cleaned = strip_json_controls(j);
         assert_eq!(
@@ -1977,6 +1978,9 @@ mod tests {
                 "author:@me is:pr is:open -org:acme -org:beta -user:@me",
             ]
         );
-        assert_eq!(search_shards(&orgs, true), vec!["involves:@me is:pr is:open"]);
+        assert_eq!(
+            search_shards(&orgs, true),
+            vec!["involves:@me is:pr is:open"]
+        );
     }
 }

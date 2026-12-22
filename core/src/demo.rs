@@ -45,11 +45,7 @@ pub fn demo_prs() -> Vec<PR> {
 }
 
 pub fn demo_entry_map() -> HashMap<String, &'static DemoEntry> {
-    load_demo()
-        .prs
-        .iter()
-        .map(|e| (e.pr.key(), e))
-        .collect()
+    load_demo().prs.iter().map(|e| (e.pr.key(), e)).collect()
 }
 
 pub fn demo_image_bytes(name: &str) -> Option<&'static [u8]> {

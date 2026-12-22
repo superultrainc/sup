@@ -18,12 +18,12 @@ use crate::github::{self, GhAuthProblem};
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
 use crate::theme::{TRANSPARENT, Theme, current_theme, mix, with_alpha};
-use crate::ui::{DeviceAuthState, SupApp};
 use crate::ui::squircle::{
     native_pane_glass, squircle_border, squircle_fill, squircle_hover_fill, squircle_surface,
     squircle_surface_clipped,
 };
 use crate::ui::text_input::render_single_line_input;
+use crate::ui::{DeviceAuthState, SupApp};
 
 const COL_GAP: f32 = 16.0;
 
@@ -64,10 +64,7 @@ fn fade_slot(col_w: f32, open_frac: f32, child: impl IntoElement) -> AnyElement 
 fn tabular_nums() -> FontFeatures {
     static TNUM: OnceLock<FontFeatures> = OnceLock::new();
     TNUM.get_or_init(|| {
-        FontFeatures::new([(
-            FontFeatureTag::new(*b"tnum").expect("valid tnum tag"),
-            1,
-        )])
+        FontFeatures::new([(FontFeatureTag::new(*b"tnum").expect("valid tnum tag"), 1)])
     })
     .clone()
 }
@@ -132,7 +129,12 @@ pub fn render_list_screen(
             .rounded(px(20.0))
             .shadow(t.pane_drop_shadow())
             .when(native_pane, |s| {
-                s.child(native_pane_glass(0, active_pane_count, 20.0, left_pane_opacity))
+                s.child(native_pane_glass(
+                    0,
+                    active_pane_count,
+                    20.0,
+                    left_pane_opacity,
+                ))
             })
             .when(!native_pane, |s| {
                 s.child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
@@ -182,7 +184,11 @@ pub fn render_list_screen(
             .child(table_body)
     };
 
-    let gap_w = if is_glass { 10.0 * p1 * (1.0 - p2) } else { 0.0 };
+    let gap_w = if is_glass {
+        10.0 * p1 * (1.0 - p2)
+    } else {
+        0.0
+    };
     let right_w = preview_w * p1 + (inner_w - preview_w) * p2;
     let left_w = (inner_w - right_w - gap_w).max(0.0);
     let preview_list_w = (inner_w - preview_w - if is_glass { 10.0 } else { 0.0 }).max(400.0);
@@ -302,9 +308,7 @@ pub fn render_list_screen(
                     .when(is_glass, |s| {
                         s.rounded(px(20.0))
                             .shadow(t.pane_drop_shadow())
-                            .when(native_pane, |p| {
-                                p.child(native_pane_glass(1, 2, 20.0, p1))
-                            })
+                            .when(native_pane, |p| p.child(native_pane_glass(1, 2, 20.0, p1)))
                             .when(!native_pane, |p| {
                                 p.child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
                             })
@@ -343,9 +347,7 @@ pub fn render_list_screen(
                     .when(is_glass, |s| {
                         s.rounded(px(20.0))
                             .shadow(t.pane_drop_shadow())
-                            .when(native_pane, |p| {
-                                p.child(native_pane_glass(1, 2, 20.0, p1))
-                            })
+                            .when(native_pane, |p| p.child(native_pane_glass(1, 2, 20.0, p1)))
                             .when(!native_pane, |p| {
                                 p.child(squircle_fill(20.0, t.pane_bg(), t.pane_top_sheen()))
                             })
@@ -398,13 +400,7 @@ pub fn render_list_screen(
                     .opacity((1.0 - bar_t).clamp(0.0, 1.0))
                     .child(render_top_bar(app, t, win_w, cx)),
             )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .opacity(bar_t)
-                    .child(det_top),
-            )
+            .child(div().absolute().inset_0().opacity(bar_t).child(det_top))
             .into_any_element()
     } else {
         render_top_bar(app, t, win_w, cx)
@@ -423,13 +419,7 @@ pub fn render_list_screen(
                     .opacity((1.0 - bar_t).clamp(0.0, 1.0))
                     .child(render_footer(app, t, cx)),
             )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .opacity(bar_t)
-                    .child(det_ftr),
-            )
+            .child(div().absolute().inset_0().opacity(bar_t).child(det_ftr))
             .into_any_element()
     } else {
         render_footer(app, t, cx)
@@ -540,49 +530,52 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
     };
 
     // Left: sliding capsule glass scope picker cleanly aligned beside the macOS traffic lights
-    let left = div()
-        .relative()
-        .flex()
-        .flex_row()
-        .items_center()
-        .min_w_0()
-        .flex_none()
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-            cx.stop_propagation();
-        })
-        .child(
-            div()
-                .relative()
-                .p(px(3.0))
-                .rounded(px(15.0))
-                .child(squircle_surface(
-                    15.0,
-                    t.chrome_surface(),
-                    if is_glass { TRANSPARENT } else { t.border },
-                    None,
-                ))
-                .flex()
-                .items_center()
-                .gap(px(SEG_GAP))
-                .child(sliding_thumb)
-                .child(scope_btn("btn-scope-all", "All", all_on).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.clear_all_filters(cx);
-                    },
-                )))
-                .child(scope_btn("btn-my-prs", "Mine", my_prs_on).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.toggle_my_prs(cx);
-                    },
-                )))
-                .child(
-                    scope_btn("btn-my-reviews", "Reviews", my_rev_on).on_click(cx.listener(
-                        |this, _, _, cx| {
+    let left =
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .min_w_0()
+            .flex_none()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(
+                div()
+                    .relative()
+                    .p(px(3.0))
+                    .rounded(px(15.0))
+                    .child(squircle_surface(
+                        15.0,
+                        t.chrome_surface(),
+                        if is_glass { TRANSPARENT } else { t.border },
+                        None,
+                    ))
+                    .flex()
+                    .items_center()
+                    .gap(px(SEG_GAP))
+                    .child(sliding_thumb)
+                    .child(
+                        scope_btn("btn-scope-all", "All", all_on).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.clear_all_filters(cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        scope_btn("btn-my-prs", "Mine", my_prs_on).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.toggle_my_prs(cx);
+                            },
+                        )),
+                    )
+                    .child(scope_btn("btn-my-reviews", "Reviews", my_rev_on).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.toggle_my_reviews(cx);
-                        },
+                        }),
                     )),
-                ),
-        );
+            );
 
     // Filter bar (anchored at top right — ONE persistent continuous-squircle spring capsule so
     // clicking, pressing `/`, and pressing `⌘F` all react identically with smooth spring width!)
@@ -655,13 +648,16 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
                 .items_center()
                 .justify_center()
                 .hover(move |s| s.bg(t.pill_active_bg()))
-                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.filter_input.clear();
-                    this.filter.filter_text.clear();
-                    this.apply_filter(false);
-                    cx.notify();
-                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.filter_input.clear();
+                        this.filter.filter_text.clear();
+                        this.apply_filter(false);
+                        cx.notify();
+                    }),
+                )
                 .child(x_icon(10.0, t.muted))
                 .into_any_element()
         } else {
@@ -909,15 +905,22 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
         .h(px(30.0))
         .rounded(px(9.5))
         .when(app.filter_mode, |s| s.shadow(t.pill_shadow()))
-        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-            // Focus immediately on mouse-down (native macOS NSTextField behavior) and stop
-            // propagation so the root click-outside blur handler never fires.
-            cx.stop_propagation();
-            this.focus_search_input(cx);
-        }))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                // Focus immediately on mouse-down (native macOS NSTextField behavior) and stop
+                // propagation so the root click-outside blur handler never fires.
+                cx.stop_propagation();
+                this.focus_search_input(cx);
+            }),
+        )
         .child(squircle_surface(15.0, search_fill, search_border, None))
         .when(!app.filter_mode, |s| {
-            s.child(squircle_hover_fill("search-pill-grp", 15.0, t.surface_hover))
+            s.child(squircle_hover_fill(
+                "search-pill-grp",
+                15.0,
+                t.surface_hover,
+            ))
         })
         .child(search_inner);
 
@@ -955,11 +958,12 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .mt(px(1.5))
-                .child(sup_logo_embossed(31.0, t.is_dark, is_glass, t.text_bright)),
-        );
+        .child(div().mt(px(1.5)).child(sup_logo_embossed(
+            31.0,
+            t.is_dark,
+            is_glass,
+            t.text_bright,
+        )));
 
     div()
         .relative()
@@ -1120,9 +1124,7 @@ fn render_table_header(
         .child(hdr_btn(SortColumn::Title, None, false, cx).ml(px(COL_GAP)));
 
     if cols.keep_author {
-        row = row.child(
-            hdr_btn(SortColumn::Author, Some(COL_AUTHOR), false, cx).ml(px(COL_GAP)),
-        );
+        row = row.child(hdr_btn(SortColumn::Author, Some(COL_AUTHOR), false, cx).ml(px(COL_GAP)));
     } else if cols.full_author && cols.open_frac > 0.002 {
         row = row.child(fade_slot(
             COL_AUTHOR,
@@ -1624,12 +1626,7 @@ fn render_table_body(
                             .text_color(t.text)
                             .child("Retry"),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(t.muted)
-                            .child("R"),
-                    ),
+                    .child(div().text_size(px(11.0)).text_color(t.muted).child("R")),
             )
             .into_any_element();
     }
@@ -1755,9 +1752,7 @@ fn render_pr_row(
         // Apple continuous 12px squircle clipped strictly inside the 20px outer card squircle
         // so scrolled rows never poke out past the top/bottom curved corners.
         .when(is_glass, |s| s.px_4().rounded(px(12.0)))
-        .when(!is_glass, |s| {
-            s.px_6().border_b_1().border_color(t.divider)
-        })
+        .when(!is_glass, |s| s.px_6().border_b_1().border_color(t.divider))
         .flex()
         .flex_row()
         .items_center()
@@ -1796,13 +1791,15 @@ fn render_pr_row(
                 cx.notify();
             }
         }))
-        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
-            let was_selected = this.cursor == ix;
-            this.select_row(ix, cx);
-            if was_selected || event.click_count() >= 2 {
-                this.open_selected_pr(false, cx);
-            }
-        }))
+        .on_click(
+            cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
+                let was_selected = this.cursor == ix;
+                this.select_row(ix, cx);
+                if was_selected || event.click_count() >= 2 {
+                    this.open_selected_pr(false, cx);
+                }
+            }),
+        )
         // Pure typographic status label — identical weight in selected & unselected rows
         .child(
             div()
@@ -2075,7 +2072,12 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
     };
     meta = meta
         .child(div().text_size(px(11.5)).text_color(t.faint).child("·"))
-        .child(div().text_size(px(11.5)).text_color(t.faint).child(sort_desc));
+        .child(
+            div()
+                .text_size(px(11.5))
+                .text_color(t.faint)
+                .child(sort_desc),
+        );
 
     let mut left = div()
         .when(is_glass, |s| s.pl(px(8.0)))
@@ -2097,7 +2099,11 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
                     .child(status.clone()),
             );
     } else if app.refreshing {
-        left = left.child(div().ml_0p5().child(spinner_icon("list-ftr-spin", 13.0, t.amber)));
+        left = left.child(
+            div()
+                .ml_0p5()
+                .child(spinner_icon("list-ftr-spin", 13.0, t.amber)),
+        );
     } else if app.warm_in_flight > 0 && app.warm_total > 0 {
         left = left.child(
             div()
@@ -2133,12 +2139,7 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
             .gap(px(5.0))
             .text_color(t.faint)
             .hover(move |s| s.bg(t.surface_hover).text_color(t.text_secondary))
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .line_height(px(14.0))
-                    .child(desc),
-            )
+            .child(div().text_size(px(11.5)).line_height(px(14.0)).child(desc))
             .child(
                 div()
                     .relative()
@@ -2197,7 +2198,11 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
                 )
                 .into_any_element(),
         )
-    } else if let Some(rel) = app.available_update.as_ref().filter(|_| !app.update_dismissed) {
+    } else if let Some(rel) = app
+        .available_update
+        .as_ref()
+        .filter(|_| !app.update_dismissed)
+    {
         let ver = rel.version.clone();
         Some(
             div()
@@ -2281,7 +2286,12 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
                         .child("Feedback"),
                 ),
         )
-        .child(div().text_size(px(11.0)).text_color(t.border_strong).child("·"))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(t.border_strong)
+                .child("·"),
+        )
         .child(
             hint("ftr-commands", "Commands", "⌘K").on_click(cx.listener(|this, _, _, cx| {
                 this.open_palette(cx);
@@ -2296,8 +2306,7 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
             hint("ftr-shortcuts", "Shortcuts", "?").on_click(cx.listener(|this, _, _, cx| {
                 this.help_mode = !this.help_mode;
                 this.help_input.clear();
-                this.help_scroll
-                    .set_offset(gpui::point(px(0.0), px(0.0)));
+                this.help_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
                 cx.notify();
             })),
         );
@@ -2351,8 +2360,16 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
         (
             "Filter & Sort",
             &[
-                ("Search Pull Requests", "/", "filter search find #repo @reviewer"),
-                ("Cycle Status Filter", "s / S", "status approved draft review"),
+                (
+                    "Search Pull Requests",
+                    "/",
+                    "filter search find #repo @reviewer",
+                ),
+                (
+                    "Cycle Status Filter",
+                    "s / S",
+                    "status approved draft review",
+                ),
                 ("Cycle Repository Filter", "p / P", "repo project"),
                 ("My Pull Requests", "a", "mine author"),
                 ("Review Requests", "r", "reviews assigned"),
@@ -2558,61 +2575,58 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
         )
         // Filter capsule aligned cleanly on the exact 16px rail
         .child(
-            div()
-                .px(px(16.0))
-                .pb(px(14.0))
-                .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .h(px(34.0))
-                        .px_3p5()
-                        .cursor(gpui::CursorStyle::IBeam)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(squircle_surface(17.0, t.chrome_surface(), t.border, None))
-                        .child(
+            div().px(px(16.0)).pb(px(14.0)).child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(34.0))
+                    .px_3p5()
+                    .cursor(gpui::CursorStyle::IBeam)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(squircle_surface(17.0, t.chrome_surface(), t.border, None))
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .flex_1()
+                            .child(search_icon(13.0, t.muted))
+                            .child(render_single_line_input(
+                                &app.help_input,
+                                "help-filter-caret",
+                                "Filter shortcuts…",
+                                px(13.0),
+                                14.5,
+                                t.text_bright,
+                                t.faint,
+                                t.accent,
+                            )),
+                    )
+                    .when(!app.help_input.is_empty(), |s| {
+                        s.child(
                             div()
                                 .relative()
+                                .id("help-clear-query")
+                                .cursor_pointer()
+                                .size(px(20.0))
+                                .rounded_full()
                                 .flex()
                                 .items_center()
-                                .gap_2()
-                                .min_w_0()
-                                .flex_1()
-                                .child(search_icon(13.0, t.muted))
-                                .child(render_single_line_input(
-                                    &app.help_input,
-                                    "help-filter-caret",
-                                    "Filter shortcuts…",
-                                    px(13.0),
-                                    14.5,
-                                    t.text_bright,
-                                    t.faint,
-                                    t.accent,
-                                )),
+                                .justify_center()
+                                .hover(move |h| h.bg(t.pill_active_bg()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.help_input.clear();
+                                    cx.notify();
+                                }))
+                                .child(x_icon(10.0, t.text_secondary)),
                         )
-                        .when(!app.help_input.is_empty(), |s| {
-                            s.child(
-                                div()
-                                    .relative()
-                                    .id("help-clear-query")
-                                    .cursor_pointer()
-                                    .size(px(20.0))
-                                    .rounded_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(move |h| h.bg(t.pill_active_bg()))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.help_input.clear();
-                                        cx.notify();
-                                    }))
-                                    .child(x_icon(10.0, t.text_secondary)),
-                            )
-                        }),
-                ),
+                    }),
+            ),
         )
         // Scrollable grouped SettingsCards with symmetric 16px left/right/bottom inset inside scroll content
         .child(

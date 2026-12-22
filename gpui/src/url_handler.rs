@@ -67,8 +67,8 @@ pub fn parse_github_link(raw_url: &str) -> Option<GithubLink> {
     }
 
     // Standard `http://` or `https://` GitHub URL
-    let after_scheme = strip_scheme_ci(clean, "https://")
-        .or_else(|| strip_scheme_ci(clean, "http://"))?;
+    let after_scheme =
+        strip_scheme_ci(clean, "https://").or_else(|| strip_scheme_ci(clean, "http://"))?;
 
     let (host, path) = match after_scheme.split_once('/') {
         Some((h, p)) => (h, p),
@@ -281,7 +281,11 @@ pub fn browser_display_name(bundle_id: &str) -> String {
     if let Some(name) = app_name_for_bundle_id(bundle_id) {
         return name;
     }
-    bundle_id.rsplit('.').next().unwrap_or(bundle_id).to_string()
+    bundle_id
+        .rsplit('.')
+        .next()
+        .unwrap_or(bundle_id)
+        .to_string()
 }
 
 /// Returns the bundle ID of a real browser (never Sup), used only if Sup is still
@@ -441,8 +445,7 @@ fn copy_extension_dir(src: &std::path::Path, dst: &std::path::Path) -> Result<()
     for name in FILES {
         let from = src.join(name);
         if from.is_file() {
-            fs::copy(&from, dst.join(name))
-                .map_err(|e| format!("Could not copy {name}: {e}"))?;
+            fs::copy(&from, dst.join(name)).map_err(|e| format!("Could not copy {name}: {e}"))?;
         }
     }
     for icon in ICONS {
@@ -579,31 +582,54 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
 
-        let files = parse_github_link(
-            "https://github.com/acme/desktop/pull/42/files?w=1#diff-abc",
-        )
-        .expect("should parse /files");
-        assert!(matches!(files, GithubLink::Pr { tab: PrTab::Files, .. }));
+        let files = parse_github_link("https://github.com/acme/desktop/pull/42/files?w=1#diff-abc")
+            .expect("should parse /files");
+        assert!(matches!(
+            files,
+            GithubLink::Pr {
+                tab: PrTab::Files,
+                ..
+            }
+        ));
 
-        let changes = parse_github_link(
-            "https://www.github.com/acme/sup/pull/51/changes",
-        )
-        .expect("should parse /changes");
-        assert!(matches!(changes, GithubLink::Pr { tab: PrTab::Files, .. }));
+        let changes = parse_github_link("https://www.github.com/acme/sup/pull/51/changes")
+            .expect("should parse /changes");
+        assert!(matches!(
+            changes,
+            GithubLink::Pr {
+                tab: PrTab::Files,
+                ..
+            }
+        ));
 
         let commits = parse_github_link("https://github.com/acme/sup/pull/51/commits")
             .expect("should parse /commits");
-        assert!(matches!(commits, GithubLink::Pr { tab: PrTab::Commits, .. }));
+        assert!(matches!(
+            commits,
+            GithubLink::Pr {
+                tab: PrTab::Commits,
+                ..
+            }
+        ));
 
         let checks = parse_github_link("https://github.com/acme/sup/pull/51/checks")
             .expect("should parse /checks");
-        assert!(matches!(checks, GithubLink::Pr { tab: PrTab::Checks, .. }));
+        assert!(matches!(
+            checks,
+            GithubLink::Pr {
+                tab: PrTab::Checks,
+                ..
+            }
+        ));
 
         let sup_scheme =
             parse_github_link("sup://acme/sup/pull/51/files").expect("sup:// should work");
         assert!(matches!(
             sup_scheme,
-            GithubLink::Pr { tab: PrTab::Files, .. }
+            GithubLink::Pr {
+                tab: PrTab::Files,
+                ..
+            }
         ));
 
         let sup_open_query = parse_github_link(
@@ -618,9 +644,8 @@ mod tests {
             }
         ));
 
-        let repo_pulls =
-            parse_github_link("https://github.com/acme/desktop/pulls")
-                .expect("should parse /pulls");
+        let repo_pulls = parse_github_link("https://github.com/acme/desktop/pulls")
+            .expect("should parse /pulls");
         assert_eq!(
             repo_pulls,
             GithubLink::PrList {

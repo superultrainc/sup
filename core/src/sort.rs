@@ -61,9 +61,7 @@ impl SortColumn {
     pub fn compare(self, a: &PR, b: &PR) -> Ordering {
         match self {
             SortColumn::RecentlyUpdated => cmp_time_desc(a, b),
-            SortColumn::Status => status_kind(a)
-                .sort_rank()
-                .cmp(&status_kind(b).sort_rank()),
+            SortColumn::Status => status_kind(a).sort_rank().cmp(&status_kind(b).sort_rank()),
             SortColumn::Number => b.number.cmp(&a.number),
             SortColumn::Repo => cmp_text(&a.repository.name, &b.repository.name),
             SortColumn::Title => cmp_text(&a.title, &b.title),
@@ -226,7 +224,13 @@ mod tests {
 
         for (col, rev, want) in cases {
             let mut prs = vec![a.clone(), b.clone(), c.clone()];
-            sort_prs(&mut prs, SortState { by: col, reverse: rev });
+            sort_prs(
+                &mut prs,
+                SortState {
+                    by: col,
+                    reverse: rev,
+                },
+            );
             let got: Vec<i64> = prs.iter().map(|p| p.number).collect();
             assert_eq!(got, want, "sort by {:?} (rev {})", col, rev);
         }

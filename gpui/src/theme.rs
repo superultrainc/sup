@@ -1193,7 +1193,13 @@ impl Theme {
         };
         let a = match m.kind {
             MaterialKind::LiquidGlassClear => 0.56,
-            _ => if self.is_dark { 0.80 } else { 0.78 },
+            _ => {
+                if self.is_dark {
+                    0.80
+                } else {
+                    0.78
+                }
+            }
         };
         with_alpha(base, a)
     }
@@ -1226,13 +1232,25 @@ impl Theme {
         };
         let a = match m.kind {
             MaterialKind::LiquidGlassClear => {
-                if self.is_dark { 0.76 } else { 0.78 }
+                if self.is_dark {
+                    0.76
+                } else {
+                    0.78
+                }
             }
             MaterialKind::FrostedGlass => {
-                if self.is_dark { 0.92 } else { 0.92 }
+                if self.is_dark {
+                    0.92
+                } else {
+                    0.92
+                }
             }
             _ => {
-                if self.is_dark { 0.90 } else { 0.90 }
+                if self.is_dark {
+                    0.90
+                } else {
+                    0.90
+                }
             }
         };
         with_alpha(base, a)
@@ -1525,7 +1543,10 @@ impl Theme {
             gpui::linear_color_stop(bot, 1.0),
         );
         let hover_bg = with_alpha(hex(0xffffff), 0.14);
-        let border = with_alpha(mix(hex(0xffffff), base, 0.25), if self.is_dark { 0.34 } else { 0.28 });
+        let border = with_alpha(
+            mix(hex(0xffffff), base, 0.25),
+            if self.is_dark { 0.34 } else { 0.28 },
+        );
         let shadow = vec![
             gpui::BoxShadow {
                 color: gpui::hsla(0.0, 0.0, 1.0, if self.is_dark { 0.28 } else { 0.38 }),
@@ -1717,6 +1738,9 @@ mod tests {
         assert_eq!(find_theme_spec("cinder peak").unwrap().id, "cinder-peak");
         assert_eq!(find_theme_spec("merino light").unwrap().id, "merino-light");
         assert_eq!(find_theme_spec("Whitby Bay").unwrap().id, "whitby-bay");
-        assert_eq!(find_theme_spec("Terracotta Noon").unwrap().id, "terracotta-noon");
+        assert_eq!(
+            find_theme_spec("Terracotta Noon").unwrap().id,
+            "terracotta-noon"
+        );
     }
 }

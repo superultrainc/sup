@@ -21,9 +21,9 @@ use crate::images::{
 };
 use crate::model::{PrDetail, ReviewThread, login};
 use crate::theme::{TRANSPARENT, current_theme, hex, with_alpha};
-use crate::ui::squircle::squircle_surface;
 use crate::ui::SupApp;
 use crate::ui::pr_view::rel_time;
+use crate::ui::squircle::squircle_surface;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum DiffLayout {
@@ -186,10 +186,8 @@ impl DiffViewState {
             }
             file_marks.push(rows.len());
 
-            let mut file_threads: Vec<&ReviewThread> = threads_by_path
-                .get(f.path())
-                .cloned()
-                .unwrap_or_default();
+            let mut file_threads: Vec<&ReviewThread> =
+                threads_by_path.get(f.path()).cloned().unwrap_or_default();
             if !f.old_path.is_empty()
                 && f.old_path != f.path()
                 && let Some(old_ts) = threads_by_path.get(f.old_path.as_str())
@@ -293,22 +291,23 @@ impl DiffViewState {
                 .and_then(|s| s.to_str())
                 .unwrap_or(f.path())
                 .to_string();
-            let mut place_anchor = |left: bool, line_no: u32, rows: &mut Vec<DiffRow>, tmarks: &mut Vec<usize>| {
-                let line_no = line_no as usize;
-                if line_no == 0 || !placed.insert((left, line_no)) {
-                    return;
-                }
-                if let Some(ts) = by_line.get(&(left, line_no)) {
-                    for t in ts {
-                        tmarks.push(rows.len());
-                        rows.push(DiffRow::ReviewThreadCard {
-                            thread: (*t).clone(),
-                            label: format!("{file_base}:{line_no}"),
-                            split_side: if use_split { Some(left) } else { None },
-                        });
+            let mut place_anchor =
+                |left: bool, line_no: u32, rows: &mut Vec<DiffRow>, tmarks: &mut Vec<usize>| {
+                    let line_no = line_no as usize;
+                    if line_no == 0 || !placed.insert((left, line_no)) {
+                        return;
                     }
-                }
-            };
+                    if let Some(ts) = by_line.get(&(left, line_no)) {
+                        for t in ts {
+                            tmarks.push(rows.len());
+                            rows.push(DiffRow::ReviewThreadCard {
+                                thread: (*t).clone(),
+                                label: format!("{file_base}:{line_no}"),
+                                split_side: if use_split { Some(left) } else { None },
+                            });
+                        }
+                    }
+                };
 
             let mut prev_end = 1usize;
 
@@ -668,7 +667,11 @@ fn render_diff_toolbar(
     // Sliding 120Hz spring capsule thumb matching All/Mine/Reviews on the main list
     const SEG_W: f32 = 66.0;
     const SEG_GAP: f32 = 2.0;
-    let thumb_left = if split_active { 3.0 } else { 3.0 + SEG_W + SEG_GAP };
+    let thumb_left = if split_active {
+        3.0
+    } else {
+        3.0 + SEG_W + SEG_GAP
+    };
 
     let thumb_base = div()
         .absolute()
@@ -735,10 +738,20 @@ fn render_diff_toolbar(
                 .text_size(px(11.0))
                 .when(is_split, |s| {
                     s.child(div().text_color(t.muted).child("Before"))
-                        .child(div().font_family(crate::fonts::code_font_family()).text_color(t.text_secondary).child(base_ref.to_string()))
+                        .child(
+                            div()
+                                .font_family(crate::fonts::code_font_family())
+                                .text_color(t.text_secondary)
+                                .child(base_ref.to_string()),
+                        )
                         .child(div().text_color(t.faint).child("·"))
                         .child(div().text_color(t.muted).child("After"))
-                        .child(div().font_family(crate::fonts::code_font_family()).text_color(t.text_secondary).child(head_ref.to_string()))
+                        .child(
+                            div()
+                                .font_family(crate::fonts::code_font_family())
+                                .text_color(t.text_secondary)
+                                .child(head_ref.to_string()),
+                        )
                 }),
         )
         .child(
@@ -766,19 +779,17 @@ fn render_diff_toolbar(
                         .gap(px(SEG_GAP))
                         .child(sliding_thumb)
                         .child(
-                            seg_btn("diff-split", "Split", split_active).on_click(
-                                cx.listener(|this, _, _, cx| {
+                            seg_btn("diff-split", "Split", split_active).on_click(cx.listener(
+                                |this, _, _, cx| {
                                     this.set_diff_layout(DiffLayout::Split, cx);
-                                }),
-                            ),
+                                },
+                            )),
                         )
-                        .child(
-                            seg_btn("diff-unified", "Unified", unified_active).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.set_diff_layout(DiffLayout::Unified, cx);
-                                }),
-                            ),
-                        ),
+                        .child(seg_btn("diff-unified", "Unified", unified_active).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.set_diff_layout(DiffLayout::Unified, cx);
+                            }),
+                        )),
                 )
                 .child(
                     div()
@@ -823,9 +834,17 @@ fn binary_size_label_and_color(
     let t = current_theme();
     let sz = sizes.and_then(|m| m.get(f.path()));
     let fmt = crate::github::format_byte_size;
-    match (f.status.as_str(), sz.and_then(|s| s.before), sz.and_then(|s| s.after)) {
+    match (
+        f.status.as_str(),
+        sz.and_then(|s| s.before),
+        sz.and_then(|s| s.after),
+    ) {
         ("added", _, Some(a)) => {
-            let lbl = if compact { fmt(a) } else { format!("+{}", fmt(a)) };
+            let lbl = if compact {
+                fmt(a)
+            } else {
+                format!("+{}", fmt(a))
+            };
             Some((lbl, if compact { t.green } else { t.green_bright }))
         }
         ("deleted", Some(b), _) => Some((
@@ -859,7 +878,11 @@ fn binary_notice_message(
 ) -> String {
     let fmt = crate::github::format_byte_size;
     let sz = sizes.and_then(|m| m.get(f.path()));
-    match (f.status.as_str(), sz.and_then(|s| s.before), sz.and_then(|s| s.after)) {
+    match (
+        f.status.as_str(),
+        sz.and_then(|s| s.before),
+        sz.and_then(|s| s.after),
+    ) {
         ("added", _, Some(a)) => format!("Binary file · {}", fmt(a)),
         ("deleted", Some(b), _) => format!("Binary file removed · {}", fmt(b)),
         (_, Some(b), Some(a)) => {
@@ -1475,11 +1498,7 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
 }
 
 fn fmt_lineno(n: u32) -> String {
-    if n == 0 {
-        String::new()
-    } else {
-        n.to_string()
-    }
+    if n == 0 { String::new() } else { n.to_string() }
 }
 
 fn render_unified_line(line: &DiffLine, single_side: bool, wrap: bool) -> AnyElement {
@@ -1737,9 +1756,7 @@ fn render_inline_diff_thread(
     for (idx, c) in t.comments.nodes.iter().enumerate() {
         inner = inner.child(
             div()
-                .when(idx > 0, |s| {
-                    s.pt_2().border_t_1().border_color(th.divider)
-                })
+                .when(idx > 0, |s| s.pt_2().border_t_1().border_color(th.divider))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -2032,14 +2049,16 @@ fn render_diff_image_card(
                                         .child(dims),
                                 )
                                 .when_some(byte_size, |s, sz| {
-                                    s.child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
-                                        .child(
-                                            div()
-                                                .text_size(px(11.0))
-                                                .font_family(crate::fonts::code_font_family())
-                                                .text_color(t.muted)
-                                                .child(sz.to_string()),
-                                        )
+                                    s.child(
+                                        div().text_size(px(11.0)).text_color(t.faint).child("·"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .font_family(crate::fonts::code_font_family())
+                                            .text_color(t.muted)
+                                            .child(sz.to_string()),
+                                    )
                                 }),
                         )
                         .child(
@@ -2084,16 +2103,15 @@ fn render_diff_image_card(
             .items_center()
             .justify_center()
             .gap_2()
-            .child(spinner_icon(format!("diff-img-spin-{card_id}"), 13.0, t.amber))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(t.muted)
-                    .child(match byte_size {
-                        Some(sz) => format!("Loading {badge_label} ({sz})…"),
-                        None => format!("Loading {badge_label}…"),
-                    }),
-            )
+            .child(spinner_icon(
+                format!("diff-img-spin-{card_id}"),
+                13.0,
+                t.amber,
+            ))
+            .child(div().text_xs().text_color(t.muted).child(match byte_size {
+                Some(sz) => format!("Loading {badge_label} ({sz})…"),
+                None => format!("Loading {badge_label}…"),
+            }))
             .into_any_element(),
     }
 }

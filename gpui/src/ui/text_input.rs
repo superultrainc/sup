@@ -396,7 +396,9 @@ impl TextInputState {
             }
             // Left navigation (←, ⌥←, ⌘←, Shift+...)
             "left" => {
-                if !mods.shift && !mods.platform && !mods.alt
+                if !mods.shift
+                    && !mods.platform
+                    && !mods.alt
                     && let Some(range) = self.selected_range()
                 {
                     return self.move_cursor(range.start, false);
@@ -412,7 +414,9 @@ impl TextInputState {
             }
             // Right navigation (→, ⌥→, ⌘→, Shift+...)
             "right" => {
-                if !mods.shift && !mods.platform && !mods.alt
+                if !mods.shift
+                    && !mods.platform
+                    && !mods.alt
                     && let Some(range) = self.selected_range()
                 {
                     return self.move_cursor(range.end, false);
@@ -584,9 +588,10 @@ impl TextInputState {
             && let Some(ch) = key_char
             && !ch.is_empty()
             && !ch.chars().any(|c| c.is_control())
-            && self.insert_str(ch) {
-                return KeyOutcome::Changed;
-            }
+            && self.insert_str(ch)
+        {
+            return KeyOutcome::Changed;
+        }
 
         KeyOutcome::NotHandled
     }
@@ -760,13 +765,11 @@ pub fn render_multiline_input(
             .flex()
             .items_center()
             .line_height(line_height)
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(2.0))
-                    .child(macos_caret(caret_id, caret_height, caret_color)),
-            )
+            .child(div().absolute().left_0().top(px(2.0)).child(macos_caret(
+                caret_id,
+                caret_height,
+                caret_color,
+            )))
             .child(
                 div()
                     .pl(px(1.5))

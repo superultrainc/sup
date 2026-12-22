@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Local, Utc};
 use gpui::{
-    AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle,
-    InteractiveElement, IntoElement, ObjectFit, ParentElement, ScrollHandle, SharedString,
-    SpringAnimation, SpringConfig, Styled, StyledText, UnderlineStyle, Window, WindowControlArea,
-    div, img, prelude::*, px, relative,
+    AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
+    IntoElement, ObjectFit, ParentElement, ScrollHandle, SharedString, SpringAnimation,
+    SpringConfig, Styled, StyledText, UnderlineStyle, Window, WindowControlArea, div, img,
+    prelude::*, px, relative,
 };
 
 use crate::assets::{
@@ -255,7 +255,9 @@ pub fn render_pr_detail_parts(
         .min_h_0()
         .flex()
         .flex_col()
-        .when(is_glass, |s| s.m(px(2.0)).rounded(px(18.0)).overflow_hidden())
+        .when(is_glass, |s| {
+            s.m(px(2.0)).rounded(px(18.0)).overflow_hidden()
+        })
         .when(!is_glass, |s| s.w_full())
         .child(pr_title_block)
         .child(render_tab_bar(
@@ -353,10 +355,7 @@ pub fn render_pr_view(
 }
 
 /// Renders the right-hand preview inspector drawer beside the stable PR table.
-pub fn render_preview_pane(
-    app: &mut SupApp,
-    cx: &mut Context<SupApp>,
-) -> AnyElement {
+pub fn render_preview_pane(app: &mut SupApp, cx: &mut Context<SupApp>) -> AnyElement {
     let t = current_theme();
     let Some(pr) = app.current_pr() else {
         return div()
@@ -471,8 +470,17 @@ pub fn render_preview_pane(
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.open_selected_pr(false, cx);
                                 }))
-                                .child(squircle_surface(14.0, t.control_bg(), t.border_strong, None))
-                                .child(squircle_hover_fill("open-full-pr-grp", 14.0, t.surface_hover))
+                                .child(squircle_surface(
+                                    14.0,
+                                    t.control_bg(),
+                                    t.border_strong,
+                                    None,
+                                ))
+                                .child(squircle_hover_fill(
+                                    "open-full-pr-grp",
+                                    14.0,
+                                    t.surface_hover,
+                                ))
                                 .child("Open"),
                         )
                         .child(
@@ -505,10 +513,7 @@ pub fn render_preview_pane(
         .into_any_element()
 }
 
-fn resolve_merge_method(
-    detail: Option<&PrDetail>,
-    preferred: Option<&'static str>,
-) -> MergeMethod {
+fn resolve_merge_method(detail: Option<&PrDetail>, preferred: Option<&'static str>) -> MergeMethod {
     let allowed = detail
         .map(allowed_merge_methods)
         .filter(|m| !m.is_empty())
@@ -584,7 +589,12 @@ fn render_merge_dropdown_overlay(
                 .py_2()
                 .rounded(px(10.0))
                 .when(is_selected, |s| {
-                    s.child(squircle_surface(10.0, t.surface_alt, crate::theme::TRANSPARENT, None))
+                    s.child(squircle_surface(
+                        10.0,
+                        t.surface_alt,
+                        crate::theme::TRANSPARENT,
+                        None,
+                    ))
                 })
                 .hover(move |s| s.bg(t.surface_hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -636,77 +646,78 @@ fn render_merge_dropdown_overlay(
         );
     }
 
-    let action_row = |id: &'static str,
-                      icon: AnyElement,
-                      title: &'static str,
-                      desc: &'static str,
-                      shortcut: &'static str,
-                      title_color: gpui::Rgba,
-                      on_click: Box<dyn Fn(&mut SupApp, &mut Context<SupApp>) + 'static>| {
-        div()
-            .id(id)
-            .relative()
-            .cursor_pointer()
-            .px_2p5()
-            .py_2()
-            .rounded(px(10.0))
-            .hover(move |s| s.bg(t.surface_hover))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(v) = this.detail.as_mut() {
-                    v.merge_menu_open = false;
-                }
-                on_click(this, cx);
-            }))
-            .flex()
-            .items_start()
-            .gap_2()
-            .child(
-                div()
-                    .w(px(14.0))
-                    .pt(px(2.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(title_color)
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .font_family(crate::fonts::code_font_family())
-                                    .text_color(t.faint)
-                                    .child(shortcut),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .line_height(px(15.0))
-                            .text_color(t.muted)
-                            .child(desc),
-                    ),
-            )
-    };
+    let action_row =
+        |id: &'static str,
+         icon: AnyElement,
+         title: &'static str,
+         desc: &'static str,
+         shortcut: &'static str,
+         title_color: gpui::Rgba,
+         on_click: Box<dyn Fn(&mut SupApp, &mut Context<SupApp>) + 'static>| {
+            div()
+                .id(id)
+                .relative()
+                .cursor_pointer()
+                .px_2p5()
+                .py_2()
+                .rounded(px(10.0))
+                .hover(move |s| s.bg(t.surface_hover))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(v) = this.detail.as_mut() {
+                        v.merge_menu_open = false;
+                    }
+                    on_click(this, cx);
+                }))
+                .flex()
+                .items_start()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(14.0))
+                        .pt(px(2.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(title_color)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .font_family(crate::fonts::code_font_family())
+                                        .text_color(t.faint)
+                                        .child(shortcut),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .line_height(px(15.0))
+                                .text_color(t.muted)
+                                .child(desc),
+                        ),
+                )
+        };
 
     let (draft_title, draft_desc, draft_action): (&'static str, &'static str, &'static str) =
         if is_draft {
@@ -873,10 +884,7 @@ fn render_pr_header(
     let is_blocked = changes_req || failed_checks > 0;
 
     let can_clean_merge = detail.is_some_and(|d| {
-        d.state == "OPEN"
-            && !d.is_draft
-            && d.merge_state_status == "CLEAN"
-            && !is_blocked
+        d.state == "OPEN" && !d.is_draft && d.merge_state_status == "CLEAN" && !is_blocked
     });
 
     let active_method = resolve_merge_method(detail, preferred_merge_method);
@@ -969,11 +977,12 @@ fn render_pr_header(
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .mt(px(1.5))
-                .child(sup_logo_embossed(31.0, t.is_dark, is_glass, t.text_bright)),
-        );
+        .child(div().mt(px(1.5)).child(sup_logo_embossed(
+            31.0,
+            t.is_dark,
+            is_glass,
+            t.text_bright,
+        )));
 
     // Top utility bar shares the exact 50px invisible titlebar geometry as the PR list screen
     let top_row = div()
@@ -1063,7 +1072,11 @@ fn render_pr_header(
                     cx.stop_propagation();
                 })
                 .when(loading, |s| {
-                    s.child(div().mr_0p5().child(spinner_icon("pr-hdr-spin", 13.5, t.amber)))
+                    s.child(
+                        div()
+                            .mr_0p5()
+                            .child(spinner_icon("pr-hdr-spin", 13.5, t.amber)),
+                    )
                 })
                 .child(merge_btn)
                 .child(
@@ -1123,8 +1136,16 @@ fn render_pr_header(
                 .gap_1p5()
                 .text_xs()
                 .font_family(crate::fonts::code_font_family())
-                .child(div().text_color(current_theme().green_bright).child(format!("+{adds}")))
-                .child(div().text_color(current_theme().red_bright).child(format!("−{dels}"))),
+                .child(
+                    div()
+                        .text_color(current_theme().green_bright)
+                        .child(format!("+{adds}")),
+                )
+                .child(
+                    div()
+                        .text_color(current_theme().red_bright)
+                        .child(format!("−{dels}")),
+                ),
         );
 
     let title_block = div()
@@ -1244,7 +1265,11 @@ fn render_tab_bar(
                     Some((p, 0, 0)) if p > 0 => (th.add_bg, th.green_bright, p.to_string(), false),
                     _ => (
                         th.surface_alt,
-                        if is_active { th.text_secondary } else { th.muted },
+                        if is_active {
+                            th.text_secondary
+                        } else {
+                            th.muted
+                        },
                         c.to_string(),
                         false,
                     ),
@@ -1252,7 +1277,11 @@ fn render_tab_bar(
             } else {
                 (
                     th.surface_alt,
-                    if is_active { th.text_secondary } else { th.muted },
+                    if is_active {
+                        th.text_secondary
+                    } else {
+                        th.muted
+                    },
                     c.to_string(),
                     false,
                 )
@@ -1434,7 +1463,9 @@ fn render_conversation_tab(
     let mut timeline = div().flex().flex_col().gap_0().w_full().min_w_0();
 
     if !show_sidebar {
-        timeline = timeline.child(render_compact_sidebar(pr, d)).child(div().h(px(14.0)));
+        timeline = timeline
+            .child(render_compact_sidebar(pr, d))
+            .child(div().h(px(14.0)));
     }
 
     // 1. Opening description card
@@ -1563,12 +1594,7 @@ fn render_conversation_tab(
                 i += 1;
             }
             Item::Thread { thread, .. } => {
-                timeline = timeline.child(render_thread_item(
-                    app,
-                    thread,
-                    search_q.as_deref(),
-                    cx,
-                ));
+                timeline = timeline.child(render_thread_item(app, thread, search_q.as_deref(), cx));
                 i += 1;
             }
             Item::Commit { .. } => {
@@ -1668,9 +1694,8 @@ fn render_comment_card(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let th = current_theme();
-    let highlighted = search_q.is_some_and(|q| {
-        body.to_lowercase().contains(q) || author.to_lowercase().contains(q)
-    });
+    let highlighted = search_q
+        .is_some_and(|q| body.to_lowercase().contains(q) || author.to_lowercase().contains(q));
 
     let parsed = parse_markdown_cached(body);
     let blocks = &parsed.blocks;
@@ -1814,7 +1839,11 @@ fn render_review_item(
         .relative()
         .bg(current_theme().surface)
         .border_1()
-        .border_color(if highlighted { current_theme().accent } else { current_theme().border })
+        .border_color(if highlighted {
+            current_theme().accent
+        } else {
+            current_theme().border
+        })
         .overflow_hidden()
         .child(
             div()
@@ -1913,7 +1942,10 @@ fn render_thread_item(
                 div()
                     .text_xs()
                     .text_color(current_theme().faint)
-                    .child(format!("{n} {}", if n == 1 { "comment" } else { "comments" })),
+                    .child(format!(
+                        "{n} {}",
+                        if n == 1 { "comment" } else { "comments" }
+                    )),
             )
             .into_any_element();
     }
@@ -2026,7 +2058,9 @@ fn render_thread_item(
             div()
                 .px_4()
                 .py_2p5()
-                .when(idx > 0, |s| s.border_t_1().border_color(current_theme().divider))
+                .when(idx > 0, |s| {
+                    s.border_t_1().border_color(current_theme().divider)
+                })
                 .flex()
                 .flex_col()
                 .gap_1p5()
@@ -2327,18 +2361,13 @@ fn render_merge_box(d: &PrDetail) -> AnyElement {
                 .pl_5()
                 .pr_4()
                 .py_3()
-                .when(i > 0, |s| s.border_t_1().border_color(current_theme().divider))
+                .when(i > 0, |s| {
+                    s.border_t_1().border_color(current_theme().divider)
+                })
                 .flex()
                 .items_start()
                 .gap_3()
-                .child(
-                    div()
-                        .mt(px(5.0))
-                        .w(px(8.0))
-                        .h(px(8.0))
-                        .flex_none()
-                        .bg(dot),
-                )
+                .child(div().mt(px(5.0)).w(px(8.0)).h(px(8.0)).flex_none().bg(dot))
                 .child(
                     div()
                         .flex()
@@ -2352,7 +2381,12 @@ fn render_merge_box(d: &PrDetail) -> AnyElement {
                                 .child(r.title),
                         )
                         .when(!r.sub.is_empty(), |s| {
-                            s.child(div().text_xs().text_color(current_theme().muted).child(r.sub))
+                            s.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(current_theme().muted)
+                                    .child(r.sub),
+                            )
                         }),
                 ),
         );
@@ -2435,7 +2469,12 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
         any_rev = true;
     }
     if !any_rev {
-        rev_sec = rev_sec.child(div().text_xs().text_color(current_theme().faint).child("No reviewers"));
+        rev_sec = rev_sec.child(
+            div()
+                .text_xs()
+                .text_color(current_theme().faint)
+                .child("No reviewers"),
+        );
     }
 
     let mut assign_sec = div().flex().flex_col().gap_1p5().child(
@@ -2471,7 +2510,12 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
             .child("LABELS"),
     );
     if d.labels.nodes.is_empty() {
-        label_sec = label_sec.child(div().text_xs().text_color(current_theme().faint).child("None yet"));
+        label_sec = label_sec.child(
+            div()
+                .text_xs()
+                .text_color(current_theme().faint)
+                .child("None yet"),
+        );
     } else {
         let mut wrap = div().flex().flex_row().flex_wrap().gap_1p5();
         for l in &d.labels.nodes {
@@ -2630,7 +2674,12 @@ pub(crate) fn render_markdown_blocks(
                         .gap_2p5()
                         .pl_1()
                         .child(marker)
-                        .child(div().flex_1().min_w_0().child(render_inline_text(app, text))),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(render_inline_text(app, text)),
+                        ),
                 );
             }
             MdBlock::Numbered { marker, text } => {
@@ -2649,7 +2698,12 @@ pub(crate) fn render_markdown_blocks(
                                 .text_color(current_theme().muted)
                                 .child(marker.clone()),
                         )
-                        .child(div().flex_1().min_w_0().child(render_inline_text(app, text))),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(render_inline_text(app, text)),
+                        ),
                 );
             }
             MdBlock::Quote(text) => {
@@ -2819,7 +2873,10 @@ fn render_inline_badge_or_img(
         let (max_w, max_h) = if nat_h <= 36.0 {
             (css_width.map(|w| w as f32).unwrap_or(200.0), 20.0_f32)
         } else {
-            (css_width.map(|w| w.min(360) as f32).unwrap_or(360.0), 180.0_f32)
+            (
+                css_width.map(|w| w.min(360) as f32).unwrap_or(360.0),
+                180.0_f32,
+            )
         };
         let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
         let disp_w = (nat_w * scale).max(14.0);
@@ -2844,14 +2901,8 @@ fn render_inline_badge_or_img(
         alt.trim()
     };
     let (bg, fg) = match label.to_ascii_lowercase().as_str() {
-        "p0" | "p1" | "security" => (
-            crate::theme::with_alpha(th.red_bright, 0.20),
-            th.red_bright,
-        ),
-        "p2" => (
-            crate::theme::with_alpha(th.amber, 0.20),
-            th.amber,
-        ),
+        "p0" | "p1" | "security" => (crate::theme::with_alpha(th.red_bright, 0.20), th.red_bright),
+        "p2" => (crate::theme::with_alpha(th.amber, 0.20), th.amber),
         _ => (th.chip_bg, th.text_secondary),
     };
     div()
@@ -3019,7 +3070,12 @@ fn render_inline_image(
                                 .items_center()
                                 .gap_1p5()
                                 .child(expand_icon(10.5, th.muted))
-                                .child(div().text_size(px(10.5)).text_color(th.muted).child("Expand"))
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(th.muted)
+                                        .child("Expand"),
+                                )
                                 .child(
                                     div()
                                         .h(px(17.0))
@@ -3403,9 +3459,7 @@ fn render_markdown_table(
             .items_stretch();
         for c in 0..ncol {
             let align = table.alignments.get(c).copied().unwrap_or(TableAlign::Left);
-            let cell_seed = (scroll_id as usize)
-                .wrapping_mul(17)
-                .wrapping_add(c + 1);
+            let cell_seed = (scroll_id as usize).wrapping_mul(17).wrapping_add(c + 1);
             hrow = hrow.child(
                 div()
                     .w(relative(layout.col_fracs[c]))
@@ -3656,12 +3710,7 @@ fn render_commits_tab(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(squircle_surface(
-                                8.0,
-                                t.chrome_surface(),
-                                t.border,
-                                None,
-                            ))
+                            .child(squircle_surface(8.0, t.chrome_surface(), t.border, None))
                             .hover(move |h| h.bg(t.surface_hover))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(
@@ -3800,7 +3849,10 @@ fn render_checks_tab(
     });
     let (passed, failed, pending) = count_checks(raw_checks);
     let (title, summary_color) = if failed > 0 {
-        ("Some checks were not successful", current_theme().red_bright)
+        (
+            "Some checks were not successful",
+            current_theme().red_bright,
+        )
     } else if pending > 0 {
         ("Some checks haven't completed yet", current_theme().amber)
     } else {
@@ -3854,12 +3906,7 @@ fn render_checks_tab(
                                 .child(title),
                         ),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.muted)
-                        .child(parts.join(", ")),
-                ),
+                .child(div().text_xs().text_color(t.muted).child(parts.join(", "))),
         );
 
     for (i, c) in checks.iter().enumerate() {
@@ -4054,11 +4101,7 @@ fn render_gallery_modal(
         .into_any_element()
 }
 
-fn render_pr_footer(
-    app: &SupApp,
-    tab: PrTab,
-    search: Option<&DetailSearch>,
-) -> AnyElement {
+fn render_pr_footer(app: &SupApp, tab: PrTab, search: Option<&DetailSearch>) -> AnyElement {
     let t = current_theme();
     let left = if let Some(status) = &app.action_status {
         let is_err = status.starts_with("Error");
@@ -4093,7 +4136,12 @@ fn render_pr_footer(
         .and_then(|v| v.detail.as_ref())
         .is_some_and(|d| parse_markdown_cached(&d.body).has_images);
     let pairs: Vec<(&'static str, &'static str)> = if tab == PrTab::Files {
-        vec![("Layout", "s"), ("Thread", "n"), ("Commands", "⌘K"), ("Back", "Esc")]
+        vec![
+            ("Layout", "s"),
+            ("Thread", "n"),
+            ("Commands", "⌘K"),
+            ("Back", "Esc"),
+        ]
     } else if has_images {
         vec![("Images", "g"), ("Commands", "⌘K"), ("Back", "Esc")]
     } else {

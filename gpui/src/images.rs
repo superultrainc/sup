@@ -92,8 +92,8 @@ fn decode_svg_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
         fontdb,
         ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_data(bytes, &opt)
-        .map_err(|e| anyhow!("svg parse failed: {e}"))?;
+    let tree =
+        resvg::usvg::Tree::from_data(bytes, &opt).map_err(|e| anyhow!("svg parse failed: {e}"))?;
     let sz = tree.size();
     let nat_w = sz.width().max(1.0);
     let nat_h = sz.height().max(1.0);

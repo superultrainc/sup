@@ -36,19 +36,25 @@ enum Lang {
 impl Lang {
     fn from_path(path: &str) -> Self {
         let p = Path::new(path);
-        let base = p
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(path);
+        let base = p.file_name().and_then(|s| s.to_str()).unwrap_or(path);
         let lower_base = base.to_ascii_lowercase();
         if matches!(
             lower_base.as_str(),
-            "dockerfile" | "makefile" | "gnumakefile" | "justfile" | ".bashrc" | ".zshrc" | ".profile"
+            "dockerfile"
+                | "makefile"
+                | "gnumakefile"
+                | "justfile"
+                | ".bashrc"
+                | ".zshrc"
+                | ".profile"
         ) || lower_base.starts_with("dockerfile.")
         {
             return Lang::Shell;
         }
-        if matches!(lower_base.as_str(), "podfile" | "gemfile" | "rakefile" | "fastfile") {
+        if matches!(
+            lower_base.as_str(),
+            "podfile" | "gemfile" | "rakefile" | "fastfile"
+        ) {
             return Lang::Ruby;
         }
         if matches!(lower_base.as_str(), "cmakelists.txt") {
@@ -91,13 +97,7 @@ impl Lang {
     fn supports_c_comments(self) -> bool {
         matches!(
             self,
-            Lang::Rust
-                | Lang::Swift
-                | Lang::TsJs
-                | Lang::Go
-                | Lang::CLike
-                | Lang::Json
-                | Lang::Css
+            Lang::Rust | Lang::Swift | Lang::TsJs | Lang::Go | Lang::CLike | Lang::Json | Lang::Css
         )
     }
 
@@ -145,33 +145,33 @@ pub struct Palette {
 impl Palette {
     /// The desktop app's soft token colors; comments take the theme's own faint color.
     pub fn soft(is_dark: bool, comment: [u8; 4]) -> Self {
-    if is_dark {
-        Palette {
-            keyword: [198, 152, 238, 255],   // soft violet
-            ty: [236, 198, 128, 255],        // warm gold
-            string: [158, 210, 146, 255],    // fresh sage green
-            comment,
-            number: [232, 162, 122, 255],    // warm peach/amber
-            function: [130, 186, 242, 255],  // clear sky blue
-            attribute: [122, 206, 204, 255], // crisp teal
-            property: [148, 204, 224, 255],  // soft ice cyan
-            constant: [232, 158, 134, 255],  // warm coral
-            tag: [234, 138, 152, 255],       // rose tag
+        if is_dark {
+            Palette {
+                keyword: [198, 152, 238, 255], // soft violet
+                ty: [236, 198, 128, 255],      // warm gold
+                string: [158, 210, 146, 255],  // fresh sage green
+                comment,
+                number: [232, 162, 122, 255],    // warm peach/amber
+                function: [130, 186, 242, 255],  // clear sky blue
+                attribute: [122, 206, 204, 255], // crisp teal
+                property: [148, 204, 224, 255],  // soft ice cyan
+                constant: [232, 158, 134, 255],  // warm coral
+                tag: [234, 138, 152, 255],       // rose tag
+            }
+        } else {
+            Palette {
+                keyword: [136, 57, 186, 255], // deep plum
+                ty: [164, 102, 16, 255],      // warm ochre
+                string: [44, 126, 56, 255],   // forest green
+                comment,
+                number: [182, 84, 28, 255],     // burnt orange
+                function: [28, 102, 188, 255],  // crisp cobalt
+                attribute: [22, 122, 128, 255], // deep teal
+                property: [36, 108, 142, 255],  // slate cyan
+                constant: [176, 74, 46, 255],   // rust coral
+                tag: [186, 48, 72, 255],        // crimson tag
+            }
         }
-    } else {
-        Palette {
-            keyword: [136, 57, 186, 255],   // deep plum
-            ty: [164, 102, 16, 255],        // warm ochre
-            string: [44, 126, 56, 255],     // forest green
-            comment,
-            number: [182, 84, 28, 255],     // burnt orange
-            function: [28, 102, 188, 255],  // crisp cobalt
-            attribute: [22, 122, 128, 255], // deep teal
-            property: [36, 108, 142, 255],  // slate cyan
-            constant: [176, 74, 46, 255],   // rust coral
-            tag: [186, 48, 72, 255],        // crimson tag
-        }
-    }
     }
 }
 
@@ -764,7 +764,14 @@ fn is_builtin_type(lang: Lang, w: &str) -> bool {
         ),
         Lang::TsJs => matches!(
             w,
-            "any" | "bigint" | "boolean" | "never" | "number" | "object" | "string" | "symbol"
+            "any"
+                | "bigint"
+                | "boolean"
+                | "never"
+                | "number"
+                | "object"
+                | "string"
+                | "symbol"
                 | "unknown"
         ),
         Lang::Python => matches!(
@@ -816,10 +823,16 @@ fn is_constant(lang: Lang, w: &str) -> bool {
     match lang {
         Lang::Rust => matches!(w, "true" | "false" | "Some" | "None" | "Ok" | "Err"),
         Lang::Swift => matches!(w, "true" | "false" | "nil"),
-        Lang::TsJs => matches!(w, "true" | "false" | "null" | "undefined" | "NaN" | "Infinity"),
+        Lang::TsJs => matches!(
+            w,
+            "true" | "false" | "null" | "undefined" | "NaN" | "Infinity"
+        ),
         Lang::Python => matches!(w, "True" | "False" | "None"),
         Lang::Go => matches!(w, "true" | "false" | "nil" | "iota"),
-        Lang::CLike => matches!(w, "true" | "false" | "null" | "nullptr" | "NULL" | "YES" | "NO" | "nil"),
+        Lang::CLike => matches!(
+            w,
+            "true" | "false" | "null" | "nullptr" | "NULL" | "YES" | "NO" | "nil"
+        ),
         Lang::Ruby => matches!(w, "true" | "false" | "nil"),
         Lang::Json | Lang::Yaml | Lang::Toml => matches!(w, "true" | "false" | "null" | "nil"),
         Lang::Sql => matches!(w.to_ascii_uppercase().as_str(), "TRUE" | "FALSE" | "NULL"),
@@ -946,7 +959,10 @@ fn highlight_markdown_line(
     pal: Palette,
 ) -> Box<[HighlightSpan]> {
     let trimmed = line.trim_start();
-    if let Some(rest) = trimmed.strip_prefix("```").or_else(|| trimmed.strip_prefix("~~~")) {
+    if let Some(rest) = trimmed
+        .strip_prefix("```")
+        .or_else(|| trimmed.strip_prefix("~~~"))
+    {
         let mut sb = SpanBuilder::new(pal);
         sb.push(line, 0, line.len(), TokKind::Comment);
         if matches!(*state, LineState::MdFence(_)) {
@@ -1039,11 +1055,7 @@ fn highlight_markdown_line(
     sb.finish()
 }
 
-fn highlight_markup_line(
-    line: &str,
-    state: &mut LineState,
-    pal: Palette,
-) -> Box<[HighlightSpan]> {
+fn highlight_markup_line(line: &str, state: &mut LineState, pal: Palette) -> Box<[HighlightSpan]> {
     let mut sb = SpanBuilder::new(pal);
     let b = line.as_bytes();
     let mut i = 0;
@@ -1098,8 +1110,7 @@ fn highlight_markup_line(
                     } else if is_ident_start(b[i]) {
                         let s = i;
                         while i < b.len()
-                            && (b[i].is_ascii_alphanumeric()
-                                || matches!(b[i], b'-' | b'_' | b':'))
+                            && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'-' | b'_' | b':'))
                         {
                             i += 1;
                         }
@@ -1131,15 +1142,17 @@ fn highlight_yaml_toml_line(line: &str, lang: Lang, pal: Palette) -> Box<[Highli
         sb.push(line, indent, line.len(), TokKind::Comment);
         return sb.finish();
     }
-    if lang == Lang::Toml && trimmed.starts_with('[')
-        && let Some(rel) = trimmed.find(']') {
-            sb.push(line, indent, indent + rel + 1, TokKind::Keyword);
-            let rest_start = indent + rel + 1;
-            if let Some(hash) = line[rest_start..].find('#') {
-                sb.push(line, rest_start + hash, line.len(), TokKind::Comment);
-            }
-            return sb.finish();
+    if lang == Lang::Toml
+        && trimmed.starts_with('[')
+        && let Some(rel) = trimmed.find(']')
+    {
+        sb.push(line, indent, indent + rel + 1, TokKind::Keyword);
+        let rest_start = indent + rel + 1;
+        if let Some(hash) = line[rest_start..].find('#') {
+            sb.push(line, rest_start + hash, line.len(), TokKind::Comment);
         }
+        return sb.finish();
+    }
 
     let mut i = indent;
     if lang == Lang::Yaml && b.get(i) == Some(&b'-') && b.get(i + 1) == Some(&b' ') {
@@ -1152,8 +1165,7 @@ fn highlight_yaml_toml_line(line: &str, lang: Lang, pal: Palette) -> Box<[Highli
     // Check for `key:` (YAML) or `key =` (TOML)
     let sep = if lang == Lang::Yaml { b':' } else { b'=' };
     let key_start = i;
-    while i < b.len()
-        && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'-' | b'.' | b'/'))
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'-' | b'.' | b'/'))
     {
         i += 1;
     }
@@ -1524,7 +1536,10 @@ fn highlight_code_line(
 
         // Attributes / Decorators (`@objc`, `@dataclass`, `#[derive(...)]`)
         if c == b'@'
-            && matches!(lang, Lang::Swift | Lang::Python | Lang::TsJs | Lang::CLike | Lang::Css)
+            && matches!(
+                lang,
+                Lang::Swift | Lang::Python | Lang::TsJs | Lang::CLike | Lang::Css
+            )
             && i + 1 < b.len()
             && is_ident_start(b[i + 1])
         {
@@ -1573,11 +1588,7 @@ fn highlight_code_line(
         }
 
         // CSS hex colors `#aabbcc`
-        if lang == Lang::Css
-            && c == b'#'
-            && i + 1 < b.len()
-            && b[i + 1].is_ascii_hexdigit()
-        {
+        if lang == Lang::Css && c == b'#' && i + 1 < b.len() && b[i + 1].is_ascii_hexdigit() {
             let start = i;
             i += 1;
             while i < b.len() && b[i].is_ascii_hexdigit() {
@@ -1778,12 +1789,30 @@ diff --git a/src/a.rs b/src/a.rs
     #[test]
     fn highlights_multiple_languages_utf8_safely() {
         let samples = [
-            ("app.swift", "@MainActor final class App: ObservableObject { let s = \"héllo \\é 🚀\" }"),
-            ("index.tsx", "export async function render(x: string): Promise<void> { return `hi \\— ${x}`; }"),
-            ("main.py", "@dataclass\ndef run(name: str = \"\"\"α\\βγ\"\"\") -> None: # comment"),
-            ("lib.rs", "let c = 'é'; let e = '🚀'; let s = \"\\—\"; let r: &'static str = r#\"ok\"#;"),
-            ("config.json", "  \"version\": \"0.3.0\", \"enabled\": true, \"count\": 42"),
-            ("README.md", "## Heading with `code` and [link](https://example.com)"),
+            (
+                "app.swift",
+                "@MainActor final class App: ObservableObject { let s = \"héllo \\é 🚀\" }",
+            ),
+            (
+                "index.tsx",
+                "export async function render(x: string): Promise<void> { return `hi \\— ${x}`; }",
+            ),
+            (
+                "main.py",
+                "@dataclass\ndef run(name: str = \"\"\"α\\βγ\"\"\") -> None: # comment",
+            ),
+            (
+                "lib.rs",
+                "let c = 'é'; let e = '🚀'; let s = \"\\—\"; let r: &'static str = r#\"ok\"#;",
+            ),
+            (
+                "config.json",
+                "  \"version\": \"0.3.0\", \"enabled\": true, \"count\": 42",
+            ),
+            (
+                "README.md",
+                "## Heading with `code` and [link](https://example.com)",
+            ),
         ];
         let pal = test_palette();
         for (path, line) in samples {

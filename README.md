@@ -76,7 +76,7 @@ Or build it with Rust (requires manual shell setup):
 cargo install --git https://github.com/superultrainc/sup sup --locked
 ```
 
-`go install` no longer works: the terminal app is written in Rust now. If you installed it that way, run the script above once and delete the old binary from `$(go env GOPATH)/bin`.
+`go install` no longer works: the terminal app is written in Rust now. If you installed it that way, run the script above once and delete the old binary (`which -a sup` lists every copy).
 
 If using `cargo install`, add this to your `~/.zshrc` or `~/.bashrc` for auto-cd after checkout:
 ```bash
@@ -215,4 +215,4 @@ Repos are automatically found in: `~/Development`, `~/dev`, `~/projects`, `~/cod
 
 `make dev` runs the terminal app on sample data, `make test` and `make lint` check it, and `make install` puts it in `~/.local/bin`.
 
-Pushing a `v*` tag builds the terminal app for all four platforms and publishes the release once every archive and `checksums.txt` is attached. The desktop app is added with `gpui/scripts/release-macos.sh --publish`, before or after the tag.
+Set the new version in `Cargo.toml` first. Pushing a `v*` tag builds the terminal app for all four platforms and publishes the release once every archive and `checksums.txt` is attached. The desktop app is added with `gpui/scripts/release-macos.sh --publish`; push the tag first, or the script creates it on `main` itself.

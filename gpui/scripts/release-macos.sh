@@ -17,8 +17,8 @@ set -euo pipefail
 #   --notary-profile <name>   xcrun notarytool keychain profile (or env NOTARY_PROFILE; required)
 #   --out-dir <dir>           Output directory for artifacts (default: ./dist)
 #   --publish                 Upload artifacts to GitHub Releases via gh
-#   --prerelease              Mark GitHub release as a prerelease (default: Latest)
-#   --latest                  Mark GitHub release as Latest (default)
+#   --prerelease              Mark a newly created GitHub release as a prerelease
+#   --latest                  Undo --prerelease; the release workflow decides what is Latest
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_IN=""

@@ -33,10 +33,22 @@ else
     URL="https://github.com/$REPO/releases/download/$LATEST/sup_${OS}_${ARCH}.tar.gz"
     echo "Downloading sup $LATEST for ${OS}/${ARCH}..."
 
+    # Unpacked next to the old binary and moved over it, so a failed download changes nothing.
     mkdir -p "$INSTALL_DIR"
-    curl -sSL "$URL" | tar -xz -C "$INSTALL_DIR" sup
+    TMP="$(mktemp -d "$INSTALL_DIR/.sup-install.XXXXXX")"
+    trap 'rm -rf "${TMP:?}"' EXIT
+    curl -fsSL "$URL" -o "$TMP/sup.tar.gz"
+    tar -xzf "$TMP/sup.tar.gz" -C "$TMP" sup
+    chmod +x "$TMP/sup"
+    mv -f "$TMP/sup" "$INSTALL_DIR/sup"
+fi
 
-    chmod +x "$INSTALL_DIR/sup"
+# An older copy, from `go install` say, may come first in PATH
+FOUND="$(command -v sup || true)"
+if [[ "$FOUND" == /* && "$FOUND" != "$INSTALL_DIR/sup" ]]; then
+    echo ""
+    echo "Another sup comes first in your PATH: $FOUND"
+    echo "Delete it to use the new one."
 fi
 
 # Check if install dir is in PATH

@@ -115,7 +115,12 @@ jobs:
           body="$(field body)"
           if grep -qF "$marker" <<<"$body"; then
             grep -vF "$marker" <<<"$body" > notes.md || true
-            gh release edit "$TAG" --draft=false --prerelease=false --latest --notes-file notes.md
+            # v1.2.0-rc.1 must not become Latest: every install would update to it.
+            case "$TAG" in
+              *-*) flags=(--prerelease --latest=false) ;;
+              *) flags=(--prerelease=false --latest) ;;
+            esac
+            gh release edit "$TAG" --draft=false "${flags[@]}" --notes-file notes.md
           elif [ "$(field isDraft)" = true ]; then
             gh release edit "$TAG" --draft=false
           fi

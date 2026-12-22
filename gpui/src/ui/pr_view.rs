@@ -237,7 +237,9 @@ pub fn render_pr_detail_parts(
         ),
         PrTab::Files => render_diff_tab(app, window, cx),
         PrTab::Commits => render_commits_tab(app, detail.as_deref(), loading, err.as_deref(), cx),
-        PrTab::Checks => render_checks_tab(app, detail.as_deref(), loading, err.as_deref()),
+        PrTab::Checks => {
+            render_checks_tab(app, &pr, detail.as_deref(), loading, err.as_deref(), cx)
+        }
     };
 
     let is_glass = crate::theme::current_material().is_glass();
@@ -1221,7 +1223,7 @@ fn render_tab_bar(
     let conv_count = detail.map(|d| d.comments.nodes.len() + d.review_threads.nodes.len());
     let files_count = detail.map(|d| d.changed_files.max(d.files.nodes.len() as i64) as usize);
     let commits_count = detail.map(|d| d.all_commits.nodes.len());
-    let checks_summary = detail.map(|d| count_checks(d.checks()));
+    let checks_summary = detail.map(count_pr_checks);
     let checks_count = checks_summary.map(|(p, f, pend)| p + f + pend);
 
     // Flush-left tabs aligned on the exact same 24pt rail as Back, title, meta, and cards
@@ -1613,9 +1615,10 @@ fn render_conversation_tab(
     }
 
     // 3. Merge readiness box
+    let awaiting = render_awaiting_approval_row(app, pr, d, !is_preview, cx);
     timeline = timeline
         .child(connector())
-        .child(render_merge_box(d))
+        .child(render_merge_box(d, awaiting))
         .child(div().h(px(32.0)));
 
     let scroll_handle = if is_preview {
@@ -2190,7 +2193,90 @@ fn render_commit_group(commits: &[&PrCommit]) -> AnyElement {
     box_el.into_any_element()
 }
 
-fn render_merge_box(d: &PrDetail) -> AnyElement {
+/// GitHub's "workflows awaiting approval" row; `actionable` adds its approve button.
+fn render_awaiting_approval_row(
+    app: &SupApp,
+    pr: &PR,
+    d: &PrDetail,
+    actionable: bool,
+    cx: &mut Context<SupApp>,
+) -> Option<AnyElement> {
+    let waiting = d.runs_awaiting_approval().len();
+    if waiting == 0 {
+        return None;
+    }
+    let t = current_theme();
+    let busy = app.approving_workflows.contains(&pr.key());
+    let button = div()
+        .id("pr-approve-workflows-btn")
+        .relative()
+        .flex_none()
+        .h(px(28.0))
+        .px_3()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(t.border_strong)
+        .bg(t.control_bg())
+        .flex()
+        .items_center()
+        .text_xs()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(t.text_bright)
+        .when(!busy, |s| {
+            s.cursor_pointer()
+                .hover(move |s| s.bg(t.surface_hover))
+                .on_click(cx.listener(|this, _, _, cx| this.approve_workflows(cx)))
+        })
+        // The hidden label keeps the button's width while the spinner shows.
+        .child(
+            div()
+                .when(busy, |s| s.opacity(0.0))
+                .child("Approve workflows to run"),
+        )
+        .when(busy, |s| {
+            s.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(spinner_icon("pr-approve-workflows-spin", 13.0, t.muted)),
+            )
+        });
+    Some(
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(t.text_bright)
+                            .child(format!("{} awaiting approval", plural(waiting, "workflow"))),
+                    )
+                    .child(div().text_xs().text_color(t.muted).child(if waiting == 1 {
+                        "This workflow requires approval from a maintainer."
+                    } else {
+                        "These workflows require approval from a maintainer."
+                    })),
+            )
+            .when(actionable, |s| s.child(button))
+            .into_any_element(),
+    )
+}
+
+fn render_merge_box(d: &PrDetail, awaiting: Option<AnyElement>) -> AnyElement {
     struct StatusRow {
         ok: i8, // 1 good, 0 caution, -1 bad
         title: String,
@@ -2271,7 +2357,7 @@ fn render_merge_box(d: &PrDetail) -> AnyElement {
 
             let checks = d.checks();
             if !checks.is_empty() {
-                let (passed, failed, pending) = count_checks(checks);
+                let (passed, failed, pending) = count_pr_checks(d);
                 if failed > 0 {
                     rows.push(StatusRow {
                         ok: -1,
@@ -2346,6 +2432,27 @@ fn render_merge_box(d: &PrDetail) -> AnyElement {
                 .bg(overall_color),
         );
 
+    let has_awaiting = awaiting.is_some();
+    if let Some(row) = awaiting {
+        card = card.child(
+            div()
+                .pl_5()
+                .pr_4()
+                .py_3()
+                .flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    div()
+                        .mt(px(5.0))
+                        .w(px(8.0))
+                        .h(px(8.0))
+                        .flex_none()
+                        .bg(current_theme().amber),
+                )
+                .child(row),
+        );
+    }
     for (i, r) in rows.into_iter().enumerate() {
         let dot = if r.merged {
             current_theme().purple
@@ -2361,7 +2468,7 @@ fn render_merge_box(d: &PrDetail) -> AnyElement {
                 .pl_5()
                 .pr_4()
                 .py_3()
-                .when(i > 0, |s| {
+                .when(i > 0 || has_awaiting, |s| {
                     s.border_t_1().border_color(current_theme().divider)
                 })
                 .flex()
@@ -3795,9 +3902,11 @@ fn render_commits_tab(
 
 fn render_checks_tab(
     app: &SupApp,
+    pr: &PR,
     detail: Option<&PrDetail>,
     loading: bool,
     err: Option<&str>,
+    cx: &mut Context<SupApp>,
 ) -> AnyElement {
     if let Some(e) = err
         && detail.is_none()
@@ -3829,7 +3938,8 @@ fn render_checks_tab(
     };
 
     let raw_checks = d.checks();
-    if raw_checks.is_empty() {
+    let awaiting = render_awaiting_approval_row(app, pr, d, true, cx);
+    if raw_checks.is_empty() && awaiting.is_none() {
         return div()
             .flex_1()
             .flex()
@@ -3847,7 +3957,7 @@ fn render_checks_tab(
         0 => 1,
         _ => 2,
     });
-    let (passed, failed, pending) = count_checks(raw_checks);
+    let (passed, failed, pending) = count_pr_checks(d);
     let (title, summary_color) = if failed > 0 {
         (
             "Some checks were not successful",
@@ -3909,6 +4019,26 @@ fn render_checks_tab(
                 .child(div().text_xs().text_color(t.muted).child(parts.join(", "))),
         );
 
+    let has_awaiting = awaiting.is_some();
+    if let Some(row) = awaiting {
+        inner = inner.child(
+            div()
+                .px_4()
+                .py_2p5()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .child(
+                    div()
+                        .w(px(7.0))
+                        .h(px(7.0))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(t.amber),
+                )
+                .child(row),
+        );
+    }
     for (i, c) in checks.iter().enumerate() {
         let res = c.result();
         let dot = match check_state(&res) {
@@ -3916,7 +4046,7 @@ fn render_checks_tab(
             -1 => t.red_bright,
             _ => t.amber,
         };
-        if i > 0 {
+        if i > 0 || has_awaiting {
             inner = inner.child(div().mx_4().h(px(1.0)).bg(t.divider));
         }
         inner = inner.child(
@@ -4105,7 +4235,7 @@ fn render_pr_footer(app: &SupApp, tab: PrTab, search: Option<&DetailSearch>) -> 
     let t = current_theme();
     let left = if let Some(status) = &app.action_status {
         let is_err = status.starts_with("Error");
-        let fg = if is_err { t.red_bright } else { t.green_bright };
+        let fg = if is_err { t.red_bright } else { t.blue };
         div()
             .flex()
             .items_center()
@@ -4226,6 +4356,12 @@ pub fn count_checks(checks: &[CheckContext]) -> (usize, usize, usize) {
         }
     }
     (passed, failed, pending)
+}
+
+/// Check counts for the PR, with runs held for approval counted as pending.
+fn count_pr_checks(d: &PrDetail) -> (usize, usize, usize) {
+    let (passed, failed, pending) = count_checks(d.checks());
+    (passed, failed, pending + d.runs_awaiting_approval().len())
 }
 
 fn check_result_label(result: &str) -> String {

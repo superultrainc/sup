@@ -87,10 +87,12 @@ pub(crate) fn image_table_lines(rows: &[Vec<String>], width: usize) -> Vec<Strin
         r.get(c).map_or("", String::as_str)
     }
     let mut widths = vec![0; ncol];
-    let (mut image_cols, mut used) = (0, SEP_WIDTH * ncol.saturating_sub(1));
+    let mut is_image = vec![false; ncol];
+    let mut used = SEP_WIDTH * ncol.saturating_sub(1);
     for (c, w) in widths.iter_mut().enumerate() {
-        if body.iter().any(|r| !find_images(cell(r, c)).is_empty()) {
-            image_cols += 1;
+        let mut cells = std::iter::once(header).chain(body);
+        if cells.any(|r| !find_images(cell(r, c)).is_empty()) {
+            is_image[c] = true;
             continue;
         }
         *w = std::iter::once(header)
@@ -101,6 +103,7 @@ pub(crate) fn image_table_lines(rows: &[Vec<String>], width: usize) -> Vec<Strin
             .min(width / 3);
         used += *w;
     }
+    let image_cols = is_image.iter().filter(|i| **i).count();
     let image_w = width.saturating_sub(used) / image_cols.max(1);
     if image_w < MIN_COL {
         // Too narrow for a grid: one cell after another.
@@ -110,10 +113,8 @@ pub(crate) fn image_table_lines(rows: &[Vec<String>], width: usize) -> Vec<Strin
             .flat_map(|c| cell_lines(c, width))
             .collect();
     }
-    for w in &mut widths {
-        if *w == 0 {
-            *w = image_w;
-        }
+    for (w, _) in widths.iter_mut().zip(&is_image).filter(|(_, i)| **i) {
+        *w = image_w;
     }
 
     let th = theme();
@@ -141,7 +142,14 @@ pub(crate) fn image_table_lines(rows: &[Vec<String>], width: usize) -> Vec<Strin
         let cols = widths
             .iter()
             .enumerate()
-            .map(|(c, &w)| vec![bold.render(&ansi::ellipsis(&plain_cell(cell(header, c)), w))])
+            .map(|(c, &w)| {
+                let text = cell(header, c);
+                if find_images(text).is_empty() {
+                    vec![bold.render(&ansi::ellipsis(&plain_cell(text), w))]
+                } else {
+                    cell_lines(text, w)
+                }
+            })
             .collect();
         out.extend(join(cols));
         out.push(rule.clone());
@@ -279,6 +287,19 @@ mod tests {
             40,
             "two 20-col images on one row"
         );
+    }
+
+    #[test]
+    fn empty_columns_and_header_images_fit() {
+        for body in [
+            "| | A | B |\n|---|---|---|\n| | ![one](x1.png) | ![two](x2.png) |",
+            "| ![one](x1.png) | ![two](x2.png) |\n|---|---|\n| Before | After |",
+        ] {
+            let lines = rich_body(body, 80);
+            let text = ansi::strip(&lines.join("\n")).into_owned();
+            assert!(text.contains("one") && text.contains("two"), "{text}");
+            assert!(lines.iter().all(|l| ansi::width(l) <= 80), "{text}");
+        }
     }
 
     #[test]

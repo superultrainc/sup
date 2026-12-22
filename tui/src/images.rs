@@ -17,6 +17,10 @@ use crate::style::{self, Color, Profile};
 use crate::theme::theme;
 use crate::{ansi, imgtable, kitty, markdown};
 
+/// Decoded images kept for PRs that aren't on screen.
+pub const MEMORY: usize = 256 << 20;
+const MAX_SIZES: usize = 4;
+
 /// Store key prefix for an image at natural size, for the gallery.
 pub const FULL_PREFIX: &str = "full\0";
 
@@ -29,6 +33,8 @@ const MAX_GIF_FRAMES: usize = 300;
 const MIN_GIF_FRAME_MS: u32 = 100;
 // Decoded bytes per GIF; longer GIFs drop frames evenly.
 const GIF_MEMORY: usize = 24 << 20;
+// Pixels decoded per GIF, about 500 frames of 1080p; a tiny file can claim far more.
+const MAX_GIF_PIXELS: u64 = 1 << 30;
 const MAX_LOADS: u32 = 4;
 
 static KITTY: AtomicBool = AtomicBool::new(false);
@@ -89,6 +95,13 @@ pub struct Image {
     pub(crate) frames: Vec<GifFrame>,
     /// First frame's delay in ms.
     pub(crate) delay: u32,
+}
+
+impl Image {
+    fn bytes(&self) -> usize {
+        let frames: usize = self.frames.iter().map(|f| f.b64.len()).sum();
+        self.rgba.as_raw().len() + self.kitty_b64.len() + frames
+    }
 }
 
 pub(crate) struct GifFrame {
@@ -184,6 +197,31 @@ pub fn queue(detail: &PrDetail, retry_failed: bool) -> Vec<Job> {
         }
         jobs
     })
+}
+
+/// Forgets decoded images once they pass `budget` bytes, except those in the PRs
+/// on screen. They reload from disk when next shown.
+pub fn free(on_screen: &[Arc<PrDetail>], budget: usize) {
+    STORE.with_borrow_mut(|store| {
+        let ready = store.entries.values().filter_map(|e| match e {
+            Entry::Ready(img) => Some(img.bytes()),
+            _ => None,
+        });
+        if ready.sum::<usize>() <= budget {
+            return;
+        }
+        let keep: HashSet<String> = on_screen
+            .iter()
+            .flat_map(|d| bodies(d))
+            .flat_map(|(body, _)| find_images(&clean_body(body)))
+            .map(|r| r.url)
+            .collect();
+        let kept = |key: &str| keep.contains(key.strip_prefix(FULL_PREFIX).unwrap_or(key));
+        store
+            .entries
+            .retain(|key, e| !matches!(e, Entry::Ready(_)) || kept(key));
+        store.renders.retain(|key, _| kept(key));
+    });
 }
 
 /// The gallery's natural-size load, or `None` if it's loaded or on its way.
@@ -422,6 +460,10 @@ fn gif_frames(data: &[u8], delays: &[u16], w: u32, h: u32) -> Option<(Vec<GifFra
     let mut decoder = GifDecoder::new(Cursor::new(data)).ok()?;
     decoder.set_limits(limits()).ok()?;
     let count = delays.len().min(MAX_GIF_FRAMES);
+    let (full_w, full_h) = decoder.dimensions();
+    if u64::from(full_w) * u64::from(full_h) * count as u64 > MAX_GIF_PIXELS {
+        return None;
+    }
     let ms = |i: usize| (u32::from(delays[i]) * 10).max(20);
     let total: u32 = (0..count).map(ms).sum();
     let fit = (GIF_MEMORY / (w as usize * h as usize * 4)).max(2) as u32;
@@ -541,11 +583,11 @@ pub fn image_lines_sized(r: &ImageRef, width: usize, max_rows: usize) -> Vec<Str
     };
     let note = |room: usize, suffix: &str| {
         let name = ansi::ellipsis(&name, width.saturating_sub(room));
-        vec![muted.render(&format!("▣ {name}{suffix}"))]
+        vec![muted.render(&ansi::ellipsis(&format!("▣ {name}{suffix}"), width))]
     };
     STORE.with_borrow_mut(|store| {
         let img = match store.entries.get(&r.url) {
-            None | Some(Entry::Loading) => return note(12, " · loading…"),
+            None | Some(Entry::Loading) => return note(13, " · loading…"),
             Some(Entry::Failed) => return note(24, " · image unavailable"),
             Some(Entry::Ready(img)) => img,
         };
@@ -557,10 +599,12 @@ pub fn image_lines_sized(r: &ImageRef, width: usize, max_rows: usize) -> Vec<Str
             return note(2, "");
         }
         let cols = image_cols(img, width);
-        store
-            .renders
-            .entry(r.url.clone())
-            .or_default()
+        let sizes = store.renders.entry(r.url.clone()).or_default();
+        // Dragging the window edge would otherwise keep every width passed.
+        if sizes.len() >= MAX_SIZES && !sizes.contains_key(&(cols, max_rows)) {
+            sizes.clear();
+        }
+        sizes
             .entry((cols, max_rows))
             .or_insert_with(|| half_blocks(&img.rgba, cols, max_rows, theme().page, profile))
             .clone()
@@ -904,6 +948,26 @@ mod tests {
         assert!(image_lines(&reference("demo:memory"), 80).len() > 1);
         assert!(queue(&d, false).is_empty());
         assert_eq!(queue(&d, true).len(), 1);
+    }
+
+    #[test]
+    fn frees_only_images_off_screen() {
+        let pr = |url: &str| {
+            Arc::new(PrDetail {
+                body: format!("![x]({url})"),
+                ..Default::default()
+            })
+        };
+        let (old, open) = (pr("demo:memory"), pr("demo:stats"));
+        for job in queue(&old, false).iter().chain(&queue(&open, false)) {
+            store_loaded(load(job));
+        }
+        free(std::slice::from_ref(&open), MEMORY);
+        assert!(matches!(status("demo:memory"), Status::Ready));
+        free(std::slice::from_ref(&open), 0);
+        assert!(matches!(status("demo:memory"), Status::Missing));
+        assert!(matches!(status("demo:stats"), Status::Ready));
+        assert_eq!(queue(&old, false).len(), 1, "loads again when opened");
     }
 
     #[test]

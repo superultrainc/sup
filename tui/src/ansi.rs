@@ -170,10 +170,7 @@ pub fn ellipsis(s: &str, max: usize) -> String {
     if width(s) <= max {
         return s.to_string();
     }
-    if max <= 1 {
-        return "…".to_string();
-    }
-    truncate(s, max, "…")
+    truncate(s, max, if max == 0 { "" } else { "…" })
 }
 
 /// Pads `s` on the right to `w` cells; longer text is left alone.
@@ -237,6 +234,10 @@ mod tests {
         assert_eq!(truncate("日本語", 3, ""), "日");
         assert_eq!(fit("日本語", 3), "日 ");
         assert_eq!(ellipsis("abcdef", 4), "abc…");
+        assert_eq!(
+            (ellipsis("abc", 1), ellipsis("abc", 0)),
+            ("…".into(), "".into())
+        );
         assert_eq!(drop_left("a日b", 2), " b");
         assert_eq!(pad_left("7", 3), "  7");
     }

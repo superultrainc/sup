@@ -825,6 +825,10 @@ impl App {
 
     fn load_images(&mut self, detail: Option<&Arc<PrDetail>>, retry_failed: bool) {
         let Some(d) = detail else { return };
+        let open = [&self.detail, &self.preview].into_iter().flatten();
+        let mut open: Vec<_> = open.filter_map(|v| v.detail.clone()).collect();
+        open.push(d.clone());
+        images::free(&open, images::MEMORY);
         // One message per image, so each shows as soon as it's ready.
         for job in images::queue(d, retry_failed) {
             self.task(move || Some(Msg::Image(images::load(&job))));

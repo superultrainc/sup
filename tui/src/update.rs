@@ -169,7 +169,10 @@ fn extract_binary(archive: &[u8]) -> Result<Vec<u8>> {
             && entry.path()?.file_name() == Some("sup".as_ref())
         {
             let mut bin = Vec::new();
-            entry.take(MAX_DOWNLOAD).read_to_end(&mut bin)?;
+            entry.take(MAX_DOWNLOAD + 1).read_to_end(&mut bin)?;
+            if bin.len() as u64 > MAX_DOWNLOAD {
+                bail!("the sup binary in the archive is too large");
+            }
             return Ok(bin);
         }
     }

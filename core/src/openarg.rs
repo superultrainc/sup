@@ -1,4 +1,4 @@
-//! CLI PR argument parsing and zsh completions, ported 1:1 from `openarg.go`.
+//! CLI PR argument parsing and zsh completions.
 
 use std::collections::{HashMap, HashSet};
 use std::process::Command;

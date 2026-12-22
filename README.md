@@ -4,12 +4,11 @@
 </picture>
 
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white)](https://github.com/superultrainc/sup/releases)
-[![Rust](https://img.shields.io/badge/Rust-GPUI-DEA584?logo=rust&logoColor=white)](gpui/)
-[![Go](https://img.shields.io/badge/Go-1.21-00ADD8?logo=go&logoColor=white)](https://go.dev)
+[![Rust](https://img.shields.io/badge/Rust-GPUI%20%2B%20terminal-DEA584?logo=rust&logoColor=white)](Cargo.toml)
 [![Release](https://img.shields.io/github/v/release/superultrainc/sup)](https://github.com/superultrainc/sup/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A fast GitHub PR review client — available as a **native macOS desktop app** (Rust + GPUI) and a **terminal UI** (Go).
+A fast GitHub PR review client — available as a **native macOS desktop app** (Rust + GPUI) and a **terminal UI** (Rust). Both are built on the shared crate in [`core/`](core/).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="gpui-screenshot-dark.png">
@@ -70,12 +69,16 @@ cargo run --release --manifest-path gpui/Cargo.toml -- --demo
 curl -sSL https://raw.githubusercontent.com/superultrainc/sup/main/install.sh | bash
 ```
 
-Or with Go (requires manual shell setup):
+This installs a prebuilt binary for macOS or Linux, on Intel or ARM. The Linux builds are static, so they run on any distribution.
+
+Or build it with Rust (requires manual shell setup):
 ```bash
-go install github.com/superultrainc/sup@latest
+cargo install --git https://github.com/superultrainc/sup sup --locked
 ```
 
-If using `go install`, add this to your `~/.zshrc` or `~/.bashrc` for auto-cd after checkout:
+`go install` no longer works: the terminal app is written in Rust now. If you installed it that way, run the script above once and delete the old binary from `$(go env GOPATH)/bin`.
+
+If using `cargo install`, add this to your `~/.zshrc` or `~/.bashrc` for auto-cd after checkout:
 ```bash
 sup() {
   local sel dir rc
@@ -107,7 +110,7 @@ sup update     # Download the latest release, verify its checksum, replace this 
 sup --version
 ```
 
-Once a day sup checks GitHub in the background and shows `sup vX.Y.Z available · sup update` in the footer. It never installs on its own. Set `SUP_NO_UPDATE_CHECK=1` to turn the check off. If you installed with `go install`, update with `go install github.com/superultrainc/sup@latest` instead.
+Once a day sup checks GitHub in the background and shows `sup vX.Y.Z available · sup update` in the footer. It never installs on its own. Set `SUP_NO_UPDATE_CHECK=1` to turn the check off. If you installed with `cargo install`, run that command again instead.
 
 Tab completion (zsh) suggests PRs from the last listing; `sup web <tab>` lists just that repo's PRs. `install.sh` sets it up; otherwise add this to `~/.zshrc` after `compinit`:
 ```bash
@@ -143,7 +146,7 @@ Repo, author/reviewer, status, and free text combine — each one narrows the li
 | `a` | Filter to your PRs |
 | `r` | Filter to your review requests |
 | `o` | Open PR in browser |
-| `O` | Open all PRs needing review in browser |
+| `O` | Open every listed PR in browser |
 | `c` | Copy PR link to clipboard |
 | `v` | Full PR view: conversation (description, checks, reviews, comments) and a syntax-highlighted diff with review threads inline |
 | `d` | Open the PR view on its diff (Files changed tab) |
@@ -201,3 +204,15 @@ PRs open instantly once cached. In the background, sup warms every listed PR (ne
 | `SUP_NO_UPDATE_CHECK` | Set to `1` to skip the daily update check | unset |
 
 Repos are automatically found in: `~/Development`, `~/dev`, `~/projects`, `~/code`, `~/src`, `~/repos`, `~/github`, `~/git`, `~`
+
+## Development
+
+| Path | What it is |
+|------|------------|
+| `core/` | GitHub client, cache, filters, diff parsing and highlighting, shared by both apps |
+| `tui/` | Terminal app (`sup`) |
+| `gpui/` | macOS desktop app |
+
+`make dev` runs the terminal app on sample data, `make test` and `make lint` check it, and `make install` puts it in `~/.local/bin`.
+
+Pushing a `v*` tag builds the terminal app for all four platforms and publishes the release once every archive and `checksums.txt` is attached. The desktop app is added with `gpui/scripts/release-macos.sh --publish`, before or after the tag.

@@ -8,6 +8,7 @@ mod conversation;
 mod demo;
 mod detail;
 mod diffview;
+mod editor;
 mod gallery;
 mod images;
 mod imgtable;

@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 use sup_core::github::ReviewerCandidate;
 use sup_core::model::{PR, PrDetail, login};
 
-use crate::ansi::{self, ellipsis};
+use crate::ansi::ellipsis;
 use crate::app::{App, clip};
+use crate::editor::Editor;
 use crate::picker::requested_ids;
 use crate::style::bold;
 use crate::term::Key;
@@ -20,9 +21,7 @@ pub struct CommentDialog {
     /// "comment" or "request-changes".
     pub action: &'static str,
     pub pr: PR,
-    buf: Vec<char>,
-    /// Cursor, as an index into `buf`.
-    pos: usize,
+    ed: Editor,
     people: Vec<ReviewerCandidate>,
     /// Completions for the @-word at the cursor.
     matches: Vec<ReviewerCandidate>,
@@ -35,12 +34,10 @@ fn is_login_char(c: char) -> bool {
 
 impl CommentDialog {
     pub fn new(action: &'static str, pr: PR, text: &str) -> CommentDialog {
-        let buf: Vec<char> = text.chars().collect();
         CommentDialog {
             action,
             pr,
-            pos: buf.len(),
-            buf,
+            ed: Editor::new(text),
             people: Vec::new(),
             matches: Vec::new(),
             pick: 0,
@@ -52,7 +49,7 @@ impl CommentDialog {
     }
 
     pub fn text(&self) -> String {
-        self.buf.iter().collect()
+        self.ed.text()
     }
 
     /// The PR's own participants first, then everyone else in the org.
@@ -96,16 +93,16 @@ impl CommentDialog {
 
     /// Where the login being typed after an @ starts, if the cursor is in one.
     fn mention_start(&self) -> Option<usize> {
-        let mut i = self.pos;
-        while i > 0 && is_login_char(self.buf[i - 1]) {
+        let mut i = self.ed.pos;
+        while i > 0 && is_login_char(self.ed.buf[i - 1]) {
             i -= 1;
         }
-        if i == 0 || self.buf[i - 1] != '@' {
+        if i == 0 || self.ed.buf[i - 1] != '@' {
             return None;
         }
         // "a@b" is an email, not a mention.
         if i >= 2 {
-            let before = self.buf[i - 2];
+            let before = self.ed.buf[i - 2];
             if !before.is_whitespace() && !"([{\"'".contains(before) {
                 return None;
             }
@@ -120,7 +117,7 @@ impl CommentDialog {
         let Some(start) = self.mention_start() else {
             return;
         };
-        let q = self.buf[start..self.pos]
+        let q = self.ed.buf[start..self.ed.pos]
             .iter()
             .collect::<String>()
             .to_lowercase();
@@ -145,152 +142,10 @@ impl CommentDialog {
         {
             let ins: Vec<char> = format!("{} ", c.id).chars().collect();
             let end = start + ins.len();
-            self.buf.splice(start..self.pos, ins);
-            self.pos = end;
+            self.ed.buf.splice(start..self.ed.pos, ins);
+            self.ed.pos = end;
         }
         self.matches.clear();
-    }
-
-    fn insert(&mut self, s: &str) {
-        let chars: Vec<char> = s.chars().collect();
-        let n = chars.len();
-        self.buf.splice(self.pos..self.pos, chars);
-        self.pos += n;
-    }
-
-    fn delete_back_to(&mut self, from: usize) {
-        self.buf.drain(from..self.pos);
-        self.pos = from;
-    }
-
-    fn line_start(&self, mut p: usize) -> usize {
-        while p > 0 && self.buf[p - 1] != '\n' {
-            p -= 1;
-        }
-        p
-    }
-
-    fn line_end(&self, mut p: usize) -> usize {
-        while p < self.buf.len() && self.buf[p] != '\n' {
-            p += 1;
-        }
-        p
-    }
-
-    fn word_left(&self) -> usize {
-        let mut p = self.pos;
-        while p > 0 && self.buf[p - 1].is_whitespace() {
-            p -= 1;
-        }
-        while p > 0 && !self.buf[p - 1].is_whitespace() {
-            p -= 1;
-        }
-        p
-    }
-
-    fn word_right(&self) -> usize {
-        let mut p = self.pos;
-        while p < self.buf.len() && self.buf[p].is_whitespace() {
-            p += 1;
-        }
-        while p < self.buf.len() && !self.buf[p].is_whitespace() {
-            p += 1;
-        }
-        p
-    }
-
-    /// Moves a line up or down, keeping the column.
-    fn move_line(&mut self, down: bool) {
-        let start = self.line_start(self.pos);
-        let col = self.pos - start;
-        self.pos = if down {
-            let end = self.line_end(self.pos);
-            if end == self.buf.len() {
-                end
-            } else {
-                (end + 1 + col).min(self.line_end(end + 1))
-            }
-        } else if start == 0 {
-            0
-        } else {
-            (self.line_start(start - 1) + col).min(start - 1)
-        };
-    }
-
-    fn edit(&mut self, key: &Key) {
-        match key.name.as_str() {
-            "enter" | "ctrl+j" => self.insert("\n"),
-            "backspace" | "ctrl+h" if self.pos > 0 => self.delete_back_to(self.pos - 1),
-            "delete" | "ctrl+d" if self.pos < self.buf.len() => {
-                self.buf.remove(self.pos);
-            }
-            "alt+backspace" | "ctrl+w" => self.delete_back_to(self.word_left()),
-            // cmd+backspace in most macOS terminals.
-            "ctrl+u" => self.delete_back_to(self.line_start(self.pos)),
-            "left" | "ctrl+b" => self.pos = self.pos.saturating_sub(1),
-            "right" | "ctrl+f" => self.pos = (self.pos + 1).min(self.buf.len()),
-            "alt+left" | "alt+b" => self.pos = self.word_left(),
-            "alt+right" | "alt+f" => self.pos = self.word_right(),
-            "home" | "ctrl+a" => self.pos = self.line_start(self.pos),
-            "end" | "ctrl+e" => self.pos = self.line_end(self.pos),
-            "up" => self.move_line(false),
-            "down" => self.move_line(true),
-            _ => {
-                if let Some(t) = &key.text {
-                    self.insert(&t.replace('\t', "    "));
-                }
-            }
-        }
-        self.complete();
-    }
-
-    /// The text wrapped to `width` with the cursor drawn as a block, and the
-    /// line the cursor is on.
-    fn lines(&self, width: usize) -> (Vec<String>, usize) {
-        let text = ui::text();
-        let block = |s: &str| format!("\x1b[7m{s}\x1b[0m");
-        let mut out = Vec::new();
-        let mut line = String::new();
-        let mut col = 0;
-        let mut cursor_line = 0;
-        // Measured per cluster so wide characters and joined emoji wrap correctly.
-        let all = self.text();
-        let mut at = 0;
-        for p in ansi::pieces(&all) {
-            let ansi::Piece::Text(g, w) = p else { continue };
-            let n = g.chars().count();
-            let here = (at..at + n).contains(&self.pos);
-            at += n;
-            if g == "\n" {
-                if here {
-                    cursor_line = out.len();
-                    line += &block(" ");
-                }
-                out.push(std::mem::take(&mut line));
-                col = 0;
-                continue;
-            }
-            if col + w > width {
-                out.push(std::mem::take(&mut line));
-                col = 0;
-            }
-            if here {
-                cursor_line = out.len();
-                line += &block(g);
-            } else {
-                text.push(&mut line, g);
-            }
-            col += w;
-        }
-        if self.pos == self.buf.len() {
-            if col >= width {
-                out.push(std::mem::take(&mut line));
-            }
-            cursor_line = out.len();
-            line += &block(" ");
-        }
-        out.push(line);
-        (out, cursor_line)
     }
 }
 
@@ -348,7 +203,10 @@ impl App {
                 self.comment = None;
                 self.submit_review(action, pr, body);
             }
-            _ => c.edit(&key),
+            _ => {
+                c.ed.edit(&key);
+                c.complete();
+            }
         }
     }
 
@@ -368,8 +226,8 @@ impl App {
             ui::muted().render(&ellipsis(&c.pr.title, width)),
             String::new(),
         ];
-        let (mut lines, at) = c.lines(width);
-        if c.buf.is_empty() {
+        let (mut lines, at) = c.ed.lines(width, true);
+        if c.ed.is_empty() {
             lines[0] += &ui::muted().render("Write a comment, @ to mention");
         }
         let top = (at + 1).saturating_sub(MAX_LINES);

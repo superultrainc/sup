@@ -136,6 +136,12 @@ extern "C" fn on_signal(_: libc::c_int) {
     KILLED.store(true, Ordering::Relaxed);
 }
 
+/// Whether stdin is still a live terminal.
+fn has_tty() -> bool {
+    // SAFETY: isatty only inspects the descriptor.
+    unsafe { libc::isatty(0) == 1 }
+}
+
 /// Reads input on its own thread until stopped, so nothing competes with a
 /// child process for stdin after the UI closes.
 pub struct Input {
@@ -151,13 +157,21 @@ impl Input {
             unsafe { libc::signal(sig, handler as libc::sighandler_t) };
         }
         let stop = Arc::new(AtomicBool::new(false));
+        // On its own thread: crossterm's read never returns once the terminal is gone.
+        let (stopped, quit) = (stop.clone(), tx.clone());
+        let was_tty = has_tty();
+        std::thread::spawn(move || {
+            while !stopped.load(Ordering::Relaxed) {
+                if KILLED.load(Ordering::Relaxed) || (was_tty && !has_tty()) {
+                    let _ = quit.send(Msg::Quit);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
         let stopped = stop.clone();
         let thread = std::thread::spawn(move || {
             while !stopped.load(Ordering::Relaxed) {
-                if KILLED.load(Ordering::Relaxed) {
-                    let _ = tx.send(Msg::Quit);
-                    return;
-                }
                 let msg = match crossterm::event::poll(Duration::from_millis(100)) {
                     Ok(false) => continue,
                     Ok(true) => crossterm::event::read().map(msg_from),
@@ -188,7 +202,11 @@ impl Input {
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
-            let _ = t.join();
+            // It ends within one 100 ms poll, or never if the terminal is gone.
+            let give_up = Instant::now() + Duration::from_millis(500);
+            while !t.is_finished() && Instant::now() < give_up {
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
         // The checkout and any last requests run after the UI; ctrl+c should end them.
         for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {

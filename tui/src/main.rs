@@ -27,6 +27,7 @@ mod update;
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -55,7 +56,7 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            say(&e.to_string());
             ExitCode::FAILURE
         }
     }
@@ -200,11 +201,16 @@ impl Ord for Timer {
     }
 }
 
+/// `eprintln!` panics if the terminal is gone, which would lose requests in flight.
+fn say(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
 /// Waits for reviews, merges and the like sent just before quitting, and says
 /// so if one failed. Ctrl+C skips the wait.
 fn finish_writes(app: &mut App, tx: &mpsc::Sender<Msg>, rx: &mpsc::Receiver<Msg>) {
     if app.writes > 0 {
-        println!("Finishing up on GitHub…");
+        say("Finishing up on GitHub…");
     }
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -220,14 +226,14 @@ fn finish_writes(app: &mut App, tx: &mpsc::Sender<Msg>, rx: &mpsc::Receiver<Msg>
         }
         let left = deadline.saturating_duration_since(Instant::now());
         let Ok(msg) = rx.recv_timeout(left) else {
-            eprintln!("Gave up waiting; check the PR on GitHub.");
+            say("Gave up waiting; check the PR on GitHub.");
             return;
         };
         let before = app.writes;
         app.status.clear();
         app.update(msg);
         if app.writes < before && app.status.starts_with("Error") {
-            eprintln!("{}", app.status);
+            say(&app.status);
         }
     }
 }

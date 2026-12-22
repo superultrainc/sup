@@ -3153,15 +3153,15 @@ fn render_inline_image(
                         .relative()
                         .cursor_pointer()
                         .w(px(disp_w))
-                        .h(px(disp_h))
+                        .max_w_full()
+                        .aspect_ratio(disp_w / disp_h)
                         .hover(|s| s.opacity(0.95))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_gallery_at(&url_owned, cx);
                         }))
                         .child(
                             img(loaded.render.clone())
-                                .w(px(disp_w))
-                                .h(px(disp_h))
+                                .size_full()
                                 .object_fit(ObjectFit::Contain),
                         )
                         .child(

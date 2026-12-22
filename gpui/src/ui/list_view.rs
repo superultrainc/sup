@@ -29,7 +29,7 @@ const COL_GAP: f32 = 16.0;
 
 #[derive(Clone, Copy)]
 struct ColumnVis {
-    /// Original AUTHOR column — stays continuously mounted in Preview on wide windows (>= 1320pt),
+    /// Original AUTHOR column — stays continuously mounted in Preview on wide lists,
     /// or fades gracefully via `fade_slot` on narrower windows so Title + diff stats stay readable.
     keep_author: bool,
     full_author: bool,
@@ -77,6 +77,69 @@ const COL_REVIEWER: f32 = 128.0;
 const COL_BRANCH: f32 = 176.0;
 const COL_SIZE: f32 = 98.0;
 
+const PREVIEW_MIN_W: f32 = 360.0;
+/// Below about 610 the +/- column is pushed out of the list.
+const PREVIEW_LIST_MIN_W: f32 = 640.0;
+
+/// Preview pane width: the dragged width if there is one, held between its limits.
+fn preview_width(win_w: f32, inner_w: f32, gap: f32, dragged: Option<f32>) -> f32 {
+    let default = (win_w * 0.42).clamp(420.0, 620.0).min(inner_w);
+    // The default stays reachable in windows too narrow for the list's minimum.
+    let max = (inner_w - gap - PREVIEW_LIST_MIN_W).max(default);
+    dragged.map_or(default, |w| w.clamp(PREVIEW_MIN_W, max))
+}
+
+struct PreviewDivider;
+
+/// gpui draws a view under the pointer during a drag; the divider needs none.
+struct NoDragImage;
+
+impl gpui::Render for NoDragImage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+/// Invisible strip over the gap between the list and the preview.
+fn render_preview_divider(preview_w: f32, is_glass: bool, cx: &mut Context<SupApp>) -> AnyElement {
+    let (strip_w, right) = if is_glass {
+        (14.0, 10.0 + preview_w - 2.0)
+    } else {
+        (9.0, preview_w - 5.0)
+    };
+    div()
+        .id("preview-divider")
+        .absolute()
+        .top(px(if is_glass { 28.0 } else { 0.0 }))
+        .bottom_0()
+        .right(px(right))
+        .w(px(strip_w))
+        .cursor_col_resize()
+        .block_mouse_except_scroll()
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, _| {
+                this.preview_grab = ev.position.x.as_f32() + preview_w;
+            }),
+        )
+        .on_drag(PreviewDivider, |_, _, _, cx| cx.new(|_| NoDragImage))
+        .on_drag_move(
+            cx.listener(|this, ev: &gpui::DragMoveEvent<PreviewDivider>, _, cx| {
+                this.preview_w = Some(this.preview_grab - ev.event.position.x.as_f32());
+                this.preview_w_unsaved = true;
+                cx.notify();
+            }),
+        )
+        .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+            if ev.click_count() == 2 {
+                this.preview_w = None;
+                this.save_preview_width();
+                cx.notify();
+            }
+        }))
+        .into_any_element()
+}
+
 pub fn render_list_screen(
     app: &mut SupApp,
     stage: f32,
@@ -88,16 +151,24 @@ pub fn render_list_screen(
     let win_w = window.viewport_size().width.as_f32();
     let outer_px = if is_glass { 10.0 } else { 0.0 };
     let inner_w = (win_w - outer_px * 2.0).max(460.0);
-    let preview_w = (win_w * 0.42).clamp(420.0, 620.0).min(inner_w);
+    let pane_gap = if is_glass { 10.0 } else { 0.0 };
+    let preview_w = preview_width(win_w, inner_w, pane_gap, app.preview_w);
+    if app.preview_w_unsaved {
+        // Keep what is on screen, so a drag past a limit doesn't come back in a bigger window.
+        app.preview_w = app.preview_w.map(|_| preview_w);
+        if !cx.has_active_drag() {
+            app.save_preview_width();
+        }
+    }
 
     let p1 = stage.clamp(0.0, 1.0);
     let p2 = (stage - 1.0).clamp(0.0, 1.0);
     let open_frac = (1.0 - p1).clamp(0.0, 1.0);
 
     // Keep +/- diff numbers continuously mounted across full-width <-> Preview (and AUTHOR too on
-    // wide windows >= 1320pt) while REVIEWER & BRANCH fade softly as their slots collapse.
+    // wide lists) while REVIEWER & BRANCH fade softly as their slots collapse.
     let cols = ColumnVis {
-        keep_author: win_w >= 1320.0,
+        keep_author: win_w - preview_w >= 765.0,
         full_author: win_w >= 860.0,
         full_reviewer: win_w >= 1020.0,
         full_branch: win_w >= 1480.0,
@@ -185,13 +256,13 @@ pub fn render_list_screen(
     };
 
     let gap_w = if is_glass {
-        10.0 * p1 * (1.0 - p2)
+        pane_gap * p1 * (1.0 - p2)
     } else {
         0.0
     };
     let right_w = preview_w * p1 + (inner_w - preview_w) * p2;
     let left_w = (inner_w - right_w - gap_w).max(0.0);
-    let preview_list_w = (inner_w - preview_w - if is_glass { 10.0 } else { 0.0 }).max(400.0);
+    let preview_list_w = (inner_w - preview_w - pane_gap).max(400.0);
 
     let left_col: AnyElement = if p2 <= 0.001 {
         div()
@@ -221,6 +292,7 @@ pub fn render_list_screen(
     };
 
     let mut body = div()
+        .relative()
         .flex_1()
         .min_h_0()
         .w_full()
@@ -375,6 +447,9 @@ pub fn render_list_screen(
                     }),
             );
         body = body.child(preview_col);
+        if app.preview_on && !is_sliding {
+            body = body.child(render_preview_divider(preview_w, is_glass, cx));
+        }
     }
 
     let bar_t = if detail_top_bar.is_some() {
@@ -2672,4 +2747,30 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
             card.into_any_element()
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod preview_width_tests {
+    use super::preview_width;
+
+    #[test]
+    fn dragged_width_stays_between_its_limits() {
+        // Default window, glass panes: 1360 wide, 1340 inside the margins.
+        let w = |dragged| preview_width(1360.0, 1340.0, 10.0, dragged);
+        assert!((w(None) - 571.2).abs() < 0.01);
+        assert_eq!(w(Some(500.0)), 500.0);
+        assert_eq!(w(Some(50.0)), 360.0);
+        assert_eq!(w(Some(-200.0)), 360.0);
+        assert_eq!(w(Some(5000.0)), 690.0);
+    }
+
+    #[test]
+    fn narrow_windows_keep_the_default_as_the_maximum() {
+        for win_w in [200.0, 480.0, 700.0, 900.0] {
+            let inner = f32::max(win_w - 20.0, 460.0);
+            let default = preview_width(win_w, inner, 10.0, None);
+            assert_eq!(preview_width(win_w, inner, 10.0, Some(5000.0)), default);
+            assert_eq!(preview_width(win_w, inner, 10.0, Some(0.0)), 360.0);
+        }
+    }
 }

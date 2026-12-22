@@ -49,7 +49,7 @@ cargo run --release --manifest-path gpui/Cargo.toml -- --demo
 
 - **Fast & lightweight**: Native Rust + GPUI Metal renderer (~10 MB `.app` bundle, instant cached PR opens, background PR warming, near-0% idle CPU).
 - **Liquid Glass & 34 themes**: Dark and light themes (`⌘,` or `⌘K` → Theme), Liquid Glass / Frosted / Opaque materials, configurable UI and code fonts, and a matching dynamic macOS app icon.
-- **Side-by-side preview & full PR view**: Press `Space` for an animated preview pane or `Enter` for the full PR view — Conversation (Markdown, GFM tables, inline images + lightbox), Files changed (split/unified syntax-highlighted diffs with word-level highlights, inline review threads, file tree, binary sizes), Commits, and Checks.
+- **Side-by-side preview & full PR view**: Press `Space` for an animated preview pane (drag its edge to resize, double-click to reset) or `Enter` for the full PR view — Conversation (Markdown, GFM tables, inline images + lightbox), Files changed (split/unified syntax-highlighted diffs with word-level highlights, inline review threads, file tree, binary sizes), Commits, and Checks.
 - **Full review actions**: Approve (`A`), request changes (`D`), comment (`M`), convert to draft / ready (`W`), close (`X`), merge (`m` or top-right split menu), manage reviewers (`r`), and click any PR title to copy it.
 - **Open GitHub PR links in Sup**: Install the bundled browser extension via `Help → Browser Extension…` (or `⌘K`) so `github.com/<owner>/<repo>/pull/<n>` links redirect straight to Sup via `sup://` before the page loads.
 - **Command Palette & Feedback**: Press `⌘K` for any action, `?` for searchable keyboard shortcuts, or click `Feedback` to file an issue directly in `superultrainc/sup`.

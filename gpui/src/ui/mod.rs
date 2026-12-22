@@ -169,6 +169,11 @@ pub struct SupApp {
     pub images_in_flight: usize,
     pub dropped_images: Vec<Arc<gpui::RenderImage>>,
     pub preview_on: bool,
+    /// Width the preview was dragged to; `None` follows the window.
+    pub preview_w: Option<f32>,
+    pub preview_w_unsaved: bool,
+    /// Pointer x plus preview width when the divider was grabbed; the sum holds while dragging.
+    pub preview_grab: f32,
     pub stage_progress: f32,
     pub stage_velocity: f32,
     pub stage_last_tick: Option<Instant>,
@@ -314,6 +319,9 @@ impl SupApp {
             images_in_flight: 0,
             dropped_images: Vec::new(),
             preview_on: cfg.initial_preview,
+            preview_w: load_preview_width(),
+            preview_w_unsaved: false,
+            preview_grab: 0.0,
             stage_progress: if cfg.initial_preview { 1.0 } else { 0.0 },
             stage_velocity: 0.0,
             stage_last_tick: None,
@@ -748,6 +756,15 @@ impl SupApp {
             self.ensure_preview_loaded(cx);
         }
         cx.notify();
+    }
+
+    pub fn save_preview_width(&mut self) {
+        self.preview_w_unsaved = false;
+        let path = preview_width_path();
+        let _ = match self.preview_w {
+            Some(w) => std::fs::write(path, format!("{w:.0}")),
+            None => std::fs::remove_file(path),
+        };
     }
 
     pub fn stage_target(&self) -> f32 {
@@ -5885,6 +5902,15 @@ impl Render for SupApp {
 
         root
     }
+}
+
+fn preview_width_path() -> std::path::PathBuf {
+    github::cache_dir().join("preview-width")
+}
+
+fn load_preview_width() -> Option<f32> {
+    let text = std::fs::read_to_string(preview_width_path()).ok()?;
+    text.trim().parse::<f32>().ok().filter(|w| w.is_finite())
 }
 
 fn demo_update_release() -> crate::updater::ReleaseInfo {

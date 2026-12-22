@@ -361,14 +361,18 @@ pub struct WorkflowName {
     pub name: String,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct WorkflowRun {
+    /// REST run id.
+    #[serde(deserialize_with = "null_as_default")]
+    pub database_id: i64,
     #[serde(deserialize_with = "null_as_default")]
     pub workflow: WorkflowName,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CheckSuite {
+    pub conclusion: Option<String>,
     pub workflow_run: Option<WorkflowRun>,
 }
 
@@ -488,6 +492,9 @@ pub struct Rollup {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct HeadCommitInfo {
+    /// Runs held for approval have no check runs yet, so only their suites report them.
+    #[serde(deserialize_with = "null_as_default")]
+    pub check_suites: Nodes<CheckSuite>,
     pub status_check_rollup: Option<Rollup>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -508,6 +515,8 @@ pub struct HeadCommits {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RepoMergeSettings {
+    #[serde(deserialize_with = "null_as_default")]
+    pub viewer_permission: String,
     #[serde(deserialize_with = "null_as_default")]
     pub merge_commit_allowed: bool,
     #[serde(deserialize_with = "null_as_default")]
@@ -627,6 +636,54 @@ impl PrDetail {
             .map(|r| r.contexts.nodes.as_slice())
             .unwrap_or(&[])
     }
+    /// Actions run ids on the head commit that the viewer can approve to run.
+    pub fn runs_awaiting_approval(&self) -> Vec<i64> {
+        let can_approve = matches!(
+            self.repository.viewer_permission.as_str(),
+            "WRITE" | "MAINTAIN" | "ADMIN"
+        );
+        if self.state != "OPEN" || !can_approve {
+            return Vec::new();
+        }
+        self.commits
+            .nodes
+            .last()
+            .map(|c| c.commit.check_suites.nodes.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .filter(|s| s.conclusion.as_deref() == Some("ACTION_REQUIRED"))
+            .filter_map(|s| s.workflow_run.as_ref())
+            .map(|r| r.database_id)
+            .filter(|&id| id > 0)
+            .collect()
+    }
+
+    /// Shows just-approved runs as queued checks until the next fetch brings their real jobs.
+    pub fn queue_approved_runs(&mut self) {
+        let Some(c) = self.commits.nodes.last_mut() else {
+            return;
+        };
+        let checks = &mut c
+            .commit
+            .status_check_rollup
+            .get_or_insert_default()
+            .contexts
+            .nodes;
+        for s in &mut c.commit.check_suites.nodes {
+            if s.conclusion.as_deref() == Some("ACTION_REQUIRED")
+                && let Some(run) = &s.workflow_run
+            {
+                checks.push(CheckContext {
+                    typename: "CheckRun".into(),
+                    name: run.workflow.name.clone(),
+                    status: Some("QUEUED".into()),
+                    ..Default::default()
+                });
+                s.conclusion = None;
+            }
+        }
+    }
+
     #[allow(dead_code)]
     pub fn rollup_state(&self) -> String {
         self.commits
@@ -640,4 +697,68 @@ impl PrDetail {
 
 pub fn login(a: &Option<Actor>) -> &str {
     a.as_ref().map(|a| a.login.as_str()).unwrap_or("ghost")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Trimmed from a real reply: the rollup lists only third-party checks while Actions waits.
+    fn waiting_detail(state: &str, permission: &str) -> PrDetail {
+        serde_json::from_value(serde_json::json!({
+            "state": state,
+            "repository": { "viewerPermission": permission },
+            "commits": { "nodes": [{ "commit": {
+                "statusCheckRollup": { "state": "SUCCESS", "contexts": { "nodes": [
+                    { "__typename": "CheckRun", "name": "DCO", "conclusion": "SUCCESS", "status": "COMPLETED" }
+                ] } },
+                "checkSuites": { "nodes": [
+                    { "conclusion": "SUCCESS", "workflowRun": { "databaseId": 1, "workflow": { "name": "Label" } } },
+                    { "conclusion": "ACTION_REQUIRED", "workflowRun": { "databaseId": 51107601153i64, "workflow": { "name": "Lint" } } },
+                    { "conclusion": "ACTION_REQUIRED", "workflowRun": { "databaseId": 51107601466i64, "workflow": { "name": "Test" } } },
+                    { "conclusion": "ACTION_REQUIRED", "workflowRun": null },
+                    { "conclusion": null, "workflowRun": { "databaseId": 2, "workflow": { "name": "Running" } } }
+                ] }
+            } }] }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn test_runs_awaiting_approval() {
+        let mut d = waiting_detail("OPEN", "WRITE");
+        assert_eq!(d.runs_awaiting_approval(), vec![51107601153, 51107601466]);
+        d.queue_approved_runs();
+        assert!(d.runs_awaiting_approval().is_empty());
+        let checks: Vec<_> = d
+            .checks()
+            .iter()
+            .map(|c| (c.display_name(), c.result()))
+            .collect();
+        assert_eq!(
+            checks,
+            [("DCO", "SUCCESS"), ("Lint", "QUEUED"), ("Test", "QUEUED")]
+                .map(|(n, r)| (n.to_string(), r.to_string()))
+        );
+    }
+
+    #[test]
+    fn test_runs_awaiting_approval_needs_open_pr_and_write_access() {
+        for p in ["READ", "TRIAGE", ""] {
+            assert!(
+                waiting_detail("OPEN", p)
+                    .runs_awaiting_approval()
+                    .is_empty()
+            );
+        }
+        for p in ["WRITE", "MAINTAIN", "ADMIN"] {
+            assert_eq!(waiting_detail("OPEN", p).runs_awaiting_approval().len(), 2);
+        }
+        assert!(
+            waiting_detail("MERGED", "ADMIN")
+                .runs_awaiting_approval()
+                .is_empty()
+        );
+        assert!(PrDetail::default().runs_awaiting_approval().is_empty());
+    }
 }

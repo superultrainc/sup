@@ -3,9 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sup_core::github::ReviewerCandidate;
-use sup_core::model::{
-    PR, PrDetail, RequestedReviewer, ReviewRequest, get_requested_reviewer_names, login,
-};
+use sup_core::model::{PR, PrDetail, RequestedReviewer, ReviewRequest, login};
 
 use crate::ansi::{ellipsis, fit, pad};
 use crate::app::App;
@@ -66,14 +64,8 @@ pub fn requested_names(pr: &PR, d: Option<&PrDetail>) -> Vec<String> {
 
 /// Pending review requests as candidate ids: a login, or "org/slug" for a team.
 pub fn requested_ids(pr: &PR, d: Option<&PrDetail>) -> BTreeSet<String> {
-    let Some(d) = d else {
-        return get_requested_reviewer_names(pr)
-            .split_whitespace()
-            .map(str::to_string)
-            .collect();
-    };
-    d.review_requests
-        .nodes
+    let requests = d.map_or(&pr.review_requests.nodes, |d| &d.review_requests.nodes);
+    requests
         .iter()
         .filter_map(|n| n.requested_reviewer.as_ref())
         .filter_map(|r| match (r.login.as_str(), r.slug.as_str()) {
@@ -209,9 +201,10 @@ impl ReviewerPicker {
         self.loading = false;
         self.stale = false;
         self.err = None;
-        if let Some(i) = at.and_then(|id| self.visible().iter().position(|c| c.id == id)) {
-            self.cursor = i;
-        }
+        let visible = self.visible();
+        self.cursor = at
+            .and_then(|id| visible.iter().position(|c| c.id == id))
+            .unwrap_or(self.cursor.min(visible.len().saturating_sub(1)));
     }
 }
 

@@ -432,6 +432,12 @@ impl Screen {
         }
         rows.resize(self.height, String::new());
         for (i, row) in rows.into_iter().enumerate() {
+            // GitHub text may hold a line break where one line is expected.
+            let row = if row.contains(['\n', '\r', '\t']) {
+                row.replace(['\n', '\r', '\t'], " ")
+            } else {
+                row
+            };
             let row = if ansi::width(&row) > self.width {
                 ansi::truncate(&row, self.width, "")
             } else {
@@ -519,5 +525,7 @@ mod tests {
         // Four rows in three: the first is dropped.
         let f = s.frame(vec!["a".into(), "b".into(), "c".into(), "d".into()]);
         assert!(!f.contains("Ha") && f.contains("\x1b[3;1Hd"));
+        let f = s.frame(vec!["a\r\nb".into()]);
+        assert!(f.contains("a  b") && !f.contains(['\r', '\n']));
     }
 }

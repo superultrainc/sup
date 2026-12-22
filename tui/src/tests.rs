@@ -1230,3 +1230,40 @@ fn the_picker_starts_from_cached_people() {
     s.shows("acme/web");
     s.hides("[ ] me ");
 }
+
+#[test]
+fn the_picker_knows_requested_teams_before_the_pr_loads() {
+    let asked = json!({"reviewRequests": {"nodes": [
+        {"requestedReviewer": {"name": "Core Platform", "slug": "core-platform"}},
+        {"requestedReviewer": {"login": "max"}},
+    ]}});
+    let ids = crate::picker::requested_ids(&row("web", "me", 1, asked), None);
+    assert_eq!(Vec::from_iter(ids), ["max", "superultrainc/core-platform"]);
+}
+
+#[test]
+fn a_shorter_list_of_people_keeps_the_cursor_on_someone() {
+    let pr = row("web", "me", 1, json!({}));
+    let (mut s, open) = cached_pr();
+    s.open_detail(open);
+    let people = ["ana", "ben", "max"].map(|n| person(n, "")).to_vec();
+    s.detail.as_mut().unwrap().picker = Some(ReviewerPicker::new(&pr, None, people));
+    s.press(&["down", "down"]);
+    let p = s.detail.as_mut().unwrap().picker.as_mut().unwrap();
+    p.set_candidates(vec![person("ana", "")], "me", &Default::default());
+    s.press(&["enter"]);
+    assert_eq!(s.status, "✓ Reviewers: requested ana");
+}
+
+#[test]
+fn the_merge_dialog_says_why_the_pr_did_not_load() {
+    let (mut s, _) = cached_pr();
+    let pr = row("web", "me", 77, json!({}));
+    s.merge = Some(MergeDialog::new(pr.clone()));
+    s.shows("Loading PR...");
+    s.update(Msg::Detail(Fetched {
+        key: pr.key(),
+        result: Err("no network".into()),
+    }));
+    s.shows("Error: no network");
+}

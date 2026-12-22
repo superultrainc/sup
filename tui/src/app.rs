@@ -922,6 +922,9 @@ impl App {
                         v.err = Some(err.clone());
                     }
                 }
+                if let Some(m) = self.merge.as_mut().filter(|m| m.pr.key() == f.key) {
+                    m.err = Some(err);
+                }
                 return;
             }
         };

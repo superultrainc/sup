@@ -29,6 +29,8 @@ pub struct MergeDialog {
     /// `None` until the user decides; then auto-merge follows whether merging is blocked.
     auto: Option<bool>,
     admin: bool,
+    /// Why the PR couldn't load.
+    pub err: Option<String>,
 }
 
 /// The repo's settings, narrowed by the base branch's rules, which GitHub enforces too.
@@ -113,6 +115,7 @@ impl MergeDialog {
             delete_branch: true,
             auto: None,
             admin: false,
+            err: None,
         }
     }
 
@@ -292,9 +295,9 @@ impl App {
             )),
             String::new(),
         ];
-        let err = self
-            .open_err(&m.pr)
-            .filter(|_| d.is_none())
+        let err = m
+            .err
+            .as_ref()
             .map(|e| ui::red().render(&ellipsis(&format!("Error: {e}"), width)));
         let Some(d) = d else {
             body.push(err.unwrap_or_else(|| {
@@ -382,12 +385,6 @@ impl App {
             ),
         });
         ui::dialog(&body, color, width)
-    }
-
-    /// The load error of the open view, if it shows `pr`.
-    fn open_err(&self, pr: &PR) -> Option<&str> {
-        let v = self.detail.as_ref().filter(|v| v.pr.same(pr))?;
-        v.err.as_deref()
     }
 }
 

@@ -728,13 +728,14 @@ fn state_pill(pr: &PR, d: Option<&PrDetail>) -> String {
 
 /// GitHub's five-square additions/deletions bar.
 fn diff_boxes(adds: i64, dels: i64) -> String {
+    let (adds, dels) = (adds.clamp(0, 1 << 40), dels.clamp(0, 1 << 40));
     let total = adds + dels;
-    if total <= 0 {
+    if total == 0 {
         return ui::muted().render("■■■■■");
     }
     let green = ((adds * 5 + total / 2) / total) as usize;
     fg(theme().add_bar).render(&"■".repeat(green))
-        + &fg(theme().del_bar).render(&"■".repeat(5 - green.min(5)))
+        + &fg(theme().del_bar).render(&"■".repeat(5 - green))
 }
 
 impl App {

@@ -1,0 +1,40 @@
+# .github/workflows/ci.yml
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # gpui only builds on macOS here.
+          - { os: ubuntu-24.04, packages: "-p sup-core -p sup" }
+          - { os: macos-15, packages: "--workspace" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy,rustfmt
+          rustup default stable
+
+      - run: cargo fmt --all --check
+
+      - run: cargo clippy --locked ${{ matrix.packages }} --all-targets -- -D warnings
+
+      - run: cargo test --locked ${{ matrix.packages }}
+
+  build:
+    uses: ./.github/workflows/build.yml

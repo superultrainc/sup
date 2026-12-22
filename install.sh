@@ -22,12 +22,12 @@ LATEST=$(curl -sSL "https://api.github.com/repos/$REPO/releases/latest" | grep '
 
 if [ -z "$LATEST" ]; then
     echo "Could not fetch latest release. Building from source..."
-    if ! command -v go &> /dev/null; then
-        echo "Go is required to build from source. Install Go or try again later."
+    if ! command -v cargo &> /dev/null; then
+        echo "Try again later, or install Rust (https://rustup.rs) and re-run to build from source."
         exit 1
     fi
-    go install "github.com/$REPO@latest"
-    INSTALL_DIR="$(go env GOPATH)/bin"
+    cargo install --git "https://github.com/$REPO" sup --locked
+    INSTALL_DIR="${CARGO_HOME:-$HOME/.cargo}/bin"
 else
     # Download and install
     URL="https://github.com/$REPO/releases/download/$LATEST/sup_${OS}_${ARCH}.tar.gz"

@@ -1,3 +1,5 @@
+# .github/workflows/release.yml
+# Invariant: a release is never Latest without the four CLI archives and checksums.txt, because installs poll Latest.
 name: Release
 
 on:
@@ -6,23 +8,115 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  # Runs before the build so gpui/scripts/release-macos.sh finds a release to upload into instead of publishing one.
+  hold:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.21"
+      - name: Keep the release out of Latest
+        run: |
+          set -euo pipefail
+          marker='<!-- sup-release-hold -->'
+          if ! info="$(gh release view "$TAG" --json isDraft,isPrerelease,assets,body 2>err.txt)"; then
+            grep -q 'release not found' err.txt || { cat err.txt >&2; exit 1; }
+            # Same notes goreleaser wrote.
+            prev="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+            {
+              echo "## Changelog"
+              git log --pretty='* %H %s' "${prev:+$prev..}$TAG"
+              echo
+              echo "$marker"
+            } > notes.md
+            gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes-file notes.md
+            exit 0
+          fi
 
-      - uses: goreleaser/goreleaser-action@v6
-        with:
-          version: latest
-          args: release --clean
+          [ "$(jq '.isDraft or .isPrerelease' <<<"$info")" = false ] || exit 0
+          complete="$(jq '[.assets[].name] as $have
+            | ["checksums.txt","sup_darwin_amd64.tar.gz","sup_darwin_arm64.tar.gz","sup_linux_amd64.tar.gz","sup_linux_arm64.tar.gz"]
+            | all(. as $n | $have | index($n))' <<<"$info")"
+          if [ "$complete" = true ]; then
+            echo "$TAG is already released with the CLI archives; not replacing them." >&2
+            exit 1
+          fi
+          # Prerelease, not draft: desktop downloads keep working and Latest moves back.
+          { jq -r .body <<<"$info"; echo; echo "$marker"; } > notes.md
+          gh release edit "$TAG" --prerelease --notes-file notes.md
+
+  # The binary reports the version without "v", as the goreleaser builds did.
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    needs: [hold, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Upload, verify, publish
+        run: |
+          set -euo pipefail
+          marker='<!-- sup-release-hold -->'
+          field() { gh release view "$TAG" --json "$1" --jq ".$1"; }
+
+          # release-macos.sh may have published this tag while we built.
+          if [ "$(field isDraft)" = false ] && [ "$(field isPrerelease)" = false ]; then
+            { field body; echo; echo "$marker"; } > notes.md
+            gh release edit "$TAG" --prerelease --notes-file notes.md
+          fi
+
+          gh release upload "$TAG" dist/sup_*.tar.gz --clobber
+          gh release upload "$TAG" dist/checksums.txt --clobber
+
+          have="$(field assets | jq -r '.[].name')"
+          for f in dist/*; do
+            grep -qxF "$(basename "$f")" <<<"$have" || { echo "missing asset $f" >&2; exit 1; }
+          done
+
+          body="$(field body)"
+          if grep -qF "$marker" <<<"$body"; then
+            grep -vF "$marker" <<<"$body" > notes.md || true
+            gh release edit "$TAG" --draft=false --prerelease=false --latest --notes-file notes.md
+          elif [ "$(field isDraft)" = true ]; then
+            gh release edit "$TAG" --draft=false
+          fi
+          # No marker and published: marked prerelease on purpose (release-macos.sh --prerelease).

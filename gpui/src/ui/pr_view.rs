@@ -4062,7 +4062,7 @@ fn render_pr_footer(
     let t = current_theme();
     let left = if let Some(status) = &app.action_status {
         let is_err = status.starts_with("Error");
-        let fg = if is_err { t.red_bright } else { t.green_bright };
+        let fg = if is_err { t.red_bright } else { t.blue };
         div()
             .flex()
             .items_center()

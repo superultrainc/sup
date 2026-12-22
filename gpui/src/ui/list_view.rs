@@ -2093,7 +2093,7 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
                 div()
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if is_err { t.red_bright } else { t.green_bright })
+                    .text_color(if is_err { t.red_bright } else { t.blue })
                     .child(status.clone()),
             );
     } else if app.refreshing {

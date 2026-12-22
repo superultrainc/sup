@@ -236,11 +236,8 @@ pub fn read_pr_disk_cache(key: &str) -> Option<LoadedDiskCache> {
         inner: BufReader::with_capacity(64 * 1024, file),
     };
     let de: DiskDetailOnly = serde_json::from_reader(reader).ok()?;
-    let raw = de
-        .detail
-        .as_ref()
-        .map(|rv| rv.get().as_bytes())
-        .unwrap_or(&[]);
+    // The reader drops raw control bytes; escaped ones (\u001b) need the full strip.
+    let raw = &strip_json_controls(de.detail.as_ref().map_or(b"", |rv| rv.get().as_bytes()))[..];
     let fp = if raw.is_empty() {
         0
     } else {
@@ -426,8 +423,13 @@ pub fn update_pr_disk_cache(
     }
 }
 
-/// Orders nearest PRs for background warm-up (capped to `MAX_WARM_PRS` nearest the cursor).
-pub fn build_warm_queue(all_prs: &[PR], filtered: &[PR], cursor: usize) -> VecDeque<PR> {
+/// Orders PRs for background warm-up, nearest the cursor first, keeping at most `limit`.
+pub fn build_warm_queue(
+    all_prs: &[PR],
+    filtered: &[PR],
+    cursor: usize,
+    limit: usize,
+) -> VecDeque<PR> {
     let pos: HashMap<String, usize> = filtered
         .iter()
         .enumerate()
@@ -440,7 +442,7 @@ pub fn build_warm_queue(all_prs: &[PR], filtered: &[PR], cursor: usize) -> VecDe
             .map(|&i| i.abs_diff(cursor))
             .unwrap_or(fallback)
     });
-    queue.truncate(MAX_WARM_PRS);
+    queue.truncate(limit);
     VecDeque::from(queue)
 }
 
@@ -502,7 +504,7 @@ mod tests {
             prs[3].clone(),
         ];
         // Cursor at index 2 (PR #3): order should be #3, then #2/#4, then #1, then filtered-out #5/#6
-        let q = build_warm_queue(&prs, &filtered, 2);
+        let q = build_warm_queue(&prs, &filtered, 2, MAX_WARM_PRS);
         let nums: Vec<i64> = q.iter().map(|p| p.number).collect();
         assert_eq!(nums[0], 3);
         assert!(nums[1..=2].contains(&2) && nums[1..=2].contains(&4));

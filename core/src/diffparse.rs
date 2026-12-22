@@ -376,10 +376,11 @@ fn parse_hunk_header(l: &str) -> Option<DiffHunk> {
 }
 
 fn parse_range(s: &str) -> (usize, usize) {
-    if let Some((start, count)) = s.split_once(',') {
-        (start.parse().unwrap_or(0), count.parse().unwrap_or(1))
-    } else {
-        (s.parse().unwrap_or(0), 1)
+    // u32, so adding to a made-up line number can't overflow.
+    let num = |s: &str, or| s.parse::<u32>().map_or(or, |n| n as usize);
+    match s.split_once(',') {
+        Some((start, count)) => (num(start, 0), num(count, 1)),
+        None => (num(s, 0), 1),
     }
 }
 

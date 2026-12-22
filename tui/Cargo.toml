@@ -1,0 +1,30 @@
+[package]
+name = "sup"
+version.workspace = true
+edition.workspace = true
+description = "Terminal app for your GitHub pull requests"
+license = "MIT"
+repository = "https://github.com/superultrainc/sup"
+
+[dependencies]
+# rustls, not native-tls: the Linux builds are static and can't link OpenSSL.
+sup-core = { path = "../core", features = ["rustls"] }
+anyhow.workspace = true
+base64 = "0.22"
+chrono.workspace = true
+crossterm = "0.29"
+flate2.workspace = true
+image.workspace = true
+libc = "0.2"
+pulldown-cmark = { version = "0.13", default-features = false }
+regex-lite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+ureq = { version = "2", default-features = false, features = ["tls", "native-certs", "gzip", "json"] }
+
+[dev-dependencies]
+tempfile = "3"

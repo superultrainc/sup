@@ -1,0 +1,237 @@
+//! `--demo`: the shared sample PRs, with actions that stick but never reach GitHub.
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+use chrono::{DateTime, TimeDelta, Utc};
+use serde_json::Value;
+use sup_core::demo::{DemoData, DemoEntry, load_demo};
+use sup_core::github::{PrStub, ReviewerCandidate};
+use sup_core::model::{Actor, PR, PrDetail, RowReview};
+
+use crate::picker;
+
+pub const USER: &str = "mchen-dev";
+pub const ORG: &str = "kestrel-labs";
+
+/// What the user did to each PR this session, by PR key.
+static ACTIONS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+
+type ReviewerChange = (Vec<String>, Vec<String>);
+static REVIEWERS: LazyLock<Mutex<HashMap<String, ReviewerChange>>> =
+    LazyLock::new(Default::default);
+
+/// The sample data moved up to now, so "2h ago" stays true.
+static DATA: LazyLock<Vec<DemoEntry>> = LazyLock::new(|| {
+    let data = source();
+    let shift = DateTime::parse_from_rfc3339(&data.now)
+        .map(|t| Utc::now() - t.with_timezone(&Utc))
+        .unwrap_or_default();
+    data.prs.iter().map(|e| shifted(e, shift)).collect()
+});
+
+#[cfg(debug_assertions)]
+fn source() -> DemoData {
+    // Lets parity checks feed another build's sample data through this UI.
+    if let Ok(path) = std::env::var("SUP_DEMO_DATA") {
+        let json = std::fs::read_to_string(&path).expect("SUP_DEMO_DATA is readable");
+        return serde_json::from_str(&json).expect("SUP_DEMO_DATA is demo JSON");
+    }
+    load_demo().clone()
+}
+
+#[cfg(not(debug_assertions))]
+fn source() -> DemoData {
+    load_demo().clone()
+}
+
+fn shift_times(v: &mut Value, by: TimeDelta) {
+    match v {
+        Value::Object(m) => {
+            for (k, v) in m {
+                match v {
+                    Value::String(s) if k.ends_with("At") || k.ends_with("Date") => {
+                        if let Ok(t) = DateTime::parse_from_rfc3339(s) {
+                            *s = (t.with_timezone(&Utc) + by).to_rfc3339();
+                        }
+                    }
+                    v => shift_times(v, by),
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|v| shift_times(v, by)),
+        _ => {}
+    }
+}
+
+fn shifted(e: &DemoEntry, by: TimeDelta) -> DemoEntry {
+    fn go<T: serde::Serialize + serde::de::DeserializeOwned + Clone>(v: &T, by: TimeDelta) -> T {
+        let Ok(mut json) = serde_json::to_value(v) else {
+            return v.clone();
+        };
+        shift_times(&mut json, by);
+        serde_json::from_value(json).unwrap_or_else(|_| v.clone())
+    }
+    DemoEntry {
+        pr: go(&e.pr, by),
+        detail: go(&e.detail, by),
+        patch: e.patch.clone(),
+    }
+}
+
+pub fn record(pr: &PR, action: &str) {
+    ACTIONS.lock().unwrap().insert(pr.key(), action.to_string());
+}
+
+/// Adds to the reviewers requested and removed on a PR.
+pub fn record_reviewers(pr: &PR, add: &[String], remove: &[String]) {
+    let mut map = REVIEWERS.lock().unwrap();
+    let (added, removed) = map.entry(pr.key()).or_default();
+    added.retain(|id| !remove.contains(id));
+    removed.retain(|id| !add.contains(id));
+    added.extend_from_slice(add);
+    removed.extend_from_slice(remove);
+}
+
+fn reviewer_changes(key: &str) -> ReviewerChange {
+    REVIEWERS
+        .lock()
+        .unwrap()
+        .get(key)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn action(key: &str) -> String {
+    ACTIONS
+        .lock()
+        .unwrap()
+        .get(key)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn gone(pr: &PR) -> bool {
+    matches!(action(&pr.key()).as_str(), "merged" | "closed")
+}
+
+fn find(pr: &PR) -> Option<&'static DemoEntry> {
+    DATA.iter().find(|e| e.pr.same(pr))
+}
+
+/// Applies what was done to a PR earlier in the session to its list row.
+fn acted(mut pr: PR) -> PR {
+    let action = action(&pr.key());
+    match action.as_str() {
+        "approve" | "request-changes" => {
+            let state = if action == "approve" {
+                "APPROVED"
+            } else {
+                "CHANGES_REQUESTED"
+            };
+            pr.review_decision = Some(state.to_string());
+            pr.is_draft = false;
+            pr.review_requests = Default::default();
+            pr.reviews.nodes = vec![RowReview {
+                author: Some(Actor { login: USER.into() }),
+                state: state.to_string(),
+            }];
+        }
+        "draft" => pr.is_draft = true,
+        "ready" => pr.is_draft = false,
+        "auto" => pr.auto_merge_request = Some(serde_json::json!({})),
+        _ => {}
+    }
+    let (add, remove) = reviewer_changes(&pr.key());
+    picker::change_row_reviewers(&mut pr, &add, &remove);
+    pr
+}
+
+/// Every open sample PR, as discovery would list it.
+pub fn stubs() -> Vec<PrStub> {
+    DATA.iter()
+        .filter(|e| !gone(&e.pr))
+        .map(|e| PrStub {
+            number: e.pr.number,
+            updated_at: e.pr.updated_at,
+            head_ref_oid: e.pr.head_ref_oid.clone(),
+            title: e.pr.title.clone(),
+            head_ref_name: e.pr.head_ref_name.clone(),
+            is_draft: e.pr.is_draft,
+            author: e.pr.author.clone(),
+            repository: e.pr.repository.clone(),
+        })
+        .collect()
+}
+
+pub fn rows(prs: &[PR]) -> Vec<PR> {
+    prs.iter()
+        .filter_map(find)
+        .map(|e| acted(e.pr.clone()))
+        .collect()
+}
+
+pub fn detail(pr: &PR) -> Option<PrDetail> {
+    let mut d = find(pr)?.detail.clone();
+    let row = acted(find(pr)?.pr.clone());
+    d.is_draft = row.is_draft;
+    let (add, remove) = reviewer_changes(&pr.key());
+    picker::change_detail_reviewers(&mut d, &add, &remove);
+    match action(&pr.key()).as_str() {
+        "merged" => d.state = "MERGED".into(),
+        "closed" => d.state = "CLOSED".into(),
+        "approve" | "request-changes" => {
+            d.review_decision = row.review_decision.clone();
+            d.reviews.nodes.push(
+                serde_json::from_value(serde_json::json!({
+                    "author": {"login": USER},
+                    "state": row.review_decision,
+                    "body": "",
+                    "submittedAt": Utc::now(),
+                }))
+                .ok()?,
+            );
+        }
+        _ => {}
+    }
+    Some(d)
+}
+
+pub fn patch(pr: &PR) -> String {
+    find(pr).map(|e| e.patch.clone()).unwrap_or_default()
+}
+
+pub fn people() -> Vec<ReviewerCandidate> {
+    let person = |id: &str, name: &str| ReviewerCandidate {
+        id: id.into(),
+        name: name.into(),
+        team: id.contains('/'),
+        suggested: id == "aparker",
+    };
+    vec![
+        person("aparker", "Alex Parker"),
+        person("tnguyen-eng", "Thanh Nguyen"),
+        person("dwalsh", "Declan Walsh"),
+        person("elena-k", "Elena Kovaleva"),
+        person("kestrel-labs/core-audio", "Core Audio"),
+        person("kestrel-labs/infra", "Infra"),
+    ]
+}
+
+#[cfg(test)]
+pub fn reset() {
+    ACTIONS.lock().unwrap().clear();
+    REVIEWERS.lock().unwrap().clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_times_are_recent() {
+        let newest = DATA.iter().filter_map(|e| e.pr.updated_at).max().unwrap();
+        let age = Utc::now() - newest;
+        assert!(age < TimeDelta::days(1) && age > TimeDelta::zero(), "{age}");
+    }
+}

@@ -330,12 +330,10 @@ impl FilterState {
         {
             parts.push(STATUS_FILTERS[i].to_string());
         }
-        if !self.filter_text.is_empty()
-            && index_of_status(&self.filter_text.to_lowercase()).is_none()
-            && !self.filter_text.starts_with('#')
+        if self.filter_text.starts_with('#')
+            || (!self.filter_text.is_empty()
+                && index_of_status(&self.filter_text.to_lowercase()).is_none())
         {
-            parts.push(self.filter_text.clone());
-        } else if self.filter_text.starts_with('#') {
             parts.push(self.filter_text.clone());
         }
         parts

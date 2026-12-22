@@ -734,7 +734,7 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
                     .child(status_lbl)
                     .into_any_element()
             } else {
-                let cleaned = clean_chip_label(&raw);
+                let cleaned = clean_chip_label(raw);
                 let (prefix, rest) = if let Some(r) = cleaned.strip_prefix('#') {
                     (Some("#"), r.to_string())
                 } else if let Some(r) = cleaned.strip_prefix('@') {

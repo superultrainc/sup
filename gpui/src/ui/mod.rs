@@ -2976,7 +2976,7 @@ impl SupApp {
                 cx.notify();
             });
 
-            need_fetch.sort_by(|a, b| b.number.cmp(&a.number));
+            need_fetch.sort_by_key(|pr| std::cmp::Reverse(pr.number));
 
             for chunk in need_fetch.chunks(PR_REFRESH_BATCH) {
                 let batch_vec = chunk.to_vec();
@@ -3053,11 +3053,10 @@ impl SupApp {
                         g.index = (g.index + 1) % g.images.len();
                     }
                 }
-                "left" | "h" => {
-                    if !g.images.is_empty() {
+                "left" | "h"
+                    if !g.images.is_empty() => {
                         g.index = (g.index + g.images.len() - 1) % g.images.len();
                     }
-                }
                 _ => {}
             }
             cx.notify();

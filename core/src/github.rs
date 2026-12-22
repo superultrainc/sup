@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -453,8 +453,8 @@ pub fn strip_json_controls(b: &[u8]) -> Vec<u8> {
     while i < b.len() {
         let c = b[i];
         if c == b'\\' && i + 1 < b.len() {
-            if b[i + 1] == b'u' && i + 6 <= b.len() {
-                if let Ok(hex_str) = std::str::from_utf8(&b[i + 2..i + 6])
+            if b[i + 1] == b'u' && i + 6 <= b.len()
+                && let Ok(hex_str) = std::str::from_utf8(&b[i + 2..i + 6])
                     && let Ok(v) = u32::from_str_radix(hex_str, 16)
                     && let Some(ch) = char::from_u32(v)
                     && is_control(ch)
@@ -462,7 +462,6 @@ pub fn strip_json_controls(b: &[u8]) -> Vec<u8> {
                     i += 6;
                     continue;
                 }
-            }
             out.push(c);
             out.push(b[i + 1]);
             i += 2;
@@ -1378,7 +1377,7 @@ fn gh_merge(
 pub fn delete_branch(pr: &PR, branch: &str) -> Result<()> {
     let encoded: String = branch
         .split('/')
-        .map(|seg| urlencoding(seg))
+        .map(urlencoding)
         .collect::<Vec<_>>()
         .join("/");
     let res = github_rest(
@@ -1802,7 +1801,7 @@ pub fn checkout_pr(pr: &PR) -> Result<PathBuf> {
         .current_dir(&repo_path)
         .output()
     {
-        Ok(out) if out.status.success() => return Ok(repo_path),
+        Ok(out) if out.status.success() => Ok(repo_path),
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
             bail!(
@@ -1847,7 +1846,7 @@ pub fn checkout_pr(pr: &PR) -> Result<PathBuf> {
 }
 
 /// Writes checkout path to `SUP_SELECTION_FILE` (without following symlinks) if configured.
-pub fn write_selection_if_env(dir: &PathBuf) {
+pub fn write_selection_if_env(dir: &Path) {
     let Ok(path) = std::env::var("SUP_SELECTION_FILE") else {
         return;
     };

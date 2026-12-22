@@ -34,3 +34,10 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppearance", "NSApplication", "NSColor", "NSDockTile", "NSGraphics", "NSImage", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSGeometry", "NSString", "NSURL"] }
 raw-window-handle = "0.6"
+
+# Judgement-call lints the existing UI code trips; fixing them would only churn it.
+[lints.clippy]
+if_same_then_else = "allow"
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"

@@ -236,7 +236,7 @@ fn main() {
                         window.activate_window();
                     });
                 }
-                let _ = cx.update(|_| {
+                cx.update(|_| {
                     macos_app::sync_native_window_materials();
                 });
             }

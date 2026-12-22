@@ -126,7 +126,7 @@ fn find_subview_by_id(
     use objc2_foundation::NSString;
 
     parent.subviews().iter().find(|v| {
-        let cur: Option<Retained<NSString>> = unsafe { msg_send![&*v, identifier] };
+        let cur: Option<Retained<NSString>> = unsafe { msg_send![v, identifier] };
         cur.is_some_and(|s| s.to_string() == id)
     })
 }
@@ -628,11 +628,10 @@ pub fn update_native_pane_glass(
                 }
             }
         }
-        if active_count <= 1 && slot == 0 {
-            if let Some(other) = find_subview_by_id(&content_view, PANE_HOST_IDS[1]) {
+        if active_count <= 1 && slot == 0
+            && let Some(other) = find_subview_by_id(&content_view, PANE_HOST_IDS[1]) {
                 other.setHidden(true);
             }
-        }
         if let Some(cat) = cat_cls {
             let _: () = msg_send![cat, commit];
         }
@@ -731,7 +730,7 @@ pub fn dispatch_open_github_links(links: Vec<GithubLink>) -> bool {
         return false;
     };
 
-    let _ = async_cx.update(move |cx| {
+    async_cx.update(move |cx| {
         cx.activate(true);
         if let Some(handle) = primary_window {
             let links_clone = links.clone();

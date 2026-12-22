@@ -52,11 +52,11 @@ const P_FACTOR: f32 = 1.528_664_8;
 // expressed as `(along_incoming_edge, along_outgoing_edge)` measured from the corner vertex.
 const C1_A: (f32, f32) = (1.088_493_2, 0.0);
 const C1_B: (f32, f32) = (0.868_406_9, 0.0);
-const END_1: (f32, f32) = (0.631_494_0, 0.074_911_76);
+const END_1: (f32, f32) = (0.631_494, 0.074_911_76);
 
 const C2_A: (f32, f32) = (0.372_823_9, 0.169_060_13);
 const C2_B: (f32, f32) = (0.169_060_13, 0.372_823_9);
-const END_2: (f32, f32) = (0.074_911_76, 0.631_494_0);
+const END_2: (f32, f32) = (0.074_911_76, 0.631_494);
 
 const C3_A: (f32, f32) = (0.0, 0.868_406_9);
 const C3_B: (f32, f32) = (0.0, 1.088_493_2);

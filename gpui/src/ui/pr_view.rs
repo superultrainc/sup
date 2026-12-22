@@ -2237,7 +2237,7 @@ fn render_merge_box(d: &PrDetail) -> AnyElement {
 
             let checks = d.checks();
             if !checks.is_empty() {
-                let (passed, failed, pending) = count_checks(&checks);
+                let (passed, failed, pending) = count_checks(checks);
                 if failed > 0 {
                     rows.push(StatusRow {
                         ok: -1,

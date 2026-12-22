@@ -317,8 +317,7 @@ fn convert_html_tables(s: &str) -> String {
                     let raw_cell = cell_cap.get(3).map(|m| m.as_str()).unwrap_or("");
                     let with_br = html_br_re().replace_all(raw_cell, "\u{2028}");
                     let flat = with_br
-                        .replace('\r', " ")
-                        .replace('\n', " ")
+                        .replace(['\r', '\n'], " ")
                         .replace('|', "\\|");
                     cells.push((flat.trim().to_string(), align));
                 }
@@ -671,7 +670,7 @@ fn split_table_row(line: &str) -> Vec<String> {
                 break;
             }
         }
-        if backslashes % 2 == 0 {
+        if backslashes.is_multiple_of(2) {
             s = &s[..s.len() - 1];
         }
     }

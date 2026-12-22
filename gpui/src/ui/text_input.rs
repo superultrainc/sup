@@ -584,11 +584,9 @@ impl TextInputState {
             && let Some(ch) = key_char
             && !ch.is_empty()
             && !ch.chars().any(|c| c.is_control())
-        {
-            if self.insert_str(ch) {
+            && self.insert_str(ch) {
                 return KeyOutcome::Changed;
             }
-        }
 
         KeyOutcome::NotHandled
     }

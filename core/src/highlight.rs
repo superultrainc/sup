@@ -1131,8 +1131,8 @@ fn highlight_yaml_toml_line(line: &str, lang: Lang, pal: Palette) -> Box<[Highli
         sb.push(line, indent, line.len(), TokKind::Comment);
         return sb.finish();
     }
-    if lang == Lang::Toml && trimmed.starts_with('[') {
-        if let Some(rel) = trimmed.find(']') {
+    if lang == Lang::Toml && trimmed.starts_with('[')
+        && let Some(rel) = trimmed.find(']') {
             sb.push(line, indent, indent + rel + 1, TokKind::Keyword);
             let rest_start = indent + rel + 1;
             if let Some(hash) = line[rest_start..].find('#') {
@@ -1140,7 +1140,6 @@ fn highlight_yaml_toml_line(line: &str, lang: Lang, pal: Palette) -> Box<[Highli
             }
             return sb.finish();
         }
-    }
 
     let mut i = indent;
     if lang == Lang::Yaml && b.get(i) == Some(&b'-') && b.get(i + 1) == Some(&b' ') {

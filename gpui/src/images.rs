@@ -113,7 +113,7 @@ fn decode_svg_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
     );
     // tiny_skia outputs premultiplied RGBA; convert to straight BGRA for GPUI's Metal atlas.
     let mut bgra = pixmap.take();
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a == 0 {
             px[0] = 0;
@@ -167,7 +167,7 @@ pub fn decode_to_render_image(bytes: &[u8]) -> Result<LoadedImage> {
     let (dec_w, dec_h) = rgba.dimensions();
     let pixel_bytes = (dec_w as usize) * (dec_h as usize) * 4;
     // GPUI's Metal atlas expects BGRA pixels.
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     let frames = SmallVec::from_elem(Frame::new(rgba), 1);

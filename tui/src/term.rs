@@ -190,6 +190,11 @@ impl Input {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        // The checkout and any last requests run after the UI; ctrl+c should end them.
+        for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+            // SAFETY: restores the default action.
+            unsafe { libc::signal(sig, libc::SIG_DFL) };
+        }
     }
 }
 
@@ -220,7 +225,7 @@ pub fn query_caps(env: impl Fn(&str) -> String) -> Caps {
     let mut caps = parse_caps(&reply, &env("COLORFGBG"));
     if caps.cell_px == (0, 0) {
         caps.cell_px = match terminal::window_size() {
-            Ok(s) if s.width > 0 && s.height > 0 && s.columns > 0 && s.rows > 0 => {
+            Ok(s) if s.columns > 0 && s.width >= s.columns && s.rows > 0 && s.height >= s.rows => {
                 ((s.width / s.columns) as u32, (s.height / s.rows) as u32)
             }
             _ => (10, 20),
@@ -290,6 +295,12 @@ fn has_da1(buf: &str) -> bool {
 /// Writes `query` and reads until the device attributes reply or `timeout`.
 fn ask(query: &str, timeout: Duration) -> io::Result<String> {
     terminal::enable_raw_mode()?;
+    let reply = read_reply(query, timeout);
+    terminal::disable_raw_mode()?;
+    reply
+}
+
+fn read_reply(query: &str, timeout: Duration) -> io::Result<String> {
     let mut out = io::stdout();
     out.write_all(query.as_bytes())?;
     out.flush()?;
@@ -318,7 +329,6 @@ fn ask(query: &str, timeout: Duration) -> io::Result<String> {
         }
         buf.extend_from_slice(&tmp[..r as usize]);
     }
-    terminal::disable_raw_mode()?;
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
@@ -328,7 +338,7 @@ const LEAVE: &str = "\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[0m\x1b[?25
 static GRAPHEMES: AtomicBool = AtomicBool::new(false);
 
 /// Puts the terminal back; also runs from the panic hook, so it must be safe to call twice.
-pub fn restore() {
+fn restore() {
     let mut out = io::stdout();
     if let Some(seq) = crate::kitty::free_all_sequence() {
         let _ = out.write_all(seq.as_bytes());
@@ -348,6 +358,12 @@ pub struct Screen {
     height: usize,
 }
 
+impl Drop for Screen {
+    fn drop(&mut self) {
+        restore();
+    }
+}
+
 impl Screen {
     pub fn open(caps: &Caps) -> io::Result<Screen> {
         terminal::enable_raw_mode()?;
@@ -360,6 +376,12 @@ impl Screen {
                 std::process::exit(101);
             }
         }));
+        // Made first, so its drop restores the terminal if a step below fails.
+        let mut screen = Screen {
+            shown: Vec::new(),
+            width: 0,
+            height: 0,
+        };
         let mut out = io::stdout();
         out.write_all(ENTER.as_bytes())?;
         if caps.grapheme_mode {
@@ -368,11 +390,8 @@ impl Screen {
         }
         out.flush()?;
         let (w, h) = terminal::size()?;
-        Ok(Screen {
-            shown: Vec::new(),
-            width: w as usize,
-            height: h as usize,
-        })
+        screen.resize(w as usize, h as usize);
+        Ok(screen)
     }
 
     pub fn size(&self) -> (usize, usize) {

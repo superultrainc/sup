@@ -33,7 +33,11 @@ const WARM_CONCURRENCY: usize = 6;
 pub type Res<T> = Result<T, String>;
 
 pub fn text_err<T>(r: anyhow::Result<T>) -> Res<T> {
-    r.map_err(|e| format!("{e:#}"))
+    // `gh` and curl-style errors can carry newlines or escapes; a status is one plain line.
+    r.map_err(|e| {
+        let text = github::strip_controls(&format!("{e:#}"));
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    })
 }
 
 /// A write that finished: what it was, for the status line and the list.
@@ -113,7 +117,7 @@ pub enum Msg {
     UpdateAvailable(String),
     Sort(usize),
     RepoJump(Option<usize>),
-    Checkout,
+    Checkout(PR),
 }
 
 // Only a few exist at a time, so their size doesn't matter.
@@ -121,6 +125,8 @@ pub enum Msg {
 pub enum Cmd {
     /// Runs on its own thread.
     Task(Box<dyn FnOnce() -> Option<Msg> + Send>),
+    /// The same, for changes on GitHub: quitting waits for these.
+    Write(Box<dyn FnOnce() -> Msg + Send>),
     After(Duration, Msg),
 }
 
@@ -231,6 +237,8 @@ pub struct App {
     save_scheduled: bool,
 
     pub cmds: Vec<Cmd>,
+    /// Writes to GitHub still running; quitting waits for them.
+    pub writes: usize,
 }
 
 impl App {
@@ -282,6 +290,7 @@ impl App {
             prs_dirty: false,
             save_scheduled: false,
             cmds: Vec::new(),
+            writes: 0,
         };
         if !app.demo
             && let Some(cached) = cache::load_cached_prs()
@@ -320,14 +329,15 @@ impl App {
                 if !login.is_empty() {
                     user = login;
                 }
+                // Always the real orgs, so one `SUP_ORG=x sup` doesn't change the next run.
+                cache::save_cached_meta(&MetaCache {
+                    orgs: fetched.clone(),
+                    current_user: user.clone(),
+                });
                 if !keep_orgs && !fetched.is_empty() {
                     orgs = fetched;
                 }
             }
-            cache::save_cached_meta(&MetaCache {
-                orgs: orgs.clone(),
-                current_user: user.clone(),
-            });
             Some(Msg::Meta(orgs, user))
         });
         self.task(|| update::check_for_update().map(Msg::UpdateAvailable));
@@ -335,6 +345,12 @@ impl App {
 
     pub fn task(&mut self, f: impl FnOnce() -> Option<Msg> + Send + 'static) {
         self.cmds.push(Cmd::Task(Box::new(f)));
+    }
+
+    /// A task that changes something on GitHub.
+    pub fn write(&mut self, f: impl FnOnce() -> Msg + Send + 'static) {
+        self.writes += 1;
+        self.cmds.push(Cmd::Write(Box::new(f)));
     }
 
     pub fn after(&mut self, d: Duration, msg: Msg) {
@@ -355,6 +371,12 @@ impl App {
     /// Handles one message, then brings every visible view up to date.
     pub fn update(&mut self, msg: Msg) {
         kitty::begin_frame();
+        if matches!(
+            msg,
+            Msg::Reviewed(..) | Msg::Done(..) | Msg::ReviewersSaved(..) | Msg::BranchDeleted(_)
+        ) {
+            self.writes = self.writes.saturating_sub(1);
+        }
         self.handle(msg);
         let height = self.height;
         // Freed images leave placeholders pointing at nothing; render those views again.
@@ -434,8 +456,9 @@ impl App {
             }
             Msg::Hover(seq, pr) => self.handle_hover(seq, pr),
             Msg::Meta(orgs, user) => {
-                if !orgs.is_empty() {
+                if !orgs.is_empty() && orgs != self.orgs {
                     self.orgs = orgs;
+                    self.start_refresh();
                 }
                 if !user.is_empty() {
                     self.current_user = user;
@@ -488,9 +511,9 @@ impl App {
                 self.filter.repo_filter_index = i;
                 self.apply_filter();
             }
-            Msg::Checkout => {
-                self.checkout = self.current_pr().cloned();
-                self.quitting = self.checkout.is_some();
+            Msg::Checkout(pr) => {
+                self.checkout = Some(pr);
+                self.quitting = true;
             }
         }
     }
@@ -505,7 +528,7 @@ impl App {
         self.loading
             || self.refreshing
             || view_busy
-            || self.preview.as_ref().is_some_and(|v| v.detail.is_none())
+            || self.preview.as_ref().is_some_and(|v| v.loading)
             || (self.merge.is_some() && self.merge_detail().is_none())
             || !self.merging.is_empty()
     }
@@ -713,10 +736,16 @@ impl App {
     }
 
     fn handle_rows(&mut self, id: Option<u64>, result: Res<Vec<PR>>) {
+        let failed = result.as_ref().err().cloned();
         if let Ok(rows) = result {
             self.apply_rows(rows);
         }
         if id == Some(self.refresh_id) {
+            if let Some(e) = failed {
+                // Unfilled rows stay marked, so the next refresh asks for them again.
+                self.discover_failed = true;
+                self.status = format!("Error: {e}");
+            }
             self.loading = false;
             self.pending_rows = self.pending_rows.saturating_sub(1);
             self.maybe_finish_refresh();
@@ -735,6 +764,16 @@ impl App {
             return;
         }
         self.last_refresh = Some(Instant::now());
+        // Closed PRs don't need their diffs in memory any more.
+        let open = self.detail.as_ref().map(|v| v.pr.key());
+        let listed: std::collections::HashSet<String> = self.prs.iter().map(PR::key).collect();
+        self.cache.retain(|key, e| {
+            e.detail_pending
+                || e.patch_pending
+                || e.parsing
+                || listed.contains(key)
+                || open.as_ref() == Some(key)
+        });
         self.enqueue_warm();
         self.mark_dirty();
     }
@@ -877,9 +916,11 @@ impl App {
         let data = match f.result {
             Ok(d) => d,
             Err(err) => {
-                if let Some(v) = self.open_view(&f.key) {
-                    v.loading = false;
-                    v.err = Some(err);
+                for v in [&mut self.detail, &mut self.preview].into_iter().flatten() {
+                    if v.pr.key() == f.key {
+                        v.loading = false;
+                        v.err = Some(err.clone());
+                    }
                 }
                 return;
             }
@@ -1048,10 +1089,15 @@ impl App {
             self.handle_patch(f);
         }
         if let Some(v) = self.open_view(&key) {
-            // The view may have opened mid-warm and be waiting on these.
-            v.loading = false;
-            if v.diff.is_none() && v.diff_err.is_none() {
-                self.ensure_parsed(&key);
+            // The view may have opened or been refreshed mid-warm and be waiting on these.
+            let pr = v.pr.clone();
+            self.ensure_parsed(&key);
+            self.fetch_missing(&pr);
+            let e = self.entry(&key);
+            let (detail, diff) = (e.detail_pending, e.patch_pending || e.parsing);
+            if let Some(v) = self.open_view(&key) {
+                v.loading = detail;
+                v.diff_loading = diff;
             }
         }
         self.pump_warm();
@@ -1068,14 +1114,14 @@ impl App {
         };
         self.status = format!("✓ {verb} PR #{}", pr.number);
         let demo = self.demo;
-        self.task(move || {
+        self.write(move || {
             let r = if demo {
                 demo::record(&pr, action);
                 Ok(())
             } else {
                 text_err(github::submit_review(action, &pr, &body))
             };
-            Some(Msg::Reviewed(action, pr, body, r))
+            Msg::Reviewed(action, pr, body, r)
         });
     }
 
@@ -1100,27 +1146,27 @@ impl App {
 
     pub fn close_pr(&mut self, pr: PR) {
         let demo = self.demo;
-        self.task(move || {
+        self.write(move || {
             let r = if demo {
                 demo::record(&pr, "closed");
                 Ok(())
             } else {
                 text_err(github::close_pr(&pr))
             };
-            Some(Msg::Done(pr, Done::Closed, r))
+            Msg::Done(pr, Done::Closed, r)
         });
     }
 
     pub fn set_draft(&mut self, pr: PR, draft: bool) {
         let demo = self.demo;
-        self.task(move || {
+        self.write(move || {
             let r = if demo {
                 demo::record(&pr, if draft { "draft" } else { "ready" });
                 Ok(())
             } else {
                 text_err(github::set_draft(&pr, draft))
             };
-            Some(Msg::Done(pr, Done::Draft(draft), r))
+            Msg::Done(pr, Done::Draft(draft), r)
         });
     }
 
@@ -1178,10 +1224,8 @@ impl App {
                     if let Some(branch) = outcome.delete_ref {
                         // A separate request, so the merge reports without waiting on it.
                         let pr = pr.clone();
-                        self.task(move || {
-                            Some(Msg::BranchDeleted(text_err(github::delete_branch(
-                                &pr, &branch,
-                            ))))
+                        self.write(move || {
+                            Msg::BranchDeleted(text_err(github::delete_branch(&pr, &branch)))
                         });
                     }
                 }
@@ -1247,14 +1291,14 @@ impl App {
 
     pub fn save_reviewers(&mut self, pr: PR, add: Vec<String>, remove: Vec<String>) {
         let demo = self.demo;
-        self.task(move || {
+        self.write(move || {
             let r = if demo {
                 demo::record_reviewers(&pr, &add, &remove);
                 Ok(())
             } else {
                 text_err(github::save_reviewers(&pr, &add, &remove))
             };
-            Some(Msg::ReviewersSaved(pr, r))
+            Msg::ReviewersSaved(pr, r)
         });
     }
 
@@ -1324,6 +1368,10 @@ impl App {
     /// Points the preview at the cursor's PR and picks up newly loaded data.
     fn sync_preview(&mut self) {
         if !self.preview_active() {
+            // Kept while a PR is open over it, so closing that returns to the same spot.
+            if !self.preview_on {
+                self.preview = None;
+            }
             return;
         }
         let Some(pr) = self.filtered.get(self.cursor) else {
@@ -1346,7 +1394,7 @@ impl App {
         {
             v.apply_detail(d);
         }
-        v.loading = v.detail.is_none();
+        v.loading = v.detail.is_none() && v.err.is_none();
         v.ensure();
         v.clamp_scroll(self.height);
         self.preview = Some(v);
@@ -1388,7 +1436,7 @@ fn warm(pr: PR, mut have: Held, in_memory: bool) -> WarmDone {
     };
     if let Some(d) = &disk {
         have.updated = d.cache.detail.as_ref().and_then(|d| d.updated_at);
-        have.head = d.cache.head.clone();
+        have.head = d.patch.as_ref().map_or(String::new(), |p| p.head.clone());
     }
     let (want_detail, want_patch) = have.needs(&pr);
     let (detail, patch) = std::thread::scope(|s| {

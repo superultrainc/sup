@@ -38,18 +38,19 @@ pub fn open_url(url: &str) -> Result<(), String> {
 
 /// Copies text with the system tool, or asks the terminal to when there's none.
 pub fn copy(text: &str) -> Result<(), String> {
-    let tools: &[&[&str]] = if cfg!(target_os = "macos") {
-        &[&["pbcopy"]]
-    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        &[&["wl-copy"]]
-    } else if std::env::var_os("DISPLAY").is_some() {
-        &[
-            &["xclip", "-selection", "clipboard"],
-            &["xsel", "--clipboard", "--input"],
-        ]
+    let has = |var| std::env::var_os(var).is_some_and(|v| !v.is_empty());
+    let mut tools: Vec<&[&str]> = Vec::new();
+    if cfg!(target_os = "macos") {
+        tools.push(&["pbcopy"]);
     } else {
-        &[]
-    };
+        if has("WAYLAND_DISPLAY") {
+            tools.push(&["wl-copy"]);
+        }
+        if has("DISPLAY") {
+            tools.push(&["xclip", "-selection", "clipboard"]);
+            tools.push(&["xsel", "--clipboard", "--input"]);
+        }
+    }
     for tool in tools {
         let child = Command::new(tool[0])
             .args(&tool[1..])
@@ -83,17 +84,24 @@ pub fn selection_path() -> PathBuf {
         .map_or_else(|| LEGACY_SELECTION.into(), PathBuf::from)
 }
 
-/// Won't follow a symlink, so a planted one can't redirect the write.
+/// Won't follow a symlink or use someone else's file, so one planted in /tmp
+/// can't redirect the write or the shell's cd.
 fn write_selection(path: &Path, dir: &str) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
-        .truncate(true)
+        .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?
-        .write_all(dir.as_bytes())
+        .open(path)?;
+    let meta = file.metadata()?;
+    // SAFETY: geteuid has no preconditions.
+    if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } {
+        return Err(std::io::Error::other("not our file"));
+    }
+    file.set_len(0)?;
+    file.write_all(dir.as_bytes())
 }
 
 /// Checks out a PR in its local clone, with git's output on the terminal.

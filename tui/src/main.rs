@@ -171,11 +171,11 @@ fn who_and_where(mine: bool) -> Result<(Vec<String>, String), String> {
         return Ok((meta.orgs, meta.current_user));
     }
     let (user, orgs) = github::fetch_viewer().map_err(error)?;
-    let orgs = if fixed { from_env } else { orgs };
     cache::save_cached_meta(&MetaCache {
         orgs: orgs.clone(),
         current_user: user.clone(),
     });
+    let orgs = if fixed { from_env } else { orgs };
     // With no orgs, the search still covers your own repos and PRs.
     Ok((orgs, user))
 }
@@ -197,6 +197,38 @@ impl PartialOrd for Timer {
 impl Ord for Timer {
     fn cmp(&self, o: &Timer) -> std::cmp::Ordering {
         (self.0, self.1).cmp(&(o.0, o.1))
+    }
+}
+
+/// Waits for reviews, merges and the like sent just before quitting, and says
+/// so if one failed. Ctrl+C skips the wait.
+fn finish_writes(app: &mut App, tx: &mpsc::Sender<Msg>, rx: &mpsc::Receiver<Msg>) {
+    if app.writes > 0 {
+        println!("Finishing up on GitHub…");
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        for cmd in std::mem::take(&mut app.cmds) {
+            // A finished merge may still have its branch to delete.
+            if let Cmd::Write(write) = cmd {
+                let tx = tx.clone();
+                std::thread::spawn(move || drop(tx.send(write())));
+            }
+        }
+        if app.writes == 0 {
+            return;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        let Ok(msg) = rx.recv_timeout(left) else {
+            eprintln!("Gave up waiting; check the PR on GitHub.");
+            return;
+        };
+        let before = app.writes;
+        app.status.clear();
+        app.update(msg);
+        if app.writes < before && app.status.starts_with("Error") {
+            eprintln!("{}", app.status);
+        }
     }
 }
 
@@ -233,6 +265,10 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
                             let _ = tx.send(msg);
                         }
                     });
+                }
+                Cmd::Write(write) => {
+                    let tx = tx.clone();
+                    std::thread::spawn(move || drop(tx.send(write())));
                 }
             }
         }
@@ -271,6 +307,7 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
         }
     };
     input.stop();
-    term::restore();
+    drop(screen);
+    finish_writes(&mut app, &tx, &rx);
     result.map(|()| app)
 }

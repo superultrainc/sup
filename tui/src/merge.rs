@@ -232,7 +232,7 @@ impl App {
         let demo = self.demo;
         let auto = m.auto(&d);
         self.merging.insert(m.pr.key(), m.pr.number);
-        self.task(move || {
+        self.write(move || {
             let result = if demo {
                 demo::record(&m.pr, if auto { "auto" } else { "merged" });
                 Ok(github::MergeOutcome {
@@ -264,7 +264,7 @@ impl App {
                 auto,
                 outcome,
             };
-            Some(Msg::Done(m.pr, done, result))
+            Msg::Done(m.pr, done, result)
         });
         self.spin();
     }

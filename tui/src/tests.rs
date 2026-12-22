@@ -96,6 +96,10 @@ impl App {
                             self.update(msg);
                         }
                     }
+                    Cmd::Write(write) => {
+                        let msg = write();
+                        self.update(msg);
+                    }
                     Cmd::After(d, msg) if d < Duration::from_secs(1) => self.update(msg),
                     Cmd::After(..) => {}
                 }
@@ -593,6 +597,48 @@ fn opening_parses_a_cached_patch() {
 }
 
 #[test]
+fn a_warm_that_brings_no_diff_still_ends_the_loading() {
+    let (mut s, pr) = cached_pr();
+    s.warm_queue = VecDeque::from([pr.clone()]);
+    s.pump_warm();
+    s.open_detail(pr.clone());
+    s.cmds.clear();
+    s.update(Msg::Warm(Box::new(WarmDone {
+        pr: pr.clone(),
+        disk: None,
+        detail: None,
+        patch: None,
+    })));
+    // Nothing came, so the view asks for both itself.
+    assert_eq!(
+        s.cmds.iter().filter(|c| matches!(c, Cmd::Task(_))).count(),
+        2
+    );
+    let gone = |key| Fetched {
+        key,
+        result: Err("offline".to_string()),
+    };
+    s.update(Msg::Patch(gone(pr.key())));
+    let v = s.detail.as_ref().unwrap();
+    assert!(!v.diff_loading && v.diff_err.is_some());
+}
+
+#[test]
+fn a_failed_preview_stops_spinning() {
+    let (mut s, pr) = cached_pr();
+    s.press(&[" "]);
+    assert!(s.busy());
+    let shown = s.preview.as_ref().unwrap().pr.key();
+    assert_eq!(shown, pr.key());
+    s.update(Msg::Detail(Fetched {
+        key: shown,
+        result: Err("offline".into()),
+    }));
+    s.shows("offline");
+    assert!(!s.busy());
+}
+
+#[test]
 fn a_failed_reload_keeps_the_page() {
     let (mut s, pr) = cached_pr();
     s.open_detail(pr.clone());
@@ -1037,6 +1083,38 @@ fn a_rejected_review_keeps_its_text() {
     assert!(s.status.contains(why) && s.status.contains(path.to_str().unwrap()));
     s.open_comment("request-changes", pr);
     assert_eq!(s.comment.as_ref().unwrap().text(), text);
+}
+
+#[test]
+fn writes_are_counted_until_they_finish() {
+    let mut s = demo_list(120, 40);
+    s.press(&["A", "y"]);
+    assert_eq!(s.writes, 1, "quitting now has to wait");
+    s.settle();
+    assert_eq!(s.writes, 0);
+    s.press(&["m"]);
+    s.settle();
+    s.press(&["y"]);
+    assert_eq!(s.writes, 1);
+    s.settle();
+    assert_eq!(s.writes, 0);
+}
+
+#[test]
+fn errors_are_one_plain_line() {
+    let e = text_err::<()>(Err(anyhow::anyhow!("a\u{1b}]0;x\u{7}\n  b"))).unwrap_err();
+    assert_eq!(e, "a]0;x b");
+}
+
+#[test]
+fn checkout_takes_the_pr_the_palette_opened_on() {
+    let mut s = live(sample_rows());
+    let first = s.filtered[0].clone();
+    s.press(&["ctrl+k", "checkout"]);
+    s.prs.retain(|p| !p.same(&first));
+    s.refilter();
+    s.press(&["enter"]);
+    assert!(s.checkout.as_ref().unwrap().same(&first));
 }
 
 // --- comments and reviewers ---

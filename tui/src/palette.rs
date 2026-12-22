@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use sup_core::model::PR;
 use sup_core::sort::SortColumn;
 
 use crate::ansi::{self, fit, pad, spaces};
@@ -136,6 +137,8 @@ const FRAMES: usize = 6;
 pub struct Palette {
     query: String,
     cursor: usize,
+    /// The PR when the palette opened; a refresh may move the cursor since.
+    pr: Option<PR>,
     /// Frames of the opening unfold shown so far.
     frame: usize,
 }
@@ -184,7 +187,10 @@ impl App {
 
     pub fn open_palette(&mut self) {
         self.help = false;
-        self.palette = Some(Palette::default());
+        self.palette = Some(Palette {
+            pr: self.current_pr().cloned(),
+            ..Palette::default()
+        });
         self.after(Palette::FRAME, Msg::PaletteTick);
     }
 
@@ -223,12 +229,15 @@ impl App {
                 }
             }
             // Only here: it's too disruptive for a single key.
-            if section == "Actions" && hit("checkout pr actions") {
+            if section == "Actions"
+                && hit("checkout pr actions")
+                && let Some(pr) = self.palette.as_ref().and_then(|p| p.pr.clone())
+            {
                 out.push(Command {
                     key: "",
                     desc: "Checkout PR".into(),
                     section,
-                    msg: Msg::Checkout,
+                    msg: Msg::Checkout(pr),
                 });
             }
         }

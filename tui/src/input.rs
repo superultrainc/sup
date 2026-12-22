@@ -1,7 +1,7 @@
 //! Routes keys and the mouse, and composes the screen.
 
 use crate::ansi::ellipsis;
-use crate::app::{App, Confirm};
+use crate::app::{App, Confirm, Dialog, plural};
 use crate::detail::Tab;
 use crate::list::FIRST_ROW;
 use crate::style::bold;
@@ -18,6 +18,12 @@ impl App {
             self.quitting = true;
         } else if self.palette.is_some() {
             self.handle_palette_key(key);
+        } else if let Some(d) = &self.dialog {
+            match d {
+                Dialog::Feedback(_) => self.handle_feedback_key(key),
+                Dialog::Update => self.handle_update_key(&key),
+                Dialog::SignIn(_) => self.handle_sign_in_key(&key),
+            }
         } else if self.merge.is_some() {
             self.handle_merge_key(key);
         } else if self.comment.is_some() {
@@ -59,6 +65,7 @@ impl App {
                     Confirm::Close => self.close_pr(pr),
                     Confirm::Draft => self.set_draft(pr, true),
                     Confirm::Ready => self.set_draft(pr, false),
+                    Confirm::Workflows(ids) => self.approve_workflows(pr, ids),
                 }
             }
             "n" | "N" | "esc" | "q" => self.confirm = None,
@@ -133,6 +140,7 @@ impl App {
                 self.filter.toggle_my_reviews(&self.current_user);
                 self.apply_filter();
             }
+            "R" if self.signed_out => self.open_sign_in(),
             "R" => {
                 if self.err.take().is_some() {
                     self.loading = true;
@@ -228,6 +236,7 @@ impl App {
             return;
         }
         let modal = self.palette.is_some()
+            || self.dialog.is_some()
             || self.confirm.is_some()
             || self.merge.is_some()
             || self.comment.is_some()
@@ -313,6 +322,12 @@ impl App {
         };
         let front = if self.palette.is_some() {
             return ui::overlay_at(base, &self.palette_view(), w, h, self.palette_top());
+        } else if let Some(d) = &self.dialog {
+            match d {
+                Dialog::Feedback(f) => self.feedback_view(f),
+                Dialog::Update => self.update_view(),
+                Dialog::SignIn(s) => self.sign_in_view(s),
+            }
         } else if self.merge.is_some() {
             self.merge_view()
         } else if self.comment.is_some() {
@@ -347,6 +362,11 @@ impl App {
                 th.thread_border,
                 format!("Mark PR #{n} ready for review?"),
                 "Mark ready",
+            ),
+            Confirm::Workflows(ids) => (
+                th.add_bar,
+                format!("Approve {} on PR #{n}?", plural(ids.len(), "workflow")),
+                "Approve and run",
             ),
         };
         let width = self.width.saturating_sub(6).clamp(30, 56);

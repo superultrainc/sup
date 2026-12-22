@@ -4,7 +4,7 @@ use chrono::Local;
 use sup_core::model::{CheckContext, PrDetail};
 
 use crate::ansi::{ellipsis, fit};
-use crate::app::rel_time;
+use crate::app::{plural, rel_time};
 use crate::style::{bold, fg};
 use crate::theme::theme;
 use crate::ui;
@@ -45,6 +45,24 @@ pub fn count(checks: &[CheckContext]) -> Counts {
     c
 }
 
+/// The PR's checks, with runs held for approval counted as pending.
+pub fn count_pr(d: &PrDetail) -> Counts {
+    let mut c = count(d.checks());
+    c.pending += d.runs_awaiting_approval().len();
+    c
+}
+
+/// GitHub's row for workflows held until a maintainer approves them.
+pub fn held_workflows(d: &PrDetail) -> Option<(String, &'static str)> {
+    let n = d.runs_awaiting_approval().len();
+    let why = match n {
+        0 => return None,
+        1 => "This workflow requires approval from a maintainer · ctrl+k to approve",
+        _ => "These workflows require approval from a maintainer · ctrl+k to approve",
+    };
+    Some((format!("{} awaiting approval", plural(n, "workflow")), why))
+}
+
 fn icon(result: &str) -> String {
     match check_state(result) {
         CheckState::Passed => ui::green().render("✓"),
@@ -79,14 +97,15 @@ pub fn checks_tab(d: Option<&PrDetail>, width: usize) -> Laid {
     let Some(d) = d else { return Laid::default() };
     let th = theme();
     let checks = d.checks();
-    if checks.is_empty() {
+    let held = held_workflows(d);
+    if checks.is_empty() && held.is_none() {
         return message("No checks reported on the latest commit.");
     }
     // Failures first, then running, then done, as GitHub orders them.
     let mut sorted: Vec<(String, &CheckContext)> = checks.iter().map(|c| (c.result(), c)).collect();
     sorted.sort_by_key(|(result, _)| check_state(result));
 
-    let c = count(checks);
+    let c = count_pr(d);
     let (title, color) = if c.failed > 0 {
         ("Some checks were not successful", th.del_bar)
     } else if c.pending > 0 {
@@ -105,16 +124,24 @@ pub fn checks_tab(d: Option<&PrDetail>, width: usize) -> Laid {
     .collect();
     let left = bold(color).render("● ") + &ui::text_bold().render(title);
     let right = ui::muted().render(&tally.join(", "));
-    let body: Vec<String> = sorted
-        .iter()
-        .map(|(result, c)| {
-            ui::right_align(
-                &format!("{}  {}", icon(result), ui::text().render(&c.display_name())),
-                &ui::muted().render(&label(result)),
-                width - 4,
-            )
-        })
-        .collect();
+    let held = held.into_iter().flat_map(|(title, why)| {
+        [
+            format!(
+                "{}  {}",
+                ui::orange().render("●"),
+                ui::text_bold().render(&title)
+            ),
+            format!("   {}", ui::muted().render(why)),
+        ]
+    });
+    let checks = sorted.iter().map(|(result, c)| {
+        ui::right_align(
+            &format!("{}  {}", icon(result), ui::text().render(&c.display_name())),
+            &ui::muted().render(&label(result)),
+            width - 4,
+        )
+    });
+    let body: Vec<String> = held.chain(checks).collect();
     let mut lines = vec![String::new()];
     lines.extend(
         ui::header_card(&left, &right, &body, width, th.border)

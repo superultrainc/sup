@@ -1,14 +1,15 @@
 //! `--demo`: the shared sample PRs, with actions that stick but never reach GitHub.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::Value;
 use sup_core::demo::{DemoData, DemoEntry, load_demo};
-use sup_core::github::{PrStub, ReviewerCandidate};
+use sup_core::github::{FileByteSizes, PrStub, ReviewerCandidate};
 use sup_core::model::{Actor, PR, PrDetail, RowReview};
 
+use crate::app::BinarySizes;
 use crate::picker;
 
 pub const USER: &str = "mchen-dev";
@@ -93,6 +94,28 @@ pub fn record_reviewers(pr: &PR, add: &[String], remove: &[String]) {
     removed.extend_from_slice(remove);
 }
 
+/// PRs whose held workflows were approved.
+static WORKFLOWS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+pub fn approve_workflows(pr: &PR) {
+    WORKFLOWS.lock().unwrap().insert(pr.key());
+}
+
+/// Made-up sizes: old files are half the size of new ones.
+pub fn binary_sizes(files: &[(String, String, String, String)]) -> BinarySizes {
+    files
+        .iter()
+        .map(|(path, _, _, status)| {
+            let after = 1000 * path.len() as u64;
+            let sizes = FileByteSizes {
+                before: (status != "added").then_some(after / 2),
+                after: (status != "deleted").then_some(after),
+            };
+            (path.clone(), sizes)
+        })
+        .collect()
+}
+
 fn reviewer_changes(key: &str) -> ReviewerChange {
     REVIEWERS
         .lock()
@@ -175,6 +198,9 @@ pub fn detail(pr: &PR) -> Option<PrDetail> {
     let mut d = find(pr)?.detail.clone();
     let row = acted(find(pr)?.pr.clone());
     d.is_draft = row.is_draft;
+    if WORKFLOWS.lock().unwrap().contains(&pr.key()) {
+        d.queue_approved_runs();
+    }
     let (add, remove) = reviewer_changes(&pr.key());
     picker::change_detail_reviewers(&mut d, &add, &remove);
     match action(&pr.key()).as_str() {
@@ -222,6 +248,7 @@ pub fn people() -> Vec<ReviewerCandidate> {
 pub fn reset() {
     ACTIONS.lock().unwrap().clear();
     REVIEWERS.lock().unwrap().clear();
+    WORKFLOWS.lock().unwrap().clear();
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use sup_core::images::find_images;
 use sup_core::model::{PR, PrDetail, login};
 
 use crate::ansi::{self, ellipsis, fit};
-use crate::app::{App, clip, commas};
+use crate::app::{App, BinarySizes, clip, commas};
 use crate::checks;
 use crate::diffview::{self, DiffRenderer, Layout};
 use crate::picker::ReviewerPicker;
@@ -30,7 +30,7 @@ pub enum Tab {
 impl Tab {
     pub const ALL: [Tab; 4] = [Tab::Conversation, Tab::Files, Tab::Commits, Tab::Checks];
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         ["Conversation", "Files changed", "Commits", "Checks"][self as usize]
     }
 
@@ -115,6 +115,8 @@ pub struct DetailView {
     pub diff: Option<Arc<Vec<DiffFile>>>,
     pub diff_loading: bool,
     pub diff_err: Option<String>,
+    /// Sizes of the diff's binary files.
+    pub sizes: Arc<BinarySizes>,
     layout: Layout,
     wrap: bool,
     /// Overrides the default collapse rule, by path.
@@ -140,6 +142,7 @@ impl DetailView {
             diff: None,
             diff_loading: true,
             diff_err: None,
+            sizes: Arc::default(),
             layout: Layout::Auto,
             wrap: true,
             collapsed: HashMap::new(),
@@ -191,10 +194,15 @@ impl DetailView {
             .max(3)
     }
 
+    /// The scroll position that puts the last line at the bottom.
+    fn text_end(&self, term_height: usize) -> usize {
+        let lines = self.pane_ref().lines.len();
+        lines.saturating_sub(self.body_height(term_height))
+    }
+
     fn max_scroll(&self, term_height: usize) -> usize {
-        let p = self.pane_ref();
-        let end = p.lines.len().saturating_sub(self.body_height(term_height));
-        match (self.tab, p.marks.last()) {
+        let end = self.text_end(term_height);
+        match (self.tab, self.pane_ref().marks.last()) {
             // Lets the last files reach the top, so jumping to them highlights them in the tree.
             (Tab::Files, Some(&last)) => end.max(last),
             _ => end,
@@ -274,6 +282,7 @@ impl DetailView {
         r.collapsed = Some(&self.collapsed);
         r.summary = self.tree_width() == 0;
         r.threads = threads;
+        r.sizes = Some(&self.sizes);
         r.render(&diff);
         let (lines, marks) = (r.lines, r.file_marks);
         self.thread_marks = r.thread_marks;
@@ -287,6 +296,11 @@ impl DetailView {
 
     pub fn set_diff(&mut self, files: Arc<Vec<DiffFile>>) {
         self.diff = Some(files);
+        self.invalidate(&[Tab::Files]);
+    }
+
+    pub fn set_sizes(&mut self, sizes: Arc<BinarySizes>) {
+        self.sizes = sizes;
         self.invalidate(&[Tab::Files]);
     }
 
@@ -796,7 +810,6 @@ impl App {
             "s" if v.tab == Tab::Files => {
                 v.layout = v.layout.next();
                 v.invalidate(&[Tab::Files]);
-                self.status = format!("Layout: {}", v.layout.name());
             }
             "w" if v.tab == Tab::Files => {
                 v.wrap = !v.wrap;
@@ -845,7 +858,7 @@ impl App {
         } else {
             String::new()
         });
-        let place = match v.max_scroll(self.height) {
+        let place = match v.text_end(self.height) {
             0 => "all".to_string(),
             max => format!("{}%", (v.pane_ref().scroll * 100 / max).min(100)),
         };

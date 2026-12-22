@@ -2,11 +2,13 @@
 
 use std::time::Duration;
 
+use sup_core::github::{SUP_REPO_SLUG, has_oauth_token};
 use sup_core::model::PR;
 use sup_core::sort::SortColumn;
 
 use crate::ansi::{self, fit, pad, spaces};
 use crate::app::{App, Msg, clip};
+use crate::detail::Tab;
 use crate::style::{Painter, bold, fg, idx, rounded_box, sty};
 use crate::term::Key;
 use crate::theme::theme;
@@ -139,6 +141,8 @@ pub struct Palette {
     cursor: usize,
     /// The PR when the palette opened; a refresh may move the cursor since.
     pr: Option<PR>,
+    /// Whether there's a browser login to sign out of.
+    can_sign_out: bool,
     /// Frames of the opening unfold shown so far.
     frame: usize,
 }
@@ -189,6 +193,7 @@ impl App {
         self.help = false;
         self.palette = Some(Palette {
             pr: self.current_pr().cloned(),
+            can_sign_out: !self.demo && !self.signed_out && has_oauth_token(),
             ..Palette::default()
         });
         self.after(Palette::FRAME, Msg::PaletteTick);
@@ -197,6 +202,7 @@ impl App {
     /// Whether a prompt owns typed keys, so ctrl+k stays with it.
     pub fn typing(&self) -> bool {
         self.filter_mode
+            || self.dialog.is_some()
             || self.confirm.is_some()
             || self.merge.is_some()
             || self.comment.is_some()
@@ -230,17 +236,43 @@ impl App {
             }
             // Only here: it's too disruptive for a single key.
             if section == "Actions"
-                && hit("checkout pr actions")
                 && let Some(pr) = self.palette.as_ref().and_then(|p| p.pr.clone())
             {
-                out.push(Command {
-                    key: "",
-                    desc: "Checkout PR".into(),
-                    section,
-                    msg: Msg::Checkout(pr),
-                });
+                let mut add = |desc: &str, msg| {
+                    if hit(&format!("{desc} actions")) {
+                        out.push(Command {
+                            key: "",
+                            desc: desc.into(),
+                            section,
+                            msg,
+                        });
+                    }
+                };
+                if self.detail.is_some() && !self.runs_to_approve(&pr).is_empty() {
+                    add(
+                        "Approve workflows to run",
+                        Msg::ConfirmWorkflows(pr.clone()),
+                    );
+                }
+                add("Copy PR title", Msg::CopyTitle(pr.clone()));
+                add("Checkout PR", Msg::Checkout(pr));
             }
         }
+        if self.detail.is_some() {
+            for (key, tab) in ["1", "2", "3", "4"].into_iter().zip(Tab::ALL) {
+                let desc = format!("Go to {}", tab.name());
+                if let Some(k) = key_for(key).filter(|_| hit(&format!("{desc} tabs"))) {
+                    out.push(Command {
+                        key,
+                        desc,
+                        section: "Tabs",
+                        msg: Msg::Key(k),
+                    });
+                }
+            }
+        }
+        // Ahead of sorting, so typing "update" doesn't land on "Sort by updated".
+        out.extend(self.sup_commands(&hit));
         if self.detail.is_some() {
             return out;
         }
@@ -283,6 +315,38 @@ impl App {
             repos.extend(out);
             repos
         }
+    }
+
+    /// Commands about sup itself, the same everywhere.
+    fn sup_commands(&self, hit: &dyn Fn(&str) -> bool) -> Vec<Command> {
+        let update = match &self.update_tag {
+            Some(tag) => format!("Check for updates… ({tag} available)"),
+            None => "Check for updates…".into(),
+        };
+        let star = if self.starred {
+            format!("Starred {SUP_REPO_SLUG} ★")
+        } else {
+            format!("Star {SUP_REPO_SLUG} on GitHub ★")
+        };
+        let mut all = vec![
+            ("Sup", update, Msg::OpenUpdate),
+            ("Sup", "Send feedback…".into(), Msg::OpenFeedback),
+            ("Sup", star, Msg::Star),
+        ];
+        if self.signed_out {
+            all.push(("Account", "Sign in to GitHub…".into(), Msg::OpenSignIn));
+        } else if self.palette.as_ref().is_some_and(|p| p.can_sign_out) {
+            all.push(("Account", "Sign out of GitHub".into(), Msg::SignOut));
+        }
+        all.into_iter()
+            .filter(|(section, desc, _)| hit(&format!("{desc} {section}")))
+            .map(|(section, desc, msg)| Command {
+                key: "",
+                desc,
+                section,
+                msg,
+            })
+            .collect()
     }
 
     pub fn handle_palette_key(&mut self, key: Key) {

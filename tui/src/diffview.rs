@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use sup_core::diffparse::{DiffFile, DiffHunk, DiffLine, DiffLineKind, HighlightSpan, Span};
+use sup_core::github::format_byte_size;
 use sup_core::model::{PrDetail, ReviewThread, login};
 
 use crate::ansi::{self, ellipsis, fit, pad_left, spaces};
-use crate::app::{plural, rel_time};
+use crate::app::{BinarySizes, plural, rel_time};
 use crate::conversation::threads_by_path;
 use crate::images::rich_body;
 use crate::style::{Attrs, Color, bold, fg, sty};
@@ -26,14 +27,6 @@ impl Layout {
             Layout::Auto => Layout::Split,
             Layout::Split => Layout::Unified,
             Layout::Unified => Layout::Auto,
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Layout::Auto => "auto",
-            Layout::Split => "split",
-            Layout::Unified => "unified",
         }
     }
 
@@ -203,6 +196,7 @@ pub struct DiffRenderer<'a> {
     /// Lists the files first; the file tree replaces that on wide screens.
     pub summary: bool,
     pub threads: &'a [ReviewThread],
+    pub sizes: Option<&'a BinarySizes>,
     pub lines: Vec<String>,
     pub file_marks: Vec<usize>,
     pub thread_marks: Vec<usize>,
@@ -217,6 +211,7 @@ impl<'a> DiffRenderer<'a> {
             collapsed: None,
             summary: true,
             threads: &[],
+            sizes: None,
             lines: Vec::new(),
             file_marks: Vec::new(),
             thread_marks: Vec::new(),
@@ -315,9 +310,25 @@ impl<'a> DiffRenderer<'a> {
         self.emit(&bs.render(&format!("╰{}╯", "─".repeat(self.inner()))));
     }
 
+    fn binary_note(&self, f: &DiffFile) -> String {
+        let sizes = self.sizes.and_then(|m| m.get(f.path())).copied();
+        let sizes = sizes.unwrap_or_default();
+        let size = format_byte_size;
+        match (f.status.as_str(), sizes.before, sizes.after) {
+            ("deleted", Some(b), _) => format!("Binary file removed · {}", size(b)),
+            (_, Some(b), Some(a)) => {
+                let sign = if a >= b { '+' } else { '−' };
+                let change = size(a.abs_diff(b));
+                format!("Binary file · {} → {} ({sign}{change})", size(b), size(a))
+            }
+            (_, Some(n), None) | (_, None, Some(n)) => format!("Binary file · {}", size(n)),
+            _ => "Binary file not shown".into(),
+        }
+    }
+
     fn file_body(&mut self, f: &DiffFile, threads: &[&ReviewThread]) {
         let note = if f.binary {
-            Some("  Binary file not shown".to_string())
+            Some(format!("  {}", self.binary_note(f)))
         } else if f.hunks.is_empty() {
             Some("  No content changes".to_string())
         } else if is_collapsed(self.collapsed, f) {

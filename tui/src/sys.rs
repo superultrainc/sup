@@ -10,13 +10,24 @@ use sup_core::model::PR;
 
 /// Opens a URL without taking focus where the system allows it.
 pub fn open_url(url: &str) -> Result<(), String> {
+    open(url, false)
+}
+
+/// Opens a page the user has to act on now, so the browser comes forward.
+pub fn open_url_in_front(url: &str) -> Result<(), String> {
+    open(url, true)
+}
+
+fn open(url: &str, in_front: bool) -> Result<(), String> {
     // Never hand anything but a web link to the system opener; PR text can name any URL.
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err("Error: not a web link".into());
     }
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = Command::new("open");
-        c.arg("-g");
+        if !in_front {
+            c.arg("-g");
+        }
         c
     } else {
         Command::new("xdg-open")
@@ -36,8 +47,18 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// Becomes the program at `exe`, with the same arguments. Returns only on failure.
+pub fn restart(exe: &Path) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    Command::new(exe).args(std::env::args_os().skip(1)).exec()
+}
+
 /// Copies text with the system tool, or asks the terminal to when there's none.
 pub fn copy(text: &str) -> Result<(), String> {
+    // Tests must not touch the developer's clipboard.
+    if cfg!(test) {
+        return Ok(());
+    }
     let has = |var| std::env::var_os(var).is_some_and(|v| !v.is_empty());
     let mut tools: Vec<&[&str]> = Vec::new();
     if cfg!(target_os = "macos") {

@@ -113,6 +113,32 @@ pub fn header_card(
     out
 }
 
+/// Plain text broken at spaces; a word longer than a line is cut.
+pub fn wrap(s: &str, width: usize) -> Vec<String> {
+    let mut out = vec![String::new()];
+    for word in s.split_whitespace() {
+        let mut word = word.to_string();
+        let used = out.last().map_or(0, |l| ansi::width(l));
+        if used > 0 && used + 1 + ansi::width(&word) > width {
+            out.push(String::new());
+        } else if used > 0 {
+            word.insert(0, ' ');
+        }
+        while ansi::width(&word) > width {
+            let head = ansi::truncate(&word, width, "");
+            word = ansi::drop_left(&word, width);
+            if let Some(l) = out.last_mut() {
+                *l = head;
+            }
+            out.push(String::new());
+        }
+        if let Some(l) = out.last_mut() {
+            l.push_str(&word);
+        }
+    }
+    out
+}
+
 /// Draws `front` centered over `back`, which dims to plain text.
 pub fn overlay(back: Vec<String>, front: &[String], width: usize, height: usize) -> Vec<String> {
     let y = height.saturating_sub(front.len()) / 2;

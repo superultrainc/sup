@@ -1,6 +1,6 @@
 //! App state, messages, and everything that changes state.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
@@ -12,22 +12,28 @@ use sup_core::cache::{
 };
 use sup_core::diffparse::{DiffFile, parse_unified_diff};
 use sup_core::filter::FilterState;
-use sup_core::github::{self, MergeOutcome, MetaCache, PrStub, ReviewerCandidate};
+use sup_core::github::{self, FileByteSizes, MergeOutcome, MetaCache, PrStub, ReviewerCandidate};
 use sup_core::highlight;
 use sup_core::model::{PR, PrDetail, StatusKind, status_kind};
 use sup_core::sort::{SortColumn, SortState, sort_prs};
 
 use crate::comment::CommentDialog;
 use crate::detail::{DetailView, Tab};
+use crate::feedback::Feedback;
 use crate::gallery::Gallery;
 use crate::merge::MergeDialog;
 use crate::palette::Palette;
 use crate::picker::{self, ReviewerPicker};
+use crate::signin::{SignIn, SignInStep, needs_sign_in};
 use crate::term::{Key, Mouse};
-use crate::{ansi, demo, images, kitty, theme, update};
+use crate::updating::Update;
+use crate::{ansi, demo, images, kitty, sys, theme, update};
 
 pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const WARM_CONCURRENCY: usize = 6;
+
+/// Byte sizes by file path.
+pub type BinarySizes = HashMap<String, FileByteSizes>;
 
 /// Errors cross threads as display text.
 pub type Res<T> = Result<T, String>;
@@ -115,6 +121,27 @@ pub enum Msg {
     Done(PR, Done, Res<()>),
     BranchDeleted(Res<()>),
     UpdateAvailable(String),
+    OpenUpdate,
+    UpdateChecked(Res<update::Found>),
+    UpdateInstalled(String, Res<PathBuf>),
+    OpenFeedback,
+    /// The text sent, kept in case it's rejected, and the new issue.
+    FeedbackSent(String, Res<(u64, String)>),
+    Star,
+    StarChecked(bool),
+    StarSaved(Res<()>),
+    OpenSignIn,
+    /// The attempt it belongs to, and what happened.
+    SignIn(u64, SignInStep),
+    SignOut,
+    ConfirmWorkflows(PR),
+    /// How many runs were approved.
+    WorkflowsApproved(PR, usize, Res<()>),
+    /// Refetches a PR's detail.
+    Refetch(PR),
+    /// PR key, head commit, sizes.
+    BinarySizes(String, String, Res<BinarySizes>),
+    CopyTitle(PR),
     Sort(usize),
     RepoJump(Option<usize>),
     Checkout(PR),
@@ -143,6 +170,9 @@ pub struct Entry {
     patch_pending: bool,
     pub files: Option<Arc<Vec<DiffFile>>>,
     parsing: bool,
+
+    /// Sizes of the diff's binary files, and the head commit they're for.
+    sizes: Option<(String, Arc<BinarySizes>)>,
 }
 
 impl Entry {
@@ -172,19 +202,31 @@ pub struct Config {
     pub orgs: Vec<String>,
     pub current_user: String,
     pub open: Option<PR>,
+    /// There's no GitHub login yet, so start by asking for one.
+    pub signed_out: bool,
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Approve,
     Close,
     Draft,
     Ready,
+    /// The workflow runs held when the dialog opened; later ones aren't approved unseen.
+    Workflows(Vec<i64>),
+}
+
+/// Dialogs about sup itself.
+pub enum Dialog {
+    Feedback(Feedback),
+    /// Shows `App::update`.
+    Update,
+    SignIn(SignIn),
 }
 
 pub struct App {
     pub demo: bool,
-    mine: bool,
+    pub mine: bool,
     orgs: Vec<String>,
     pub current_user: String,
 
@@ -202,6 +244,24 @@ pub struct App {
     pub quitting: bool,
     /// PR to check out once the UI has closed.
     pub checkout: Option<PR>,
+    /// A newly installed version to start once the UI has closed.
+    pub restart: Option<PathBuf>,
+
+    pub dialog: Option<Dialog>,
+    pub feedback_draft: Option<Feedback>,
+    pub starred: bool,
+    pub update: Update,
+    /// The newer release, if there is one.
+    pub update_tag: Option<String>,
+    pub signed_out: bool,
+    /// Signed out on purpose, so replies to that login's requests are dropped.
+    forgotten: bool,
+    /// Counts sign-in attempts, so replies to a cancelled one are ignored.
+    pub sign_in_id: u64,
+    /// The PR named on the command line, held until there's a login.
+    open_later: Option<PR>,
+    /// PRs with a workflow approval in flight.
+    approving: HashSet<String>,
 
     pub confirm: Option<(Confirm, PR)>,
     /// Result of the last action, shown until the next key.
@@ -261,6 +321,17 @@ impl App {
             refreshing: false,
             quitting: false,
             checkout: None,
+            restart: None,
+            dialog: None,
+            feedback_draft: None,
+            starred: false,
+            update: Update::Idle,
+            update_tag: None,
+            signed_out: cfg.signed_out,
+            forgotten: false,
+            sign_in_id: 0,
+            open_later: None,
+            approving: HashSet::new(),
             confirm: None,
             status: String::new(),
             help: false,
@@ -292,6 +363,13 @@ impl App {
             cmds: Vec::new(),
             writes: 0,
         };
+        if app.signed_out {
+            app.loading = false;
+            app.err = Some("not signed in to GitHub".into());
+            app.open_later = cfg.open;
+            app.open_sign_in();
+            return app;
+        }
         if !app.demo
             && let Some(cached) = cache::load_cached_prs()
         {
@@ -316,13 +394,20 @@ impl App {
 
     /// Queues the work every session starts with.
     pub fn start(&mut self) {
-        self.after(Duration::ZERO, Msg::StartRefresh);
         self.after(Duration::from_secs(30), Msg::ClockTick);
+        if !self.demo {
+            self.task(|| update::check_for_update().map(Msg::UpdateAvailable));
+        }
+        if self.signed_out {
+            return;
+        }
+        self.after(Duration::ZERO, Msg::StartRefresh);
         if self.demo {
             return;
         }
+        self.check_starred();
         let (orgs, user) = (self.orgs.clone(), self.current_user.clone());
-        let keep_orgs = self.mine || !env("SUP_ORG").is_empty();
+        let keep_orgs = self.keeps_orgs();
         self.task(move || {
             let (mut orgs, mut user) = (orgs, user);
             if let Ok((login, fetched)) = github::fetch_viewer() {
@@ -340,7 +425,47 @@ impl App {
             }
             Some(Msg::Meta(orgs, user))
         });
-        self.task(|| update::check_for_update().map(Msg::UpdateAvailable));
+    }
+
+    /// Whether the orgs come from the command line or environment, not the account.
+    fn keeps_orgs(&self) -> bool {
+        self.mine || !env("SUP_ORG").is_empty()
+    }
+
+    /// Starts over as a freshly signed-in user.
+    pub fn signed_in(&mut self, user: String, orgs: Vec<String>) {
+        self.signed_out = false;
+        self.forgotten = false;
+        self.err = None;
+        self.current_user = user;
+        if !self.keeps_orgs() {
+            self.orgs = orgs;
+        }
+        self.loading = self.prs.is_empty();
+        self.start_refresh();
+        self.check_starred();
+        if let Some(pr) = self.open_later.take() {
+            self.after(Duration::ZERO, Msg::OpenPr(pr));
+        }
+    }
+
+    /// Drops everything loaded with the login that's gone.
+    pub fn clear_session(&mut self) {
+        // Replies still on their way belong to it too.
+        self.refresh_id += 1;
+        self.set_prs(Vec::new());
+        self.detail = None;
+        self.forgotten = true;
+        self.preview_on = false;
+        self.preview = None;
+        self.current_user.clear();
+        self.approving.clear();
+        self.cache.clear();
+        self.warm_queue.clear();
+        self.loading = false;
+        self.refreshing = false;
+        self.prs_dirty = false;
+        self.starred = false;
     }
 
     pub fn task(&mut self, f: impl FnOnce() -> Option<Msg> + Send + 'static) {
@@ -373,7 +498,13 @@ impl App {
         kitty::begin_frame();
         if matches!(
             msg,
-            Msg::Reviewed(..) | Msg::Done(..) | Msg::ReviewersSaved(..) | Msg::BranchDeleted(_)
+            Msg::Reviewed(..)
+                | Msg::Done(..)
+                | Msg::ReviewersSaved(..)
+                | Msg::BranchDeleted(_)
+                | Msg::FeedbackSent(..)
+                | Msg::StarSaved(_)
+                | Msg::WorkflowsApproved(..)
         ) {
             self.writes = self.writes.saturating_sub(1);
         }
@@ -431,6 +562,20 @@ impl App {
                     self.start_refresh();
                 }
             }
+            // Loaded with a login that has since gone.
+            Msg::Discovered(..) | Msg::Rows(..) if self.signed_out => {}
+            Msg::Warm(_) if self.forgotten => self.warm_in_flight -= 1,
+            Msg::Detail(_)
+            | Msg::Patch(_)
+            | Msg::PatchParsed(..)
+            | Msg::Disk(_)
+            | Msg::BinarySizes(..)
+            | Msg::People(_)
+            | Msg::Meta(..)
+            | Msg::StarChecked(_)
+            | Msg::Hover(..)
+            | Msg::Refetch(_)
+                if self.forgotten => {}
             Msg::Discovered(id, r) => self.handle_discovered(id, r),
             Msg::Rows(id, r) => self.handle_rows(id, r),
             Msg::ClockTick => self.after(Duration::from_secs(30), Msg::ClockTick),
@@ -500,7 +645,49 @@ impl App {
                 }
             }
             Msg::UpdateAvailable(tag) => {
-                self.update_hint = format!("sup {tag} available · sup update");
+                self.set_update_hint(Some(tag));
+            }
+            Msg::OpenUpdate => self.open_update(),
+            Msg::UpdateChecked(r) => self.handle_update_checked(r),
+            Msg::UpdateInstalled(tag, r) => self.handle_update_installed(tag, r),
+            Msg::OpenFeedback => self.open_feedback(),
+            Msg::FeedbackSent(text, r) => self.handle_feedback_sent(text, r),
+            Msg::Star => self.star(),
+            Msg::StarChecked(on) => self.starred = on,
+            Msg::StarSaved(r) => self.handle_star_saved(r),
+            Msg::OpenSignIn => self.open_sign_in(),
+            Msg::SignIn(id, step) => self.handle_sign_in(id, step),
+            Msg::SignOut => self.sign_out(),
+            Msg::ConfirmWorkflows(pr) => {
+                let ids = self.runs_to_approve(&pr);
+                if !ids.is_empty() {
+                    self.status.clear();
+                    self.confirm = Some((Confirm::Workflows(ids), pr));
+                }
+            }
+            Msg::WorkflowsApproved(pr, n, r) => self.handle_workflows_approved(pr, n, r),
+            Msg::Refetch(pr) => {
+                self.entry(&pr.key()).detail_at = None;
+                self.fetch_missing(&pr);
+            }
+            Msg::BinarySizes(key, head, r) => {
+                let e = self.entry(&key);
+                // A newer commit has its own request.
+                if e.head != head {
+                    return;
+                }
+                // A failure counts as an answer, so it isn't asked again for this commit.
+                let sizes = Arc::new(r.unwrap_or_default());
+                e.sizes = Some((head, sizes.clone()));
+                if let Some(v) = self.open_view(&key) {
+                    v.set_sizes(sizes);
+                }
+            }
+            Msg::CopyTitle(pr) => {
+                self.status = match sys::copy(&pr.title) {
+                    Ok(()) => format!("✓ Copied PR #{} title", pr.number),
+                    Err(e) => e,
+                };
             }
             Msg::Sort(i) => {
                 self.sort.pick(SortColumn::ALL[i]);
@@ -525,8 +712,17 @@ impl App {
                 || (v.diff_loading && v.diff.is_none())
                 || v.picker.as_ref().is_some_and(|p| p.loading || p.stale)
         });
+        let dialog_busy = match &self.dialog {
+            Some(Dialog::Feedback(f)) => f.sending,
+            Some(Dialog::Update) => {
+                matches!(self.update, Update::Checking | Update::Installing(..))
+            }
+            Some(Dialog::SignIn(s)) => !matches!(s, SignIn::Prompt(_)),
+            None => false,
+        };
         self.loading
             || self.refreshing
+            || dialog_busy
             || view_busy
             || self.preview.as_ref().is_some_and(|v| v.loading)
             || (self.merge.is_some() && self.merge_detail().is_none())
@@ -632,6 +828,9 @@ impl App {
     // slower once it also computes stats or review state. Full rows are then
     // fetched in batches, only for PRs that are new, partial or changed.
     pub fn start_refresh(&mut self) {
+        if self.signed_out {
+            return;
+        }
         self.refresh_id += 1;
         self.refreshing = true;
         self.discovered.clear();
@@ -659,6 +858,9 @@ impl App {
         }
         self.pending_discover -= 1;
         let stubs = result.unwrap_or_else(|e| {
+            if !self.demo && needs_sign_in(&e) {
+                self.lost_login();
+            }
             if self.prs.is_empty() {
                 self.err = Some(e);
             }
@@ -863,6 +1065,7 @@ impl App {
             v.set_diff(files);
             v.diff_loading = pending;
         }
+        self.load_binary_sizes(&key);
     }
 
     /// The open PR view, if it shows `key`.
@@ -881,13 +1084,57 @@ impl App {
         v.diff_loading = e.patch_pending || !e.patch_fresh(&v.pr) || e.files.is_none();
         v.detail = e.detail.clone();
         v.diff = e.files.clone();
+        if let Some((_, sizes)) = &e.sizes {
+            v.sizes = sizes.clone();
+        }
         let detail = e.detail.clone();
         if v.detail.is_some() || v.diff.is_some() {
             v.rebuild(self.width);
         }
         self.detail = Some(v);
         self.load_images(detail.as_ref(), false);
+        self.load_binary_sizes(&key);
         self.spin();
+    }
+
+    /// Asks for the sizes of the open PR's binary files, once per head commit.
+    fn load_binary_sizes(&mut self, key: &str) {
+        let Some(v) = self.detail.as_ref().filter(|v| v.pr.key() == key) else {
+            return;
+        };
+        let (pr, detail) = (v.pr.clone(), v.detail.clone());
+        let e = self.entry(key);
+        let (Some(files), Some(detail)) = (&e.files, detail) else {
+            return;
+        };
+        let files: Vec<_> = files
+            .iter()
+            .filter(|f| f.binary)
+            .map(|f| {
+                (
+                    f.path().to_string(),
+                    f.old_path.clone(),
+                    f.new_path.clone(),
+                    f.status.clone(),
+                )
+            })
+            .collect();
+        let known = e.sizes.as_ref().is_some_and(|(head, _)| *head == e.head);
+        if files.is_empty() || known || e.head.is_empty() {
+            return;
+        }
+        // Empty until the answer comes; marks the request as made.
+        e.sizes = Some((e.head.clone(), Arc::default()));
+        let (base, head) = (detail.base_ref_name.clone(), e.head.clone());
+        let (demo, key) = (self.demo, key.to_string());
+        self.task(move || {
+            let r = if demo {
+                Ok(demo::binary_sizes(&files))
+            } else {
+                text_err(github::fetch_binary_file_sizes(&pr, &base, &head, &files))
+            };
+            Some(Msg::BinarySizes(key, head, r))
+        });
     }
 
     /// Prefetches the cursor's PR once it rests there briefly.
@@ -951,6 +1198,7 @@ impl App {
             // Fresh signed URLs, so failed downloads are worth another try.
             self.load_images(Some(&data.detail), true);
         }
+        self.load_binary_sizes(&f.key);
     }
 
     fn handle_patch(&mut self, f: Fetched<PatchData>) {
@@ -993,6 +1241,7 @@ impl App {
                 }
             }
         }
+        self.load_binary_sizes(&f.key);
     }
 
     /// Fills gaps from disk; anything from the network always wins.
@@ -1038,6 +1287,7 @@ impl App {
                 None => self.ensure_parsed(&d.key),
             }
         }
+        self.load_binary_sizes(&d.key);
     }
 
     /// Queues every PR for background loading, nearest the cursor first.
@@ -1162,6 +1412,56 @@ impl App {
             };
             Msg::Done(pr, Done::Closed, r)
         });
+    }
+
+    /// Held workflow runs on a PR that the user may approve; none while that's in flight.
+    pub fn runs_to_approve(&self, pr: &PR) -> Vec<i64> {
+        let key = pr.key();
+        if self.approving.contains(&key) {
+            return Vec::new();
+        }
+        let detail = self.cache.get(&key).and_then(|e| e.detail.as_ref());
+        detail.map_or(Vec::new(), |d| d.runs_awaiting_approval())
+    }
+
+    pub fn approve_workflows(&mut self, pr: PR, ids: Vec<i64>) {
+        self.approving.insert(pr.key());
+        let demo = self.demo;
+        self.write(move || {
+            let r = if demo {
+                demo::approve_workflows(&pr);
+                Ok(())
+            } else {
+                text_err(github::approve_workflow_runs(&pr, &ids))
+            };
+            Msg::WorkflowsApproved(pr, ids.len(), r)
+        });
+    }
+
+    fn handle_workflows_approved(&mut self, pr: PR, n: usize, r: Res<()>) {
+        let key = pr.key();
+        self.approving.remove(&key);
+        match r {
+            Err(e) => self.status = format!("Error: {e}"),
+            Ok(()) => {
+                self.status = match n {
+                    1 => format!("✓ Approved workflow on #{}", pr.number),
+                    _ => format!("✓ Approved {n} workflows on #{}", pr.number),
+                };
+                let e = self.entry(&key);
+                if let Some(d) = &mut e.detail {
+                    Arc::make_mut(d).queue_approved_runs();
+                    let d = d.clone();
+                    // No fetch matches this version, so the next one replaces it.
+                    e.fp = 0;
+                    if let Some(v) = self.open_view(&key) {
+                        v.apply_detail(d);
+                    }
+                }
+            }
+        }
+        // GitHub takes a moment to queue the approved runs.
+        self.after(Duration::from_secs(2), Msg::Refetch(pr));
     }
 
     pub fn set_draft(&mut self, pr: PR, draft: bool) {
@@ -1330,6 +1630,9 @@ impl App {
     }
 
     pub fn refresh_open_pr(&mut self) {
+        if self.signed_out {
+            return self.open_sign_in();
+        }
         let Some(v) = &mut self.detail else { return };
         v.loading = true;
         v.diff_loading = true;
@@ -1545,7 +1848,7 @@ fn save_to_disk(key: String, detail: Option<DetailWrite>, patch: Option<PatchWri
     let _ = tx.send((key, detail, patch));
 }
 
-fn write_private(path: &PathBuf, text: &str) -> std::io::Result<()> {
+pub fn write_private(path: &PathBuf, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let _ = std::fs::remove_file(path);

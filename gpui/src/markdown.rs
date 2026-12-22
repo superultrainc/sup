@@ -192,6 +192,7 @@ pub enum InlineSpan {
     Text(String),
     Code(String),
     Bold(String),
+    BoldCode(String),
     Italic(String),
     Link {
         label: String,
@@ -896,6 +897,32 @@ pub fn parse_inline(text: &str) -> Vec<InlineSpan> {
     parse_inline_no_images(text)
 }
 
+/// Splits `inner` (inside `**...**` or `*...*`) on inline backtick code spans so
+/// `` **`Foo`** `` renders as bold code instead of literal backticks.
+fn push_styled_with_code(
+    out: &mut Vec<InlineSpan>,
+    inner: &str,
+    as_text: impl Fn(String) -> InlineSpan,
+    as_code: impl Fn(String) -> InlineSpan,
+) {
+    let mut rest = inner;
+    while let Some(open) = rest.find('`') {
+        let after_open = &rest[open + 1..];
+        if let Some(close) = after_open.find('`') {
+            if open > 0 {
+                out.push(as_text(rest[..open].to_string()));
+            }
+            out.push(as_code(after_open[..close].to_string()));
+            rest = &after_open[close + 1..];
+        } else {
+            break;
+        }
+    }
+    if !rest.is_empty() {
+        out.push(as_text(rest.to_string()));
+    }
+}
+
 fn parse_inline_no_images(text: &str) -> Vec<InlineSpan> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
@@ -924,7 +951,12 @@ fn parse_inline_no_images(text: &str) -> Vec<InlineSpan> {
                     && rel_end > 0
                 {
                     flush_plain(&mut out, plain_start, i);
-                    out.push(InlineSpan::Bold(text[i + 2..i + 2 + rel_end].to_string()));
+                    push_styled_with_code(
+                        &mut out,
+                        &text[i + 2..i + 2 + rel_end],
+                        InlineSpan::Bold,
+                        InlineSpan::BoldCode,
+                    );
                     i = i + 2 + rel_end + 2;
                     plain_start = i;
                     continue;
@@ -935,7 +967,12 @@ fn parse_inline_no_images(text: &str) -> Vec<InlineSpan> {
                     && rel_end > 0
                 {
                     flush_plain(&mut out, plain_start, i);
-                    out.push(InlineSpan::Italic(text[i + 1..i + 1 + rel_end].to_string()));
+                    push_styled_with_code(
+                        &mut out,
+                        &text[i + 1..i + 1 + rel_end],
+                        InlineSpan::Italic,
+                        InlineSpan::Code,
+                    );
                     i = i + 1 + rel_end + 1;
                     plain_start = i;
                     continue;
@@ -949,7 +986,12 @@ fn parse_inline_no_images(text: &str) -> Vec<InlineSpan> {
                         && let Some(close_par) = text[after_br + 1..].find(')')
                     {
                         flush_plain(&mut out, plain_start, i);
-                        let label = text[i + 1..i + 1 + close_br].to_string();
+                        let raw_label = &text[i + 1..i + 1 + close_br];
+                        let label = raw_label
+                            .strip_prefix('`')
+                            .and_then(|s| s.strip_suffix('`'))
+                            .unwrap_or(raw_label)
+                            .to_string();
                         let url = text[after_br + 1..after_br + 1 + close_par].to_string();
                         out.push(InlineSpan::Link { label, url });
                         i = after_br + 1 + close_par + 1;
@@ -996,6 +1038,23 @@ mod tests {
                 label: "docs".into(),
                 url: "https://x.io".into()
             }
+        );
+
+        let nested = parse_inline("**`AdaptiveAudioLevel`** and **see `bar` now** and [`baz`](https://x.io)");
+        assert_eq!(
+            nested,
+            vec![
+                InlineSpan::BoldCode("AdaptiveAudioLevel".into()),
+                InlineSpan::Text(" and ".into()),
+                InlineSpan::Bold("see ".into()),
+                InlineSpan::BoldCode("bar".into()),
+                InlineSpan::Bold(" now".into()),
+                InlineSpan::Text(" and ".into()),
+                InlineSpan::Link {
+                    label: "baz".into(),
+                    url: "https://x.io".into(),
+                },
+            ]
         );
     }
 

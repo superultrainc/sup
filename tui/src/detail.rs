@@ -191,10 +191,15 @@ impl DetailView {
             .max(3)
     }
 
+    /// The scroll position that puts the last line at the bottom.
+    fn text_end(&self, term_height: usize) -> usize {
+        let lines = self.pane_ref().lines.len();
+        lines.saturating_sub(self.body_height(term_height))
+    }
+
     fn max_scroll(&self, term_height: usize) -> usize {
-        let p = self.pane_ref();
-        let end = p.lines.len().saturating_sub(self.body_height(term_height));
-        match (self.tab, p.marks.last()) {
+        let end = self.text_end(term_height);
+        match (self.tab, self.pane_ref().marks.last()) {
             // Lets the last files reach the top, so jumping to them highlights them in the tree.
             (Tab::Files, Some(&last)) => end.max(last),
             _ => end,
@@ -796,7 +801,6 @@ impl App {
             "s" if v.tab == Tab::Files => {
                 v.layout = v.layout.next();
                 v.invalidate(&[Tab::Files]);
-                self.status = format!("Layout: {}", v.layout.name());
             }
             "w" if v.tab == Tab::Files => {
                 v.wrap = !v.wrap;
@@ -845,7 +849,7 @@ impl App {
         } else {
             String::new()
         });
-        let place = match v.max_scroll(self.height) {
+        let place = match v.text_end(self.height) {
             0 => "all".to_string(),
             max => format!("{}%", (v.pane_ref().scroll * 100 / max).min(100)),
         };

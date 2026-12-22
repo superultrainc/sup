@@ -371,7 +371,7 @@ fn thread_snippet(t: &ReviewThread, width: usize) -> Vec<String> {
     let Some(h) = f.hunks.first() else {
         return Vec::new();
     };
-    let r = DiffRenderer::new(width + 2, false, true);
+    let r = DiffRenderer::new(width + 2, false, false);
     let nw = num_width(f);
     h.lines[h.lines.len().saturating_sub(SHOWN)..]
         .iter()

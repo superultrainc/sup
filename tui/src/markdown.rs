@@ -1214,22 +1214,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    #[ignore = "dumps the comparison corpus for diffing against glamour"]
-    fn dump_corpus() {
-        let json = std::fs::read_to_string("/tmp/sup-rust-tui/mdcmp/corpus.json").unwrap();
-        let cases: Vec<String> = serde_json::from_str(&json).unwrap();
-        let mut out = String::new();
-        for (i, c) in cases.iter().enumerate() {
-            for w in [40, 76, 100] {
-                out += &format!("=== case {i} w {w}\n");
-                for l in plain(c, w) {
-                    out += &l;
-                    out.push('\n');
-                }
-            }
-        }
-        std::fs::write("/tmp/sup-rust-tui/mdcmp/rust.txt", out).unwrap();
-    }
 }

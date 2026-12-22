@@ -29,14 +29,6 @@ impl Layout {
         }
     }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Layout::Auto => "auto",
-            Layout::Split => "split",
-            Layout::Unified => "unified",
-        }
-    }
-
     pub fn split(self, width: usize) -> bool {
         match self {
             Layout::Auto => width >= 150,

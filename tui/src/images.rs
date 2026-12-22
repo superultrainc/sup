@@ -582,7 +582,8 @@ pub fn image_lines_sized(r: &ImageRef, width: usize, max_rows: usize) -> Vec<Str
         printable(&r.alt)
     };
     let note = |room: usize, suffix: &str| {
-        let name = ansi::ellipsis(&name, width.saturating_sub(room));
+        // The name keeps at least its "…", so the note never reads as nameless.
+        let name = ansi::ellipsis(&name, width.saturating_sub(room).max(1));
         vec![muted.render(&ansi::ellipsis(&format!("▣ {name}{suffix}"), width))]
     };
     STORE.with_borrow_mut(|store| {

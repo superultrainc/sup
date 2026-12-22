@@ -4753,6 +4753,7 @@ mod tests {
                 squash_merge_allowed: squash,
                 rebase_merge_allowed: rebase,
                 viewer_default_merge_method: "SQUASH".into(),
+                ..Default::default()
             },
             base_ref: Some(BaseRef {
                 rules: Nodes { nodes: rules },

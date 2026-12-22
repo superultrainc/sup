@@ -780,6 +780,9 @@ pub fn search_shards(orgs: &[String], mine_mode: bool) -> Vec<String> {
         shards.push(format!("org:{o} is:pr is:open"));
         mine.push_str(&format!(" -org:{o}"));
     }
+    // Include open PRs in personal repos regardless of author (e.g. bots, collaborators, other accounts)
+    shards.push("user:@me is:pr is:open".to_string());
+    mine.push_str(" -user:@me");
     shards.push(mine);
     shards
 }
@@ -1942,5 +1945,20 @@ mod tests {
             parse_device_poll_json(br#"{"access_token":"gho_testtoken123"}"#),
             DevicePollResult::Authorized("gho_testtoken123".to_string())
         );
+    }
+
+    #[test]
+    fn test_search_shards_include_personal_repos_and_external_authored_prs() {
+        let orgs = vec!["acme".to_string(), "beta".to_string()];
+        assert_eq!(
+            search_shards(&orgs, false),
+            vec![
+                "org:acme is:pr is:open",
+                "org:beta is:pr is:open",
+                "user:@me is:pr is:open",
+                "author:@me is:pr is:open -org:acme -org:beta -user:@me",
+            ]
+        );
+        assert_eq!(search_shards(&orgs, true), vec!["involves:@me is:pr is:open"]);
     }
 }

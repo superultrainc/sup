@@ -114,7 +114,7 @@ Or pick "Check for updates…" from the `ctrl+k` palette to see what's new, inst
 
 Once a day sup checks GitHub in the background and shows `sup vX.Y.Z available · sup update` in the footer. It never installs on its own, and you can skip a version from the palette's dialog. Set `SUP_NO_UPDATE_CHECK=1` to turn the check off. If you installed with `cargo install`, run that command again instead.
 
-Tab completion (zsh) suggests PRs from the last listing; `sup web <tab>` lists just that repo's PRs. `install.sh` sets it up; otherwise add this to `~/.zshrc` after `compinit`:
+Tab completion (zsh) suggests PRs from the last listing; `sup web <tab>` lists just that repo's PRs. `install.sh` sets it up; otherwise add this to `~/.zshrc`, after `compinit` if you have one:
 ```bash
 source <(sup --zsh-completion)
 ```

@@ -217,6 +217,7 @@ const ZSH_COMPLETION: &str = r#"@FN@() {
     '1:PR:{prs=(${(f)"$(command @BIN@ --complete 2>/dev/null)"}); _describe PR prs}' \
     '2:PR:{prs=(${(f)"$(command @BIN@ --complete $line[1] 2>/dev/null)"}); _describe PR prs}'
 }
+(( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i }
 compdef @FN@ @BIN@
 "#;
 
@@ -240,6 +241,23 @@ mod tests {
 
     fn s(args: &[&str]) -> Vec<String> {
         args.iter().map(|a| (*a).to_string()).collect()
+    }
+
+    // A plain ~/.zshrc never runs compinit, and compdef doesn't exist until it does.
+    #[test]
+    fn completion_loads_in_a_bare_zsh() {
+        let home = tempfile::tempdir().unwrap();
+        for setup in ["", "autoload -Uz compinit && compinit -i\n"] {
+            let script = format!("{setup}{}print -r -- $_comps[sup]", zsh_completion("sup"));
+            let out = std::process::Command::new("zsh")
+                .args(["-f", "-c", &script])
+                .env("HOME", home.path())
+                .env("ZDOTDIR", home.path())
+                .output();
+            let Ok(out) = out else { return }; // no zsh on this machine
+            assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "_sup\n");
+        }
     }
 
     #[test]

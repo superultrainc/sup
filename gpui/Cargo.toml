@@ -27,6 +27,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 regex-lite = "0.1"
 smallvec = "1"
 sha1 = "0.10"
+sha2 = "0.10"
 
 [build-dependencies]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

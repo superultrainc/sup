@@ -10,13 +10,15 @@ use gpui::{
 };
 
 use crate::assets::spinner_icon;
-use crate::github::ReviewerCandidate;
+use crate::github::{ReviewerCandidate, format_byte_size};
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::sort::SortColumn;
 use crate::theme::{THEMES, ThemeSpec, TRANSPARENT, current_theme, hex, with_alpha};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
-use crate::ui::squircle::{squircle_border, squircle_fill, squircle_hover_fill, squircle_surface};
+use crate::ui::squircle::{
+    inset_capsule_bevel, squircle_border, squircle_fill, squircle_hover_fill, squircle_surface,
+};
 use crate::ui::star_fx::{
     StarBurstOrigin, active_samples as active_star_samples, animated_star_icon, star_pill_shimmer,
 };
@@ -520,9 +522,78 @@ pub enum PaletteAction {
     RestoreDefaultBrowser,
     OpenFeedback,
     StarSupRepo,
+    CheckForUpdates,
     SignOutGithub,
     ToggleHelp,
     Quit,
+}
+
+#[derive(Clone, Debug)]
+pub enum UpdatePhase {
+    Checking {
+        current: String,
+    },
+    UpToDate {
+        current: String,
+    },
+    Available {
+        current: String,
+        release: crate::updater::ReleaseInfo,
+        target_issue: Option<String>,
+    },
+    Downloading {
+        release: crate::updater::ReleaseInfo,
+        downloaded: u64,
+        total: u64,
+    },
+    Verifying {
+        release: crate::updater::ReleaseInfo,
+        status: String,
+    },
+    Installing {
+        release: crate::updater::ReleaseInfo,
+    },
+    Error {
+        message: String,
+        release: Option<crate::updater::ReleaseInfo>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct UpdateModalState {
+    pub phase: UpdatePhase,
+    pub closing: bool,
+}
+
+impl UpdateModalState {
+    pub fn checking(current: String) -> Self {
+        Self {
+            phase: UpdatePhase::Checking { current },
+            closing: false,
+        }
+    }
+
+    pub fn available(
+        current: String,
+        release: crate::updater::ReleaseInfo,
+        target_issue: Option<String>,
+    ) -> Self {
+        Self {
+            phase: UpdatePhase::Available {
+                current,
+                release,
+                target_issue,
+            },
+            closing: false,
+        }
+    }
+
+    pub fn with_phase(phase: UpdatePhase) -> Self {
+        Self {
+            phase,
+            closing: false,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -975,6 +1046,16 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             action: PaletteAction::RestoreDefaultBrowser,
         });
     }
+    actions.push(PaletteItem {
+        section: "Sup",
+        label: if let Some(rel) = &app.available_update {
+            format!("Check for Updates… (v{} available)", rel.version)
+        } else {
+            "Check for Updates…".into()
+        },
+        shortcut: "",
+        action: PaletteAction::CheckForUpdates,
+    });
     actions.push(PaletteItem {
         section: "Sup",
         label: "Install browser extension (open GitHub PR links in Sup)…".into(),
@@ -3602,6 +3683,588 @@ pub fn render_feedback_modal(
             card.into_any_element()
         })
         .into_any_element()
+}
+
+fn summarize_release_notes(raw: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let cleaned = trimmed
+            .trim_start_matches(['-', '*', '•'])
+            .trim()
+            .replace("**", "")
+            .replace('`', "");
+        if cleaned.is_empty() {
+            continue;
+        }
+        lines.push(cleaned);
+        if lines.len() >= 4 {
+            break;
+        }
+    }
+    lines
+}
+
+fn ease_out_cubic(t: f32) -> f32 {
+    let inv = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - inv * inv * inv
+}
+
+fn ease_out_expo(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t >= 1.0 {
+        1.0
+    } else {
+        1.0 - 2.0_f32.powf(-10.0 * t)
+    }
+}
+
+fn ease_in_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        let f = -2.0 * t + 2.0;
+        1.0 - (f * f * f) * 0.5
+    }
+}
+
+fn app_icon_element(size_px: f32) -> AnyElement {
+    gpui::img(crate::app_icon::cached_themed_icon_image())
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_none()
+        .into_any_element()
+}
+
+fn progress_metrics(downloaded: u64, total: u64) -> (f32, String) {
+    let frac = if total > 0 {
+        (downloaded as f64 / total as f64).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    let size_label = if total > 0 {
+        format!(
+            "{} / {}",
+            format_byte_size(downloaded),
+            format_byte_size(total)
+        )
+    } else {
+        format_byte_size(downloaded)
+    };
+    (frac, size_label)
+}
+
+/// Recessed embossed progress bar: dark track cut into the modal surface, 1pt-inset fill sitting
+/// inside the groove, and a 0.75pt top-dark → bottom-lit bevel rim overlaid on top.
+fn render_inset_progress_bar(
+    track_w: f32,
+    fraction: Option<f32>,
+    t: &crate::theme::Theme,
+) -> AnyElement {
+    let animate = !crate::theme::is_screenshot_mode();
+    let track_bg = with_alpha(hex(0x000000), if t.is_dark { 0.34 } else { 0.18 });
+    let fill_color = if t.is_dark {
+        with_alpha(t.text_bright, 0.86)
+    } else {
+        with_alpha(hex(0xffffff), 0.92)
+    };
+    let bevel_top = with_alpha(hex(0x000000), if t.is_dark { 0.52 } else { 0.18 });
+    let bevel_bottom = with_alpha(hex(0xffffff), if t.is_dark { 0.18 } else { 0.90 });
+
+    let inner_max = (track_w - 2.0).max(0.0);
+    let inner_el: AnyElement = match fraction {
+        Some(frac) => {
+            let target_w = (inner_max * frac.clamp(0.0, 1.0)).max(0.0);
+            let bar = div()
+                .h_full()
+                .w(px(target_w))
+                .rounded_full()
+                .bg(fill_color);
+            if animate {
+                // Critically damped zero-bounce spring so streaming chunks glide without restarting.
+                bar.with_spring(
+                    "upd-inset-progress-w",
+                    SpringAnimation::new(SpringConfig::new(180.0, 27.0, 1.0))
+                        .to(px(target_w))
+                        .with_epsilon(0.25),
+                    |this, w| this.w(w),
+                )
+                .into_any_element()
+            } else {
+                bar.into_any_element()
+            }
+        }
+        None => {
+            let seg_w = inner_max * 0.34;
+            let travel = (inner_max - seg_w).max(0.0);
+            let pill = div()
+                .h_full()
+                .w(px(seg_w))
+                .rounded_full()
+                .bg(fill_color);
+            if animate {
+                pill.with_animation(
+                    "upd-inset-indeterminate",
+                    Animation::new(Duration::from_millis(1200))
+                        .repeat()
+                        .with_easing(ease_in_out_cubic),
+                    move |this, delta| {
+                        // Smooth ping-pong inside the recessed groove (ease-in-out on-screen motion).
+                        let pos = if delta < 0.5 {
+                            delta * 2.0
+                        } else {
+                            (1.0 - delta) * 2.0
+                        };
+                        this.ml(px(travel * pos))
+                    },
+                )
+                .into_any_element()
+            } else {
+                pill.ml(px(travel * 0.35)).into_any_element()
+            }
+        }
+    };
+
+    div()
+        .relative()
+        .w(px(track_w))
+        .h(px(6.0))
+        .my_1()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(track_bg)
+        .child(
+            div()
+                .size_full()
+                .p(px(1.0))
+                .flex()
+                .items_center()
+                .child(inner_el),
+        )
+        .child(inset_capsule_bevel(bevel_top, bevel_bottom, 0.75))
+        .into_any_element()
+}
+
+pub fn render_update_modal(
+    um: &UpdateModalState,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let t = current_theme();
+    let animate = !crate::theme::is_screenshot_mode();
+    let accent_pill = t.glass_accent_pill();
+    let closing = um.closing;
+
+    let can_dismiss = !closing
+        && !matches!(
+            um.phase,
+            UpdatePhase::Verifying { .. } | UpdatePhase::Installing { .. }
+        );
+
+    // Matches Sup's standard modal buttons (`render_merge_modal`, `render_confirm_modal`, `render_feedback_modal`).
+    let sec_btn = |id: &'static str, label: &'static str| {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .flex_1()
+            .h(px(30.0))
+            .px_4()
+            .rounded_full()
+            .bg(t.control_bg())
+            .border_1()
+            .border_color(t.border)
+            .shadow(t.pill_shadow())
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(t.text_secondary)
+            .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+            .active(|s| s.opacity(0.82))
+            .child(label)
+    };
+
+    let pri_btn = |id: &'static str, label: &'static str| {
+        let pill = accent_pill.clone();
+        div()
+            .id(id)
+            .cursor_pointer()
+            .flex_1()
+            .h(px(30.0))
+            .px_4()
+            .rounded_full()
+            .bg(pill.fill)
+            .border_1()
+            .border_color(pill.border)
+            .shadow(pill.shadow)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(pill.fg)
+            .hover(move |s| s.bg(pill.hover_overlay))
+            .active(|s| s.opacity(0.82))
+            .child(label)
+    };
+
+    let (title, subtitle): (String, String) = match &um.phase {
+        UpdatePhase::Checking { current } => (
+            "Checking for Updates…".into(),
+            format!("Current version {current}"),
+        ),
+        UpdatePhase::UpToDate { current } => (
+            "Sup is Up to Date".into(),
+            format!("Version {current} is the latest macOS release"),
+        ),
+        UpdatePhase::Available {
+            current, release, ..
+        } => (
+            format!("Sup {} is available", release.version),
+            format!(
+                "You're on {current} · {}",
+                format_byte_size(release.zip_size)
+            ),
+        ),
+        UpdatePhase::Downloading {
+            release,
+            downloaded,
+            total,
+        } => {
+            let (frac, size_lbl) = progress_metrics(*downloaded, *total);
+            (
+                format!("Downloading Sup {}", release.version),
+                if *total > 0 {
+                    format!("{size_lbl} · {:.0}%", frac * 100.0)
+                } else {
+                    size_lbl
+                },
+            )
+        }
+        UpdatePhase::Verifying { release, status } => {
+            (format!("Updating to Sup {}", release.version), status.clone())
+        }
+        UpdatePhase::Installing { release } => (
+            format!("Installing Sup {}", release.version),
+            "Relaunching automatically…".into(),
+        ),
+        UpdatePhase::Error { .. } => ("Couldn't Complete Update".into(), String::new()),
+    };
+
+    let track_w = 312.0_f32;
+    let body: Option<AnyElement> = match &um.phase {
+        UpdatePhase::Available {
+            release,
+            target_issue,
+            ..
+        } => {
+            let notes = summarize_release_notes(&release.notes);
+            let mut outer = div().w_full().min_w_0().flex().flex_col().gap_2();
+
+            if !notes.is_empty() {
+                // Embossed recessed well cut into the modal surface with soft accent dots
+                let well_bg = if t.is_dark {
+                    with_alpha(hex(0x000000), 0.24)
+                } else {
+                    with_alpha(hex(0x000000), 0.045)
+                };
+                let well_border = if t.is_dark {
+                    with_alpha(hex(0xffffff), 0.065)
+                } else {
+                    with_alpha(hex(0x000000), 0.075)
+                };
+                let well_top = if t.is_dark {
+                    with_alpha(hex(0x000000), 0.42)
+                } else {
+                    with_alpha(hex(0x000000), 0.10)
+                };
+                let mut rows = div().w_full().min_w_0().flex().flex_col().gap_1p5();
+                for line in notes {
+                    rows = rows.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_start()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .mt(px(6.5))
+                                    .size(px(4.0))
+                                    .rounded_full()
+                                    .flex_none()
+                                    .bg(with_alpha(t.accent, 0.80)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.0))
+                                    .line_height(px(17.0))
+                                    .text_color(t.text_secondary)
+                                    .child(line),
+                            ),
+                    );
+                }
+                outer = outer.child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .min_w_0()
+                        .px_3p5()
+                        .py_3()
+                        .rounded(px(12.0))
+                        .child(squircle_surface(12.0, well_bg, well_border, Some(well_top)))
+                        .child(rows),
+                );
+            }
+            if let Some(issue) = target_issue {
+                outer = outer.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .pt_1()
+                        .text_size(px(11.5))
+                        .line_height(px(16.0))
+                        .text_color(t.amber)
+                        .child(issue.clone()),
+                );
+            }
+            Some(outer.into_any_element())
+        }
+        UpdatePhase::Downloading {
+            downloaded, total, ..
+        } => {
+            let frac = if *total > 0 {
+                Some((*downloaded as f64 / *total as f64).clamp(0.0, 1.0) as f32)
+            } else {
+                None
+            };
+            Some(render_inset_progress_bar(track_w, frac, &t))
+        }
+        UpdatePhase::Checking { .. }
+        | UpdatePhase::Verifying { .. }
+        | UpdatePhase::Installing { .. } => Some(render_inset_progress_bar(track_w, None, &t)),
+        UpdatePhase::Error { message, .. } => Some(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_center()
+                .text_size(px(12.0))
+                .line_height(px(17.0))
+                .text_color(t.text_secondary)
+                .child(message.clone())
+                .into_any_element(),
+        ),
+        UpdatePhase::UpToDate { .. } => None,
+    };
+
+    let footer: AnyElement = match &um.phase {
+        UpdatePhase::Checking { .. } => div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(sec_btn("upd-cancel-check", "Cancel").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.close_update_modal(cx);
+                },
+            )))
+            .into_any_element(),
+        UpdatePhase::UpToDate { .. } => div()
+            .w_full()
+            .flex()
+            .items_center()
+            .child(pri_btn("upd-done", "Done").on_click(cx.listener(|this, _, _, cx| {
+                this.close_update_modal(cx);
+            })))
+            .into_any_element(),
+        UpdatePhase::Available {
+            release,
+            target_issue,
+            ..
+        } => {
+            let rel_for_install = release.clone();
+            let open_url = release.html_url.clone();
+            let mut row = div().w_full().flex().items_center().gap_2();
+            row = row.child(sec_btn("upd-later", "Later").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.close_update_modal(cx);
+                },
+            )));
+            if target_issue.is_some() {
+                row = row.child(pri_btn("upd-open-gh", "Open Release").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        crate::url_handler::open_url_in_browser(&open_url, false);
+                        this.close_update_modal(cx);
+                    },
+                )));
+            } else {
+                row = row.child(pri_btn("upd-install", "Install & Relaunch").on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.start_update_install(rel_for_install.clone(), cx);
+                    }),
+                ));
+            }
+            row.into_any_element()
+        }
+        UpdatePhase::Downloading { .. } => div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(sec_btn("upd-hide", "Hide").on_click(cx.listener(|this, _, _, cx| {
+                this.close_update_modal(cx);
+            })))
+            .child(sec_btn("upd-cancel-dl", "Cancel").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.cancel_update_install(cx);
+                },
+            )))
+            .into_any_element(),
+        UpdatePhase::Verifying { .. } | UpdatePhase::Installing { .. } => div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(t.faint)
+                    .child("Verifying Developer ID signature…"),
+            )
+            .into_any_element(),
+        UpdatePhase::Error { release, .. } => {
+            let mut row = div().w_full().flex().items_center().gap_2();
+            row = row.child(sec_btn("upd-err-close", "Close").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.close_update_modal(cx);
+                },
+            )));
+            if let Some(rel) = release.clone() {
+                row = row.child(pri_btn("upd-err-retry", "Try Again").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.start_update_install(rel.clone(), cx);
+                    },
+                )));
+            } else {
+                row = row.child(pri_btn("upd-err-recheck", "Try Again").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.open_check_for_updates(cx);
+                    },
+                )));
+            }
+            row.into_any_element()
+        }
+    };
+
+    let card = div()
+        .id("update-modal-card")
+        .relative()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .w(px(360.0))
+        .px_6()
+        .pt_6()
+        .pb_5()
+        .rounded(px(22.0))
+        .shadow(modal_shadow())
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_3p5()
+        .child(squircle_surface(
+            22.0,
+            t.modal_surface,
+            t.border_strong,
+            Some(t.pane_top_highlight()),
+        ))
+        .child(app_icon_element(56.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(15.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(t.text_bright)
+                        .child(title),
+                )
+                .when(!subtitle.is_empty(), |s| {
+                    s.child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(t.muted)
+                            .child(subtitle),
+                    )
+                }),
+        )
+        .when_some(body, |s, el| s.child(el))
+        .child(div().w_full().pt_1().child(footer));
+
+    // Coherent zero-bounce enter/exit curves per animate skill:
+    // enter 220ms ease-out-expo (+8px -> 0, opacity 0 -> 1); exit 140ms ease-out-cubic (0 -> +6px, 1 -> 0).
+    let card_el: AnyElement = if !animate {
+        card.into_any_element()
+    } else if closing {
+        card.with_animation(
+            "update-modal-exit",
+            Animation::new(Duration::from_millis(140)).with_easing(ease_out_cubic),
+            |this, p| this.mt(px(6.0 * p)).opacity((1.0 - p).clamp(0.0, 1.0)),
+        )
+        .into_any_element()
+    } else {
+        card.with_animation(
+            "update-modal-enter",
+            Animation::new(Duration::from_millis(220)).with_easing(ease_out_expo),
+            |this, p| this.mt(px(8.0 * (1.0 - p))).opacity(p.clamp(0.0, 1.0)),
+        )
+        .into_any_element()
+    };
+
+    let backdrop = div()
+        .id("update-backdrop")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .bg(t.modal_backdrop())
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if can_dismiss {
+                this.close_update_modal(cx);
+            }
+        }))
+        .child(card_el);
+
+    if !animate {
+        backdrop.into_any_element()
+    } else if closing {
+        backdrop
+            .with_animation(
+                "update-backdrop-exit",
+                Animation::new(Duration::from_millis(140)).with_easing(ease_out_cubic),
+                |this, p| this.opacity((1.0 - p).clamp(0.0, 1.0)),
+            )
+            .into_any_element()
+    } else {
+        backdrop
+            .with_animation(
+                "update-backdrop-enter",
+                Animation::new(Duration::from_millis(200)).with_easing(ease_out_cubic),
+                |this, p| this.opacity(p.clamp(0.0, 1.0)),
+            )
+            .into_any_element()
+    }
 }
 
 #[derive(Clone, Debug)]

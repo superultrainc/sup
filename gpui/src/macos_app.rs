@@ -17,6 +17,7 @@ actions!(
     sup,
     [
         About,
+        CheckForUpdates,
         Hide,
         HideOthers,
         ShowAll,
@@ -899,6 +900,7 @@ pub fn setup_native_app(default_cfg: LaunchConfig, cx: &mut App) {
             disabled: false,
             items: vec![
                 MenuItem::action("About Sup", About),
+                MenuItem::action("Check for Updates…", CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action("Switch Theme…", OpenThemePicker),
                 MenuItem::action("Change Font…", OpenFontPicker),

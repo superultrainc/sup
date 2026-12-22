@@ -1567,6 +1567,17 @@ impl Theme {
         self.glass_tinted_pill(base)
     }
 
+    /// Theme-adaptive primary Liquid Glass capsule pill tinted with the active theme's `accent`,
+    /// automatically choosing dark or light ink text for contrast across all 34 themes.
+    pub fn glass_accent_pill(&self) -> GlassPillStyle {
+        let mut style = self.glass_tinted_pill(self.accent);
+        let lum = 0.2126 * self.accent.r + 0.7152 * self.accent.g + 0.0722 * self.accent.b;
+        if lum > 0.54 {
+            style.fg = mix(self.bg, hex(0x000000), 0.35);
+        }
+        style
+    }
+
     /// Short-throw modal elevation + top glass catch-light.
     pub fn modal_shadow(&self) -> Vec<gpui::BoxShadow> {
         let (a_main, a_tight, a_rim) = if self.is_dark {

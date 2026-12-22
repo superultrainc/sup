@@ -2167,11 +2167,97 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
             )
     };
 
+    let update_pill: Option<AnyElement> = if app.update_modal.is_some() {
+        None
+    } else if let Some(progress_lbl) = &app.update_progress_label {
+        let lbl = progress_lbl.clone();
+        Some(
+            div()
+                .id("ftr-update-progress")
+                .cursor_pointer()
+                .px_1p5()
+                .py_0p5()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .gap(px(5.5))
+                .text_color(t.text_secondary)
+                .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                .active(|s| s.opacity(0.78))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.reopen_active_update_modal(cx);
+                }))
+                .child(div().size(px(6.0)).rounded_full().bg(t.accent))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .line_height(px(14.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(lbl),
+                )
+                .into_any_element(),
+        )
+    } else if let Some(rel) = app.available_update.as_ref().filter(|_| !app.update_dismissed) {
+        let ver = rel.version.clone();
+        Some(
+            div()
+                .id("ftr-update-pill")
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .id("ftr-update-details")
+                        .cursor_pointer()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.5))
+                        .text_color(t.text_secondary)
+                        .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
+                        .active(|s| s.opacity(0.78))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_update_modal_for_available(cx);
+                        }))
+                        .child(div().size(px(6.0)).rounded_full().bg(t.accent))
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .line_height(px(14.0))
+                                .child(format!("Update {ver}")),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("ftr-update-dismiss")
+                        .cursor_pointer()
+                        .size(px(15.0))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(move |s| s.bg(t.surface_hover))
+                        .active(|s| s.opacity(0.72))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.dismiss_available_update(cx);
+                        }))
+                        .child(x_icon(8.0, t.faint)),
+                )
+                .into_any_element(),
+        )
+    } else {
+        None
+    };
+
     let right = div()
         .flex()
         .flex_row()
         .items_center()
         .gap_2p5()
+        .when_some(update_pill, |s, el| s.child(el))
         .child(
             div()
                 .id("ftr-feedback")

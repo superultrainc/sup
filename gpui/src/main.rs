@@ -16,6 +16,7 @@ mod power;
 mod sort;
 mod theme;
 mod ui;
+mod updater;
 mod url_handler;
 
 #[cfg(feature = "screenshot")]

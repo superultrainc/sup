@@ -206,6 +206,23 @@ pub fn load_gh_token() -> Result<String> {
     refresh_gh_token()
 }
 
+/// Returns an already-cached GitHub token without spawning `gh auth token` (safe for offline checks).
+pub fn cached_gh_token_optional() -> Option<String> {
+    {
+        let guard = token_lock().lock().unwrap();
+        if !guard.is_empty() {
+            return Some(guard.clone());
+        }
+    }
+    let raw = fs::read_to_string(token_cache_path()).ok()?;
+    let t = raw.trim().to_string();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceFlowStart {
     pub device_code: String,

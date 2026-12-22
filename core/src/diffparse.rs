@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui::{Rgba, SharedString};
+use smol_str::SmolStr;
 
 use crate::github::strip_controls;
 
@@ -33,16 +33,6 @@ impl HighlightSpan {
     pub const ITALIC: u8 = 2;
 
     #[inline]
-    pub fn fg(self) -> Rgba {
-        Rgba {
-            r: self.rgba[0] as f32 / 255.0,
-            g: self.rgba[1] as f32 / 255.0,
-            b: self.rgba[2] as f32 / 255.0,
-            a: self.rgba[3] as f32 / 255.0,
-        }
-    }
-
-    #[inline]
     pub fn bold(self) -> bool {
         (self.flags & Self::BOLD) != 0
     }
@@ -58,7 +48,7 @@ pub struct DiffLine {
     pub kind: DiffLineKind,
     pub old_no: u32,
     pub new_no: u32,
-    pub text: SharedString,
+    pub text: SmolStr,
     pub emph: Box<[Span]>,
     pub spans: Box<[HighlightSpan]>,
 }
@@ -275,10 +265,10 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
             let mut chars = line.chars();
             let prefix = chars.next().unwrap_or(' ');
             let rest = chars.as_str();
-            let text: SharedString = if rest.is_empty() {
-                SharedString::new_static("")
+            let text: SmolStr = if rest.is_empty() {
+                SmolStr::new_static("")
             } else {
-                SharedString::from(expand_tabs(rest))
+                SmolStr::from(expand_tabs(rest))
             };
             let h = &mut f.hunks[hi];
             match prefix {

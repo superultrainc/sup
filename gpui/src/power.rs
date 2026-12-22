@@ -231,8 +231,7 @@ mod tests {
     fn test_power_profile_policies() {
         assert_eq!(auto_refresh_interval(PowerProfile::Ac), AUTO_REFRESH_EVERY);
         assert!(
-            auto_refresh_interval(PowerProfile::Battery)
-                > auto_refresh_interval(PowerProfile::Ac)
+            auto_refresh_interval(PowerProfile::Battery) > auto_refresh_interval(PowerProfile::Ac)
         );
         assert!(
             auto_refresh_interval(PowerProfile::LowPower)

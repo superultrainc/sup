@@ -286,9 +286,9 @@ fn find_option<'a>(options: &'a [FontOption], query: &str) -> Option<&'a FontOpt
     if q.is_empty() {
         return None;
     }
-    options.iter().find(|o| {
-        o.id == q || normalize_id(&o.name) == q || normalize_id(o.family.as_ref()) == q
-    })
+    options
+        .iter()
+        .find(|o| o.id == q || normalize_id(&o.name) == q || normalize_id(o.family.as_ref()) == q)
 }
 
 /// Fast startup font init: ensures SF Mono is resolvable and restores saved preferences without
@@ -305,12 +305,17 @@ pub fn init_fonts(cx: &App) {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let needs_full_scan = saved_code_str
-        .as_deref()
-        .is_some_and(|s| !matches!(normalize_id(s).as_str(), "sf-mono" | "sf mono" | ".sf ns mono" | "menlo" | "monaco"))
-        || saved_ui_str
-            .as_deref()
-            .is_some_and(|s| !matches!(normalize_id(s).as_str(), "system" | "sf pro" | "sf pro (system)" | ".systemuifont" | "helvetica neue"));
+    let needs_full_scan = saved_code_str.as_deref().is_some_and(|s| {
+        !matches!(
+            normalize_id(s).as_str(),
+            "sf-mono" | "sf mono" | ".sf ns mono" | "menlo" | "monaco"
+        )
+    }) || saved_ui_str.as_deref().is_some_and(|s| {
+        !matches!(
+            normalize_id(s).as_str(),
+            "system" | "sf pro" | "sf pro (system)" | ".systemuifont" | "helvetica neue"
+        )
+    });
 
     if needs_full_scan {
         ensure_catalog_loaded(cx);
@@ -438,7 +443,10 @@ mod tests {
         assert_eq!(code[0].name, "SF Mono");
         assert!(code[0].is_recommended);
         // Curated coding fonts appear before general fonts
-        let jb_idx = code.iter().position(|f| f.name == "JetBrains Mono").unwrap();
+        let jb_idx = code
+            .iter()
+            .position(|f| f.name == "JetBrains Mono")
+            .unwrap();
         let zap_idx = code.iter().position(|f| f.name == "Zapfino").unwrap();
         assert!(jb_idx < zap_idx);
         assert!(code[jb_idx].is_recommended);

@@ -139,17 +139,13 @@ fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
 
 #[inline]
 fn with_alpha(c: Rgba, a: f32) -> Rgba {
-    Rgba {
-        a: clamp01(a),
-        ..c
-    }
+    Rgba { a: clamp01(a), ..c }
 }
 
 /// Fast deterministic SplitMix64 hash -> `[0.0, 1.0)` for seeded burst randomness.
 #[inline]
 fn hash_f32(seed: u64, idx: u64, salt: u64) -> f32 {
-    let mut x = seed
-        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ idx.wrapping_mul(0xBF58_476D_1CE4_E5B9)
         ^ salt.wrapping_mul(0x94D0_49BB_1331_11EB);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -419,13 +415,7 @@ fn build_circle_path(cx: f32, cy: f32, r: f32, stroke_width: Option<f32>) -> Opt
 }
 
 /// Builds a fluttering confetti ribbon / rounded capsule centered at `(cx, cy)`.
-fn build_ribbon_path(
-    cx: f32,
-    cy: f32,
-    half_w: f32,
-    half_h: f32,
-    rotation: f32,
-) -> Option<Path> {
+fn build_ribbon_path(cx: f32, cy: f32, half_w: f32, half_h: f32, rotation: f32) -> Option<Path> {
     if half_w <= 0.3 || half_h <= 0.2 {
         return None;
     }
@@ -639,7 +629,11 @@ fn paint_burst_fx(
             1 => {
                 // Twinkling 4-point astro sparkle
                 let twinkle = 0.52 + 0.48 * (pt * 22.0 + phase).sin();
-                let r = lerp(2.8, 5.4, size_seed) * scale_mult * pop_in * shrink * (0.7 + 0.3 * twinkle);
+                let r = lerp(2.8, 5.4, size_seed)
+                    * scale_mult
+                    * pop_in
+                    * shrink
+                    * (0.7 + 0.3 * twinkle);
                 if let Some(p) = build_four_point_sparkle_path(
                     px_x,
                     px_y,
@@ -692,12 +686,15 @@ fn paint_burst_fx(
         if fade > 0.01 {
             let drag_s = (1.0 - (-3.6 * st).exp()) / 3.6;
             for j in 0..sparks {
-                let a = (j as f32 / sparks as f32) * TAU + hash_f32(burst.seq, 901, j as u64) * 0.28;
+                let a =
+                    (j as f32 / sparks as f32) * TAU + hash_f32(burst.seq, 901, j as u64) * 0.28;
                 let spd = lerp(65.0, 125.0, hash_f32(burst.seq, 902, j as u64)) * scale_mult;
                 let sx = fx_x + a.cos() * spd * drag_s;
                 let sy = fx_y + a.sin() * spd * drag_s + 0.5 * 95.0 * st * st;
                 let col = palette[(j + burst.seq as usize) % palette.len()];
-                let sr = lerp(1.5, 3.2, hash_f32(burst.seq, 903, j as u64)) * scale_mult * (1.0 - 0.4 * su);
+                let sr = lerp(1.5, 3.2, hash_f32(burst.seq, 903, j as u64))
+                    * scale_mult
+                    * (1.0 - 0.4 * su);
                 if j % 2 == 0 {
                     if let Some(p) = build_four_point_sparkle_path(sx, sy, sr * 1.2, st * 4.0) {
                         window.paint_path(p, with_alpha(col, fade * 0.92));
@@ -731,7 +728,9 @@ fn paint_hero_star(
             rgba_hex(0xFFD166, 1.0)
         };
         for &(mult, alpha_scale) in &[(1.75_f32, 0.14_f32), (1.28, 0.22), (0.92, 0.30)] {
-            if let Some(p) = build_circle_path(cx, star_cy, outer_r * mult * pose.scale_x.max(1.0), None) {
+            if let Some(p) =
+                build_circle_path(cx, star_cy, outer_r * mult * pose.scale_x.max(1.0), None)
+            {
                 window.paint_path(p, with_alpha(glow_col, pose.aura * alpha_scale));
             }
         }
@@ -944,8 +943,10 @@ pub fn star_pill_shimmer(
                             // Clamp ribbon horizontally inside the pill bounds
                             let lx0 = (sweep_x - band_w * 0.5).clamp(x0 + 2.0, x0 + w - 2.0);
                             let lx1 = (sweep_x + band_w * 0.5).clamp(x0 + 2.0, x0 + w - 2.0);
-                            let bx0 = (sweep_x - band_w * 0.5 - slant).clamp(x0 + 2.0, x0 + w - 2.0);
-                            let bx1 = (sweep_x + band_w * 0.5 - slant).clamp(x0 + 2.0, x0 + w - 2.0);
+                            let bx0 =
+                                (sweep_x - band_w * 0.5 - slant).clamp(x0 + 2.0, x0 + w - 2.0);
+                            let bx1 =
+                                (sweep_x + band_w * 0.5 - slant).clamp(x0 + 2.0, x0 + w - 2.0);
 
                             if lx1 - lx0 > 0.5 || bx1 - bx0 > 0.5 {
                                 let mut pb = PathBuilder::fill();
@@ -1013,72 +1014,65 @@ pub fn global_star_burst_overlay(
             .items_center()
             .child(
                 // Soft feathered radial scrim + radial fireworks + hero star canvas
-                div()
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .child(
-                        canvas(
-                            move |_bounds, _window, _cx| {},
-                            move |bounds: Bounds<Pixels>, _, window, _cx| {
-                                let cx = bounds.origin.x.as_f32()
-                                    + bounds.size.width.as_f32() * 0.5;
-                                let ay = bounds.origin.y.as_f32() + anchor_y;
-                                let star_cy = ay - 16.0 + lift_y * 0.35;
+                div().absolute().inset_0().size_full().child(
+                    canvas(
+                        move |_bounds, _window, _cx| {},
+                        move |bounds: Bounds<Pixels>, _, window, _cx| {
+                            let cx = bounds.origin.x.as_f32() + bounds.size.width.as_f32() * 0.5;
+                            let ay = bounds.origin.y.as_f32() + anchor_y;
+                            let star_cy = ay - 16.0 + lift_y * 0.35;
 
-                                // Feathered borderless radial scrim (10 soft concentric ellipses)
-                                if hud_alpha > 0.01 {
-                                    let scrim_base = if is_light {
-                                        rgba_hex(0xF6F4EE, 1.0)
-                                    } else {
-                                        rgba_hex(0x0A0E0C, 1.0)
-                                    };
-                                    let layers = 10_usize;
-                                    for i in 0..layers {
-                                        let frac = (layers - i) as f32 / layers as f32;
-                                        let rx = lerp(56.0, 166.0, frac);
-                                        let ry = lerp(36.0, 98.0, frac);
-                                        let step_a = if is_light { 0.11 } else { 0.145 }
-                                            * (1.0 - frac * 0.45)
-                                            * hud_alpha;
-                                        if let Some(p) =
-                                            build_ellipse_path(cx, ay + 8.0, rx, ry)
-                                        {
-                                            window.paint_path(p, with_alpha(scrim_base, step_a));
-                                        }
+                            // Feathered borderless radial scrim (10 soft concentric ellipses)
+                            if hud_alpha > 0.01 {
+                                let scrim_base = if is_light {
+                                    rgba_hex(0xF6F4EE, 1.0)
+                                } else {
+                                    rgba_hex(0x0A0E0C, 1.0)
+                                };
+                                let layers = 10_usize;
+                                for i in 0..layers {
+                                    let frac = (layers - i) as f32 / layers as f32;
+                                    let rx = lerp(56.0, 166.0, frac);
+                                    let ry = lerp(36.0, 98.0, frac);
+                                    let step_a = if is_light { 0.11 } else { 0.145 }
+                                        * (1.0 - frac * 0.45)
+                                        * hud_alpha;
+                                    if let Some(p) = build_ellipse_path(cx, ay + 8.0, rx, ry) {
+                                        window.paint_path(p, with_alpha(scrim_base, step_a));
                                     }
                                 }
+                            }
 
-                                // Radial shockwaves, sunburst rays, and multi-shape fireworks
-                                for &b in &samples {
-                                    paint_burst_fx(cx, star_cy, b, is_light, 1.38, window);
-                                }
+                            // Radial shockwaves, sunburst rays, and multi-shape fireworks
+                            for &b in &samples {
+                                paint_burst_fx(cx, star_cy, b, is_light, 1.38, window);
+                            }
 
-                                // Hero golden star: pops in cleanly, settles, holds, then fades out
-                                let pose = evaluate_star_pose(latest.elapsed, latest.seq, latest.combo);
-                                let star_pop = smoothstep(latest.elapsed / 0.055);
-                                let star_scale = star_pop * fade_out;
-                                if star_scale > 0.02 {
-                                    let scaled_pose = StarPose {
-                                        scale_x: pose.scale_x * star_scale,
-                                        scale_y: pose.scale_y * star_scale,
-                                        ..pose
-                                    };
-                                    paint_hero_star(
-                                        cx,
-                                        star_cy,
-                                        34.0,
-                                        true,
-                                        rgba_hex(0xFFD166, 1.0),
-                                        is_light,
-                                        scaled_pose,
-                                        window,
-                                    );
-                                }
-                            },
-                        )
-                        .size_full(),
-                    ),
+                            // Hero golden star: pops in cleanly, settles, holds, then fades out
+                            let pose = evaluate_star_pose(latest.elapsed, latest.seq, latest.combo);
+                            let star_pop = smoothstep(latest.elapsed / 0.055);
+                            let star_scale = star_pop * fade_out;
+                            if star_scale > 0.02 {
+                                let scaled_pose = StarPose {
+                                    scale_x: pose.scale_x * star_scale,
+                                    scale_y: pose.scale_y * star_scale,
+                                    ..pose
+                                };
+                                paint_hero_star(
+                                    cx,
+                                    star_cy,
+                                    34.0,
+                                    true,
+                                    rgba_hex(0xFFD166, 1.0),
+                                    is_light,
+                                    scaled_pose,
+                                    window,
+                                );
+                            }
+                        },
+                    )
+                    .size_full(),
+                ),
             )
             .child(
                 // Borderless stacked typography directly under the hero star
@@ -1126,13 +1120,29 @@ mod tests {
     #[test]
     fn star_pose_squashes_overshoots_and_settles() {
         let squash = evaluate_star_pose(0.05, 1, 1);
-        assert!(squash.scale_y < 0.90, "expected anticipation squash, got {}", squash.scale_y);
-        assert!(squash.scale_x > 1.04, "expected horizontal squash widen, got {}", squash.scale_x);
+        assert!(
+            squash.scale_y < 0.90,
+            "expected anticipation squash, got {}",
+            squash.scale_y
+        );
+        assert!(
+            squash.scale_x > 1.04,
+            "expected horizontal squash widen, got {}",
+            squash.scale_x
+        );
 
         let peak = evaluate_star_pose(0.20, 1, 1);
-        assert!(peak.scale_x > 1.40, "expected elastic pop overshoot, got {}", peak.scale_x);
+        assert!(
+            peak.scale_x > 1.40,
+            "expected elastic pop overshoot, got {}",
+            peak.scale_x
+        );
         assert!(peak.dy < -3.0, "expected upward hop, got {}", peak.dy);
-        assert!(peak.flash > 0.1, "expected champagne peak flash, got {}", peak.flash);
+        assert!(
+            peak.flash > 0.1,
+            "expected champagne peak flash, got {}",
+            peak.flash
+        );
 
         let settled = evaluate_star_pose(CELEBRATION_DURATION_SECS + 0.1, 1, 1);
         assert!((settled.scale_x - 1.0).abs() < 1e-5);

@@ -126,7 +126,7 @@ fn find_subview_by_id(
     use objc2_foundation::NSString;
 
     parent.subviews().iter().find(|v| {
-        let cur: Option<Retained<NSString>> = unsafe { msg_send![&*v, identifier] };
+        let cur: Option<Retained<NSString>> = unsafe { msg_send![v, identifier] };
         cur.is_some_and(|s| s.to_string() == id)
     })
 }
@@ -137,9 +137,8 @@ fn set_layer_bg(view: &objc2_app_kit::NSView, c: gpui::Rgba) {
     use objc2::runtime::AnyObject;
     use objc2_app_kit::NSColor;
 
-    let ns = NSColor::colorWithSRGBRed_green_blue_alpha(
-        c.r as f64, c.g as f64, c.b as f64, c.a as f64,
-    );
+    let ns =
+        NSColor::colorWithSRGBRed_green_blue_alpha(c.r as f64, c.g as f64, c.b as f64, c.a as f64);
     view.setWantsLayer(true);
     unsafe {
         let cg: *mut AnyObject = msg_send![&*ns, CGColor];
@@ -209,7 +208,12 @@ fn tune_metal_layer_drawables(content_view: &objc2_app_kit::NSView) {
     };
     unsafe {
         for subview in content_view.subviews().iter() {
-            if !subview.class().name().to_string_lossy().contains("GPUIView") {
+            if !subview
+                .class()
+                .name()
+                .to_string_lossy()
+                .contains("GPUIView")
+            {
                 continue;
             }
             let layer: Option<Retained<AnyObject>> = msg_send![&*subview, layer];
@@ -221,8 +225,7 @@ fn tune_metal_layer_drawables(content_view: &objc2_app_kit::NSView) {
                         let _: () = msg_send![&*layer, setMaximumDrawableCount: 2usize];
                     }
                 }
-                let sublayers: Option<Retained<NSArray<AnyObject>>> =
-                    msg_send![&*layer, sublayers];
+                let sublayers: Option<Retained<NSArray<AnyObject>>> = msg_send![&*layer, sublayers];
                 if let Some(subs) = sublayers {
                     for sub in subs.iter() {
                         let is_m: bool = msg_send![&*sub, isKindOfClass: metal_cls];
@@ -240,10 +243,7 @@ fn tune_metal_layer_drawables(content_view: &objc2_app_kit::NSView) {
 }
 
 #[cfg(target_os = "macos")]
-fn sync_window_material_views(
-    win: &objc2_app_kit::NSWindow,
-    mtm: objc2::MainThreadMarker,
-) {
+fn sync_window_material_views(win: &objc2_app_kit::NSWindow, mtm: objc2::MainThreadMarker) {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject};
     use objc2::{MainThreadOnly, msg_send};
@@ -291,8 +291,8 @@ fn sync_window_material_views(
     }
 
     let bounds = content_view.bounds();
-    let mask = NSAutoresizingMaskOptions::ViewWidthSizable
-        | NSAutoresizingMaskOptions::ViewHeightSizable;
+    let mask =
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable;
     // Sidebar material gives deep, even behind-window vibrancy without HUDWindow's bright sky bleed.
     let vfx_material = NSVisualEffectMaterial::Sidebar;
 
@@ -628,10 +628,11 @@ pub fn update_native_pane_glass(
                 }
             }
         }
-        if active_count <= 1 && slot == 0 {
-            if let Some(other) = find_subview_by_id(&content_view, PANE_HOST_IDS[1]) {
-                other.setHidden(true);
-            }
+        if active_count <= 1
+            && slot == 0
+            && let Some(other) = find_subview_by_id(&content_view, PANE_HOST_IDS[1])
+        {
+            other.setHidden(true);
         }
         if let Some(cat) = cat_cls {
             let _: () = msg_send![cat, commit];
@@ -655,7 +656,9 @@ pub fn update_native_pane_glass(
 #[cfg(target_os = "macos")]
 pub fn sync_macos_appearance(is_dark: bool) {
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication};
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
+    };
 
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -731,7 +734,7 @@ pub fn dispatch_open_github_links(links: Vec<GithubLink>) -> bool {
         return false;
     };
 
-    let _ = async_cx.update(move |cx| {
+    async_cx.update(move |cx| {
         cx.activate(true);
         if let Some(handle) = primary_window {
             let links_clone = links.clone();
@@ -825,7 +828,8 @@ pub fn perform_star_haptic() {
         return;
     }
     unsafe {
-        let performer: *mut AnyObject = msg_send![class!(NSHapticFeedbackManager), defaultPerformer];
+        let performer: *mut AnyObject =
+            msg_send![class!(NSHapticFeedbackManager), defaultPerformer];
         if !performer.is_null() {
             // NSHapticFeedbackPatternLevelChange = 2, NSHapticFeedbackPerformanceTimeNow = 1
             let _: () = msg_send![

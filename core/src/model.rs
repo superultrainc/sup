@@ -45,7 +45,10 @@ pub struct RequestedReviewer {
     pub login: String,
     #[serde(deserialize_with = "null_as_default")]
     pub name: String,
-    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "null_as_default")]
+    #[serde(
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "null_as_default"
+    )]
     pub slug: String,
 }
 
@@ -89,7 +92,10 @@ pub struct Nodes<T>
 where
     T: Default,
 {
-    #[serde(bound(deserialize = "T: Deserialize<'de>"), deserialize_with = "null_as_default")]
+    #[serde(
+        bound(deserialize = "T: Deserialize<'de>"),
+        deserialize_with = "null_as_default"
+    )]
     pub nodes: Vec<T>,
 }
 
@@ -107,7 +113,10 @@ pub struct PR {
     pub head_ref_oid: String,
     pub updated_at: Option<Time>,
     /// Discovered but its stats and review state haven't loaded yet.
-    #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "null_as_default")]
+    #[serde(
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "null_as_default"
+    )]
     pub partial: bool,
     #[serde(deserialize_with = "null_as_default")]
     pub is_draft: bool,
@@ -119,7 +128,10 @@ pub struct PR {
     #[serde(deserialize_with = "null_as_default")]
     pub repository: Repository,
     pub review_decision: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "null_as_default")]
+    #[serde(
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "null_as_default"
+    )]
     pub is_in_merge_queue: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_merge_request: Option<serde_json::Value>,
@@ -718,7 +730,11 @@ mod tests {
         assert_eq!(d.runs_awaiting_approval(), vec![51107601153, 51107601466]);
         d.queue_approved_runs();
         assert!(d.runs_awaiting_approval().is_empty());
-        let checks: Vec<_> = d.checks().iter().map(|c| (c.display_name(), c.result())).collect();
+        let checks: Vec<_> = d
+            .checks()
+            .iter()
+            .map(|c| (c.display_name(), c.result()))
+            .collect();
         assert_eq!(
             checks,
             [("DCO", "SUCCESS"), ("Lint", "QUEUED"), ("Test", "QUEUED")]
@@ -729,12 +745,20 @@ mod tests {
     #[test]
     fn test_runs_awaiting_approval_needs_open_pr_and_write_access() {
         for p in ["READ", "TRIAGE", ""] {
-            assert!(waiting_detail("OPEN", p).runs_awaiting_approval().is_empty());
+            assert!(
+                waiting_detail("OPEN", p)
+                    .runs_awaiting_approval()
+                    .is_empty()
+            );
         }
         for p in ["WRITE", "MAINTAIN", "ADMIN"] {
             assert_eq!(waiting_detail("OPEN", p).runs_awaiting_approval().len(), 2);
         }
-        assert!(waiting_detail("MERGED", "ADMIN").runs_awaiting_approval().is_empty());
+        assert!(
+            waiting_detail("MERGED", "ADMIN")
+                .runs_awaiting_approval()
+                .is_empty()
+        );
         assert!(PrDetail::default().runs_awaiting_approval().is_empty());
     }
 }

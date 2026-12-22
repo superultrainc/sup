@@ -90,7 +90,9 @@ use crate::ui::modals::{
     FontModalState, FontTarget, MergeModalState, PaletteAction, PaletteState, PickerModalState,
     ThemeModalState, UpdateModalState, UpdatePhase, allowed_merge_methods, build_palette_items,
 };
-use crate::ui::pr_view::{DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states};
+use crate::ui::pr_view::{
+    DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states,
+};
 use crate::ui::text_input::{KeyOutcome, TextInputState};
 
 #[derive(Clone, Debug)]
@@ -356,23 +358,18 @@ impl SupApp {
         };
         crate::power::set_window_state(app.was_window_active, app.window_visible);
         crate::power::note_user_input();
-        app._window_subs.push(cx.observe_window_activation(window, |this, window, cx| {
-            this.on_window_power_state_changed(window, cx);
-        }));
-        app._window_subs.push(cx.observe_window_visibility(
-            window,
-            |this, _vis, window, cx| {
+        app._window_subs
+            .push(cx.observe_window_activation(window, |this, window, cx| {
                 this.on_window_power_state_changed(window, cx);
-            },
-        ));
+            }));
+        app._window_subs.push(
+            cx.observe_window_visibility(window, |this, _vis, window, cx| {
+                this.on_window_power_state_changed(window, cx);
+            }),
+        );
 
         if let Some(pr) = cfg.start_pr {
-            let full = app
-                .prs
-                .iter()
-                .find(|p| p.same(&pr))
-                .cloned()
-                .unwrap_or(pr);
+            let full = app.prs.iter().find(|p| p.same(&pr)).cloned().unwrap_or(pr);
             app.open_detail(full, cfg.initial_tab, cx);
             app.stage_progress = 2.0;
             app.stage_velocity = 0.0;
@@ -429,13 +426,12 @@ impl SupApp {
                 "update-downloading" => {
                     let rel = demo_update_release();
                     app.available_update = Some(rel.clone());
-                    app.update_modal = Some(UpdateModalState::with_phase(
-                        UpdatePhase::Downloading {
+                    app.update_modal =
+                        Some(UpdateModalState::with_phase(UpdatePhase::Downloading {
                             release: rel,
                             downloaded: 4_120_000,
                             total: 6_341_971,
-                        },
-                    ));
+                        }));
                 }
                 "update-uptodate" => {
                     app.update_modal = Some(UpdateModalState::with_phase(UpdatePhase::UpToDate {
@@ -590,10 +586,7 @@ impl SupApp {
     }
 
     fn schedule_caret_idle_stop(&mut self, cx: &mut Context<Self>) {
-        if !self.was_window_active
-            || !self.window_visible
-            || crate::theme::is_screenshot_mode()
-        {
+        if !self.was_window_active || !self.window_visible || crate::theme::is_screenshot_mode() {
             return;
         }
         self.caret_idle_gen = self.caret_idle_gen.wrapping_add(1);
@@ -809,8 +802,7 @@ impl SupApp {
 
         let sub_dt = dt * 0.25;
         for _ in 0..4 {
-            let force =
-                -stiffness * (self.stage_progress - target) - damping * self.stage_velocity;
+            let force = -stiffness * (self.stage_progress - target) - damping * self.stage_velocity;
             self.stage_velocity += force * sub_dt;
             self.stage_progress += self.stage_velocity * sub_dt;
         }
@@ -1316,7 +1308,8 @@ impl SupApp {
             self.queue_images(d, false, cx);
         }
 
-        let mut view = PrDetailViewState::new(pr.clone(), detail, loading, files, diff_loading, tab);
+        let mut view =
+            PrDetailViewState::new(pr.clone(), detail, loading, files, diff_loading, tab);
         if let Ok(lay) = std::env::var("SUP_DIFF_LAYOUT") {
             match lay.to_lowercase().as_str() {
                 "split" => view.diff.layout = DiffLayout::Split,
@@ -1730,10 +1723,7 @@ impl SupApp {
                     let (fetched_detail, fetched_patch) = std::thread::scope(|s| {
                         let hd = need_d.then(|| s.spawn(|| github::fetch_pr_detail(&pr_bg)));
                         let hp = need_p.then(|| s.spawn(|| github::fetch_pr_patch(&pr_bg)));
-                        (
-                            hd.map(|h| h.join().unwrap()),
-                            hp.map(|h| h.join().unwrap()),
-                        )
+                        (hd.map(|h| h.join().unwrap()), hp.map(|h| h.join().unwrap()))
                     });
 
                     let mut new_detail: Option<(Arc<PrDetail>, u64, chrono::DateTime<Utc>)> = None;
@@ -1785,10 +1775,7 @@ impl SupApp {
                     app.warm_in_flight = app.warm_in_flight.saturating_sub(1);
                     app.warm_done += 1;
                     let is_open = app.detail.as_ref().is_some_and(|v| v.pr.key() == key);
-                    let is_cursor = app
-                        .filtered
-                        .get(app.cursor)
-                        .is_some_and(|p| p.key() == key);
+                    let is_cursor = app.filtered.get(app.cursor).is_some_and(|p| p.key() == key);
 
                     let mut open_fetched_detail = None;
                     {
@@ -2306,9 +2293,8 @@ impl SupApp {
                             if let DiffRow::ImagePreview { file_idx } = row
                                 && let Some(f) = v.diff.files.get(*file_idx)
                             {
-                                let (b, a) = diff_file_image_urls(
-                                    &v.pr, &base_ref, &head_ref, f, demo_mode,
-                                );
+                                let (b, a) =
+                                    diff_file_image_urls(&v.pr, &base_ref, &head_ref, f, demo_mode);
                                 if b.as_deref() == Some(loaded_key.as_str())
                                     || a.as_deref() == Some(loaded_key.as_str())
                                 {
@@ -2377,7 +2363,11 @@ impl SupApp {
         crate::url_handler::open_url_in_browser(&pr.url(), true);
     }
 
-    pub fn open_github_link(&mut self, link: crate::url_handler::GithubLink, cx: &mut Context<Self>) {
+    pub fn open_github_link(
+        &mut self,
+        link: crate::url_handler::GithubLink,
+        cx: &mut Context<Self>,
+    ) {
         // Dismiss any active overlay so the linked PR is immediately visible
         self.help_mode = false;
         self.palette = None;
@@ -2555,7 +2545,8 @@ impl SupApp {
                         let _ = this.update(cx, |app, cx| {
                             if app.device_auth_session == session {
                                 app.device_auth = Some(DeviceAuthState::Failed(
-                                    "Code expired — click Sign in to request a new one.".to_string(),
+                                    "Code expired — click Sign in to request a new one."
+                                        .to_string(),
                                 ));
                                 cx.notify();
                             }
@@ -2644,9 +2635,10 @@ impl SupApp {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let res =
-                run_blocking(move || github::create_sup_feedback_issue(cat, &title, &details))
-                    .await;
+            let res = run_blocking(move || {
+                github::create_sup_feedback_issue(env!("CARGO_PKG_VERSION"), cat, &title, &details)
+            })
+            .await;
             let _ = this.update(cx, |app, cx| match res {
                 Ok((num, url)) => {
                     app.feedback_modal = None;
@@ -2977,7 +2969,7 @@ impl SupApp {
                 cx.notify();
             });
 
-            need_fetch.sort_by(|a, b| b.number.cmp(&a.number));
+            need_fetch.sort_by_key(|pr| std::cmp::Reverse(pr.number));
 
             for chunk in need_fetch.chunks(PR_REFRESH_BATCH) {
                 let batch_vec = chunk.to_vec();
@@ -3034,11 +3026,7 @@ impl SupApp {
         .detach();
     }
 
-    fn handle_detail_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        cx: &mut Context<Self>,
-    ) {
+    fn handle_detail_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
         let key_char = event.keystroke.key_char.as_deref();
@@ -3054,10 +3042,8 @@ impl SupApp {
                         g.index = (g.index + 1) % g.images.len();
                     }
                 }
-                "left" | "h" => {
-                    if !g.images.is_empty() {
-                        g.index = (g.index + g.images.len() - 1) % g.images.len();
-                    }
+                "left" | "h" if !g.images.is_empty() => {
+                    g.index = (g.index + g.images.len() - 1) % g.images.len();
                 }
                 _ => {}
             }
@@ -3426,7 +3412,8 @@ impl SupApp {
             cx.notify();
             return;
         }
-        if self.demo_mode && !self.detail_cache.contains_key(&key)
+        if self.demo_mode
+            && !self.detail_cache.contains_key(&key)
             && let Some(entry) = demo::demo_entry_map().get(&key)
         {
             self.detail_cache
@@ -3542,7 +3529,9 @@ impl SupApp {
                                 cx.spawn(async move |this2, cx| {
                                     let del_res = cx
                                         .background_executor()
-                                        .spawn(async move { github::delete_branch(&pr_del, &branch) })
+                                        .spawn(
+                                            async move { github::delete_branch(&pr_del, &branch) },
+                                        )
                                         .await;
                                     if let Err(e) = del_res {
                                         let _ = this2.update(cx, |a, cx| {
@@ -3984,11 +3973,8 @@ impl SupApp {
             let _ = this.update(cx, |app, cx| {
                 match res {
                     Ok(dir) => {
-                        app.action_status = Some(format!(
-                            "Checked out #{} at {}",
-                            pr.number,
-                            dir.display()
-                        ));
+                        app.action_status =
+                            Some(format!("Checked out #{} at {}", pr.number, dir.display()));
                     }
                     Err(e) => {
                         app.action_status = Some(format!("Error: {e}"));
@@ -4213,9 +4199,10 @@ impl SupApp {
                     }
                     Ok(_) => {
                         app.available_update = None;
-                        app.update_modal = Some(UpdateModalState::with_phase(
-                            UpdatePhase::UpToDate { current },
-                        ));
+                        app.update_modal =
+                            Some(UpdateModalState::with_phase(UpdatePhase::UpToDate {
+                                current,
+                            }));
                     }
                     Err(e) => {
                         app.update_modal = Some(UpdateModalState::with_phase(UpdatePhase::Error {
@@ -5152,9 +5139,7 @@ impl SupApp {
         let mods = event.keystroke.modifiers;
         let key_char = event.keystroke.key_char.as_deref();
 
-        if (mods.control && key == "s")
-            || ((mods.platform || mods.alt) && key == "enter")
-        {
+        if (mods.control && key == "s") || ((mods.platform || mods.alt) && key == "enter") {
             self.submit_comment_modal(cx);
             return;
         }
@@ -5286,7 +5271,10 @@ impl SupApp {
             return;
         }
         let any_text_input_active = self.palette.is_some()
-            || self.theme_modal.as_ref().is_some_and(|tm| tm.search_focused)
+            || self
+                .theme_modal
+                .as_ref()
+                .is_some_and(|tm| tm.search_focused)
             || self.font_modal.as_ref().is_some_and(|fm| fm.search_focused)
             || self.comment_modal.is_some()
             || self.feedback_modal.is_some()
@@ -5381,7 +5369,11 @@ impl SupApp {
             && !mods.platform
             && !mods.alt
             && key_char == Some("t")
-            && self.detail.as_ref().and_then(|v| v.gallery.as_ref()).is_none()
+            && self
+                .detail
+                .as_ref()
+                .and_then(|v| v.gallery.as_ref())
+                .is_none()
         {
             self.open_theme_modal(cx);
             return;
@@ -5641,91 +5633,119 @@ impl Render for SupApp {
             .relative()
             .font_family(crate::fonts::ui_font_family())
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|_, _: &crate::macos_app::CloseWindow, window, _| {
-                window.remove_window();
-            }))
-            .on_action(cx.listener(|_, _: &crate::macos_app::MinimizeWindow, window, _| {
-                window.minimize_window();
-            }))
-            .on_action(cx.listener(|_, _: &crate::macos_app::ZoomWindow, window, _| {
-                window.zoom_window();
-            }))
-            .on_action(cx.listener(|_, _: &crate::macos_app::ToggleFullScreen, window, _| {
-                window.toggle_fullscreen();
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::RefreshPrs, _, cx| {
-                if this.detail_open {
-                    this.reload_detail(cx);
-                } else {
-                    this.start_refresh(cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::OpenCommandPalette, _, cx| {
-                if this.palette.is_some() {
-                    this.palette = None;
-                    cx.notify();
-                } else {
-                    this.open_palette(cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::OpenThemePicker, _, cx| {
-                if this.theme_modal.is_some() {
-                    this.cancel_theme_modal(cx);
-                } else {
-                    this.open_theme_modal(cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::OpenFontPicker, _, cx| {
-                if this.font_modal.is_some() {
-                    this.cancel_font_modal(cx);
-                } else {
-                    this.open_font_modal(FontTarget::Code, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::OpenBrowserExtension, _, cx| {
-                this.open_extension_modal(cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::SendFeedback, _, cx| {
-                this.open_feedback_modal(cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::StarSupRepo, _, cx| {
-                this.star_sup_repo(cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::CheckForUpdates, _, cx| {
-                this.open_check_for_updates(cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::FocusSearch, _, cx| {
-                if let Some(tm) = this.theme_modal.as_mut() {
-                    tm.search_focused = true;
-                    tm.input.move_to_end();
-                    cx.notify();
-                } else if let Some(fm) = this.font_modal.as_mut() {
-                    fm.search_focused = true;
-                    fm.input.move_to_end();
-                    cx.notify();
-                } else if this.detail_open
-                    && let Some(v) = this.detail.as_mut()
-                {
-                    let existing = v
-                        .search
-                        .as_ref()
-                        .map(|s| s.input.text.clone())
-                        .unwrap_or_default();
-                    v.search = Some(DetailSearch {
-                        input: TextInputState::with_text(existing),
-                        typing: true,
-                        match_index: 0,
-                    });
-                    cx.notify();
-                } else {
-                    this.focus_search_input(cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::TogglePreview, _, cx| {
-                if !this.detail_open {
-                    this.toggle_preview(cx);
-                }
-            }))
+            .on_action(
+                cx.listener(|_, _: &crate::macos_app::CloseWindow, window, _| {
+                    window.remove_window();
+                }),
+            )
+            .on_action(
+                cx.listener(|_, _: &crate::macos_app::MinimizeWindow, window, _| {
+                    window.minimize_window();
+                }),
+            )
+            .on_action(
+                cx.listener(|_, _: &crate::macos_app::ZoomWindow, window, _| {
+                    window.zoom_window();
+                }),
+            )
+            .on_action(
+                cx.listener(|_, _: &crate::macos_app::ToggleFullScreen, window, _| {
+                    window.toggle_fullscreen();
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::RefreshPrs, _, cx| {
+                    if this.detail_open {
+                        this.reload_detail(cx);
+                    } else {
+                        this.start_refresh(cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::OpenCommandPalette, _, cx| {
+                    if this.palette.is_some() {
+                        this.palette = None;
+                        cx.notify();
+                    } else {
+                        this.open_palette(cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::OpenThemePicker, _, cx| {
+                    if this.theme_modal.is_some() {
+                        this.cancel_theme_modal(cx);
+                    } else {
+                        this.open_theme_modal(cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::OpenFontPicker, _, cx| {
+                    if this.font_modal.is_some() {
+                        this.cancel_font_modal(cx);
+                    } else {
+                        this.open_font_modal(FontTarget::Code, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::OpenBrowserExtension, _, cx| {
+                    this.open_extension_modal(cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::SendFeedback, _, cx| {
+                    this.open_feedback_modal(cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::StarSupRepo, _, cx| {
+                    this.star_sup_repo(cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::CheckForUpdates, _, cx| {
+                    this.open_check_for_updates(cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::FocusSearch, _, cx| {
+                    if let Some(tm) = this.theme_modal.as_mut() {
+                        tm.search_focused = true;
+                        tm.input.move_to_end();
+                        cx.notify();
+                    } else if let Some(fm) = this.font_modal.as_mut() {
+                        fm.search_focused = true;
+                        fm.input.move_to_end();
+                        cx.notify();
+                    } else if this.detail_open
+                        && let Some(v) = this.detail.as_mut()
+                    {
+                        let existing = v
+                            .search
+                            .as_ref()
+                            .map(|s| s.input.text.clone())
+                            .unwrap_or_default();
+                        v.search = Some(DetailSearch {
+                            input: TextInputState::with_text(existing),
+                            typing: true,
+                            match_index: 0,
+                        });
+                        cx.notify();
+                    } else {
+                        this.focus_search_input(cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::TogglePreview, _, cx| {
+                    if !this.detail_open {
+                        this.toggle_preview(cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::macos_app::FilterAll, _, cx| {
                 if !this.detail_open {
                     this.filter.author_filter.clear();
@@ -5733,25 +5753,31 @@ impl Render for SupApp {
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::FilterMine, _, cx| {
-                if !this.detail_open {
-                    this.toggle_my_prs(cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::FilterReviews, _, cx| {
-                if !this.detail_open {
-                    this.toggle_my_reviews(cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::macos_app::ToggleShortcuts, _, cx| {
-                this.help_mode = !this.help_mode;
-                if this.help_mode {
-                    this.help_input.clear();
-                    this.help_scroll
-                        .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
-                }
-                cx.notify();
-            }))
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::FilterMine, _, cx| {
+                    if !this.detail_open {
+                        this.toggle_my_prs(cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::FilterReviews, _, cx| {
+                    if !this.detail_open {
+                        this.toggle_my_reviews(cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::macos_app::ToggleShortcuts, _, cx| {
+                    this.help_mode = !this.help_mode;
+                    if this.help_mode {
+                        this.help_input.clear();
+                        this.help_scroll
+                            .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+                    }
+                    cx.notify();
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::macos_app::SelectAll, _, cx| {
                 this.select_all_active_input(cx);
             }))
@@ -5789,13 +5815,16 @@ impl Render for SupApp {
                 this.edit_active_input(cx, |inp| inp.insert_str(&text));
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.note_user_activity(cx);
-                if this.filter_mode {
-                    this.filter_mode = false;
-                    cx.notify();
-                }
-            }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.note_user_activity(cx);
+                    if this.filter_mode {
+                        this.filter_mode = false;
+                        cx.notify();
+                    }
+                }),
+            )
             .on_mouse_move(cx.listener(|this, _, _, cx| {
                 if !this.pointer_active {
                     this.pointer_active = true;

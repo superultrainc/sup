@@ -320,7 +320,8 @@ pub fn render_themed_icon_png(theme: &Theme) -> Vec<u8> {
     let img = render_themed_icon_rgba(theme);
     let (w, h) = img.dimensions();
     let mut buf = Vec::with_capacity((w * h) as usize);
-    let encoder = PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, FilterType::NoFilter);
+    let encoder =
+        PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, FilterType::NoFilter);
     if encoder
         .write_image(img.as_raw(), w, h, ColorType::Rgba8.into())
         .is_ok()
@@ -354,11 +355,7 @@ fn apply_platform_icon_png(png_bytes: &[u8], themed: bool, sync_bundle: bool) {
         app.dockTile().display();
         if sync_bundle {
             let ws = NSWorkspace::sharedWorkspace();
-            ws.setIcon_forFile_options(
-                None,
-                &bundle_path,
-                NSWorkspaceIconCreationOptions::empty(),
-            );
+            ws.setIcon_forFile_options(None, &bundle_path, NSWorkspaceIconCreationOptions::empty());
             ws.noteFileSystemChanged_(&bundle_path);
         }
         return;

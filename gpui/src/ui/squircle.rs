@@ -52,11 +52,11 @@ const P_FACTOR: f32 = 1.528_664_8;
 // expressed as `(along_incoming_edge, along_outgoing_edge)` measured from the corner vertex.
 const C1_A: (f32, f32) = (1.088_493_2, 0.0);
 const C1_B: (f32, f32) = (0.868_406_9, 0.0);
-const END_1: (f32, f32) = (0.631_494_0, 0.074_911_76);
+const END_1: (f32, f32) = (0.631_494, 0.074_911_76);
 
 const C2_A: (f32, f32) = (0.372_823_9, 0.169_060_13);
 const C2_B: (f32, f32) = (0.169_060_13, 0.372_823_9);
-const END_2: (f32, f32) = (0.074_911_76, 0.631_494_0);
+const END_2: (f32, f32) = (0.074_911_76, 0.631_494);
 
 const C3_A: (f32, f32) = (0.0, 0.868_406_9);
 const C3_B: (f32, f32) = (0.0, 1.088_493_2);
@@ -65,10 +65,7 @@ const END_3: (f32, f32) = (0.0, P_FACTOR);
 #[inline]
 fn cubic_1d(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
     let mt = 1.0 - t;
-    mt * mt * mt * p0
-        + 3.0 * mt * mt * t * p1
-        + 3.0 * mt * t * t * p2
-        + t * t * t * p3
+    mt * mt * mt * p0 + 3.0 * mt * mt * t * p1 + 3.0 * mt * t * t * p2 + t * t * t * p3
 }
 
 #[inline]
@@ -580,12 +577,7 @@ fn paint_symmetric_rim(
 /// Paints a curve-hugging concentric continuous-squircle optical bevel glow symmetrically on top,
 /// bottom, and all four continuous corners (wrapping perpendicular to the corner curve, with a
 /// whisper of glass thickness along the vertical sides — matching macOS Liquid Glass refraction).
-fn paint_edge_sheen(
-    bounds: Bounds<Pixels>,
-    radius: f32,
-    sheen: Rgba,
-    window: &mut gpui::Window,
-) {
+fn paint_edge_sheen(bounds: Bounds<Pixels>, radius: f32, sheen: Rgba, window: &mut gpui::Window) {
     if sheen.a <= 0.001 {
         return;
     }
@@ -612,7 +604,10 @@ fn paint_edge_sheen(
         let top_c = Rgba { a: top_a, ..sheen };
         let side_c = Rgba { a: side_a, ..sheen };
         let boost_a = ((top_a * 0.94 - side_a) / (1.0 - side_a).max(0.001)).clamp(0.0, 1.0);
-        let bot_c = Rgba { a: boost_a, ..sheen };
+        let bot_c = Rgba {
+            a: boost_a,
+            ..sheen
+        };
         let clear = Rgba { a: 0.0, ..sheen };
 
         let top_grad = linear_gradient(
@@ -716,7 +711,14 @@ pub fn squircle_border(
             canvas(
                 move |_bounds, _window, _cx| {},
                 move |bounds, _, window, _cx| {
-                    paint_symmetric_rim(bounds, radius, outer_groove, border, top_highlight, window);
+                    paint_symmetric_rim(
+                        bounds,
+                        radius,
+                        outer_groove,
+                        border,
+                        top_highlight,
+                        window,
+                    );
                 },
             )
             .size_full(),
@@ -742,8 +744,7 @@ pub fn inset_capsule_bevel(top: Rgba, bottom: Rgba, stroke_w: f32) -> AnyElement
                 move |bounds, _, window, _cx| {
                     let r = (bounds.size.height.as_f32() * 0.5).max(1.0);
                     let inset = stroke_w * 0.5;
-                    if let Some(stroke_path) =
-                        build_squircle_path(bounds, r, inset, Some(stroke_w))
+                    if let Some(stroke_path) = build_squircle_path(bounds, r, inset, Some(stroke_w))
                     {
                         window.paint_path(stroke_path, grad);
                     }

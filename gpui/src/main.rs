@@ -1,23 +1,17 @@
 mod app_icon;
 mod assets;
-mod cache;
-mod demo;
-mod diffparse;
-mod filter;
 mod fonts;
-mod github;
 mod highlight;
 mod images;
 mod macos_app;
 mod markdown;
-mod model;
-mod openarg;
 mod power;
-mod sort;
 mod theme;
 mod ui;
 mod updater;
 mod url_handler;
+
+use sup_core::{cache, demo, diffparse, filter, github, model, openarg, sort};
 
 #[cfg(feature = "screenshot")]
 use std::time::Duration;
@@ -26,7 +20,7 @@ use gpui::{App, prelude::*};
 use gpui_platform::application;
 
 use crate::cache::{load_cached_meta, load_cached_prs};
-use crate::openarg::{ZSH_COMPLETION, completions, parse_pr_args};
+use crate::openarg::{completions, parse_pr_args, zsh_completion};
 use crate::sort::SortColumn;
 use crate::ui::pr_view::PrTab;
 use crate::ui::{LaunchConfig, SupApp};
@@ -109,7 +103,7 @@ fn main() {
                 return;
             }
             "--zsh-completion" => {
-                print!("{ZSH_COMPLETION}");
+                print!("{}", zsh_completion("sup-gpui"));
                 return;
             }
             "--complete" => {
@@ -242,7 +236,7 @@ fn main() {
                         window.activate_window();
                     });
                 }
-                let _ = cx.update(|_| {
+                cx.update(|_| {
                     macos_app::sync_native_window_materials();
                 });
             }

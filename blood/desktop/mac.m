@@ -268,3 +268,9 @@ uint64_t sup_mac_material(uint64_t glass, uint64_t dark) {
     [w invalidateShadow];
     return 1;
 }
+
+// pkg/ui draws animation frames from a display link it only has on macOS 14.
+uint64_t sup_mac_old_os(void) {
+    if (@available(macOS 14.0, *)) return 0;
+    return 1;
+}

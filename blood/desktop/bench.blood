@@ -25,12 +25,16 @@ pub const P_PRESENT: u64 = 9
 pub const P_CPU_FIRST: u64 = 10
 pub const P_CPU_LAST: u64 = 11
 pub const P_THREAD_CPU: u64 = 12
+pub const P_INS_FIRST: u64 = 13
+pub const P_INS_LAST: u64 = 14
+pub const P_THREAD_INS: u64 = 15
 
 struct Step {
     cmd: str,
     t_input: u64 = 0, t_state: u64 = 0, t_draw: u64 = 0, t_submit: u64 = 0,
     wait: u64 = 0, cpu: u64 = 0, t_gpu: u64 = 0, t_settled: u64 = 0, frames: u64 = 0, cpu_total: u64 = 0,
     thread_cpu: u64 = 0, thread_cpu_total: u64 = 0, t_present: u64 = 0,
+    thread_ins: u64 = 0, thread_ins_total: u64 = 0,
 }
 
 const STEP_TIMEOUT: u64 = 2_000_000_000
@@ -100,6 +104,7 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
     let _ = Probe.arm()
     let updates = a.updates
     let cpu_from = Probe.read(P_THREAD_CPU)
+    let ins_from = Probe.read(P_THREAD_INS)
     s.t_input = Probe.now()
     let laid = false
     if open is .Some(row) {
@@ -140,6 +145,8 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
     s.cpu_total = s.cpu
     s.thread_cpu = Probe.read(P_CPU_FIRST) - cpu_from
     s.thread_cpu_total = s.thread_cpu
+    s.thread_ins = Probe.read(P_INS_FIRST) - ins_from
+    s.thread_ins_total = s.thread_ins
     s.t_settled = s.t_submit
     s.frames = Probe.read(P_FRAMES)
     if settle {
@@ -152,6 +159,7 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
                 s.t_settled = Probe.read(P_LAST_SUBMIT)
                 s.cpu_total = busy_until(s.t_input, s.t_settled)
                 s.thread_cpu_total = Probe.read(P_CPU_LAST) - cpu_from
+                s.thread_ins_total = Probe.read(P_INS_LAST) - ins_from
                 s.frames = Probe.read(P_FRAMES)
                 quiet = Probe.now()
             }
@@ -191,6 +199,8 @@ fn report(steps: [Step], material: str, t_main: u64, submit: u64, gpu: u64) -> s
         json_u64(mut out, "t_present", steps[i].t_present)
         json_u64(mut out, "thread_cpu", steps[i].thread_cpu)
         json_u64(mut out, "thread_cpu_total", steps[i].thread_cpu_total)
+        json_u64(mut out, "thread_ins", steps[i].thread_ins)
+        json_u64(mut out, "thread_ins_total", steps[i].thread_ins_total)
         out.push("\"frames\":${steps[i].frames},\"cpu_total\":${steps[i].cpu_total}}")
     }
     out.push("]}\n")

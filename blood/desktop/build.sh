@@ -10,6 +10,8 @@ rev=$(git -C "$repo" rev-parse --short "${2:-HEAD}")
 export PATH="$HOME/.blood/bin:$PATH"
 share="$repo/../bench/share.sh"
 flags=(--release --opt 3 --lto thin)
+# Blood builds for macOS 15 by default; bundle.sh promises 13.
+export MACOSX_DEPLOYMENT_TARGET=13.0
 tmp=$(mktemp -d /tmp/sup-build.XXXXXX)
 trap '[ -n "${KEEP:-}" ] || rm -rf "${tmp:?}"' EXIT; [ -z "${KEEP:-}" ] || echo "tmp $tmp" >&2
 # The build and the tour may never reach a real token.

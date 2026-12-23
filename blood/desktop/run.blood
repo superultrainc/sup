@@ -157,9 +157,14 @@ fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, do
     defer r.close()
     let ready = false
     let focused = false
+    // Without a display link nothing would step a spring, so they land at once (macOS 13).
+    let motion = if Mac.old_os() == 0 { ui.MotionPref.Full } else { ui.MotionPref.Instant }
     loop {
         let more = r.next(mut a,
-            { _, mut sh => sh.window(.Main, "Sup", 1360.0, 860.0) },
+            { _, mut sh =>
+                let spec = ui.app.WindowSpec.standard(1360.0, 860.0)
+                sh.window_with(.Main, "Sup", ui.app.WindowSpec { motion, ..spec })
+            },
             { _, s, mut v => supd.ui_list.draw(s, mut v) },
             { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
         if !focused && r.is_open(.Main) {

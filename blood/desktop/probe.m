@@ -17,6 +17,13 @@ static char g_present_key;
 // bench/CONTRACT.md v1.6 and v1.8: when the step's first frame reached the screen, and the main
 // thread's CPU clock at the commit of the first and the last frame.
 static _Atomic uint64_t g_present, g_cpu_first, g_cpu_last, g_step;
+// v1.10: main-thread instructions retired, sampled where the CPU clock is.
+static _Atomic uint64_t g_ins_first, g_ins_last;
+int thread_selfcounts(uint32_t kind, void *buf, size_t len);
+static uint64_t thread_ins(void) {
+    uint64_t counts[2] = {0, 0};
+    return thread_selfcounts(1, counts, sizeof(counts)) == 0 ? counts[0] : 0;
+}
 
 static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 static uint64_t thread_ns(void) { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
@@ -72,7 +79,9 @@ uint64_t sup_probe_install(void) {
             }
             ((void (*)(id, SEL))commit)(self_, @selector(commit));
             if (!frame) return;
-            uint64_t spent = thread_ns();
+            uint64_t spent = thread_ns(), ran = thread_ins();
+            if (atomic_load(&g_frames) == 0) atomic_store(&g_ins_first, ran);
+            atomic_store(&g_ins_last, ran);
             if (atomic_load(&g_frames) == 0) atomic_store(&g_cpu_first, spent);
             atomic_store(&g_cpu_last, spent);
             uint64_t t = now_ns();
@@ -120,6 +129,8 @@ uint64_t sup_probe_arm(void) {
     atomic_store(&g_present, 0);
     atomic_store(&g_cpu_first, 0);
     atomic_store(&g_cpu_last, 0);
+    atomic_store(&g_ins_first, 0);
+    atomic_store(&g_ins_last, 0);
     atomic_store(&g_frames, 0);
     atomic_store(&g_first_submit, 0);
     atomic_store(&g_last_submit, 0);
@@ -147,6 +158,9 @@ uint64_t sup_probe_read(uint64_t field) {
         case 10: return atomic_load(&g_cpu_first);
         case 11: return atomic_load(&g_cpu_last);
         case 12: return thread_ns();
+        case 13: return atomic_load(&g_ins_first);
+        case 14: return atomic_load(&g_ins_last);
+        case 15: return thread_ins();
         default: return 0;
     }
 }

@@ -12,6 +12,7 @@ pub extern service Mac {
     fn swap(a: [u8], b: [u8]) -> u64 = "sup_mac_swap"
     fn bundle(mut out: [u8]) -> u64 = "sup_mac_bundle"
     fn material(glass: u64, dark: u64) -> u64 = "sup_mac_material"
+    fn old_os() -> u64 = "sup_mac_old_os"
 }
 
 /// The next queued menu command or link, empty when there is none.

@@ -25,6 +25,17 @@ struct QuadVOut {
     uint   iid       [[flat]];
 };
 
+// The part of a rect or glass quad far enough from every edge that rim, glow and shadow falloff
+// round to nothing: its color is one value per instance, so only the dither is left per pixel.
+struct QuadInVOut {
+    float4 pos       [[position]];
+    float2 pt;
+    uint   iid       [[flat]];
+    float4 inner     [[flat]]; // x0, y0, x1, y1 in pixels; empty when the quad has no flat interior
+    float4 flat_col  [[flat]];
+    float3 dither_k  [[flat]]; // dither slope times alpha; zero when the slow path would not dither
+};
+
 // Dual-source output for quad_fs: index(0) is premultiplied color, index(1).a is the
 // destination attenuation factor (out = color + dst * (1 - mask.a)). Regular quads set
 // mask.a = color.a (standard premul source-over); QUAD_VIBRANCY sets mask.a = fill_cov
@@ -209,7 +220,13 @@ static inline float3 ign_dither_srgb(float2 pixel_pos, float4 premul) {
     return max(premul.rgb + d * slope * premul.a, float3(0.0f));
 }
 
-vertex QuadVOut quad_vs(
+static inline float3 dither_slope(float4 premul) {
+    float3 unpre = premul.rgb / max(premul.a, 1e-6f);
+    return clamp(2.27488f * pow(max(unpre, float3(0.0031308f)), float3(7.0f / 12.0f)),
+                 float3(1.0f / 12.92f), float3(1.0f)) * premul.a;
+}
+
+vertex QuadInVOut quad_vs(
     uint vid [[vertex_id]],
     uint iid [[instance_id]],
     device const QuadInst *quads [[buffer(0)]],
@@ -232,20 +249,60 @@ vertex QuadVOut quad_vs(
     };
     float2 pt = corners[vid];
     float2 ndc = to_ndc_pt(pt, u.viewport_pt);
-    QuadVOut out;
+    QuadInVOut out;
     out.pos = float4(ndc, 0.0f, 1.0f);
     out.pt = pt;
     out.iid = iid;
+    out.inner = float4(1.0f, 1.0f, 0.0f, 0.0f);
+    out.flat_col = float4(0.0f);
+    out.dither_k = float3(0.0f);
+    float max_rad = max(max(float(q.radii.x), float(q.radii.y)), max(float(q.radii.z), float(q.radii.w)));
+    float bw = float(q.border.x);
+    float margin = -1.0f;
+    if (q.kind == 0u) {
+        bool has_shadow = blur > 0.01f && float(q.shadow.w) > 0.001f;
+        margin = max(max_rad, bw) + 1.0f;
+        float4 col = float4(q.fill);
+        if (has_shadow) {
+            margin += 2.0f * blur + abs(dy);
+            col = col + float4(0.0f, 0.0f, 0.0f, float(q.shadow.w)) * (1.0f - clamp(col.a, 0.0f, 1.0f));
+            if (float(q.fill.w) < 1.0f) out.dither_k = dither_slope(col);
+        }
+        out.flat_col = col;
+    } else if ((q.kind == 2u || q.kind == 3u) && float(q.shadow.z) <= 0.0005f) {
+        float spread = max(float(q.border.y), 1.0f);
+        margin = max(max_rad, max(bw, 0.5f) + 1.0f);
+        if (float(q.border.z) > 0.0005f) margin = max(margin, spread * 3.6f);
+        out.flat_col = float4(q.fill);
+        out.dither_k = dither_slope(out.flat_col);
+    }
+    // Quads clipped through the clip table are rows and other small boxes; they take the full path.
+    if (margin >= 0.0f && (q.flags & 32u) == 0u) {
+        float2 lo = q.rect.xy + margin, hi = q.rect.xy + q.rect.zw - margin;
+        if (any(q.clip != 0.0f)) {
+            // A point in from the clip edge, so the pixel test needs no exact point mapping.
+            lo = max(lo, q.clip.xy + 1.0f);
+            hi = min(hi, q.clip.xy + q.clip.zw - 1.0f);
+        }
+        if (all(hi > lo)) out.inner = float4(lo, hi) * max(u.scale, 1e-4f);
+    }
     return out;
 }
 
 fragment QuadFOut quad_fs(
-    QuadVOut in                    [[stage_in]],
+    QuadInVOut in                  [[stage_in]],
     device const QuadInst *quads   [[buffer(0)]],
     constant FrameUniforms &u      [[buffer(1)]],
     device const ClipRect *clips   [[buffer(2)]],
     constant float2 &target_px     [[buffer(4)]]
 ) {
+    // Before any buffer read: these are most of a window's pixels.
+    if (in.pos.x >= in.inner.x && in.pos.y >= in.inner.y && in.pos.x < in.inner.z && in.pos.y < in.inner.w) {
+        float4 col = in.flat_col;
+        if (col.a <= 0.0005f) discard_fragment();
+        col.rgb = max(col.rgb + ign_dither(in.pos.xy) * in.dither_k, float3(0.0f));
+        return quad_over(col);
+    }
     device const QuadInst &q = quads[in.iid];
     float2 pt = frag_pt(in.pos, u.viewport_pt, target_px, u.scale);
     float aa = 0.5f / max(u.scale, 1.0f);

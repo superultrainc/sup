@@ -18,6 +18,8 @@ pub const P_TOTAL_WAIT: u64 = 4
 pub const P_GPU: u64 = 5
 pub const P_EVER_SUBMIT: u64 = 6
 pub const P_EVER_GPU: u64 = 7
+/// Time blocked waiting for events, up to the last frame.
+pub const P_IDLE: u64 = 8
 
 struct Step {
     cmd: str,
@@ -73,6 +75,11 @@ fn Bench.wait_idle(mut b: Bench, mut a: App) needs { std.tasks.Tasks, ui.WindowH
     }
 }
 
+fn busy_until(from: u64, submit: u64) -> u64 needs { Probe } {
+    let waited = Probe.read(P_TOTAL_WAIT) + Probe.read(P_IDLE)
+    if submit - from > waited { submit - from - waited } else { 0 }
+}
+
 /// Measures one input: handler (and any layout it asked for), then the first complete frame.
 fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, scroll: f32, settle: bool) -> Step needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
     let label: str = ""
@@ -114,8 +121,9 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
     }
     s.t_submit = Probe.read(P_LAST_SUBMIT)
     s.wait = Probe.read(P_TOTAL_WAIT)
-    let busy = if in_handler { s.t_submit - s.t_input } else { s.t_state - s.t_input + (s.t_submit - s.t_draw) }
-    s.cpu = if busy > s.wait { busy - s.wait } else { 0 }
+    // Everything the main thread did from the input to the frame, whatever turn it was in:
+    // only the waits for a drawable and for events are not work.
+    s.cpu = busy_until(s.t_input, s.t_submit)
     s.cpu_total = s.cpu
     s.t_settled = s.t_submit
     s.frames = Probe.read(P_FRAMES)
@@ -125,16 +133,11 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
         defer { b.r.set_idle_wait_ms(1) }
         let quiet = Probe.now()
         while Probe.now() - quiet < IDLE && Probe.now() - s.t_input < 10_000_000_000 {
-            let t = Probe.now()
             let n = Probe.read(P_FRAMES)
-            let w = Probe.read(P_TOTAL_WAIT)
             let _ = b.turn(mut a)
             if Probe.read(P_FRAMES) != n {
-                let at = Probe.read(P_LAST_SUBMIT)
-                let spent = at - t
-                let waited = Probe.read(P_TOTAL_WAIT) - w
-                s.cpu_total += if spent > waited { spent - waited } else { 0 }
-                s.t_settled = at
+                s.t_settled = Probe.read(P_LAST_SUBMIT)
+                s.cpu_total = busy_until(s.t_input, s.t_settled)
                 s.frames = Probe.read(P_FRAMES)
                 quiet = Probe.now()
             }

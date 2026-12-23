@@ -9,6 +9,9 @@
 
 static _Atomic uint64_t g_frames, g_first_submit, g_last_submit, g_first_wait, g_total_wait, g_gpu, g_ever_submit, g_ever_gpu;
 static uint64_t g_pending_wait;
+// Time blocked waiting for events: pending until a frame is committed, like the drawable wait.
+static uint64_t g_pending_idle;
+static _Atomic uint64_t g_total_idle;
 static char g_present_key;
 
 static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
@@ -60,8 +63,20 @@ uint64_t sup_probe_install(void) {
             atomic_store(&g_last_submit, t);
             atomic_fetch_add(&g_total_wait, g_pending_wait);
             g_pending_wait = 0;
+            atomic_fetch_add(&g_total_idle, g_pending_idle);
+            g_pending_idle = 0;
             atomic_fetch_add(&g_frames, 1);
         });
+        static IMP wait_event;
+        wait_event = swap([NSApplication class], @selector(nextEventMatchingMask:untilDate:inMode:dequeue:),
+            ^id(id app, NSEventMask mask, NSDate *until, NSRunLoopMode mode, BOOL dequeue) {
+                bool blocks = until.timeIntervalSinceNow > 0;
+                uint64_t t = blocks ? now_ns() : 0;
+                id e = ((id (*)(id, SEL, NSEventMask, NSDate *, NSRunLoopMode, BOOL))wait_event)(
+                    app, @selector(nextEventMatchingMask:untilDate:inMode:dequeue:), mask, until, mode, dequeue);
+                if (blocks) g_pending_idle += now_ns() - t;
+                return e;
+            });
         swap([NSWindow class], @selector(makeKeyAndOrderFront:), ^void(NSWindow *w, id sender) {
             w.level = NSFloatingWindowLevel;
             [w orderFrontRegardless];
@@ -83,6 +98,8 @@ uint64_t sup_probe_arm(void) {
     atomic_store(&g_total_wait, 0);
     atomic_store(&g_gpu, 0);
     g_pending_wait = 0;
+    atomic_store(&g_total_idle, 0);
+    g_pending_idle = 0;
     return 1;
 }
 
@@ -96,6 +113,7 @@ uint64_t sup_probe_read(uint64_t field) {
         case 5: return atomic_load(&g_gpu);
         case 6: return atomic_load(&g_ever_submit);
         case 7: return atomic_load(&g_ever_gpu);
+        case 8: return atomic_load(&g_total_idle);
         default: return 0;
     }
 }

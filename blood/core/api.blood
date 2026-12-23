@@ -233,35 +233,97 @@ priv fn push_unique(mut seen: Set<str>, mut stubs: Vec<sup.model.PR>, page: Vec<
     }
 }
 
-/// Open PRs for one search shard, newest-first and oldest-first at once. Rows
-/// come back `partial`, without stats or review state.
-pub fn discover_shard(query: str) -> Vec<sup.model.PR> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
-    let desc_query = "$query sort:created-desc"
-    let asc_query = "$query sort:created-asc"
-    let batch: Vec<Request> = [search_request(desc_query, ""), search_request(asc_query, "")]
-    let replies = send_authed(mut batch)?
+/// One shard's open PRs, or why it could not be listed.
+pub struct Shard {
+    pub prs: Vec<sup.model.PR> = []
+    pub error: str = ""
+}
 
-    let desc = search_page(replies[0])?
-    let seen: Set<str> = Set.new()
-    let stubs: Vec<sup.model.PR> = []
-    push_unique(mut seen, mut stubs, desc.stubs)
-    // The newest-first pages are enough on their own.
-    let asc: Vec<sup.model.PR> = try {
-        search_page(replies[1])?.stubs.clone()
+priv struct Walk {
+    query: str
+    seen: Set<str>
+    shard: Shard
+    issue_count: u64 = 0
+    cursor: str = ""
+    more: bool = false
+}
+
+priv fn take_page(mut w: Walk, reply: Reply) {
+    try {
+        let page = search_page(reply)?
+        w.more = page.has_next
+        w.cursor = page.end_cursor.clone()
+        push_unique(mut w.seen, mut w.shard.prs, page.stubs)
     } catch {
-        Error { .. } => Vec.new(),
+        Error { message } => {
+            w.more = false
+            w.shard.error = move message
+        },
     }
-    push_unique(mut seen, mut stubs, asc)
+}
 
-    let has_next = desc.has_next
-    let cursor = desc.end_cursor.clone()
-    while has_next && stubs.len() < desc.issue_count {
-        let next = search_page(send_one(search_request(desc_query, cursor))?)?
-        has_next = next.has_next
-        cursor = next.end_cursor.clone()
-        push_unique(mut seen, mut stubs, next.stubs)
+/// Open PRs for every search shard. All shards' newest-first and oldest-first
+/// pages go out at once, then one more page per unfinished shard per round
+/// (a page's cursor comes from the one before it). Rows come back `partial`.
+pub fn discover_shards(queries: Vec<str>) -> Vec<Shard> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let walks: Vec<Walk> = []
+    let first: Vec<Request> = []
+    for query in queries {
+        let desc = "$query sort:created-desc"
+        first.push(search_request(desc, ""))
+        first.push(search_request("$query sort:created-asc", ""))
+        walks.push(Walk { query: move desc, seen: Set.new(), shard: Shard {} })
     }
-    stubs
+    let replies = send_authed(mut first)?
+
+    for i in 0..walks.len() {
+        take_page(mut walks[i], replies[2 * i])
+        // The oldest-first page only fills gaps; losing it is fine.
+        let oldest: Vec<sup.model.PR> = try {
+            let page = search_page(replies[2 * i + 1])?
+            page.stubs.clone()
+        } catch {
+            Error { .. } => Vec.new(),
+        }
+        if walks[i].shard.error.is_empty() {
+            try {
+                walks[i].issue_count = search_page(replies[2 * i])?.issue_count
+            } catch {
+                Error { message } => walks[i].shard.error = move message,
+            }
+            push_unique(mut walks[i].seen, mut walks[i].shard.prs, oldest)
+        }
+    }
+
+    loop {
+        let next: Vec<Request> = []
+        let owners: Vec<u64> = []
+        for i in 0..walks.len() {
+            if walks[i].more && walks[i].shard.prs.len() < walks[i].issue_count {
+                next.push(search_request(walks[i].query, walks[i].cursor))
+                owners.push(i)
+            }
+        }
+        if next.is_empty() { break }
+        let pages = send_authed(mut next)?
+        for k in 0..owners.len() {
+            take_page(mut walks[owners[k]], pages[k])
+        }
+    }
+
+    let out: Vec<Shard> = []
+    for w in walks {
+        out.push(Shard { prs: w.shard.prs.clone(), error: w.shard.error.clone() })
+    }
+    out
+}
+
+/// Open PRs for one search shard.
+pub fn discover_shard(query: str) -> Vec<sup.model.PR> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let queries: Vec<str> = [query.clone()]
+    let shards = discover_shards(queries)?
+    if !shards[0].error.is_empty() { fail Error { message: shards[0].error.clone() } }
+    shards[0].prs.clone()
 }
 
 /// Full row fields for up to `PR_REFRESH_BATCH` PRs in one aliased request.

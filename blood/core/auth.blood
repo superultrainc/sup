@@ -34,12 +34,14 @@ priv fn read_secret(path: str) -> str needs { std.sys.Fs } {
     }
 }
 
-/// Writes a 0600 file without following a symlink at `path`.
+/// Writes a secret, mode 0600 whatever the file had before, and never through a
+/// symlink. The old file is removed, so the new one starts with that mode.
 pub fn write_secret_file(path: str, value: str) needs { std.sys.Fs } {
+    if is_symlink(path) { return }
+    let _ = sup.cache.remove_file(path)
     let written: bool = try {
-        let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, 0o600)?
+        let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
         defer std.sys.Fs.close_quiet(move fd)
-        std.sys.Fs.truncate(fd, 0)?
         std.sys.Fs.write_all(fd, value)?
         true
     } catch {
@@ -48,23 +50,38 @@ pub fn write_secret_file(path: str, value: str) needs { std.sys.Fs } {
     let _ = written
 }
 
+priv fn is_symlink(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
+}
+
 pub fn has_oauth_token() -> bool needs { std.sys.Env, std.sys.Fs } {
     !read_secret(oauth_token_path()).is_empty()
 }
 
-pub fn save_oauth_token(token: str) needs { std.sys.Env, std.sys.Fs } {
+pub fn save_oauth_token(token: str) needs { Http, std.sys.Env, std.sys.Fs } {
     let t: str = ""
     t.push(sup.text.trim(token))
-    if !t.is_empty() { write_secret_file(oauth_token_path(), t) }
+    if !t.is_empty() {
+        write_secret_file(oauth_token_path(), t)
+        Http.remember_token(t)
+    }
 }
 
-pub fn sign_out_oauth() needs { std.sys.Env, std.sys.Fs } {
+pub fn sign_out_oauth() needs { Http, std.sys.Env, std.sys.Fs } {
+    Http.remember_token("")
     let _ = sup.cache.remove_file(oauth_token_path())
     let _ = sup.cache.remove_file(token_cache_path())
 }
 
 /// A token already on hand, without running `gh` (safe for offline checks).
-pub fn cached_token() -> str needs { std.sys.Env, std.sys.Fs } {
+pub fn cached_token() -> str needs { Http, std.sys.Env, std.sys.Fs } {
+    let held = Http.remembered_token()
+    if !held.is_empty() { return held }
+    read_secret(token_cache_path())
+}
+
+/// Memory, then the environment, the saved sign-in, the cached `gh` token.
+priv fn stored_token() -> str needs { std.sys.Env, std.sys.Fs } {
     for key in ["GH_TOKEN", "GITHUB_TOKEN"] {
         let raw: str = std.sys.Env.var(key) ?? ""
         let t: str = ""
@@ -76,13 +93,18 @@ pub fn cached_token() -> str needs { std.sys.Env, std.sys.Fs } {
     read_secret(token_cache_path())
 }
 
-pub fn load_token() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
-    let t = cached_token()
-    if !t.is_empty() { return t }
+pub fn load_token() -> str needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let held = Http.remembered_token()
+    if !held.is_empty() { return held }
+    let stored = stored_token()
+    if !stored.is_empty() {
+        Http.remember_token(stored)
+        return stored
+    }
     refresh_token()?
 }
 
-pub fn refresh_token() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+pub fn refresh_token() -> str needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
     let cmd = std.sys.command("gh")
     cmd.args.push("auth")
     cmd.args.push("token")
@@ -110,12 +132,14 @@ pub fn refresh_token() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process }
         fail Error { message: "not signed in to GitHub CLI — empty token from `gh auth token`" }
     }
     write_secret_file(token_cache_path(), t)
+    Http.remember_token(t)
     t
 }
 
 /// Forgets `bad`, which GitHub rejected. A saved token that isn't `bad` stays,
 /// so an expired `GH_TOKEN` doesn't sign the desktop app out.
-pub fn invalidate_token(bad: str) needs { std.sys.Env, std.sys.Fs } {
+pub fn invalidate_token(bad: str) needs { Http, std.sys.Env, std.sys.Fs } {
+    if Http.remembered_token() == bad { Http.remember_token("") }
     for path in [token_cache_path(), oauth_token_path()] {
         if read_secret(path) == bad {
             let _ = sup.cache.remove_file(path)

@@ -225,3 +225,54 @@ test "byte sizes format like the Rust app" {
     assert format_byte_size(1572864) == "1.50 MB"
     assert format_byte_size(16777216) == "16.0 MB"
 }
+
+fn page(number: u64, more: bool) -> str {
+    let next: str = if more { "true" } else { "false" }
+    "{\"data\":{\"search\":{\"issueCount\":2,\"pageInfo\":{\"endCursor\":\"c\",\"hasNextPage\":$next},\"nodes\":[{\"number\":$number,\"repository\":{\"name\":\"r\",\"owner\":{\"login\":\"o\"}}}]}}}"
+}
+
+test "shards are listed together, then their later pages together" {
+    provide { Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test } {
+        sign_in()
+        // Newest and oldest for both shards, then one more page each.
+        for n in [1u64, 1, 1, 1, 2, 2] {
+            Http.Control.on("POST /graphql", 200, page(n, n == 1))
+        }
+        let queries: Vec<str> = ["org:a", "org:b"]
+        let shards = discover_shards(queries)?
+        assert shards.len() == 2 && shards[0].prs.len() == 2 && shards[1].prs.len() == 2
+        assert shards[0].error.is_empty() && shards[1].error.is_empty()
+        assert Http.Control.count() == 6
+    }
+}
+
+test "a token is read once per process" {
+    provide { Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test } {
+        sign_in()
+        assert load_token()? == "test-token"
+        std.sys.Env.Test.set("GH_TOKEN", "changed")
+        assert load_token()? == "test-token"
+        invalidate_token("test-token")
+        assert load_token()? == "changed"
+        save_oauth_token("saved")
+        assert load_token()? == "saved"
+        sign_out_oauth()
+        assert load_token()? == "changed"
+    }
+}
+
+test "saving a token restores 0600 on an existing file" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/bloodcore/mode-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+        std.sys.Fs.make_dir_all(dir)?
+        let path = "$dir/token"
+        let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o644)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, "x")?
+        assert (std.sys.Fs.stat(path)?.mode & 511u16) == 420u16
+        write_secret_file(path, "secret")
+        assert (std.sys.Fs.stat(path)?.mode & 511u16) == 384u16
+        assert std.sys.Fs.read_text(path)? == "secret"
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

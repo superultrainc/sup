@@ -514,3 +514,8 @@ priv fn prune_dir(dir: str, now: i64) -> bool needs { std.sys.Fs } {
         std.sys.IoError { .. } => false,
     }
 }
+
+/// Hands freed heap pages back to the OS after warming or closing big diffs.
+pub fn release_unused_memory() {
+    let _ = std.mem.trim_heap()
+}

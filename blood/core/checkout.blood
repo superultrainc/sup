@@ -148,5 +148,16 @@ pub fn checkout_pr(pr: sup.model.PR) -> str needs { std.sys.Env, std.sys.Fs, std
 /// Writes the checkout folder to `SUP_SELECTION_FILE`, without following symlinks.
 pub fn write_selection_if_env(dir: str) needs { std.sys.Env, std.sys.Fs } {
     let path: str = std.sys.Env.var("SUP_SELECTION_FILE") ?? ""
-    if !path.is_empty() { write_secret_file(path, dir) }
+    if path.is_empty() { return }
+    // Truncated in place, not replaced: the caller may hand over a pipe or a device.
+    let written: bool = try {
+        let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, 0o600)?
+        defer std.sys.Fs.close_quiet(move fd)
+        if std.sys.Fs.stat_fd(fd)?.kind is .File { std.sys.Fs.truncate(fd, 0)? }
+        std.sys.Fs.write_all(fd, dir)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = written
 }

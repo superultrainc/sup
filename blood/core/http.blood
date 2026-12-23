@@ -23,6 +23,9 @@ pub struct Reply {
 pub shareable service Http {
     /// Runs the requests at the same time and answers in order.
     fn send_all(requests: Vec<Request>) -> Vec<Reply>;
+    /// The token this process last used, `""` before the first.
+    fn remembered_token() -> str;
+    fn remember_token(token: str);
 }
 
 priv fn put_option(mut o: str, name: str, value: str) {
@@ -132,7 +135,24 @@ priv fn run_from(requests: Vec<Request>, i: u64, mut replies: Vec<Reply>) needs 
     }
 }
 
+priv fn copy_out(token: std.sync.Shared<std.sync.Mutex<str>>) -> str {
+    let out: str = ""
+    std.sync.Shared.with_mutex<str, ()>(token, |mut t: str| { out.push(t) })
+    out
+}
+
+priv fn copy_in(token: std.sync.Shared<std.sync.Mutex<str>>, value: str) {
+    std.sync.Shared.with_mutex<str, ()>(token, |mut t: str| {
+        t.clear()
+        t.push(value)
+    })
+}
+
 pub layer Http.Curl: Http needs { std.sys.Process } {
+    let token: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex<str>("")
+
+    fn remembered_token() -> str { copy_out(token) }
+    fn remember_token(value: str) { copy_in(token, value) }
     fn send_all(requests: Vec<Request>) -> Vec<Reply> {
         let replies: Vec<Reply> = []
         for _ in 0..requests.len() { replies.push(Reply { error: "not sent" }) }
@@ -155,7 +175,8 @@ pub struct FakeState {
 }
 
 pub shareable service Http.Control {
-    /// Answers `route` ("METHOD /path") with this; anything unlisted gets `200 {}`.
+    /// Answers `route` ("METHOD /path") with this, after any answers already queued
+    /// for it; anything unlisted gets `200 {}`.
     fn on(route: str, status: u16, body: str);
     fn count() -> u64;
     /// "METHOD /path" of request `i`, then its body.
@@ -175,10 +196,17 @@ priv fn fake_reply(mut st: FakeState, r: Request) -> Reply {
     let route = route_of(r)
     let status: u16 = 200
     let body: str = "{}"
+    // Several answers for one route are used in order; the last one repeats.
+    let skip: u64 = 0
+    for s in st.seen {
+        if route_of(s) == route { skip += 1 }
+    }
     for c in st.canned {
         if c.route == route {
             status = c.status
             body = c.body.clone()
+            if skip == 0 { break }
+            skip -= 1
         }
     }
     st.seen.push(r.clone())
@@ -190,6 +218,10 @@ priv fn fake_reply(mut st: FakeState, r: Request) -> Reply {
 
 pub layer Http.Fake: Http, Http.Control {
     let state: std.sync.Shared<std.sync.Mutex<FakeState>> = std.sync.Shared.new_mutex<FakeState>(FakeState {})
+    let token: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex<str>("")
+
+    fn remembered_token() -> str { copy_out(token) }
+    fn remember_token(value: str) { copy_in(token, value) }
 
     fn send_all(requests: Vec<Request>) -> Vec<Reply> {
         let out: Vec<Reply> = []

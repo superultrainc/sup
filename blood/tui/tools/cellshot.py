@@ -39,6 +39,8 @@ SCENARIOS = {
                ("pal3", "\x0b"), ("q3", "star super"), ("star", ENTER), ("pal4", "\x0b"), ("q4", "starred"), ("star2", ENTER)],
     "gallery": [("open", ENTER), ("g", "i"), ("next", "l"), ("next2", "l"), ("prev", "h"), ("o", "o"), ("esc", ESC), ("g2", "i"), ("q", "q"),
                 ("files", "2"), ("end", "G"), ("up", "\x15"), ("back", ESC), ("down", "j"), ("open2", ENTER), ("g3", "i"), ("next3", "j"), ("close", "i"), ("end2", "G")],
+    "resize": [("open", ENTER), ("narrow", (100, 30)), ("wide", (170, 50)), ("files", "2"), ("split", (200, 50)), ("tiny", (60, 16)), ("back", ESC), ("list", (130, 44)), ("pre", " "), ("pre2", (110, 30)), ("pre3", (90, 30)), ("gal", ENTER), ("gi", "i"), ("gsize", (120, 40))],
+    "copy": [("c", "c"), ("open", ENTER), ("c2", "c"), ("o", "o")],
     "workflows": [("open", "/#1403"), ("sel", ENTER), ("pr", ENTER), ("pal", "\x0b"), ("q", "workflows"), ("confirm", ENTER), ("y", "y"), ("copy", "\x0b"), ("back", ESC), ("back2", ESC)],
 }
 
@@ -238,6 +240,13 @@ def run(binary, w, h, steps, env_extra=None, args=("--demo",), kitty=False):
     os.makedirs(home + "/gh", exist_ok=True)
     env.update(GH_TOKEN="sup-bench-no-token", GITHUB_TOKEN="sup-bench-no-token", GH_CONFIG_DIR=home + "/gh")
     env.update(env_extra or {})
+    # A script must never open a real browser or replace the clipboard.
+    os.makedirs(home + "/bin")
+    for name in ("open", "pbcopy", "xdg-open"):
+        with open(home + "/bin/" + name, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(home + "/bin/" + name, 0o755)
+    env["PATH"] = home + "/bin:" + env["PATH"]
     pid, fd = pty.fork()
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, w * 10, h * 20))
@@ -271,7 +280,14 @@ def run(binary, w, h, steps, env_extra=None, args=("--demo",), kitty=False):
     try:
         pump(0.35)
         for label, keys in steps:
-            if keys:
+            if isinstance(keys, tuple):
+                # A resize: the new grid starts blank, as a terminal's does when it redraws.
+                s.w, s.h = keys
+                s.clear()
+                s.x = s.y = 0
+                fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", keys[1], keys[0], keys[0] * 10, keys[1] * 20))
+                pump(0.4)
+            elif keys:
                 before = total
                 try:
                     os.write(fd, keys.encode())
@@ -313,6 +329,7 @@ def main():
     a = sys.argv[1:]
     mode = a.pop(0)
     size, scen, verbose, kitty = "120x40", None, False, False
+    extra = {}
     bins = []
     while a:
         x = a.pop(0)
@@ -320,10 +337,11 @@ def main():
         elif x == "--scenario": scen = a.pop(0).split(",")
         elif x == "-v": verbose = True
         elif x == "--kitty": kitty = True
+        elif x == "--env": extra.update([a.pop(0).split("=", 1)])
         else: bins.append(os.path.abspath(x))
     w, h = map(int, size.split("x"))
     names = scen or list(SCENARIOS)
-    env = {"SUP_IMAGES": "kitty"} if kitty else None
+    env = dict(extra, **({"SUP_IMAGES": "kitty"} if kitty else {}))
     if mode == "dump":
         for n in names:
             for label, shot in run(bins[0], w, h, SCENARIOS[n], env, kitty=kitty):
@@ -335,7 +353,7 @@ def main():
         sa = run(bins[0], w, h, SCENARIOS[n], env, kitty=kitty)
         sb = run(bins[1], w, h, SCENARIOS[n], env, kitty=kitty)
         for (label, x), (_, y) in zip(sa, sb):
-            bad = [(r, c) for r in range(h) for c in range(w) if x[r][c] != y[r][c]]
+            bad = [(r, c) for r in range(len(x)) for c in range(len(x[r])) if x[r][c] != y[r][c]]
             total_bad += len(bad)
             total_cells += w * h
             print("%-22s %s %d/%d differ" % (n + "/" + label, "OK " if not bad else "BAD", len(bad), w * h))

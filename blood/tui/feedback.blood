@@ -90,7 +90,7 @@ pub fn App.feedback_sent(mut app: App, text: str, number: u64, url: str, err: st
         app.feedback = Feedback {}
         if open { app.dialog = DIALOG_NONE }
         app.status = "✓ Feedback submitted (#$number in superultrainc/sup) · link copied"
-        let _ = copy_text(url)
+        copy_text(url, mut app.pics.graphics.pending)
     } else if open && !app.quitting {
         app.feedback.err = err.clone()
     } else {

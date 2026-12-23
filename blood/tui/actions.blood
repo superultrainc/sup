@@ -47,16 +47,16 @@ pub fn App.action_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env
     } else if name == "o" {
         app.status = open_url(pr.url())
     } else if name == "c" {
-        let e: str = copy_text(pr.url())
-        app.status = if e.is_empty() { "✓ Copied PR #$n link" } else { e }
+        copy_text(pr.url(), mut app.pics.graphics.pending)
+        app.status = "✓ Copied PR #$n link"
     }
 }
 
 pub fn App.copy_title(mut app: App) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let .Some(pr) = app.action_pr() else { return }
     let n: i64 = pr.number
-    let e: str = copy_text(pr.title)
-    app.status = if e.is_empty() { "✓ Copied PR #$n title" } else { e }
+    copy_text(pr.title, mut app.pics.graphics.pending)
+    app.status = "✓ Copied PR #$n title"
 }
 
 pub fn draft_key(request_changes: bool, pr: sup.model.PR) -> str {

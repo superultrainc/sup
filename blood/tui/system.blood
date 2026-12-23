@@ -25,17 +25,32 @@ priv fn open_with(url: str, in_front: bool) -> str needs { std.sys.Process } {
     }
 }
 
-/// The text travels as an argument to a fixed script, never as part of it.
-pub fn copy_text(text: str) -> str needs { std.sys.Process } {
+/// Hands `text` to the first clipboard tool that takes it.
+priv fn pipe_to(tool: str, text: str) -> bool needs { std.sys.Process } {
     let cmd: std.sys.Command = std.sys.command("/bin/sh")
     cmd.args.push("-c")
-    cmd.args.push("printf %s \"$$1\" | pbcopy")
+    cmd.args.push("printf %s \"$$1\" | $tool >/dev/null 2>&1")
     cmd.args.push("sh")
     cmd.args.push(text.clone())
     try {
-        let _ = std.sys.Process.run_status(cmd)?
-        ""
+        let out = std.sys.Process.run_status(cmd)?
+        if out.status is .Code { code } { code == 0 } else { false }
     } catch {
-        std.sys.IoError { .. } => "Error: couldn't copy"
+        std.sys.IoError { .. } => false
     }
+}
+
+/// Copies `text`; with no tool for it, asks the terminal itself (OSC 52, which works over SSH)
+/// by appending to what is written before the next frame.
+pub fn copy_text(text: str, mut pending: str) needs { std.sys.Process, std.sys.Env } {
+    if !std.os.linux() {
+        if pipe_to("pbcopy", text) { return }
+    } else {
+        let wayland: str = std.sys.Env.var("WAYLAND_DISPLAY") ?? ""
+        if !wayland.is_empty() && pipe_to("wl-copy", text) { return }
+        let display: str = std.sys.Env.var("DISPLAY") ?? ""
+        if !display.is_empty() && (pipe_to("xclip -selection clipboard", text) || pipe_to("xsel --clipboard --input", text)) { return }
+    }
+    let data: str = std.enc.base64_str(text, .Standard)
+    pending.push("\u{1b}]52;c;$data\u{7}")
 }

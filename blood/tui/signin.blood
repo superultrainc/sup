@@ -48,7 +48,7 @@ pub fn App.sign_in_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.En
     } else if (name == "enter" || name == "o") && s == SIGN_WAITING {
         app.open_sign_in_page()
     } else if name == "c" && s == SIGN_WAITING {
-        let _ = copy_text(app.sign.user_code)
+        copy_text(app.sign.user_code, mut app.pics.graphics.pending)
     } else if (name == "esc" || name == "q") && s == SIGN_PROMPT {
         app.dialog = DIALOG_NONE
         // Nothing to go back to.
@@ -61,7 +61,7 @@ pub fn App.sign_in_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.En
 
 /// Copies the code and opens GitHub's page to paste it into.
 priv fn App.open_sign_in_page(mut app: App) needs { std.sys.Process, std.sys.Env } {
-    let _ = copy_text(app.sign.user_code)
+    copy_text(app.sign.user_code, mut app.pics.graphics.pending)
     let _ = open_url_in_front(app.sign.uri)
 }
 

@@ -318,12 +318,20 @@ fn App.layout_checks(mut a: App) {
     if failed > 0 { parts = "$failed failing" }
     if pending > 0 { parts = if parts.is_empty() { "$pending pending" } else { "$parts, $pending pending" } }
     if passed > 0 { parts = if parts.is_empty() { "$passed successful" } else { "$parts, $passed successful" } }
-    let height = 45.0 + n.to_f32() * 42.0
+    let waiting = a.details[ix].runs_awaiting_approval().len()
+    let lead: f32 = if waiting > 0 { 58.0 } else { 0.0 }
+    let height = 45.0 + lead + n.to_f32() * 42.0
     a.checks_page.frame(x, 0.0, w, height, t.surface, t.border, 14.0)
     a.checks_page.rect(x + 16.0, 19.0, 8.0, 8.0, tone, 4.0)
     a.checks_page.label(x + 34.0, 13.0, w - 200.0, 20.0, title, 13.5, ui.FACE_SEMIBOLD, t.text_bright)
     a.checks_page.label_right(x + w - 216.0, 14.0, 200.0, 17.0, parts, 12.0, ui.FACE_REGULAR, t.muted)
     a.checks_page.rect(x, 44.0, w, 1.0, t.divider, 0.0)
+    if waiting > 0 {
+        a.checks_page.rect(x + 16.0, 70.0, 7.0, 7.0, t.amber, 3.5)
+        a.checks_page.label(x + 33.0, 55.0, w - 240.0, 18.0, awaiting_title(waiting), 13.0, ui.FACE_SEMIBOLD, t.text_bright)
+        a.checks_page.label(x + 33.0, 75.0, w - 240.0, 16.0, awaiting_note(waiting), 12.0, ui.FACE_REGULAR, t.muted)
+        a.checks_page.approve = .Some(supd.page.Spot { item: a.checks_page.items.len(), x, y: 60.0, w: w - 16.0 })
+    }
     let row: u64 = 0
     // Failing first, then pending, then passed, each in reported order.
     for want in [-1i8, 0i8, 1i8] {
@@ -331,9 +339,9 @@ fn App.layout_checks(mut a: App) {
             let result = a.details[ix].check(i).result()
             let s = check_state(result)
             if s != want { continue }
-            let y = 45.0 + row.to_f32() * 42.0
+            let y = 45.0 + lead + row.to_f32() * 42.0
             let dot = if s > 0 { t.green_bright } else if s < 0 { t.red_bright } else { t.amber }
-            if row > 0 { a.checks_page.rect(x + 16.0, y, w - 32.0, 1.0, t.divider, 0.0) }
+            if row > 0 || waiting > 0 { a.checks_page.rect(x + 16.0, y, w - 32.0, 1.0, t.divider, 0.0) }
             a.checks_page.rect(x + 16.0, y + 17.0, 7.0, 7.0, dot, 3.5)
             let name = a.details[ix].check(i).display_name()
             a.checks_page.label(x + 33.0, y + 11.0, w - 180.0, 20.0, name, 13.0, ui.FACE_REGULAR, t.text)

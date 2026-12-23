@@ -179,6 +179,7 @@ pub fn conversation(a: supd.App, mut v: ui.View<supd.Msg>) {
                     // The sidebar sits beside the description and scrolls away with it.
                     if i == 1 && a.detail_open && a.side_page.items.len() > 1 { supd.page.paint_item(a.side_page, mut v, a.side_page.items[1], 0.0) }
                     supd.page.place_images(a.conv_page, mut v, i, a.theme)
+                    supd.page.place_approve(a.conv_page, mut v, i, a.theme, a.dlg.approving)
                 }
             }
         }
@@ -202,8 +203,8 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
         match a.tab {
             .Conversation => conversation(a, mut v),
             .Files => supd.diff_view.draw(a, mut v),
-            .Commits => supd.page.draw(a.commits_page, mut v, "commits"),
-            .Checks => supd.page.draw(a.checks_page, mut v, "checks"),
+            .Commits => supd.page.draw(a.commits_page, mut v, "commits", a.theme, false),
+            .Checks => supd.page.draw(a.checks_page, mut v, "checks", a.theme, a.dlg.approving),
         }
     }
     footer(a, mut v)

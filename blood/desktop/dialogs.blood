@@ -26,6 +26,7 @@ pub enum Ev {
     FeedbackSend,
     FeedbackClose { seq: u64 },
     OpenMerge,
+    ApproveRuns,
     Gallery { step: i64 },
     ExtensionCopy { path: bool },
     ExtensionReveal,
@@ -643,6 +644,7 @@ pub fn App.approve_workflows(mut a: App) {
     a.status = ""
     a.dlg.approving = true
     a.queue(a.open_ix, .ApproveRuns { ids: move ids })
+    a.refresh_screens()
 }
 
 pub fn App.refresh(mut a: App) {
@@ -826,6 +828,7 @@ pub fn App.dialog_event(mut a: App, move ev: Ev, mut cmds: ui.Cmds<Msg>) {
         .Gallery { step } => a.step_shot(step),
         .ExtensionCopy { path } => a.extension_copy(path),
         .ExtensionReveal => a.extension_reveal(),
+        .ApproveRuns => a.approve_workflows(),
         .Noop => {}
     }
 }

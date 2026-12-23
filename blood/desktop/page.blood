@@ -23,7 +23,13 @@ pub struct Item { pub h: f32, pub first: u64, pub n: u64 }
 @derive(Copy)
 pub struct Placed { pub item: u64, pub id: ui.ImageId, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 
+/// A live control laid over item `item`, right-aligned in `x..x + w`.
+@derive(Copy)
+pub struct Spot { pub item: u64, pub x: f32, pub y: f32, pub w: f32 }
+
 pub struct Page {
+    /// Where the open PR's "Approve workflows" button goes.
+    pub approve: Option<Spot> = .None,
     pub images: Vec<Placed> = [],
     pub ops: Vec<Op> = [],
     pub items: Vec<Item> = [],
@@ -35,6 +41,7 @@ pub struct Page {
 pub fn Page.empty() -> Page { Page { list: ui.VList.from(1, 0, [], [], 0.0, 0.0) } }
 
 pub fn Page.clear(mut p: Page) {
+    p.approve = .None
     p.images.clear()
     p.ops.clear()
     p.items.clear()
@@ -109,14 +116,15 @@ pub fn paint_item(p: Page, mut v: ui.View<supd.Msg>, it: Item, dy: f32) {
     }
 }
 
-pub fn draw(p: Page, mut v: ui.View<supd.Msg>, key: str) {
+pub fn draw(p: Page, mut v: ui.View<supd.Msg>, key: str, t: supd.theme.Theme, busy: bool) {
     let at = p.list.shown()
     v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.list("items", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
             for i in at.first..at.end {
                 let it = p.items[i]
-                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: it.h } }) { mut v =>
+                v.stack_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: it.h } }) { mut v =>
                     paint_item(p, mut v, it, 0.0)
+                    place_approve(p, mut v, i, t, busy)
                 }
             }
         }
@@ -155,6 +163,23 @@ fn expand_badge(mut v: ui.View<supd.Msg>, t: supd.theme.Theme) {
         v.row("cap", ui.Box { w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, style: kc, align: .Center, justify: .Center }) { mut v =>
             let st = supd.prview.ink(mut v, 10.0, ui.FACE_MEDIUM, t.muted)
             v.text("k", "g", st)
+        }
+    }
+}
+
+/// The "Approve workflows to run" button over its row; call inside a stack.
+pub fn place_approve(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.Theme, busy: bool) {
+    let .Some(s) = p.approve else { return }
+    if s.item != item { return }
+    v.col("approve", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: s.x, top: s.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("line", ui.Box { w: .Fixed { pt: s.w }, h: .Fixed { pt: 28.0 }, justify: .End }) { mut v =>
+            let box = v.style(ui.Style { bg: .Some(t.surface_alt), border: .Some(t.border_strong), border_w: 1.0, radius: 6.0, pad: ui.Insets.zero() })
+            v.row("button", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, style: box, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                v.on_click(supd.Msg.Dialog { ev: .ApproveRuns })
+                // The label keeps the button's width while the approval is in flight.
+                let st = supd.prview.ink(mut v, 12.0, ui.FACE_MEDIUM, if busy { t.faint } else { t.text_bright })
+                v.text("label", "Approve workflows to run", st)
+            }
         }
     }
 }

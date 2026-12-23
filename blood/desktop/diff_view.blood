@@ -266,7 +266,7 @@ fn tree(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let bg = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.zero() })
     v.row("tree", ui.Box { w: .Fixed { pt: supd.diff.TREE_W }, h: .Fill, style: bg }) { mut v =>
-        supd.page.draw(a.tree, mut v, "tree-page")
+        supd.page.draw(a.tree, mut v, "tree-page", a.theme, false)
         let line = v.style(ui.Style { bg: .Some(t.border) })
         v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: line })
     }

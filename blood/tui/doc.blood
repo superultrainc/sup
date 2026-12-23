@@ -1,0 +1,220 @@
+/// Styled lines laid out once and blitted each frame: all text in one buffer, runs beside it.
+namespace sup.tui
+
+@derive(Copy)
+pub struct Run {
+    pub start: u32 = 0
+    pub end: u32 = 0
+    pub st: Style = Style {}
+}
+
+@derive(Copy)
+pub struct LineRef {
+    pub first: u32 = 0
+    /// Cells the line takes.
+    pub w: u32 = 0
+}
+
+pub struct Doc {
+    pub text: str = ""
+    pub runs: Vec<Run> = []
+    pub lines: Vec<LineRef> = []
+}
+
+pub fn Doc.new() -> Doc { Doc {} }
+
+/// A one-line document holding `s`.
+pub fn Doc.of(s: str, st: Style) -> Doc {
+    let d = Doc {}
+    d.line()
+    d.put(s, st)
+    d
+}
+
+pub fn Doc.len(d: Doc) -> u64 { d.lines.len() }
+
+pub fn Doc.clear(mut d: Doc) {
+    d.text.clear()
+    d.runs.clear()
+    d.lines.clear()
+}
+
+/// Starts a new line.
+pub fn Doc.line(mut d: Doc) {
+    d.lines.push(LineRef { first: d.runs.len().to_u32() })
+}
+
+priv fn Doc.note(mut d: Doc, from: u64, st: Style, w: u64) {
+    if d.lines.is_empty() { d.lines.push(LineRef {}) }
+    let n: u64 = d.runs.len()
+    let at: u64 = d.lines.len() - 1
+    d.lines[at].w += w.to_u32()
+    if n > d.lines[at].first.to_u64() && d.runs[n - 1].st == st && d.runs[n - 1].end.to_u64() == from {
+        d.runs[n - 1].end = d.text.len().to_u32()
+    } else {
+        d.runs.push(Run { start: from.to_u32(), end: d.text.len().to_u32(), st })
+    }
+}
+
+/// Appends `s` to the last line.
+pub fn Doc.put(mut d: Doc, s: str, st: Style) {
+    if s.is_empty() { return }
+    let from: u64 = d.text.len()
+    d.text.push(s)
+    d.note(from, st, width(s))
+}
+
+pub fn Doc.repeat(mut d: Doc, s: str, n: u64, st: Style) {
+    if n == 0 { return }
+    let from: u64 = d.text.len()
+    for _ in 0..n { d.text.push(s) }
+    d.note(from, st, n * width(s))
+}
+
+pub fn Doc.spaces(mut d: Doc, n: u64) {
+    d.repeat(" ", n, Style {})
+}
+
+/// Cells on the last line.
+pub fn Doc.cur(d: Doc) -> u64 {
+    if d.lines.is_empty() { 0 } else { d.lines[d.lines.len() - 1].w.to_u64() }
+}
+
+/// Cells on line `i`.
+pub fn Doc.width_at(d: Doc, i: u64) -> u64 { d.lines[i].w.to_u64() }
+
+/// The widest line.
+pub fn Doc.widest(d: Doc) -> u64 {
+    let w: u64 = 0
+    for l in d.lines {
+        if l.w.to_u64() > w { w = l.w.to_u64() }
+    }
+    w
+}
+
+priv fn Doc.run_end(d: Doc, i: u64) -> u64 {
+    if i + 1 < d.lines.len() { d.lines[i + 1].first.to_u64() } else { d.runs.len() }
+}
+
+pub fn Doc.first_run(d: Doc, i: u64) -> u64 { d.lines[i].first.to_u64() }
+
+pub fn Doc.last_run(d: Doc, i: u64) -> u64 { d.run_end(i) }
+
+pub fn Doc.run_text(d: Doc, r: u64) -> view str from { d } {
+    d.text[d.runs[r].start.to_u64()..d.runs[r].end.to_u64()]
+}
+
+/// Appends line `i` of `o` to this document's last line, cut to `max` cells.
+pub fn Doc.join_cut(mut d: Doc, o: Doc, i: u64, max: u64) {
+    let left: u64 = max
+    for r in o.first_run(i)..o.last_run(i) {
+        let s: view str = o.run_text(r)
+        let w: u64 = width(s)
+        if w <= left {
+            d.put(s, o.runs[r].st)
+            left -= w
+        } else {
+            let head: str = clip(s, left)
+            d.put(head, o.runs[r].st)
+            break
+        }
+    }
+}
+
+pub fn Doc.join(mut d: Doc, o: Doc, i: u64) {
+    d.join_cut(o, i, 0xffff_ffff)
+}
+
+/// Appends line `i` of `o` padded or cut to exactly `w` cells.
+pub fn Doc.join_fit(mut d: Doc, o: Doc, i: u64, w: u64) {
+    let before: u64 = d.cur()
+    if i < o.len() { d.join_cut(o, i, w) }
+    let used: u64 = d.cur() - before
+    if used < w { d.spaces(w - used) }
+}
+
+/// Appends every line of `o` as new lines, each behind `margin` spaces.
+pub fn Doc.extend(mut d: Doc, o: Doc, margin: u64) {
+    for i in 0..o.len() {
+        d.line()
+        if margin > 0 { d.spaces(margin) }
+        d.join(o, i)
+    }
+}
+
+/// Appends `left` and, at the end of a `w`-cell line, `right`; `right` goes if it won't fit.
+pub fn Doc.right_align(mut d: Doc, left: Doc, right: Doc, w: u64) {
+    let lw: u64 = if left.len() > 0 { left.width_at(0) } else { 0 }
+    let rw: u64 = if right.len() > 0 { right.width_at(0) } else { 0 }
+    if lw + rw + 2 > w {
+        d.join_fit(left, 0, w)
+        return
+    }
+    if left.len() > 0 { d.join(left, 0) }
+    d.spaces(w - lw - rw)
+    if right.len() > 0 { d.join(right, 0) }
+}
+
+/// Draws line `i` at `(x, y)`, stopping at column `end`.
+pub fn Doc.draw(d: Doc, i: u64, mut c: Canvas, x: u64, y: u64, end: u64) {
+    if i >= d.lines.len() { return }
+    let col: u64 = x
+    for r in d.first_run(i)..d.last_run(i) {
+        if col >= end { return }
+        let s: view str = d.run_text(r)
+        col = c.put(col, y, end, s, d.runs[r].st)
+    }
+}
+
+/// Plain text of line `i`.
+pub fn Doc.plain(d: Doc, i: u64) -> str {
+    let out: str = ""
+    for r in d.first_run(i)..d.last_run(i) { out.push(d.run_text(r)) }
+    out
+}
+
+/// A small filled label, like GitHub's counters and branch names.
+pub fn Doc.chip(mut d: Doc, s: str, fore: u32, back: u32) {
+    let st = sty(fore, back, false)
+    d.put(" ", st)
+    d.put(s, st)
+    d.put(" ", st)
+}
+
+/// GitHub's comment box: a header row over a padded body.
+pub fn Doc.card(mut d: Doc, left: Doc, right: Doc, body: Doc, w: u64, border: u32) {
+    let bs = fg(border)
+    let inner: u64 = if w > 2 { w - 2 } else { 0 }
+    let room: u64 = if inner > 2 { inner - 2 } else { 0 }
+    d.line()
+    d.put("╭", bs)
+    d.repeat("─", inner, bs)
+    d.put("╮", bs)
+    let head = Doc {}
+    head.line()
+    head.right_align(left, right, room)
+    d.line()
+    d.put("│", bs)
+    d.spaces(1)
+    d.join_fit(head, 0, room)
+    d.spaces(1)
+    d.put("│", bs)
+    if body.len() > 0 {
+        d.line()
+        d.put("├", bs)
+        d.repeat("─", inner, bs)
+        d.put("┤", bs)
+        for i in 0..body.len() {
+            d.line()
+            d.put("│", bs)
+            d.spaces(1)
+            d.join_fit(body, i, room)
+            d.spaces(1)
+            d.put("│", bs)
+        }
+    }
+    d.line()
+    d.put("╰", bs)
+    d.repeat("─", inner, bs)
+    d.put("╯", bs)
+}

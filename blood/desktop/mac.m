@@ -21,6 +21,22 @@ uint64_t sup_mac_dump_to(const uint8_t *path, size_t len) {
     return 1;
 }
 
+// The bench driver's `pages`: when this page's .txt and .png equal the last one's, the list did not
+// move, so this pair goes and the walk ends.
+uint64_t sup_mac_same_page(const uint8_t *last, size_t last_len, const uint8_t *now, size_t now_len) {
+    @autoreleasepool {
+        NSString *a = [[NSString alloc] initWithBytes:last length:last_len encoding:NSUTF8StringEncoding];
+        NSString *b = [[NSString alloc] initWithBytes:now length:now_len encoding:NSUTF8StringEncoding];
+        for (NSString *ext in @[ @".txt", @".png" ]) {
+            NSData *x = [NSData dataWithContentsOfFile:[a stringByAppendingString:ext]];
+            NSData *y = [NSData dataWithContentsOfFile:[b stringByAppendingString:ext]];
+            if (!x || !y || ![x isEqualToData:y]) return 0;
+        }
+        for (NSString *ext in @[ @".txt", @".png" ]) unlink([b stringByAppendingString:ext].fileSystemRepresentation);
+        return 1;
+    }
+}
+
 // The baseline's logo mask, 139 x 66 coverage bytes.
 static const unsigned char kLogoMask[] = {
 #embed "assets/sup-logo-mask.gray"

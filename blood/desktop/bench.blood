@@ -130,6 +130,43 @@ fn Bench.capture(mut b: Bench, mut a: App, dir: str, verb: str, name: str) needs
     let _ = supd.Mac.dump_to(none.view_of())
 }
 
+fn bytes_of(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() { out.push(s.byte(i)) }
+    out
+}
+
+/// Every viewport of the open list, 600 points at a time: <dir>/<name>-pNN.png and .txt, and on the
+/// Files tab the list's content height in <dir>/<name>.height.
+fn Bench.pages(mut b: Bench, mut a: App, dir: str, name: str) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
+    let _ = b.r.with_window(.Main) { mut sh => post_pointer(sh, "move@680,500") }
+    let last: str = ""
+    for page in 0..60u64 {
+        b.wait_idle(mut a)
+        let tens = page / 10
+        let ones = page % 10
+        let stem = "$name-p$tens$ones"
+        b.capture(mut a, dir, "shot", stem)
+        b.capture(mut a, dir, "dump", stem)
+        let now = "$dir/$stem"
+        if !last.is_empty() {
+            let x = bytes_of(last)
+            let y = bytes_of(now)
+            if supd.Mac.same_page(x.view_of(), y.view_of()) == 1 { break }
+        }
+        last = move now
+        let _ = b.r.with_window(.Main) { mut sh => post_pointer(sh, "scroll@0,600") }
+        let _ = b.turn(mut a)
+    }
+    if a.detail_open && a.tab == .Files {
+        let h = (a.diff_reach() * 10.0 + 0.5).to_i64()
+        let whole = h / 10
+        let tenth = h % 10
+        let text = bytes_of("$whole.$tenth")
+        std.sys.Fs.write("$dir/$name.height", text) catch { std.sys.IoError { .. } => {} }
+    }
+}
+
 /// v1.15 `hold <key> <count> <ms>` and `wheel <dy> <count> <ms>`: inputs on a fixed clock that never
 /// waits for a frame. Returns the burst's JSON, empty for a malformed line.
 fn Bench.burst(mut b: Bench, mut a: App, line: str) -> str needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
@@ -343,9 +380,35 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
             }
             b.r.set_idle_wait_ms(10)
         }
+        if verb == "pages" {
+            if std.sys.Env.var("SUP_SHOTS") is .Some(dir) {
+                aimed = true
+                b.pages(mut a, dir, rest)
+            }
+            continue
+        }
         if verb == "shot" || verb == "dump" {
             // For screen comparisons (bench/wide.py): the settled state, into $SUP_SHOTS.
             if std.sys.Env.var("SUP_SHOTS") is .Some(dir) { b.capture(mut a, dir, verb, rest) }
+            continue
+        }
+        if verb == "move" || verb == "click" {
+            // Screen comparisons only, for menus with no key: the pointer at `X Y`, no wait after.
+            if std.sys.Env.var("SUP_SHOTS") is .Some(_) {
+                aimed = true
+                let at = rest.split(" ")
+                if at.len() == 2 {
+                    let xy = "${at[0]},${at[1]}"
+                    let _ = b.r.with_window(.Main) { mut sh => post_pointer(sh, "move@$xy") }
+                    let _ = b.turn(mut a)
+                    if verb == "click" {
+                        let _ = b.r.with_window(.Main) { mut sh => post_pointer(sh, "down@$xy") }
+                        let _ = b.turn(mut a)
+                        let _ = b.r.with_window(.Main) { mut sh => post_pointer(sh, "up@$xy") }
+                        let _ = b.turn(mut a)
+                    }
+                }
+            }
             continue
         }
         if (verb == "scroll" || verb == "wheel") && !aimed {

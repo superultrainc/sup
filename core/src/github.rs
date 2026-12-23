@@ -76,6 +76,13 @@ fn api_root() -> String {
     if let Some(url) = tests::API_ROOT.with_borrow(Clone::clone) {
         return url;
     }
+    // Debug builds only, and only to this machine: a test needs a request left in flight.
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("SUP_TEST_API_ROOT")
+        && url.starts_with("http://127.0.0.1:")
+    {
+        return url;
+    }
     DEFAULT_GITHUB_API.to_string()
 }
 

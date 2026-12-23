@@ -2,9 +2,9 @@
 
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsRawFd;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,7 @@ use crossterm::terminal;
 
 use crate::ansi;
 use crate::app::Msg;
+use crate::fatal;
 
 /// A key press, named like "ctrl+k", "shift+tab", "enter" or the typed character.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,23 +132,156 @@ fn msg_from(ev: Event) -> Option<Msg> {
 }
 
 static KILLED: AtomicBool = AtomicBool::new(false);
+/// The write end of `watch_pipe`, for the signal handler.
+static WAKE: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn on_signal(_: libc::c_int) {
     KILLED.store(true, Ordering::Relaxed);
+    wake_watcher();
 }
 
-/// Whether stdin is still a live terminal.
-fn has_tty() -> bool {
-    // isatty stays true on macOS after a terminal closes, and with no controlling terminal no SIGHUP comes.
+/// Async-signal-safe: an atomic load and a `write`.
+pub fn wake_watcher() {
+    let fd = WAKE.load(Ordering::Relaxed);
+    if fd >= 0 {
+        // SAFETY: writes one byte from a live buffer to a pipe that is never closed.
+        unsafe { libc::write(fd, [0u8].as_ptr().cast(), 1) };
+    }
+}
+
+/// crossterm reads a terminal that hung up over and over: end of file is not the
+/// "would block" that ends its loop. So if ours is gone, this puts an empty pipe in
+/// its place, which is. Nothing is left to restore.
+fn mute_if_gone() {
+    static MUTED: Once = Once::new();
+    if !gone() {
+        return;
+    }
+    MUTED.call_once(|| {
+        let Ok((silent, writer)) = io::pipe() else {
+            return;
+        };
+        // SAFETY: both change descriptors that are open.
+        unsafe {
+            libc::fcntl(silent.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK);
+            libc::dup2(silent.as_raw_fd(), 0);
+        }
+        // With the writer gone it would read as the end of a file again.
+        std::mem::forget(writer);
+    });
+}
+
+/// Whether the terminal behind stdin has hung up. Asked afresh, macOS says so even
+/// where a `poll` that was already waiting doesn't.
+fn gone() -> bool {
     let mut fd = libc::pollfd {
         fd: 0,
         events: libc::POLLIN,
         revents: 0,
     };
-    // SAFETY: both calls only inspect the descriptor; `fd` outlives the poll.
-    let gone = unsafe { libc::poll(&mut fd, 1, 0) } > 0
-        && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0;
-    !gone && unsafe { libc::isatty(0) == 1 }
+    // SAFETY: one valid entry, and no wait.
+    let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+    ready > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+}
+
+/// Whether stdin is still a live terminal.
+fn has_tty() -> bool {
+    // isatty stays true on macOS after a terminal closes, and with no controlling terminal no SIGHUP comes.
+    // SAFETY: isatty only inspects the descriptor.
+    !gone() && unsafe { libc::isatty(0) == 1 }
+}
+
+/// A pipe that wakes the watcher thread; its read end, or -1 if there is none.
+fn watch_pipe() -> libc::c_int {
+    let mut fds = [-1; 2];
+    // SAFETY: `pipe` fills the two descriptors, and `fcntl` only flags them.
+    unsafe {
+        if libc::pipe(fds.as_mut_ptr()) != 0 {
+            return -1;
+        }
+        for fd in fds {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+    }
+    WAKE.store(fds[1], Ordering::Relaxed);
+    fds[0]
+}
+
+/// Sleeps until the terminal hangs up (`true`) or `pipe` has something to read.
+fn hung_up(tty: libc::c_int, pipe: libc::c_int, queue: Option<libc::c_int>) -> bool {
+    // macOS reports a hangup only when asked for it; Linux always does.
+    let watched = queue.map_or((tty, libc::POLLHUP), |q| (q, libc::POLLIN));
+    let mut fds = [watched, (pipe, libc::POLLIN)].map(|(fd, events)| libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    });
+    // Without a pipe there is nothing to wake it, so look now and then.
+    let timeout = if pipe < 0 { 100 } else { -1 };
+    // SAFETY: two valid entries; `poll` skips negative descriptors.
+    let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
+    if n > 0 && fds[1].revents != 0 {
+        let mut byte = [0u8];
+        // SAFETY: reads at most one byte into a one-byte buffer.
+        unsafe { libc::read(pipe, byte.as_mut_ptr().cast(), 1) };
+    }
+    if n <= 0 || fds[0].revents == 0 {
+        return false;
+    }
+    match queue {
+        Some(q) => queued_eof(q),
+        None => fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0,
+    }
+}
+
+/// A terminal that isn't our controlling one sends no `SIGHUP`, and once it has had
+/// input macOS stops telling `poll` that it hung up. A `kqueue` still hears it.
+#[cfg(target_os = "macos")]
+fn hangup_queue(tty: libc::c_int) -> Option<libc::c_int> {
+    // SAFETY: both only look up a session.
+    if tty < 0 || unsafe { libc::tcgetsid(tty) == libc::getsid(0) } {
+        return None;
+    }
+    let change = libc::kevent {
+        ident: tty as libc::uintptr_t,
+        filter: libc::EVFILT_READ,
+        flags: libc::EV_ADD | libc::EV_CLEAR,
+        fflags: 0,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    // SAFETY: one valid change and no room for events; the queue lives as long as we do.
+    unsafe {
+        let queue = libc::kqueue();
+        let added = libc::kevent(queue, &change, 1, std::ptr::null_mut(), 0, std::ptr::null());
+        (added == 0).then_some(queue)
+    }
+}
+
+/// Whether what woke the queue was the end of the terminal, not just input.
+#[cfg(target_os = "macos")]
+fn queued_eof(queue: libc::c_int) -> bool {
+    let now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: room for the one event asked for; all zeroes is a valid `kevent`.
+    unsafe {
+        let mut event: libc::kevent = std::mem::zeroed();
+        libc::kevent(queue, std::ptr::null(), 0, &mut event, 1, &now) == 1
+            && event.flags & libc::EV_EOF != 0
+    }
+}
+
+/// Elsewhere `poll` reports every hangup.
+#[cfg(not(target_os = "macos"))]
+fn hangup_queue(_tty: libc::c_int) -> Option<libc::c_int> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+fn queued_eof(_queue: libc::c_int) -> bool {
+    false
 }
 
 /// Reads input on its own thread until stopped, so nothing competes with a
@@ -159,32 +293,39 @@ pub struct Input {
 
 impl Input {
     pub fn start(tx: Sender<Msg>) -> Input {
+        // Before the handlers, so no signal goes unheard.
+        let pipe = watch_pipe();
         for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
             let handler: extern "C" fn(libc::c_int) = on_signal;
-            // SAFETY: the handler only stores to an atomic.
+            // SAFETY: the handler only stores to an atomic and writes to a pipe.
             unsafe { libc::signal(sig, handler as libc::sighandler_t) };
         }
         let stop = Arc::new(AtomicBool::new(false));
         // On its own thread: crossterm's read never returns once the terminal is gone.
         let (stopped, quit) = (stop.clone(), tx.clone());
-        let was_tty = has_tty();
+        let tty = if has_tty() { 0 } else { -1 };
         std::thread::spawn(move || {
+            let queue = hangup_queue(tty);
             while !stopped.load(Ordering::Relaxed) {
-                if KILLED.load(Ordering::Relaxed) || (was_tty && !has_tty()) {
+                if fatal::RESUMED.swap(false, Ordering::AcqRel) {
+                    let _ = quit.send(Msg::Resumed);
+                }
+                if KILLED.load(Ordering::Relaxed) || hung_up(tty, pipe, queue) {
+                    // Now, so nothing spins while the UI closes or a last request runs.
+                    mute_if_gone();
                     let _ = quit.send(Msg::Quit);
                     return;
                 }
-                std::thread::sleep(Duration::from_millis(100));
             }
         });
         let stopped = stop.clone();
         let thread = std::thread::spawn(move || {
             while !stopped.load(Ordering::Relaxed) {
-                let msg = match crossterm::event::poll(Duration::from_millis(100)) {
-                    Ok(false) => continue,
-                    Ok(true) => crossterm::event::read().map(msg_from),
-                    Err(e) => Err(e),
-                };
+                // Blocks until a key or a resize; `stop` sends itself the latter.
+                let msg = crossterm::event::read().map(msg_from);
+                if stopped.load(Ordering::Relaxed) {
+                    return;
+                }
                 match msg {
                     Ok(Some(m)) => {
                         if tx.send(m).is_err() {
@@ -209,10 +350,16 @@ impl Input {
 
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        wake_watcher();
         if let Some(t) = self.thread.take() {
-            // It ends within one 100 ms poll, or never if the terminal is gone.
+            // A resize signal ends its read, unless the terminal is gone. Repeated
+            // in case the thread hadn't started listening yet.
             let give_up = Instant::now() + Duration::from_millis(500);
             while !t.is_finished() && Instant::now() < give_up {
+                // The terminal may be gone without the watcher having heard.
+                mute_if_gone();
+                // SAFETY: SIGWINCH is ignored unless something is listening.
+                unsafe { libc::raise(libc::SIGWINCH) };
                 std::thread::sleep(Duration::from_millis(2));
             }
         }
@@ -358,10 +505,12 @@ fn read_reply(query: &str, timeout: Duration) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-const ENTER: &str = "\x1b[?1049h\x1b[2J\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h";
-const LEAVE: &str = "\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[0m\x1b[?25h\x1b[?1049l";
+pub const ENTER: &str = "\x1b[?1049h\x1b[2J\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h";
+pub const LEAVE: &str = "\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[0m\x1b[?25h\x1b[?1049l";
 
-static GRAPHEMES: AtomicBool = AtomicBool::new(false);
+pub const GRAPHEMES_ON: &str = "\x1b[?2027h";
+pub const GRAPHEMES_OFF: &str = "\x1b[?2027l";
+pub static GRAPHEMES: AtomicBool = AtomicBool::new(false);
 
 /// Puts the terminal back; also runs from the panic hook, so it must be safe to call twice.
 fn restore() {
@@ -371,10 +520,11 @@ fn restore() {
     }
     let _ = out.write_all(LEAVE.as_bytes());
     if GRAPHEMES.swap(false, Ordering::Relaxed) {
-        let _ = out.write_all(b"\x1b[?2027l");
+        let _ = out.write_all(GRAPHEMES_OFF.as_bytes());
     }
     let _ = out.flush();
     let _ = terminal::disable_raw_mode();
+    fatal::disarm();
 }
 
 /// The alternate screen; remembers what's on it so only changed lines are sent.
@@ -392,6 +542,7 @@ impl Drop for Screen {
 
 impl Screen {
     pub fn open(caps: &Caps) -> io::Result<Screen> {
+        fatal::arm();
         terminal::enable_raw_mode()?;
         let default_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
@@ -412,7 +563,7 @@ impl Screen {
         out.write_all(ENTER.as_bytes())?;
         if caps.grapheme_mode {
             GRAPHEMES.store(true, Ordering::Relaxed);
-            out.write_all(b"\x1b[?2027h")?;
+            out.write_all(GRAPHEMES_ON.as_bytes())?;
         }
         out.flush()?;
         let (w, h) = terminal::size()?;
@@ -472,20 +623,330 @@ impl Screen {
             if self.shown[i] == row {
                 continue;
             }
-            out.push_str(&format!("\x1b[{};1H", i + 1));
-            out.push_str(&row);
-            // Erasing after a full row would wipe its last cell.
-            if ansi::width(&row) < self.width {
-                out.push_str("\x1b[0m\x1b[K");
-            }
+            push_changes(&mut out, i + 1, self.width, &self.shown[i], &row);
             self.shown[i] = row;
         }
         out
     }
 }
 
+const RESET: &str = "\x1b[0m";
+
+/// Part of a row from one style reset to the next, so it depends on nothing before.
+#[derive(Clone, Copy, PartialEq)]
+struct Piece<'a> {
+    /// Its first column, while the terminal is sure to agree on it.
+    column: Option<usize>,
+    /// Its width, when the terminal is sure to agree on that too.
+    width: Option<usize>,
+    text: &'a str,
+}
+
+/// Cuts `row` before each reset, reading each byte once.
+fn pieces(row: &str) -> impl Iterator<Item = Piece<'_>> {
+    let mut rest = row;
+    let mut column = Some(1);
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let b = rest.as_bytes();
+        let (mut at, mut width, mut certain) = (0, 0, true);
+        while at < b.len() {
+            match b[at] {
+                0x20..0x7f => width += 1,
+                0x1b if b[at..].starts_with(RESET.as_bytes()) && at > 0 => break,
+                0x1b if b.get(at + 1) == Some(&b'[') => {
+                    at += 2;
+                    while b.get(at).is_some_and(|b| !(0x40..0x7f).contains(b)) {
+                        at += 1;
+                    }
+                }
+                // Box drawing, blocks and `…` are one column everywhere; emoji,
+                // links and the rest are not certain.
+                0xe2 if matches!(b.get(at + 1..at + 3), Some([0x94..=0x96, _] | [0x80, 0xa6])) => {
+                    width += 1;
+                    at += 2;
+                }
+                _ => certain = false,
+            }
+            at += 1;
+        }
+        let (text, after) = rest.split_at(at.min(b.len()));
+        rest = after;
+        let piece = Piece {
+            column,
+            width: certain.then_some(width),
+            text,
+        };
+        column = column.filter(|_| certain).map(|c| c + width);
+        Some(piece)
+    })
+}
+
+/// Writes what turns screen row `y`, showing `old`, into `new`: the pieces that differ.
+fn push_changes(out: &mut String, y: usize, width: usize, old: &str, new: &str) {
+    /// Unchanged bytes worth a cursor move of up to six.
+    const WORTH_SKIPPING: usize = 8;
+    let mut before = pieces(old).peekable();
+    // The bytes of `new` waiting to be written, and the column they start at.
+    let (mut from, mut to, mut from_column) = (0, 0, 1);
+    let (mut skipped, mut skipped_column) = (0, 1);
+    let mut moved = false;
+    let mut at = 0;
+    let mut end_column = Some(1);
+    let mut last = None;
+    let mut write = |out: &mut String, column: usize, text: &str| {
+        if moved {
+            out.push_str(&format!("\x1b[{column}G"));
+        } else {
+            out.push_str(&format!("\x1b[{y};{column}H"));
+            moved = true;
+        }
+        push_without_restyles(out, text);
+    };
+    for piece in pieces(new) {
+        let column = piece.column;
+        end_column = column.zip(piece.width).map(|(c, w)| c + w);
+        let same = end_column.is_some() && {
+            // Skip what ends before it, and empty pieces that share its column.
+            while let Some(old) = before.next_if(|old| {
+                old.column.zip(column).is_some_and(|(o, c)| {
+                    o < c || (o == c && old.width == Some(0) && *old != piece)
+                })
+            }) {
+                last = Some(old);
+            }
+            let found = before.next_if_eq(&piece);
+            last = found.or(last);
+            found.is_some()
+        };
+        let piece = piece.text;
+        if same {
+            if skipped == 0 {
+                skipped_column = column.unwrap_or(1);
+            }
+            skipped += piece.len();
+        } else {
+            if skipped > WORTH_SKIPPING {
+                if to > from {
+                    write(out, from_column, &new[from..to]);
+                }
+                (from, from_column) = (at, column.unwrap_or(1));
+            } else if skipped > 0 && to == from {
+                (from, from_column) = (at - skipped, skipped_column);
+            } else if to == from {
+                (from, from_column) = (at, column.unwrap_or(1));
+            }
+            skipped = 0;
+            to = at + piece.len();
+        }
+        at += piece.len();
+    }
+    if to > from {
+        write(out, from_column, &new[from..to]);
+    }
+    // Erasing after a full row would wipe its last cell.
+    let shorter = match (before.last().or(last), end_column) {
+        (None, _) => false,
+        (Some(old), Some(end)) => old.column.zip(old.width).is_none_or(|(c, w)| c + w > end),
+        _ => true,
+    };
+    let end = end_column.unwrap_or_else(|| ansi::width(new) + 1);
+    let erase = shorter && end <= width;
+    if erase && (to != new.len() || to == from) {
+        write(out, end, "");
+    }
+    if style_is_open(out) {
+        out.push_str(RESET);
+    }
+    if erase {
+        out.push_str("\x1b[K");
+    }
+}
+
+/// Whether the last style written is not a reset.
+fn style_is_open(out: &str) -> bool {
+    out.rmatch_indices("\x1b[")
+        .find_map(|(at, _)| {
+            let rest = &out[at..];
+            let end = rest[2..].find(|c: char| !matches!(c, '0'..='9' | ';'))?;
+            (rest.as_bytes()[2 + end] == b'm').then(|| &rest[..end + 3] != RESET)
+        })
+        .unwrap_or(false)
+}
+
+/// Appends `row`, leaving out a reset that is followed by the style already in force.
+fn push_without_restyles(out: &mut String, row: &str) {
+    // The one style set since the last reset, if that is all that was set.
+    let mut active = "";
+    let mut after_reset = false;
+    let mut kept = 0;
+    let mut reset_at = 0;
+    for at in memchr::memchr_iter(b'\x1b', row.as_bytes()) {
+        let rest = &row[at..];
+        let style = rest
+            .strip_prefix("\x1b[")
+            .and_then(|r| r.find(|c: char| !matches!(c, '0'..='9' | ';')))
+            .filter(|&n| rest.as_bytes()[2 + n] == b'm')
+            .map(|n| &rest[..n + 3]);
+        match style {
+            Some(RESET) => (after_reset, reset_at) = (true, at),
+            // Text between the reset and the style would show unstyled.
+            Some(style) if after_reset && at == reset_at + RESET.len() => {
+                if style == active && !rest[style.len()..].starts_with("\x1b[") {
+                    out.push_str(&row[kept..reset_at]);
+                    kept = at + style.len();
+                } else {
+                    // One sequence for both: `ESC[0;...m`.
+                    out.push_str(&row[kept..reset_at]);
+                    out.push_str("\x1b[0;");
+                    kept = at + 2;
+                }
+                active = if rest[style.len()..].starts_with("\x1b[") {
+                    ""
+                } else {
+                    style
+                };
+                after_reset = false;
+            }
+            // Anything else leaves the state unknown.
+            _ => (active, after_reset) = ("", false),
+        }
+    }
+    out.push_str(&row[kept..]);
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_pieces_that_differ_are_sent() {
+        let diff = |old: &str, new: &str| {
+            let mut out = String::new();
+            super::push_changes(&mut out, 2, 40, old, new);
+            out
+        };
+        let row = |mid: &str, tail: &str| {
+            format!("\x1b[0m\x1b[31mleft side\x1b[0m{mid}\x1b[0m\x1b[32mright side{tail}\x1b[0m")
+        };
+        // The middle alone, with the unchanged sides skipped.
+        assert_eq!(diff(&row("ab", ""), &row("cd", "")), "\x1b[2;10H\x1b[0mcd");
+        // A second change is reached by column.
+        assert_eq!(
+            diff(&row("ab", ""), &row("cd", "!")),
+            "\x1b[2;10H\x1b[0mcd\x1b[0;32mright side!\x1b[0m"
+        );
+        // A shorter row is erased past its new end.
+        assert_eq!(
+            diff(&row("ab", "!!"), &row("ab", "")),
+            "\x1b[2;12H\x1b[0;32mright side\x1b[0m\x1b[K"
+        );
+        // Past a character of uncertain width nothing is skipped.
+        let out = diff(&row("🚀", ""), &row("🚀", "?"));
+        assert!(out.contains("right side?") && out.contains("🚀"), "{out:?}");
+    }
+
+    #[test]
+    fn redrawing_changes_matches_drawing_from_scratch() {
+        const WIDTH: usize = 24;
+        // A one-row terminal: cells of (char, style), for the sequences a frame holds.
+        fn apply(cells: &mut [(char, String)], out: &str) {
+            let (mut x, mut style) = (0, String::new());
+            let mut chars = out.chars();
+            while let Some(c) = chars.next() {
+                if c != '\x1b' {
+                    cells[x] = (c, style.clone());
+                    x += 1;
+                    continue;
+                }
+                chars.next();
+                let mut arg = String::new();
+                let end = chars.by_ref().find(|&c| {
+                    arg.push(c);
+                    c.is_ascii_alphabetic()
+                });
+                arg.pop();
+                match end.unwrap() {
+                    'm' if arg == "0" => style.clear(),
+                    'm' => match arg.strip_prefix("0;") {
+                        Some(rest) => style = rest.into(),
+                        None if style.is_empty() => style = arg,
+                        None => style = format!("{style};{arg}"),
+                    },
+                    'H' => x = arg.split(';').nth(1).unwrap().parse::<usize>().unwrap() - 1,
+                    'G' => x = arg.parse::<usize>().unwrap() - 1,
+                    'K' => cells[x..].fill((' ', style.clone())),
+                    other => panic!("{other}"),
+                }
+            }
+            assert!(style.is_empty(), "left a style open: {out:?}");
+        }
+        let atoms = ["a", "b", " ", "──", "…", "longer text here", "é", ""];
+        let styles = ["", "\x1b[31m", "\x1b[1m", "\x1b[48;5;7m"];
+        let mut seed = 1u64;
+        let mut next = move |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 33) as usize % n
+        };
+        let mut row = move || {
+            let mut row = String::new();
+            for _ in 0..next(7) {
+                let (style, atom) = (styles[next(4)], atoms[next(8)]);
+                row += &match style {
+                    "" => atom.to_string(),
+                    style => format!("{style}{atom}\x1b[0m"),
+                };
+            }
+            ansi::truncate(&row, WIDTH, "")
+        };
+        let blank = || vec![(' ', String::new()); WIDTH];
+        let mut old = String::new();
+        let mut screen = blank();
+        for _ in 0..20_000 {
+            let new = row();
+            let mut out = String::new();
+            push_changes(&mut out, 1, WIDTH, &old, &new);
+            apply(&mut screen, &out);
+            let mut want = blank();
+            apply(&mut want, &format!("{new}\x1b[0m"));
+            // `é` is past what is certain, so it takes the erasing path.
+            assert_eq!(screen, want, "{old:?} -> {new:?} sent {out:?}");
+            old = new;
+        }
+    }
+
+    #[test]
+    fn repeated_styles_are_not_sent_again() {
+        let squeeze = |row: &str| {
+            let mut out = String::new();
+            super::push_without_restyles(&mut out, row);
+            out
+        };
+        assert_eq!(
+            squeeze("\x1b[0m\x1b[31ma\x1b[0m\x1b[31mb\x1b[0m\x1b[32mc\x1b[0m"),
+            "\x1b[0;31mab\x1b[0;32mc\x1b[0m"
+        );
+        // A plain gap, a second style or another sequence keeps both.
+        // A second style or another sequence keeps both, as one.
+        for (row, sent) in [
+            ("\x1b[31ma\x1b[0m \x1b[31mb", "\x1b[31ma\x1b[0m \x1b[31mb"),
+            (
+                "\x1b[31ma\x1b[1mb\x1b[0m\x1b[31mc",
+                "\x1b[31ma\x1b[1mb\x1b[0;31mc",
+            ),
+            (
+                "\x1b[31ma\x1b[0m\x1b[31m\x1b[1mc",
+                "\x1b[31ma\x1b[0;31m\x1b[1mc",
+            ),
+            (
+                "\x1b[31ma\x1b]8;;u\x1b\\\x1b[0m\x1b[31mb",
+                "\x1b[31ma\x1b]8;;u\x1b\\\x1b[0;31mb",
+            ),
+        ] {
+            assert_eq!(squeeze(row), sent);
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -539,14 +1000,17 @@ mod tests {
         };
         let first = s.frame(vec!["one".into(), "wide row".into()]);
         assert!(first.starts_with("\x1b[0m\x1b[2J"));
-        assert!(first.contains("\x1b[1;1Hone\x1b[0m\x1b[K"));
-        // A row that fills the width isn't erased after.
-        assert!(first.contains("\x1b[2;1Hwide "));
-        assert!(!first.contains("wide \x1b[0m\x1b[K"));
+        // Nothing to erase on a cleared screen.
+        assert!(first.ends_with("\x1b[1;1Hone\x1b[2;1Hwide "), "{first:?}");
         assert_eq!(s.frame(vec!["one".into(), "wide row".into()]), "");
         assert_eq!(
             s.frame(vec!["two".into(), "wide row".into()]),
-            "\x1b[1;1Htwo\x1b[0m\x1b[K"
+            "\x1b[1;1Htwo"
+        );
+        // A shorter row erases what is left of the longer one.
+        assert_eq!(
+            s.frame(vec!["to".into(), "wide row".into()]),
+            "\x1b[1;1Hto\x1b[K"
         );
         // Four rows in three: the first is dropped.
         let f = s.frame(vec!["a".into(), "b".into(), "c".into(), "d".into()]);

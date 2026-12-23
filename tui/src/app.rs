@@ -95,6 +95,8 @@ pub enum Msg {
     Mouse(Mouse),
     Resize(usize, usize),
     Focus,
+    /// Continued after being stopped.
+    Resumed,
     Quit,
     StartRefresh,
     Discovered(u64, Res<Vec<PrStub>>),
@@ -543,6 +545,8 @@ impl App {
                 }
             }
             Msg::Quit => self.quitting = true,
+            // Turned into a resize before it gets here.
+            Msg::Resumed => {}
             Msg::Focus => {
                 let stale = self
                     .last_refresh
@@ -804,7 +808,7 @@ impl App {
 
     pub fn row_kind(&self, pr: &PR) -> StatusKind {
         // A merge in flight outranks the review state.
-        if self.merging.contains_key(&pr.key()) {
+        if !self.merging.is_empty() && self.merging.contains_key(&pr.key()) {
             return StatusKind::Merging;
         }
         status_kind(pr)
@@ -1135,6 +1139,11 @@ impl App {
             };
             Some(Msg::BinarySizes(key, head, r))
         });
+    }
+
+    /// A rest timer the cursor has since left behind: nothing to do, or to redraw.
+    pub fn is_superseded(&self, msg: &Msg) -> bool {
+        matches!(msg, Msg::Hover(seq, _) if *seq != self.hover_seq || self.detail.is_some())
     }
 
     /// Prefetches the cursor's PR once it rests there briefly.

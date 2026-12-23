@@ -2,7 +2,9 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::ansi;
 
@@ -42,6 +44,10 @@ pub fn profile() -> Profile {
 /// Call before the first `sty`: painters are cached per profile.
 pub fn set_profile(p: Profile) {
     PROFILE.store(p as u8, Ordering::Relaxed);
+    SHARED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
     PAINTERS.with_borrow_mut(HashMap::clear);
 }
 
@@ -179,11 +185,7 @@ impl Default for Attrs {
 
 impl Attrs {
     pub fn painter(self) -> &'static Painter {
-        PAINTERS.with_borrow_mut(|m| {
-            // Leaked: there are only a few hundred distinct styles, and Copy painters keep call sites simple.
-            *m.entry(self)
-                .or_insert_with(|| Box::leak(Box::new(Painter::new(self))))
-        })
+        PAINTERS.with_borrow_mut(|m| *m.entry(self).or_insert_with(|| shared_painter(self)))
     }
 }
 
@@ -193,8 +195,46 @@ pub struct Painter {
     prefix: String,
 }
 
+type Painters = HashMap<Attrs, &'static Painter, BuildHasherDefault<StyleHasher>>;
+
+static SHARED: LazyLock<Mutex<Painters>> = LazyLock::new(Default::default);
+
 thread_local! {
-    static PAINTERS: RefCell<HashMap<Attrs, &'static Painter>> = RefCell::default();
+    /// This thread's copy of `SHARED`, so most lookups take no lock.
+    static PAINTERS: RefCell<Painters> = RefCell::default();
+}
+
+fn shared_painter(attrs: Attrs) -> &'static Painter {
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    // Leaked: there are only a few hundred distinct styles, and Copy painters keep call sites simple.
+    shared
+        .entry(attrs)
+        .or_insert_with(|| Box::leak(Box::new(Painter::new(attrs))))
+}
+
+/// Every styled token looks its painter up, and SipHash was most of that. The keys
+/// are our own few styles, so a plain multiply-and-rotate is enough.
+#[derive(Default)]
+struct StyleHasher(u64);
+
+impl Hasher for StyleHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(b.into());
+        }
+    }
+    fn write_u8(&mut self, n: u8) {
+        self.write_u64(n.into());
+    }
+    fn write_isize(&mut self, n: isize) {
+        self.write_u64(n as u64);
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 impl Painter {
@@ -228,6 +268,19 @@ impl Painter {
         let mut out = String::with_capacity(self.prefix.len() + s.len() + 4);
         self.push(&mut out, s);
         out
+    }
+
+    /// Appends what `body` writes, styled, so callers need no string of their own.
+    pub fn wrap(&self, out: &mut String, body: impl FnOnce(&mut String)) {
+        let start = out.len();
+        out.push_str(&self.prefix);
+        let opened = out.len();
+        body(out);
+        if out.len() == opened {
+            out.truncate(start);
+        } else if !self.prefix.is_empty() {
+            out.push_str("\x1b[0m");
+        }
     }
 
     /// Appends styled `s` to `out`.

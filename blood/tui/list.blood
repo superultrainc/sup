@@ -219,9 +219,9 @@ pub fn App.list_view(app: App, mut c: Canvas, th: Theme, screen: u64, compact: b
         let pr = app.prs[app.order[i]]
         let selected: bool = i == app.cursor
         if compact {
-            compact_row(mut c, mut buf, pr, selected, y, end, row_w)
+            compact_row(mut c, mut buf, pr, app.is_merging(pr), selected, y, end, row_w)
         } else {
-            full_row(mut c, mut buf, pr, selected, y, end, cols)
+            full_row(mut c, mut buf, pr, app.is_merging(pr), selected, y, end, cols)
         }
         y += 1
     }
@@ -241,8 +241,8 @@ priv fn heading(mut c: Canvas, x: u64, end: u64, text: str, w: u64, st: Style) -
     x + more(w, width(text))
 }
 
-priv fn full_row(mut c: Canvas, mut buf: str, pr: sup.model.PR, selected: bool, y: u64, end: u64, cols: Columns) {
-    let b = badge(sup.model.status_kind(pr))
+priv fn full_row(mut c: Canvas, mut buf: str, pr: sup.model.PR, merging: bool, selected: bool, y: u64, end: u64, cols: Columns) {
+    let b = badge(if merging { sup.model.StatusKind.Merging } else { sup.model.status_kind(pr) })
     let main: Style = if selected { bold(idx(15)) } else { fg(idx(252)) }
     if selected {
         let _ = c.put(0, y, end, "» ", bold(idx(33)))
@@ -266,8 +266,8 @@ priv fn full_row(mut c: Canvas, mut buf: str, pr: sup.model.PR, selected: bool, 
 }
 
 /// Status, number and title.
-priv fn compact_row(mut c: Canvas, mut buf: str, pr: sup.model.PR, selected: bool, y: u64, end: u64, row_w: u64) {
-    let b = badge(sup.model.status_kind(pr))
+priv fn compact_row(mut c: Canvas, mut buf: str, pr: sup.model.PR, merging: bool, selected: bool, y: u64, end: u64, row_w: u64) {
+    let b = badge(if merging { sup.model.StatusKind.Merging } else { sup.model.status_kind(pr) })
     if selected {
         let _ = c.put(0, y, end, "» ", bold(idx(33)))
     }
@@ -290,6 +290,8 @@ priv fn App.list_footer(app: App, mut c: Canvas, y: u64, end: u64, row_w: u64) {
     let all: u64 = app.prs.len()
     let line: str = if shown == all { "  $all PRs" } else { "  $shown of $all PRs" }
     let x: u64 = c.put(0, y, end, line, Style {})
+    let merging: str = app.merging_text()
+    if !merging.is_empty() { x = c.put(x, y, end, "  $merging", fg(idx(214))) }
     if !app.status.is_empty() {
         let used: u64 = x + 4
         let room: u64 = if row_w > used { row_w - used } else { 0 }
@@ -305,7 +307,7 @@ priv fn App.list_footer(app: App, mut c: Canvas, y: u64, end: u64, row_w: u64) {
         return
     }
     let quiet: str = app.freshness()
-    if !app.update_hint.is_empty() {
+    if !app.update_hint.is_empty() && merging.is_empty() {
         let both: str = if quiet.is_empty() { app.update_hint.clone() } else { "$quiet · ${app.update_hint}" }
         if x + 2 + width(both) <= row_w { quiet = both }
     }

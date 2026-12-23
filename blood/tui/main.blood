@@ -64,13 +64,9 @@ pub fn main() -> u8 {
                 pr_args.push(a)
             }
         }
-        if !demo {
-            std.sys.Stdio.eprintln("Error: this build only runs with --demo; GitHub access isn't wired up yet")
-            return 1
-        }
         let app = App { demo, mine }
         app.now_ns = std.perf.now_ns()
-        app.open_demo()
+        if demo { app.open_demo() } else { app.open_live() }
         if !pr_args.is_empty() {
             let failed: str = app.open_arg(pr_args)
             if !failed.is_empty() {
@@ -78,7 +74,15 @@ pub fn main() -> u8 {
                 return 1
             }
         }
-        run(mut app)
+        let base: str = api_base()
+        provide { sup.github.Http.Curl, std.tasks.PoolTasks, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+        // Workers may only reach a copy of the environment.
+        provide { std.sys.Env.Snapshot } {
+        provide { Http.Endpoint(base) } {
+            run(mut app)
+        }
+        }
+        }
         0
     }
 }

@@ -11,6 +11,10 @@ pub struct Picker {
     pub initial: Vec<bool> = []
     pub query: str = ""
     pub cursor: u64 = 0
+    pub loading: bool = false
+    /// Showing cached people while the fetch runs.
+    pub stale: bool = false
+    pub err: str = ""
 }
 
 priv fn has(list: Vec<str>, id: str) -> bool {
@@ -37,19 +41,18 @@ priv fn requested_ids(d: sup.model.PrDetail, owner: str) -> Vec<str> {
 }
 
 /// Requested people first, then suggested, then past reviewers, people, teams.
-priv fn Picker.of(d: sup.model.PrDetail, pr: sup.model.PR) -> Picker {
+priv fn Picker.of(d: sup.model.PrDetail, pr: sup.model.PR, org: Vec<sup.cache.ReviewerCandidate>) -> Picker {
     let owner: str = pr.repository.owner.login.clone()
     let asked: Vec<str> = requested_ids(d, owner)
-    let org_id: Vec<str> = []
-    let org_name: Vec<str> = []
-    demo_people(mut org_id, mut org_name)
     let author: str = pr.author_login().to_owned()
     let ids: Vec<str> = []
     let names: Vec<str> = []
-    for i in 0..org_id.len() {
-        if org_id[i] != author {
-            ids.push(org_id[i].clone())
-            names.push(org_name[i].clone())
+    let hinted: Vec<str> = []
+    for c in org {
+        if c.id != author {
+            ids.push(c.id.clone())
+            names.push(c.name.clone())
+            if c.suggested { hinted.push(c.id.clone()) }
         }
     }
     // Requested reviewers may not be assignable; keep them visible.
@@ -63,7 +66,7 @@ priv fn Picker.of(d: sup.model.PrDetail, pr: sup.model.PR) -> Picker {
     let keys: Vec<str> = []
     for id in ids {
         let rank: u64 = if has(asked, id) { 0 }
-            else if id == "aparker" { 1 }
+            else if has(hinted, id) { 1 }
             else if has(reviewed.names, id) { 2 }
             else if !id.contains("/") { 3 }
             else { 4 }
@@ -85,7 +88,7 @@ priv fn Picker.of(d: sup.model.PrDetail, pr: sup.model.PR) -> Picker {
     for i in order {
         p.ids.push(ids[i].clone())
         p.names.push(names[i].clone())
-        p.suggested.push(ids[i] == "aparker")
+        p.suggested.push(has(hinted, ids[i]))
         let on: bool = has(asked, ids[i])
         p.selected.push(on)
         p.initial.push(on)
@@ -121,12 +124,47 @@ priv fn comma_list(v: Vec<str>) -> str {
     out
 }
 
-pub fn App.open_picker(mut app: App) {
+pub fn App.open_picker(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     app.status.clear()
-    app.picker = Picker.of(app.detail.detail, app.detail.pr)
+    let pr: sup.model.PR = app.detail.pr.clone()
+    let people = if app.live.on { sup.cache.load_cached_people(pr.repository.owner.login) } else { demo_people() }
+    app.picker = Picker.of(app.detail.detail, pr, people)
+    if app.live.on {
+        app.picker.loading = people.is_empty()
+        app.picker.stale = !people.is_empty()
+        app.send(Job.People { pr })
+    }
 }
 
-pub fn App.picker_key(mut app: App, k: Key) needs { std.sys.Clock } {
+/// Swaps in the fetched people, keeping what was typed and toggled.
+pub fn App.refill_picker(mut app: App, people: Vec<sup.cache.ReviewerCandidate>, err: str) {
+    app.picker.loading = false
+    app.picker.stale = false
+    if !err.is_empty() {
+        app.picker.err = err.clone()
+        return
+    }
+    let old: Picker = std.mem.replace(mut app.picker, Picker {})
+    let p: Picker = Picker.of(app.detail.detail, app.detail.pr, people)
+    for i in 0..p.ids.len() {
+        for k in 0..old.ids.len() {
+            if old.ids[k] == p.ids[i] { p.selected[i] = old.selected[k] }
+        }
+    }
+    p.query = old.query.clone()
+    let visible: Vec<u64> = p.visible()
+    let last: u64 = if visible.is_empty() { 0 } else { visible.len() - 1 }
+    p.cursor = if old.cursor < last { old.cursor } else { last }
+    let was: Vec<u64> = old.visible()
+    if old.cursor < was.len() {
+        for n in 0..visible.len() {
+            if p.ids[visible[n]] == old.ids[was[old.cursor]] { p.cursor = n }
+        }
+    }
+    app.picker = p
+}
+
+pub fn App.picker_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let visible: Vec<u64> = app.picker.visible()
     let count: u64 = visible.len()
     let name: view str = k.name
@@ -193,12 +231,12 @@ priv fn change_requests(mut nodes: Vec<sup.model.ReviewRequest>, add: Vec<str>, 
 }
 
 /// Shows the new reviewers in the view and the list row.
-priv fn App.save_reviewers(mut app: App) needs { std.sys.Clock } {
+priv fn App.save_reviewers(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let add: Vec<str> = app.picker.changes(true)
     let remove: Vec<str> = app.picker.changes(false)
     if add.is_empty() && remove.is_empty() { return }
     let .Some(j) = app.demo_find(app.detail.pr) else { return }
-    change_requests(mut app.demo_data.prs[j].detail.review_requests.nodes, add, remove)
+    change_requests(mut app.entries[j].detail.review_requests.nodes, add, remove)
     let status: str = "✓ Reviewers: "
     if !add.is_empty() {
         status.push("requested ")
@@ -210,6 +248,7 @@ priv fn App.save_reviewers(mut app: App) needs { std.sys.Clock } {
         status.push(comma_list(remove))
     }
     app.status = status
+    if app.live.on { app.run_act(Act { what: ACT_REVIEWERS, pr: app.detail.pr.clone(), add: add.clone(), remove: remove.clone() }) }
     for i in 0..app.prs.len() {
         if app.prs[i].same(app.detail.pr) {
             change_requests(mut app.prs[i].review_requests.nodes, add, remove)
@@ -217,7 +256,7 @@ priv fn App.save_reviewers(mut app: App) needs { std.sys.Clock } {
         }
     }
     app.resort()
-    app.detail.detail = app.demo_data.prs[j].detail.clone()
+    app.detail.detail = app.entries[j].detail.clone()
     app.detail.rebuild(app.width, app.th)
     app.detail.sync(app.height, app.th)
 }
@@ -237,6 +276,7 @@ pub fn picker_box(p: Picker, d: sup.model.PrDetail, screen: u64, height: u64, th
     let body = Doc {}
     body.line()
     body.put("Request reviewers", bold(th.text))
+    if p.stale { body.put("  ⠋ updating", muted) }
     body.line()
     body.line()
     body.put("› ", accent)
@@ -246,7 +286,13 @@ pub fn picker_box(p: Picker, d: sup.model.PrDetail, screen: u64, height: u64, th
     let reviewed: Reviewers = latest_review_states(d)
     let visible: Vec<u64> = p.visible()
     let list_h: u64 = if height < 19 { 3 } else if height - 16 > 14 { 14 } else { height - 16 }
-    if visible.is_empty() {
+    if p.loading {
+        body.line()
+        body.put("⠋ Loading people...", fg(idx(214)))
+    } else if !p.err.is_empty() && p.ids.is_empty() {
+        body.line()
+        body.put(ellipsis("Error: ${p.err}", w), fg(idx(196)))
+    } else if visible.is_empty() {
         body.line()
         body.put("No matches.", fg(idx(241)))
     } else {
@@ -306,6 +352,7 @@ pub fn picker_box(p: Picker, d: sup.model.PrDetail, screen: u64, height: u64, th
         body.put("− $names", fg(idx(196)))
     }
     body.line()
+    if !p.err.is_empty() && !p.ids.is_empty() { body.put(ellipsis("Error: ${p.err}", w), fg(idx(196))) }
     body.line()
     button_row(mut body, "enter", th.add_bar, "Save", "Cancel", "space pick many · ↑↓ move", w, th)
     dialog(body, th.thread_border, w)

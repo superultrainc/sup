@@ -1,0 +1,5 @@
+namespace sup.tui
+
+pub fn App.open_sign_in(mut app: App) {
+    app.status = "Sign-in screen not built yet"
+}

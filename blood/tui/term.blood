@@ -229,7 +229,7 @@ priv fn query_caps(mut h: terminal.Host) -> Caps needs { std.sys.Env, terminal.H
     caps
 }
 
-priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) needs { std.sys.Clock, std.sys.Process } {
+priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
     match ev {
         .Key { code, mods, kind, .. } => {
             if key_from(code, mods, kind) is .Some(k) { app.handle_key(k) }
@@ -242,48 +242,138 @@ priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) needs { std.sys
             if what is .Some(w) { app.handle_mouse(w, col.to_u64(), row.to_u64()) }
         },
         .Paste { span } => app.handle_key(Key.paste(raw[span.off..span.off + span.len])),
+        .Focus { gained } => { if gained { app.focused() } },
         _ => {},
     }
 }
 
+const WORKERS: u64 = 4
+
+/// Hands the workers what the last event asked for; writes have their own, so a queue of
+/// loads never holds one back.
+priv fn dispatch(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>) {
+    if app.live.out.is_empty() { return }
+    let out: Vec<Job> = std.mem.replace(mut app.live.out, [])
+    for j in out {
+        let write: bool = if j is .Run { .. } { true } else { false }
+        let _ = if write { writes.try_send(j.clone()) } else { reads.try_send(j.clone()) }
+    }
+}
+
 /// Opens the terminal and runs `app` until it quits.
-pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Process, std.sys.Env, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
-    let h = terminal.Host.open_options(terminal.HostOptions { kitty: false, probes: false })
+pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, sup.github.Http, std.tasks.Tasks, std.sys.Stdio, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+    let h = terminal.Host.open_options(terminal.HostOptions { mouse: false, kitty: false, probes: false })
     if !h.is_tty() {
         let _ = terminal.Host.close(move h)
         return
     }
-    // Press, release and drag only: hover reports would wake the app for nothing.
-    let _ = h.write(std.bytes.of_str("\u{1b}[?1002h").view_of())
+    // Press, release and drag only: hover reports would wake the app for nothing. Registered
+    // with the exit cleanup, so a signal or a trap undoes them too.
+    let _ = std.os.ExitCleanup.step(b"\x1b[?1002h", b"\x1b[?1002l")
+    let _ = std.os.ExitCleanup.step(b"\x1b[?1006h", b"\x1b[?1006l")
     let caps: Caps = query_caps(mut h)
-    if caps.grapheme_mode { let _ = h.write(std.bytes.of_str("\u{1b}[?2027h").view_of()) }
+    if caps.grapheme_mode { let _ = std.os.ExitCleanup.step(b"\x1b[?2027h", b"\x1b[?2027l") }
     let profile: Profile = detect_profile(env("NO_COLOR"), env("GOOGLE_CLOUD_SHELL"), env("TERM"), env("COLORTERM"), env("TERM_PROGRAM"))
     app.th = theme(caps.light)
     let size = h.size()
     app.width = size.ws_col.to_u64()
     app.height = size.ws_row.to_u64()
     let canvas: Canvas = Canvas.new(app.width, app.height)
-    app.open_pending()
     let out = std.bytes.Bytes.with_capacity(64 * 1024)
     let rx = std.bytes.Bytes.with_capacity(8192)
     let buf: Vec<u8> = zeros(4096)
     let input = terminal.input_stream()
-    let alive: bool = true
+    let wake = terminal.WakeChannel.open()
+    let waker: terminal.Waker = wake.waker()
+    let reads: std.sync.Channel<Job> = std.sync.Channel.new(0)
+    let writes: std.sync.Channel<Job> = std.sync.Channel.new(0)
+    let done: std.sync.Channel<Done> = std.sync.Channel.new(0)
+    app.now_ns = now_ns()
+    app.open_pending()
+    if app.live.on { app.start_live() }
+    // The first frame goes out before any thread starts.
+    app.view(mut canvas)
+    canvas.encode(mut out, profile)
+    let alive: bool = h.write(out.view_of())
+    if !app.live.on {
+        ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, done, profile, mut alive)
+        let _ = h.close()
+        terminal.WakeChannel.close(move wake)
+        release(move reads, move writes, move done)
+        return
+    }
+    scope {
+        let w0 = fork { work(reads, done, waker) }
+        let w1 = fork { work(reads, done, waker) }
+        let w2 = fork { work(reads, done, waker) }
+        let w3 = fork { work(reads, done, waker) }
+        let writer = fork { work(writes, done, waker) }
+        ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, done, profile, mut alive)
+        let _ = h.close()
+        finish(mut app, reads, writes, done)
+        // Reads still in flight aren't worth waiting for.
+        std.os.exit(0)
+        std.sync.Channel.close(reads)
+        std.sync.Channel.close(writes)
+        let _ = std.tasks.Task.join(move w0)
+        let _ = std.tasks.Task.join(move w1)
+        let _ = std.tasks.Task.join(move w2)
+        let _ = std.tasks.Task.join(move w3)
+        let _ = std.tasks.Task.join(move writer)
+    }
+    terminal.WakeChannel.close(move wake)
+    release(move reads, move writes, move done)
+}
+
+priv fn release(move reads: std.sync.Channel<Job>, move writes: std.sync.Channel<Job>, move done: std.sync.Channel<Done>) {
+    std.sync.Channel.release(move reads)
+    std.sync.Channel.release(move writes)
+    std.sync.Channel.release(move done)
+}
+
+priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut buf: Vec<u8>, mut input: terminal.InputStream, wake: terminal.WakeChannel, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, done: std.sync.Channel<Done>, profile: Profile, mut alive: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     while alive && !app.quitting {
+        dispatch(mut app, reads, writes)
         app.now_ns = now_ns()
+        app.tick_live()
+        dispatch(mut app, reads, writes)
         app.view(mut canvas)
         out.clear()
         canvas.encode(mut out, profile)
         if !out.is_empty() { alive = h.write(out.view_of()) }
         if !alive { break }
         let deadline: u64 = input.wait_deadline(app.next_tick(now_ns()))
-        let n: i64 = h.read(deadline, mut buf)
-        if n < 0 { break }
-        // A timeout: the next animation frame is due.
-        if n == 0 { app.tick() }
-        let report: bool = h.last_read_was_report()
-        if n > 0 { rx.push_bytes(buf[0..n.to_u64()]) }
-        // A read that is just ESC is the Esc key, as in the baseline; no need to wait for more.
+        let now: u64 = now_ns()
+        let ns: i64 = if deadline == 0 { -1 } else if deadline > now { (deadline - now).to_i64() } else { 0 }
+        let ready: i32 = wake.wait_host(mut h, -1, ns)
+        if ready < 0 { break }
+        app.now_ns = now_ns()
+        // A timeout: a timer or the next animation frame is due.
+        if ready == 0 { app.tick() }
+        if ready & terminal.WAIT_RESIZE != 0 {
+            let now_size = h.size()
+            let cols: u64 = now_size.ws_col.to_u64()
+            let rows: u64 = now_size.ws_row.to_u64()
+            if cols != app.width || rows != app.height {
+                canvas.resize(cols, rows)
+                app.resize(cols, rows)
+            }
+        }
+        loop {
+            match done.try_recv() {
+                Result.Ok(d) => app.receive(move d),
+                Result.Err(_) => break,
+            }
+        }
+        let n: i64 = 0
+        let report: bool = false
+        if ready & terminal.WAIT_INPUT != 0 {
+            n = h.read(now_ns() + 1_000_000, mut buf)
+            if n < 0 { break }
+            report = h.last_read_was_report()
+            if n > 0 { rx.push_bytes(buf[0..n.to_u64()]) }
+        }
+        // A read that is just ESC is the Esc key, as in the baseline; no need to wait.
         let lone: u64 = if n == 1 && buf[0] == 27 { 1_000_000_000 } else { 0 }
         loop {
             let ev: terminal.Event = if report {
@@ -291,7 +381,7 @@ pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Process, std.sys.E
             } else {
                 terminal.decode(mut input, rx.view_of(), now_ns())
             }
-            // The decoder starts its escape timer on the first look; a lone ESC skips the wait.
+            // The decoder starts its escape timer on the first look; a lone ESC skips it.
             let ev: terminal.Event = if ev is .None && lone > 0 && !report { terminal.decode(mut input, rx.view_of(), now_ns() + lone) } else { ev }
             if ev is .None { break }
             if ev is .Resize { cols, rows, .. } {
@@ -304,6 +394,38 @@ pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Process, std.sys.E
         }
         terminal.compact_input(mut input, mut rx)
     }
-    if caps.grapheme_mode { let _ = h.write(std.bytes.of_str("\u{1b}[?2027l").view_of()) }
-    let _ = h.close()
+}
+
+/// Waits for reviews, merges and the like sent just before quitting, and says so if one
+/// failed. Ctrl+C skips the wait, now that the terminal is back to normal.
+priv fn finish(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Stdio, std.tasks.Tasks } {
+    if !app.live.on { return }
+    dispatch(mut app, reads, writes)
+    if app.live.writes > 0 { say("Finishing up on GitHub…") }
+    let deadline: u64 = now_ns() + 60_000_000_000
+    while app.live.writes > 0 {
+        match done.try_recv() {
+            Result.Ok(d) => {
+                let before: u64 = app.live.writes
+                app.status.clear()
+                app.receive(move d)
+                if app.live.writes < before && app.status.starts_with("Error") { say(app.status) }
+                // A finished merge may still have its branch to delete.
+                dispatch(mut app, reads, writes)
+            },
+            Result.Err(_) => {
+                if now_ns() > deadline {
+                    say("Gave up waiting; check the PR on GitHub.")
+                    break
+                }
+                std.tasks.sleep(std.time.Duration { ns: 20_000_000 }) catch { std.tasks.Cancelled { .. } => {} }
+            },
+        }
+    }
+    if app.last_refresh != 0 { sup.cache.save_cached_prs(app.prs) }
+    // Reads still in flight aren't worth waiting for.
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
 }

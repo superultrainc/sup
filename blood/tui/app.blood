@@ -4,7 +4,6 @@ namespace sup.tui
 
 pub struct App {
     pub demo: bool = false
-    pub demo_data: sup.demo.DemoData = sup.demo.DemoData {}
     pub mine: bool = false
     pub current_user: str = ""
     pub prs: Vec<sup.model.PR> = []
@@ -44,6 +43,14 @@ pub struct App {
     pub hovered: bool = false
     /// A PR named on the command line, opened once the terminal's size is known.
     pub open_on_start: Option<str> = .None
+    pub open_stub: sup.model.PR = sup.model.PR {}
+    pub live: Live = Live {}
+    /// Loaded detail and patch by PR.
+    pub entries: Vec<Entry> = []
+    pub entry_at: Map<str, u64> = Map.new()
+    /// Merges in flight.
+    pub merging: Vec<str> = []
+    pub merging_numbers: Vec<i64> = []
     /// Unsent comments, by action and PR.
     pub draft_keys: Vec<str> = []
     pub draft_texts: Vec<str> = []
@@ -69,16 +76,16 @@ pub fn App.preview_list_width(app: App) -> u64 {
     if w < 40 { 40 } else if w > 70 { 70 } else { w }
 }
 
-priv fn App.demo_entry(app: App, i: u64) -> Option<u64> {
-    let key: str = app.prs[i].key()
-    for j in 0..app.demo_data.prs.len() {
-        if app.demo_data.prs[j].pr.key() == key { return .Some(j) }
-    }
-    .None
+/// A view of `pr` over whatever is loaded for it.
+priv fn App.view_of(mut app: App, move pr: sup.model.PR) -> DetailView {
+    let j: u64 = app.entry(pr.key())
+    let v: DetailView = DetailView.new(move pr, app.entries[j].detail.clone(), app.entries[j].patch)
+    v.take(app.entries[j])
+    v
 }
 
 /// Points the preview at the cursor's PR, laid out for the current width.
-pub fn App.sync_preview(mut app: App) needs { std.sys.Clock } {
+pub fn App.sync_preview(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     if !app.preview_active() {
         // Kept while a PR is open over it, so closing that returns to the same spot.
         if !app.preview_on { app.preview.open = false }
@@ -91,11 +98,7 @@ pub fn App.sync_preview(mut app: App) needs { std.sys.Clock } {
     let room: u64 = app.width - app.preview_list_width() - 1
     let w: u64 = if room > 40 { room } else { 40 }
     if !(app.preview.open && app.preview.pr.same(app.prs[i])) {
-        let .Some(j) = app.demo_entry(i) else {
-            app.preview.open = false
-            return
-        }
-        app.preview = DetailView.new(app.prs[i].clone(), app.demo_data.prs[j].detail.clone(), app.demo_data.prs[j].patch)
+        app.preview = app.view_of(app.prs[i].clone())
         app.preview.rebuild(w, app.th)
     } else if app.preview.width != w {
         app.preview.rebuild(w, app.th)
@@ -117,7 +120,17 @@ pub fn App.sort_by(mut app: App, i: u64) {
 
 /// When the next animation frame is due, or 0.
 pub fn App.next_tick(app: App, now: u64) -> u64 {
-    if app.palette.open && app.palette.frame < 6 { now + FRAME_NS } else { 0 }
+    let due: u64 = app.live_due()
+    if app.palette.open && app.palette.frame < 6 {
+        let frame: u64 = now + FRAME_NS
+        if due == 0 || frame < due { due = frame }
+    }
+    due
+}
+
+/// Coming back to the window refreshes a stale list.
+pub fn App.focused(mut app: App) {
+    if app.live.on && !app.refreshing && (app.last_refresh == 0 || app.now_ns - app.last_refresh > 30_000_000_000) { app.start_refresh() }
 }
 
 pub fn App.tick(mut app: App) {
@@ -125,7 +138,7 @@ pub fn App.tick(mut app: App) {
 }
 
 /// Everything that follows from a changed size.
-pub fn App.resize(mut app: App, w: u64, h: u64) needs { std.sys.Clock } {
+pub fn App.resize(mut app: App, w: u64, h: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     app.width = w
     app.height = h
     if app.detail.open {
@@ -136,23 +149,33 @@ pub fn App.resize(mut app: App, w: u64, h: u64) needs { std.sys.Clock } {
 }
 
 /// Puts the cursor on the command line's PR and opens it.
-pub fn App.open_pending(mut app: App) needs { std.sys.Clock } {
+pub fn App.open_pending(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let pending: Option<str> = std.mem.replace(mut app.open_on_start, .None)
     let .Some(key) = pending else { return }
     for k in 0..app.order.len() {
         if app.prs[app.order[k]].key() == key {
             app.cursor = k
             app.open_detail(TAB_CONVERSATION)
-            break
+            return
         }
     }
+    // Not in the list yet: open the stub and fill in its row.
+    let stub: sup.model.PR = app.open_stub.clone()
+    app.load_pr(stub)
+    let v: DetailView = app.view_of(stub.clone())
+    v.rebuild(app.width, app.th)
+    app.detail = v
+    let prs: Vec<sup.model.PR> = []
+    prs.push(move stub)
+    app.send(Job.Batch { gen: 0, prs: move prs })
 }
 
 /// Opens the PR at the cursor.
-pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock } {
+pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let .Some(i) = app.current() else { return }
-    let .Some(j) = app.demo_entry(i) else { return }
-    let v: DetailView = DetailView.new(app.prs[i].clone(), app.demo_data.prs[j].detail.clone(), app.demo_data.prs[j].patch)
+    let pr: sup.model.PR = app.prs[i].clone()
+    app.load_pr(pr)
+    let v: DetailView = app.view_of(move pr)
     v.tab = tab
     v.rebuild(app.width, app.th)
     v.sync(app.height, app.th)
@@ -160,13 +183,21 @@ pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock } {
 }
 
 /// Opens the PR named on the command line; returns why it couldn't, or "".
-pub fn App.open_arg(mut app: App, args: Vec<str>) -> str needs { std.sys.Process } {
+pub fn App.open_arg(mut app: App, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let orgs: Vec<str> = []
-    orgs.push(DEMO_ORG.clone())
+    let known: Vec<sup.model.PR> = []
+    if app.live.on {
+        known = sup.cache.load_cached_prs() ?? []
+        if sup.cache.load_cached_meta() is .Some(m) { orgs = m.orgs.clone() }
+    } else {
+        orgs.push(DEMO_ORG.clone())
+        for p in app.prs { known.push(p.clone()) }
+    }
     try {
-        let want: sup.model.PR = sup.openarg.parse_pr_args(args, app.prs, orgs)?
-        if app.demo_find(want) is .Some(j) {
-            app.open_on_start = .Some(app.demo_data.prs[j].pr.key())
+        let want: sup.model.PR = sup.openarg.parse_pr_args(args, known, orgs)?
+        if app.live.on || app.demo_find(want).is_some() {
+            app.open_on_start = .Some(want.key())
+            app.open_stub = want.clone()
             ""
         } else {
             "no such PR in the sample data"
@@ -192,9 +223,10 @@ pub fn App.apply_filter(mut app: App) {
     app.measure()
 }
 
-pub fn App.move_cursor(mut app: App, to: u64) {
+pub fn App.move_cursor(mut app: App, to: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     app.cursor = to
     app.hovered = true
+    app.hover_soon()
 }
 
 /// The index into `prs` that actions target: the row at the cursor.
@@ -202,7 +234,7 @@ pub fn App.current(app: App) -> Option<u64> {
     if app.cursor < app.order.len() { .Some(app.order[app.cursor]) } else { .None }
 }
 
-pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process } {
+pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
     if k.name == "ctrl+c" {
         app.quitting = true
     } else if app.palette.open {
@@ -288,7 +320,7 @@ pub fn push_line(mut s: str, text: str) {
     }
 }
 
-priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process } {
+priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
     let name: view str = k.name
     // These keep the last action's result on screen.
     if name == "s" || name == "S" {
@@ -347,6 +379,10 @@ priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys
         app.filter_mode = true
         app.filter.filter_text.clear()
         app.apply_filter()
+    } else if name == "R" {
+        app.err = .None
+        if app.live.on && app.prs.is_empty() { app.loading = true }
+        app.start_refresh()
     } else if name == "O" {
         for i in app.order {
             let e: str = open_url(app.prs[i].url())
@@ -360,11 +396,29 @@ priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys
     }
 }
 
+pub fn App.is_merging(app: App, pr: sup.model.PR) -> bool {
+    if app.merging.is_empty() { return false }
+    let key: str = pr.key()
+    for k in app.merging {
+        if k == key { return true }
+    }
+    false
+}
+
+/// The footer's spinner while merges are in flight, or "".
+pub fn App.merging_text(app: App) -> str {
+    if app.merging.is_empty() { return "" }
+    let spin: str = spinner_frame(app.spinner)
+    let n: u64 = app.merging.len()
+    let number: i64 = app.merging_numbers[0]
+    if n == 1 { "$spin Merging #$number…" } else { "$spin Merging $n PRs…" }
+}
+
 /// Draws the whole screen.
 pub fn App.view(app: App, mut c: Canvas) {
     c.clear()
     if app.detail.open {
-        app.detail.draw(mut c, app.width, app.height, app.status, app.th)
+        app.detail.draw(mut c, app.width, app.height, app.status, app.merging_text(), app.th)
     } else if app.preview_active() {
         let list_w: u64 = app.preview_list_width()
         app.list_view(mut c, app.th, list_w, true)

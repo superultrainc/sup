@@ -54,13 +54,17 @@ pub fn App.open_demo(mut app: App) needs { std.sys.Clock } {
         prs.push(e.pr.clone())
     }
     app.set_prs(move prs)
-    app.demo_data = move data
+    for e in data.prs {
+        let key: str = e.pr.key()
+        app.put_detail(key, e.detail)
+        app.put_patch(key, e.patch, e.pr.head_ref_oid)
+    }
     app.loading = false
     app.last_refresh = app.now_ns
 }
 
-/// The organization's members and teams, for @-mentions.
-pub fn demo_people(mut ids: Vec<str>, mut names: Vec<str>) {
+/// The organization's members and teams.
+pub fn demo_people() -> Vec<sup.cache.ReviewerCandidate> {
     let people: [str; 12] = [
         "aparker", "Alex Parker",
         "tnguyen-eng", "Thanh Nguyen",
@@ -69,8 +73,10 @@ pub fn demo_people(mut ids: Vec<str>, mut names: Vec<str>) {
         "kestrel-labs/core-audio", "Core Audio",
         "kestrel-labs/infra", "Infra",
     ]
+    let out: Vec<sup.cache.ReviewerCandidate> = []
     for i in 0u64..6 {
-        ids.push(people[i * 2].clone())
-        names.push(people[i * 2 + 1].clone())
+        let id: str = people[i * 2].clone()
+        out.push(sup.cache.ReviewerCandidate { team: id.contains("/"), suggested: i == 0, id, name: people[i * 2 + 1].clone() })
     }
+    out
 }

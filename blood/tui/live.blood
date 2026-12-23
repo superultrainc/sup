@@ -1,0 +1,495 @@
+/// Live GitHub data: the cached list first, then a refresh, warming and the answers to what
+/// was asked. All slow work is in the workers; this applies their replies between frames.
+namespace sup.tui
+
+const HOVER_NS: u64 = 150_000_000
+const AUTO_REFRESH_NS: u64 = 120_000_000_000
+const CLOCK_NS: u64 = 30_000_000_000
+const WARM_CONCURRENCY: u64 = 2
+const SPIN_NS: u64 = 80_000_000
+
+pub struct Live {
+    pub on: bool = false
+    /// Orgs from `SUP_ORG`; empty means the account's.
+    pub env_orgs: Vec<str> = []
+    pub orgs: Vec<str> = []
+    /// Jobs for the workers, sent by the loop after each event.
+    pub out: Vec<Job> = []
+    pub gen: u64 = 0
+    pub pending_discover: u64 = 0
+    pub pending_rows: u64 = 0
+    pub discover_failed: bool = false
+    pub discovered: Vec<str> = []
+    pub warm: Vec<sup.model.PR> = []
+    pub warming: u64 = 0
+    /// Changes to GitHub still running; quitting waits for them.
+    pub writes: u64 = 0
+    pub refresh_at: u64 = 0
+    pub clock_at: u64 = 0
+    pub hover_at: u64 = 0
+    pub spin_at: u64 = 0
+}
+
+pub fn App.send(mut app: App, move j: Job) {
+    app.live.out.push(move j)
+}
+
+pub fn App.run_act(mut app: App, move act: Act) {
+    app.live.writes += 1
+    app.send(Job.Run { act })
+}
+
+/// What shows before the first answer: the cached list and login.
+pub fn App.open_live(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    app.live.on = true
+    let env_orgs: str = std.sys.Env.var("SUP_ORG") ?? ""
+    for part in env_orgs.split(",") {
+        let o: str = sup.text.trim(part).to_owned()
+        if !o.is_empty() { app.live.env_orgs.push(move o) }
+    }
+    if sup.cache.load_cached_meta() is .Some(meta) {
+        app.current_user = meta.current_user.clone()
+        app.live.orgs = meta.orgs.clone()
+    }
+    if app.mine || !app.live.env_orgs.is_empty() { app.live.orgs = app.live.env_orgs.clone() }
+    if sup.cache.load_cached_prs() is .Some(prs) {
+        app.set_prs(move prs)
+        app.loading = false
+        app.refreshing = true
+    }
+}
+
+/// The work every live session starts with.
+pub fn App.start_live(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    app.live.clock_at = app.now_ns + CLOCK_NS
+    app.send(.Prune)
+    app.send(.Viewer)
+    // With a known login the search needn't wait for the account to answer.
+    if !app.current_user.is_empty() && (app.mine || !app.live.orgs.is_empty()) { app.start_refresh() }
+    app.hover_soon()
+}
+
+/// Discovery lists open PRs with cheap fields; full rows are then fetched only for PRs that
+/// are new, partial or changed.
+pub fn App.start_refresh(mut app: App) {
+    if !app.live.on || app.signed_out { return }
+    app.live.gen += 1
+    app.live.discovered.clear()
+    app.live.discover_failed = false
+    app.live.pending_rows = 0
+    app.live.refresh_at = 0
+    app.refreshing = true
+    let shards: Vec<str> = sup.github.search_shards(app.live.orgs, app.mine)
+    app.live.pending_discover = shards.len()
+    for q in shards {
+        app.send(Job.Discover { gen: app.live.gen, query: q.clone() })
+    }
+}
+
+priv fn App.lost_login(mut app: App) {
+    let was: bool = app.signed_out
+    app.signed_out = true
+    app.refreshing = false
+    app.loading = false
+    if !was {
+        app.status = "Error: your GitHub login stopped working · R to sign in"
+        if !app.typing() && !app.palette.open && !app.help { app.open_sign_in() }
+    }
+}
+
+pub fn needs_sign_in(err: str) -> bool {
+    sup.github.classify_gh_error(err).is_some() || err.contains("Bad credentials") || err.contains("graphql 401")
+}
+
+/// Filters again after data changed, staying on the same PR.
+pub fn App.refilter(mut app: App) {
+    let at: u64 = app.cursor
+    let selected: str = if app.current() is .Some(i) { app.prs[i].key() } else { "" }
+    app.filter.apply_into(app.prs, mut app.order)
+    let count: u64 = app.order.len()
+    app.cursor = 0
+    // On the first load results land out of order; following a row nobody picked would
+    // carry the cursor to the bottom.
+    if !(at == 0 && app.last_refresh == 0 && !app.preview_on) && !selected.is_empty() {
+        app.cursor = if count == 0 { 0 } else if at < count { at } else { count - 1 }
+        for k in 0..count {
+            if app.prs[app.order[k]].key() == selected { app.cursor = k }
+        }
+    }
+    app.measure()
+}
+
+/// Applies each search as it lands: new PRs appear at once as partial rows, and closed
+/// ones go only once every search is in.
+priv fn App.on_discovered(mut app: App, stubs: Vec<sup.model.PR>, err: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if app.live.pending_discover > 0 { app.live.pending_discover -= 1 }
+    if !err.is_empty() {
+        if needs_sign_in(err) { app.lost_login() }
+        if app.prs.is_empty() { app.err = .Some(err.clone()) }
+        app.live.discover_failed = true
+    }
+    if !stubs.is_empty() { app.err = .None }
+    let index: Map<str, u64> = Map.new()
+    for i in 0..app.prs.len() {
+        let _ = index.insert(app.prs[i].key(), i)
+    }
+    let need: Vec<sup.model.PR> = []
+    let added: bool = false
+    for stub in stubs {
+        let key: str = stub.key()
+        app.live.discovered.push(key.clone())
+        let i: u64 = index.get(key) ?? app.prs.len()
+        if i < app.prs.len() {
+            if app.prs[i].partial || app.prs[i].updated_at != stub.updated_at || app.prs[i].head_ref_oid != stub.head_ref_oid {
+                // Show the new title and branch now; stats and review state follow.
+                app.prs[i].title = stub.title.clone()
+                app.prs[i].head_ref_name = stub.head_ref_name.clone()
+                app.prs[i].is_draft = stub.is_draft
+                need.push(stub.clone())
+            }
+        } else {
+            let _ = index.insert(key, app.prs.len())
+            app.prs.push(stub.clone())
+            need.push(stub.clone())
+            added = true
+        }
+    }
+    if app.live.pending_discover == 0 && !app.live.discover_failed {
+        let seen: Set<str> = Set.new()
+        for k in app.live.discovered { let _ = seen.insert(k.clone()) }
+        let kept: Vec<sup.model.PR> = []
+        for p in app.prs {
+            if seen.contains(p.key()) { kept.push(p.clone()) }
+        }
+        app.prs = kept
+    }
+    if added { sup.sort.sort_prs(mut app.prs, app.sort) }
+    app.filter.sync_repo_list(app.prs)
+    app.refilter()
+    if !app.prs.is_empty() { app.loading = false }
+    // Newest first: those are the likeliest to have changed.
+    need.sort_by(|a: sup.model.PR, b: sup.model.PR| b.number.cmp(a.number))
+    let batch: Vec<sup.model.PR> = []
+    for pr in need {
+        batch.push(pr.clone())
+        if batch.len() == sup.github.PR_REFRESH_BATCH {
+            app.live.pending_rows += 1
+            app.send(Job.Batch { gen: app.live.gen, prs: std.mem.replace(mut batch, []) })
+        }
+    }
+    if !batch.is_empty() {
+        app.live.pending_rows += 1
+        app.send(Job.Batch { gen: app.live.gen, prs: move batch })
+    }
+    app.finish_refresh()
+}
+
+/// Swaps updated rows in, adding new PRs.
+priv fn App.apply_rows(mut app: App, rows: Vec<sup.model.PR>) {
+    let added: bool = false
+    for u in rows {
+        if app.detail.open && app.detail.pr.same(u) { app.detail.pr = u.clone() }
+        let found: bool = false
+        for i in 0..app.prs.len() {
+            if app.prs[i].same(u) {
+                app.prs[i] = u.clone()
+                found = true
+            }
+        }
+        if !found {
+            app.prs.push(u.clone())
+            added = true
+        }
+    }
+    sup.sort.sort_prs(mut app.prs, app.sort)
+    if added { app.filter.sync_repo_list(app.prs) }
+    app.refilter()
+}
+
+priv fn App.finish_refresh(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if app.live.pending_discover > 0 || app.live.pending_rows > 0 { return }
+    app.refreshing = false
+    app.loading = false
+    // Keeps the list current while sup stays open.
+    app.live.refresh_at = app.now_ns + AUTO_REFRESH_NS
+    if app.live.discover_failed { return }
+    app.last_refresh = app.now_ns
+    let order: Vec<u64> = sup.cache.build_warm_queue(app.prs, app.order, app.cursor, app.prs.len())
+    app.live.warm.clear()
+    for i in order { app.live.warm.push(app.prs[i].clone()) }
+    app.pump_warm()
+    let copy: Vec<sup.model.PR> = []
+    for p in app.prs { copy.push(p.clone()) }
+    app.send(Job.SavePrs { prs: move copy })
+}
+
+priv fn App.pump_warm(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    while app.live.warming < WARM_CONCURRENCY && !app.live.warm.is_empty() {
+        let pr: sup.model.PR = app.live.warm[0].clone()
+        try {
+            let _ = app.live.warm.remove(0)?
+        } catch {
+            std.NotFound { .. } => {}
+        }
+        if app.entry_index(pr.key()) is .Some(i) && app.entries[i].loading { continue }
+        app.live.warming += 1
+        app.send(Job.Load { pr, show: false })
+    }
+}
+
+/// Starts whichever fetches `pr` needs, unless they're in flight.
+pub fn App.load_pr(mut app: App, pr: sup.model.PR) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !app.live.on { return }
+    let i: u64 = app.entry(pr.key())
+    if app.entries[i].loading { return }
+    if app.entries[i].meta.detail_fresh(pr) && app.entries[i].meta.patch_fresh(pr) { return }
+    app.entries[i].loading = true
+    app.entries[i].patch_loading = true
+    app.entries[i].err = ""
+    app.entries[i].diff_err = ""
+    app.send(Job.Load { pr: pr.clone(), show: true })
+}
+
+/// Prefetches the cursor's PR once it rests there briefly.
+pub fn App.hover_soon(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if app.live.on { app.live.hover_at = app.now_ns + HOVER_NS }
+}
+
+/// Whether anything on screen shows a spinner.
+pub fn App.busy(app: App) -> bool {
+    app.loading || app.refreshing || !app.merging.is_empty()
+        || (app.merge.open && app.demo_find(app.merge.pr).is_none())
+        || (app.detail.open && app.detail.busy())
+        || (app.preview.open && app.preview.busy())
+        || (app.picker.open && app.picker.loading)
+}
+
+/// Brings the open views up to date with the entry for `key`.
+pub fn App.refresh_views(mut app: App, key: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(i) = app.entry_index(key) else { return }
+    if app.detail.open && app.detail.pr.key() == key {
+        app.detail.take(app.entries[i])
+        app.detail.rebuild(app.width, app.th)
+        app.detail.sync(app.height, app.th)
+        app.detail.clamp_scroll(app.height)
+    }
+    if app.preview.open && app.preview.pr.key() == key {
+        app.preview.take(app.entries[i])
+        app.preview.rebuild(app.preview.width, app.th)
+        app.preview.clamp_scroll(app.height)
+    }
+}
+
+/// Runs whatever timers are due.
+pub fn App.tick_live(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let now: u64 = app.now_ns
+    if app.live.spin_at != 0 && now >= app.live.spin_at {
+        app.live.spin_at = 0
+        app.spinner = (app.spinner + 1) % 10
+    }
+    if app.live.spin_at == 0 && app.busy() { app.live.spin_at = now + SPIN_NS }
+    app.detail.spin = app.spinner
+    app.preview.spin = app.spinner
+    if !app.live.on { return }
+    if app.live.refresh_at != 0 && now >= app.live.refresh_at {
+        app.live.refresh_at = 0
+        if !app.refreshing { app.start_refresh() }
+    }
+    // Only so "updated 3m ago" moves.
+    if now >= app.live.clock_at { app.live.clock_at = now + CLOCK_NS }
+    if app.live.hover_at != 0 && now >= app.live.hover_at {
+        app.live.hover_at = 0
+        if !app.detail.open && app.current() is .Some(i) {
+            let pr: sup.model.PR = app.prs[i].clone()
+            app.load_pr(pr)
+        }
+    }
+}
+
+/// When the next timer is due, or 0.
+pub fn App.live_due(app: App) -> u64 {
+    let due: u64 = 0
+    for at in [app.live.spin_at, app.live.refresh_at, app.live.clock_at, app.live.hover_at] {
+        if at != 0 && (due == 0 || at < due) { due = at }
+    }
+    due
+}
+
+/// Applies one worker reply.
+pub fn App.receive(mut app: App, move d: Done) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match move d {
+        .Quiet => {}
+        .Viewer { login, orgs, err } => {
+            if !err.is_empty() {
+                if needs_sign_in(err) {
+                    app.lost_login()
+                    if app.prs.is_empty() { app.err = .Some("not signed in to GitHub") }
+                } else if app.live.gen == 0 {
+                    app.err = .Some(err.clone())
+                    app.loading = false
+                }
+                return
+            }
+            if !login.is_empty() { app.current_user = login.clone() }
+            let fixed: bool = app.mine || !app.live.env_orgs.is_empty()
+            if !fixed && !orgs.is_empty() && !(orgs == app.live.orgs) {
+                app.live.orgs = orgs.clone()
+                app.start_refresh()
+            } else if app.live.gen == 0 {
+                app.start_refresh()
+            }
+        }
+        .Discovered { gen, prs, err } => {
+            if gen == app.live.gen && !app.signed_out { app.on_discovered(prs, err) }
+        }
+        .Rows { gen, prs, err } => {
+            if app.signed_out { return }
+            app.apply_rows(prs)
+            if gen == app.live.gen && gen != 0 {
+                if !err.is_empty() {
+                    // Unfilled rows stay marked, so the next refresh asks for them again.
+                    app.live.discover_failed = true
+                    app.status = "Error: $err"
+                }
+                app.loading = false
+                if app.live.pending_rows > 0 { app.live.pending_rows -= 1 }
+                app.finish_refresh()
+            }
+        }
+        .Detail { key, detail } => {
+            app.put_detail(key, detail)
+            app.refresh_views(key)
+        }
+        .Patch { key, patch, head } => {
+            app.put_patch(key, patch, head)
+            let i: u64 = app.entry(key)
+            app.entries[i].patch_loading = false
+            app.refresh_views(key)
+        }
+        .Loaded { key, show, fetched, err, diff_err } => {
+            if !show {
+                if app.live.warming > 0 { app.live.warming -= 1 }
+                app.pump_warm()
+                return
+            }
+            let i: u64 = app.entry(key)
+            app.entries[i].loading = false
+            app.entries[i].patch_loading = false
+            app.entries[i].err = err.clone()
+            app.entries[i].diff_err = diff_err.clone()
+            if fetched { app.entries[i].meta.detail_fetched_ns = .Some(std.sys.Clock.now()) }
+            app.refresh_views(key)
+        }
+        .People { key, people, err } => app.got_people(key, people, err),
+        .Acted { acted } => app.on_acted(move acted),
+    }
+}
+
+/// Refetches a PR's row, and its detail if it's on screen.
+priv fn App.reload_pr(mut app: App, pr: sup.model.PR) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let prs: Vec<sup.model.PR> = []
+    prs.push(pr.clone())
+    app.send(Job.Batch { gen: 0, prs: move prs })
+    let key: str = pr.key()
+    if (app.detail.open && app.detail.pr.key() == key) || (app.preview.open && app.preview.pr.key() == key) {
+        let i: u64 = app.entry(key)
+        app.entries[i].meta.has_detail = false
+        app.load_pr(pr)
+    }
+}
+
+priv fn App.on_acted(mut app: App, move r: Acted) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if app.live.writes > 0 { app.live.writes -= 1 }
+    let what: u64 = r.act.what
+    let pr: sup.model.PR = r.act.pr.clone()
+    let n: i64 = pr.number
+    if what == ACT_MERGE || what == ACT_AUTO_MERGE { app.merged(pr.key()) }
+    if !r.err.is_empty() {
+        if what == ACT_APPROVE || what == ACT_REQUEST_CHANGES || what == ACT_COMMENT {
+            app.status = "Error: ${r.err}"
+            if !r.act.body.is_empty() {
+                // Back into the editor's draft, and on disk in case sup closes.
+                app.save_draft(draft_key(what == ACT_REQUEST_CHANGES, pr), r.act.body)
+                let path: str = "${sup.cache.cache_dir()}/last-review.md"
+                sup.github.write_secret_file(path, r.act.body)
+                app.status = "Error: ${r.err} · your text is saved in $path"
+            }
+        } else if what == ACT_REVIEWERS {
+            app.status = "Error: ${r.err}"
+            app.reload_pr(pr)
+        } else if what == ACT_DELETE_BRANCH || what == ACT_WORKFLOWS {
+            app.status = "Error: ${r.err}"
+        } else {
+            app.status = "Error on #$n: ${r.err}"
+        }
+        return
+    }
+    if what == ACT_APPROVE || what == ACT_REQUEST_CHANGES || what == ACT_COMMENT || what == ACT_REVIEWERS {
+        app.reload_pr(pr)
+    } else if what == ACT_MERGE || what == ACT_AUTO_MERGE {
+        let method: str = method_label(r.act.method).lower()
+        if r.queued || what == ACT_AUTO_MERGE {
+            app.status = if r.queued { "✓ Added #$n to the merge queue" } else { "✓ Auto-merge enabled for #$n ($method)" }
+            // Keeps the row [Merging] until GitHub merges it.
+            for i in 0..app.prs.len() {
+                if app.prs[i].same(pr) {
+                    if r.queued { app.prs[i].is_in_merge_queue = true } else { app.prs[i].auto_merge_request = .Some("{}") }
+                }
+            }
+            app.refilter()
+        } else {
+            app.status = "✓ Merged #$n ($method)"
+            app.drop_pr(pr)
+            if !r.branch.is_empty() {
+                // A separate request, so the merge reports without waiting on it.
+                app.run_act(Act { what: ACT_DELETE_BRANCH, pr: pr.clone(), body: r.branch.clone() })
+            }
+        }
+        app.reload_pr(pr)
+    } else if what == ACT_CLOSE {
+        app.status = "✓ Closed #$n"
+        app.drop_pr(pr)
+        app.reload_pr(pr)
+    } else if what == ACT_DRAFT || what == ACT_READY {
+        let draft: bool = what == ACT_DRAFT
+        app.status = if draft { "✓ Converted #$n to draft" } else { "✓ Marked #$n ready for review" }
+        for i in 0..app.prs.len() {
+            if app.prs[i].same(pr) { app.prs[i].is_draft = draft }
+        }
+        if app.detail.open && app.detail.pr.same(pr) { app.detail.pr.is_draft = draft }
+        app.resort()
+        app.reload_pr(pr)
+    } else if what == ACT_WORKFLOWS {
+        let held: u64 = r.act.ids.len()
+        app.status = if held == 1 { "✓ Approved workflow on #$n" } else { "✓ Approved $held workflows on #$n" }
+        if app.entry_index(pr.key()) is .Some(i) {
+            app.entries[i].detail.queue_approved_runs()
+            app.refresh_views(pr.key())
+        }
+        app.reload_pr(pr)
+    }
+}
+
+priv fn App.merged(mut app: App, key: str) {
+    let keys: Vec<str> = []
+    let numbers: Vec<i64> = []
+    for i in 0..app.merging.len() {
+        if app.merging[i] != key {
+            keys.push(app.merging[i].clone())
+            numbers.push(app.merging_numbers[i])
+        }
+    }
+    app.merging = keys
+    app.merging_numbers = numbers
+}
+
+/// The list only shows open PRs; drops it now, not at the next refresh.
+priv fn App.drop_pr(mut app: App, pr: sup.model.PR) {
+    let kept: Vec<sup.model.PR> = []
+    for p in app.prs {
+        if !p.same(pr) { kept.push(p.clone()) }
+    }
+    app.prs = kept
+    app.filter.sync_repo_list(app.prs)
+    app.refilter()
+}

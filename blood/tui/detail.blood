@@ -44,6 +44,14 @@ pub struct DetailView {
     pub width: u64 = 0
     pub search: Search = Search {}
     pub patch: str = ""
+    pub has_detail: bool = false
+    pub has_patch: bool = false
+    pub loading: bool = false
+    pub patch_loading: bool = false
+    pub err: str = ""
+    pub diff_err: str = ""
+    /// The spinner frame to draw while loading.
+    pub spin: u64 = 0
     pub diff: Vec<sup.diff.DiffFile> = []
     pub diffed: bool = false
     /// 0 auto, 1 split, 2 unified.
@@ -64,6 +72,36 @@ pub fn DetailView.new(move pr: sup.model.PR, move detail: sup.model.PrDetail, pa
     let panes: Vec<Pane> = []
     for _ in 0..4 { panes.push(Pane {}) }
     DetailView { open: true, pr, detail, panes, patch: patch.clone() }
+}
+
+/// Adopts what's loaded for the PR; panes are laid out again by `rebuild`.
+pub fn DetailView.take(mut v: DetailView, e: Entry) {
+    v.has_detail = e.meta.has_detail
+    v.has_patch = e.meta.has_patch
+    v.loading = e.loading && !e.meta.has_detail
+    v.patch_loading = e.patch_loading && !e.meta.has_patch
+    v.err = e.err.clone()
+    v.diff_err = e.diff_err.clone()
+    if e.meta.has_detail {
+        v.detail = e.detail.clone()
+    } else {
+        // Enough for the header until the detail arrives.
+        v.detail = sup.model.PrDetail {
+            title: v.pr.title.clone(), state: "OPEN", is_draft: v.pr.is_draft, author: v.pr.author.clone(),
+            head_ref_name: v.pr.head_ref_name.clone(), additions: v.pr.additions, deletions: v.pr.deletions,
+        }
+    }
+    if !(v.patch == e.patch) {
+        v.patch = e.patch.clone()
+        v.diffed = false
+        v.tree_key = 0
+    }
+}
+
+pub fn DetailView.busy(v: DetailView) -> bool { !v.has_detail && v.err.is_empty() || !v.has_patch && v.diff_err.is_empty() }
+
+pub fn DetailView.missing(v: DetailView) -> bool {
+    if v.tab == TAB_FILES { !v.has_patch } else { !v.has_detail }
 }
 
 pub fn DetailView.sidebar_width(v: DetailView) -> u64 {
@@ -134,7 +172,8 @@ pub fn DetailView.ensure(mut v: DetailView, th: Theme) needs { std.sys.Clock } {
     if !v.panes[t].dirty { return }
     let scroll: u64 = v.panes[t].scroll
     let p = Pane { scroll, dirty: false }
-    if t == TAB_FILES && !v.diffed {
+    if v.missing() { p.dirty = true }
+    if t == TAB_FILES && !v.diffed && v.has_patch {
         v.diff = sup.diff.parse_unified_diff(v.patch)
         sup.highlight.highlight_files(mut v.diff, code_palette(th.light))
         v.diffed = true
@@ -380,13 +419,17 @@ priv fn DetailView.build_header(mut v: DetailView, screen: u64, th: Theme) {
     state_pill(mut h, v.detail)
     h.spaces(2)
     h.put(sup.model.login(v.detail.author).clone(), bold(th.text))
-    h.put(if v.detail.state == "MERGED" { " merged " } else { " wants to merge " }, muted)
-    let commits: i64 = v.detail.commits.total_count
-    let s: str = if commits == 1 { "" } else { "s" }
-    h.put("$commits commit$s", fg(th.text))
-    h.put(" into ", muted)
-    h.chip(v.detail.base_ref_name, th.branch_fg, th.branch_bg)
-    h.put(" from ", muted)
+    if v.has_detail {
+        h.put(if v.detail.state == "MERGED" { " merged " } else { " wants to merge " }, muted)
+        let commits: i64 = v.detail.commits.total_count
+        let s: str = if commits == 1 { "" } else { "s" }
+        h.put("$commits commit$s", fg(th.text))
+        h.put(" into ", muted)
+        h.chip(v.detail.base_ref_name, th.branch_fg, th.branch_bg)
+        h.put(" from ", muted)
+    } else {
+        h.put(" wants to merge from ", muted)
+    }
     h.chip(v.detail.head_ref_name, th.branch_fg, th.branch_bg)
 
     // The active tab is underlined in the rule below, like GitHub.
@@ -522,6 +565,17 @@ pub fn DetailView.draw_rows(v: DetailView, mut c: Canvas, x0: u64, screen: u64, 
     let tree: u64 = if t == TAB_FILES { v.tree_width() } else { 0 }
     let left: u64 = x0 + (if tree > 0 { tree + 1 } else { 0 })
     let end: u64 = if side > 0 { x0 + v.main_width(t) } else { screen }
+    if v.missing() {
+        let e: str = if t == TAB_FILES { v.diff_err.clone() } else { v.err.clone() }
+        if !e.is_empty() {
+            let _ = c.put(x0, top + 1, screen, ellipsis("  Error: $e", if screen > x0 + 1 { screen - x0 - 1 } else { 0 }), fg(idx(196)))
+        } else {
+            let what: str = if t == TAB_FILES { "diff" } else { "PR" }
+            let frame: str = spinner_frame(v.spin)
+            let _ = c.put(x0, top + 1, screen, "  $frame Loading $what...", fg(idx(214)))
+        }
+        return
+    }
     for i in 0..body {
         v.panes[t].doc.draw(scroll + i, mut c, left, top + i, end)
         if side > 0 { v.sidebar.draw(i, mut c, end + 1, top + i, screen) }
@@ -535,7 +589,7 @@ pub fn DetailView.draw_rows(v: DetailView, mut c: Canvas, x0: u64, screen: u64, 
     }
 }
 
-pub fn DetailView.draw(v: DetailView, mut c: Canvas, screen: u64, height: u64, status: str, th: Theme) {
+pub fn DetailView.draw(v: DetailView, mut c: Canvas, screen: u64, height: u64, status: str, merging: str, th: Theme) {
     let w: u64 = if screen > 0 { screen - 1 } else { 0 }
     v.draw_rows(mut c, 0, screen, height, th)
     let scroll: u64 = v.panes[v.tab].scroll
@@ -558,6 +612,10 @@ pub fn DetailView.draw(v: DetailView, mut c: Canvas, screen: u64, height: u64, s
     } else if !status.is_empty() {
         let room: u64 = if screen > 4 { screen - 4 } else { 0 }
         let _ = banner(mut c, 1, y, screen, clip(status, room))
+    } else if !merging.is_empty() {
+        let _ = c.put(0, y, screen, " $merging", fg(idx(214)))
+    } else if !v.err.is_empty() && v.has_detail {
+        let _ = c.put(0, y, screen, " Reload failed: ${v.err}", fg(idx(196)))
     }
     let max: u64 = v.text_end(height)
     let place: str = if max == 0 {

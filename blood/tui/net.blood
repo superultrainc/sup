@@ -1,0 +1,229 @@
+/// The worker tasks: everything that talks to GitHub or waits on the disk runs here. The UI
+/// sends `Job`s and drains `Done`s between frames. Ported from the desktop member's workers.
+namespace sup.tui
+
+priv fn swap_host(url: str, base: str) -> str {
+    for host in ["https://api.github.com", "https://github.com", "https://raw.githubusercontent.com"] {
+        if url.starts_with(host) { return "$base${url[host.len()..url.len()]}" }
+    }
+    url.clone()
+}
+
+/// A local fake server for tests (`SUP_API_BASE`), `""` when unset. Only loopback is honored.
+pub fn api_base() -> str needs { std.sys.Env } {
+    let v: str = std.sys.Env.var("SUP_API_BASE") ?? ""
+    if v.starts_with("http://127.0.0.1:") { v } else { "" }
+}
+
+/// Sends GitHub traffic to the fake server with a made-up token, so the real one is never
+/// read or sent there.
+pub layer Http.Endpoint(base: str): sup.github.Http needs { sup.github.Http } {
+    fn remembered_token() -> str {
+        if base.is_empty() { sup.github.Http.remembered_token() } else { "test-token" }
+    }
+    fn remember_token(token: str) { sup.github.Http.remember_token(token) }
+    fn send_all(requests: Vec<sup.github.Request>) -> Vec<sup.github.Reply> {
+        if base.is_empty() { return sup.github.Http.send_all(requests) }
+        let out: Vec<sup.github.Request> = []
+        for r in requests {
+            let headers: Vec<str> = []
+            for h in r.headers { headers.push(h.clone()) }
+            out.push(sup.github.Request {
+                method: r.method.clone(), url: swap_host(r.url, base), headers: move headers,
+                token: if r.token.is_empty() { "" } else { "test-token" }, body: r.body.clone(), max_bytes: r.max_bytes,
+            })
+        }
+        sup.github.Http.send_all(out)
+    }
+}
+
+/// A change to make on GitHub, or an action that shares its reply shape.
+pub struct Act {
+    pub what: u64 = 0
+    pub pr: sup.model.PR = sup.model.PR {}
+    pub detail: sup.model.PrDetail = sup.model.PrDetail {}
+    pub method: str = ""
+    pub delete_branch: bool = false
+    pub admin: bool = false
+    /// Review text, or a feedback's details.
+    pub body: str = ""
+    pub add: Vec<str> = []
+    pub remove: Vec<str> = []
+    pub ids: Vec<i64> = []
+}
+
+pub struct Acted {
+    pub act: Act = Act {}
+    pub err: str = ""
+    pub queued: bool = false
+    /// A head branch still to delete after a direct merge.
+    pub branch: str = ""
+    /// The checkout folder.
+    pub dir: str = ""
+}
+
+pub enum Job {
+    /// Token, viewer login and organizations.
+    Viewer,
+    Discover { gen: u64, query: str },
+    /// `gen` is the refresh that asked, or 0.
+    Batch { gen: u64, prs: Vec<sup.model.PR> },
+    /// Detail and patch of one PR: the disk copy first, then whatever is stale. A warm-up
+    /// only fills the disk cache.
+    Load { pr: sup.model.PR, show: bool },
+    SavePrs { prs: Vec<sup.model.PR> },
+    Prune,
+    People { pr: sup.model.PR },
+    Run { act: Act },
+}
+
+pub enum Done {
+    Viewer { login: str, orgs: Vec<str>, err: str },
+    Discovered { gen: u64, prs: Vec<sup.model.PR>, err: str },
+    Rows { gen: u64, prs: Vec<sup.model.PR>, err: str },
+    Detail { key: str, detail: sup.model.PrDetail },
+    Patch { key: str, patch: str, head: str },
+    /// The last answer for a `Load`; `fetched` says the detail came from GitHub just now.
+    Loaded { key: str, show: bool, fetched: bool, err: str, diff_err: str },
+    People { key: str, people: Vec<sup.cache.ReviewerCandidate>, err: str },
+    Acted { acted: Acted },
+    Quiet,
+}
+
+priv fn send(done: std.sync.Channel<Done>, waker: terminal.Waker, move d: Done) needs { terminal.TermWakeSys } {
+    let _ = done.try_send(move d)
+    let _ = waker.wake()
+}
+
+pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, waker: terminal.Waker) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
+    loop {
+        let job = jobs.recv() catch { _ => break }
+        run_job(move job, done, waker)
+    }
+}
+
+priv fn run_job(move job: Job, done: std.sync.Channel<Done>, waker: terminal.Waker) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
+    match move job {
+        .Viewer => {
+            try {
+                let _ = sup.github.load_token()?
+                let (login, orgs) = sup.github.fetch_viewer()?
+                sup.cache.save_cached_meta(sup.cache.MetaCache { orgs: orgs.clone(), current_user: login.clone() })
+                send(done, waker, Done.Viewer { login: login.clone(), orgs: orgs.clone(), err: "" })
+            } catch {
+                sup.github.Error { message } => send(done, waker, Done.Viewer { login: "", orgs: [], err: move message }),
+            }
+        }
+        .Discover { gen, query } => {
+            try {
+                let prs = sup.github.discover_shard(query)?
+                send(done, waker, Done.Discovered { gen, prs: move prs, err: "" })
+            } catch {
+                sup.github.Error { message } => send(done, waker, Done.Discovered { gen, prs: [], err: move message }),
+            }
+        }
+        .Batch { gen, prs } => {
+            try {
+                let got = sup.github.fetch_pr_batch(prs)?
+                send(done, waker, Done.Rows { gen, prs: move got, err: "" })
+            } catch {
+                sup.github.Error { message } => send(done, waker, Done.Rows { gen, prs: [], err: move message }),
+            }
+        }
+        .Load { pr, show } => load_one(pr, show, done, waker),
+        .SavePrs { prs } => {
+            sup.cache.save_cached_prs(prs)
+            send(done, waker, .Quiet)
+        }
+        .Prune => {
+            sup.cache.prune_disk_caches()
+            send(done, waker, .Quiet)
+        }
+        .People { pr } => {
+            let key: str = pr.key()
+            try {
+                let people = sup.github.fetch_reviewer_candidates(pr)?
+                sup.cache.save_cached_people(pr.repository.owner.login, people)
+                send(done, waker, Done.People { key, people: move people, err: "" })
+            } catch {
+                sup.github.Error { message } => send(done, waker, Done.People { key: pr.key(), people: [], err: move message }),
+            }
+        }
+        .Run { act } => send(done, waker, Done.Acted { acted: perform(move act) }),
+    }
+}
+
+/// Disk copy first, then whatever is stale, written back to the cache.
+priv fn load_one(pr: sup.model.PR, show: bool, done: std.sync.Channel<Done>, waker: terminal.Waker) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
+    let key: str = pr.key()
+    let meta = sup.cache.PrCacheEntry {}
+    if sup.cache.read_pr_disk_cache(key) is .Some(disk) {
+        if disk.detail is .Some(d) {
+            meta.has_detail = true
+            meta.detail_updated_at = d.updated_at
+            meta.detail_at = disk.detail_at
+            if show { send(done, waker, Done.Detail { key: key.clone(), detail: d.clone() }) }
+        }
+    }
+    if sup.cache.read_pr_disk_patch(key) is .Some(found) {
+        let (patch, head, _) = move found
+        meta.has_patch = true
+        meta.head = head.clone()
+        if show { send(done, waker, Done.Patch { key: key.clone(), patch: move patch, head: move head }) }
+    }
+    let err: str = ""
+    let diff_err: str = ""
+    let fetched: bool = false
+    if !meta.detail_fresh(pr) {
+        try {
+            let (detail, raw) = sup.github.fetch_pr_detail(pr)?
+            sup.cache.update_pr_disk_cache(key, raw, .Some(std.sys.Clock.wall()), .None, "")
+            fetched = true
+            if show { send(done, waker, Done.Detail { key: key.clone(), detail: detail.clone() }) }
+        } catch {
+            sup.github.Error { message } => err = move message,
+        }
+    }
+    if !meta.patch_fresh(pr) {
+        try {
+            let patch = sup.github.fetch_pr_patch(pr)?
+            sup.cache.update_pr_disk_cache(key, "", .None, .Some(patch.clone()), pr.head_ref_oid)
+            if show { send(done, waker, Done.Patch { key: key.clone(), patch: move patch, head: pr.head_ref_oid.clone() }) }
+        } catch {
+            sup.github.Error { message } => diff_err = move message,
+        }
+    }
+    send(done, waker, Done.Loaded { key, show, fetched, err: move err, diff_err: move diff_err })
+}
+
+priv fn attempt(act: Act, mut r: Acted) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { sup.github.Error } {
+    let what: u64 = act.what
+    if what == ACT_APPROVE {
+        sup.github.submit_review("approve", act.pr, "")?
+    } else if what == ACT_REQUEST_CHANGES {
+        sup.github.submit_review("request-changes", act.pr, act.body)?
+    } else if what == ACT_COMMENT {
+        sup.github.submit_review("comment", act.pr, act.body)?
+    } else if what == ACT_CLOSE {
+        sup.github.close_pr(act.pr)?
+    } else if what == ACT_DRAFT || what == ACT_READY {
+        sup.github.set_draft(act.pr, what == ACT_DRAFT)?
+    } else if what == ACT_WORKFLOWS {
+        sup.github.approve_workflow_runs(act.pr, act.ids.clone())?
+    } else if what == ACT_MERGE || what == ACT_AUTO_MERGE {
+        let out = sup.github.merge_pr(act.pr, act.detail, act.method, act.delete_branch, what == ACT_AUTO_MERGE, act.admin)?
+        r.queued = out.queued
+        if out.delete_ref is .Some(b) { r.branch = b.clone() }
+    } else if what == ACT_DELETE_BRANCH {
+        sup.github.delete_branch(act.pr, act.body)?
+    } else if what == ACT_REVIEWERS {
+        sup.github.save_reviewers(act.pr, act.add.clone(), act.remove.clone())?
+    }
+}
+
+priv fn perform(move act: Act) -> Acted needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let r = Acted {}
+    try { attempt(act, mut r)? } catch { sup.github.Error { message } => r.err = message.clone() }
+    r.act = move act
+    r
+}

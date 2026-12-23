@@ -1,0 +1,44 @@
+/// What has been loaded for each PR: detail, patch and how fresh they are.
+namespace sup.tui
+
+pub struct Entry {
+    pub key: str = ""
+    pub detail: sup.model.PrDetail = sup.model.PrDetail {}
+    pub patch: str = ""
+    /// Freshness bookkeeping, shared with the disk cache's rules.
+    pub meta: sup.cache.PrCacheEntry = sup.cache.PrCacheEntry {}
+    pub loading: bool = false
+    pub patch_loading: bool = false
+    pub err: str = ""
+    pub diff_err: str = ""
+}
+
+pub fn App.entry_index(app: App, key: str) -> Option<u64> {
+    let i: u64 = app.entry_at.get(key) ?? app.entries.len()
+    if i < app.entries.len() { .Some(i) } else { .None }
+}
+
+/// The entry for `key`, made empty if it's new.
+pub fn App.entry(mut app: App, key: str) -> u64 {
+    if app.entry_index(key) is .Some(i) { return i }
+    let i: u64 = app.entries.len()
+    app.entries.push(Entry { key: key.clone() })
+    let _ = app.entry_at.insert(key.clone(), i)
+    i
+}
+
+pub fn App.put_detail(mut app: App, key: str, detail: sup.model.PrDetail) {
+    let i: u64 = app.entry(key)
+    app.entries[i].detail = detail.clone()
+    app.entries[i].meta.has_detail = true
+    app.entries[i].meta.detail_updated_at = detail.updated_at
+    app.entries[i].err = ""
+}
+
+pub fn App.put_patch(mut app: App, key: str, patch: str, head: str) {
+    let i: u64 = app.entry(key)
+    app.entries[i].patch = patch.clone()
+    app.entries[i].meta.has_patch = true
+    app.entries[i].meta.head = head.clone()
+    app.entries[i].diff_err = ""
+}

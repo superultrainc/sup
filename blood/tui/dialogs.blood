@@ -22,6 +22,8 @@ pub const ACT_READY: u64 = 6
 pub const ACT_WORKFLOWS: u64 = 7
 pub const ACT_MERGE: u64 = 8
 pub const ACT_AUTO_MERGE: u64 = 9
+pub const ACT_REVIEWERS: u64 = 10
+pub const ACT_DELETE_BRANCH: u64 = 11
 
 pub struct Confirm {
     pub what: u64 = 0
@@ -310,6 +312,27 @@ pub fn merge_box_view(m: MergeDialog, d: sup.model.PrDetail, screen: u64, th: Th
         line(mut body, ellipsis(blocked, w), fg(idx(196)))
     }
     dialog(body, color, w)
+}
+
+/// The dialog before the PR's detail has arrived.
+pub fn merge_waiting_box(m: MergeDialog, err: str, spin: u64, screen: u64, th: Theme) -> Doc {
+    let w: u64 = dialog_width(screen, 64)
+    let n: i64 = m.pr.number
+    let slug: str = m.pr.slug()
+    let author: str = m.pr.author_login().to_owned()
+    let body = Doc {}
+    line(mut body, "Merge PR #$n?", bold(th.add_bar))
+    body.line()
+    line(mut body, ellipsis(m.pr.title, w), bold(th.text))
+    line(mut body, ellipsis("$slug · $author", w), fg(th.muted))
+    body.line()
+    if err.is_empty() {
+        let frame: str = spinner_frame(spin)
+        line(mut body, "$frame Loading PR...", fg(idx(214)))
+    } else {
+        line(mut body, ellipsis("Error: $err", w), fg(idx(196)))
+    }
+    dialog(body, th.add_bar, w)
 }
 
 // --- comment ---

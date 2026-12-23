@@ -1010,7 +1010,7 @@ impl SupApp {
     ) -> bool {
         if let Some(p) = self.palette.as_mut() {
             if f(&mut p.input) {
-                p.cursor = 0;
+                p.select_first();
                 cx.notify();
                 return true;
             }
@@ -5017,16 +5017,16 @@ impl SupApp {
             return;
         };
         match key {
-            "up" if !mods.platform => p.cursor = p.cursor.saturating_sub(1),
-            "p" if mods.control => p.cursor = p.cursor.saturating_sub(1),
+            "up" if !mods.platform => p.select(p.cursor.saturating_sub(1)),
+            "p" if mods.control => p.select(p.cursor.saturating_sub(1)),
             "down" if !mods.platform => {
                 if !items.is_empty() {
-                    p.cursor = (p.cursor + 1).min(items.len() - 1);
+                    p.select((p.cursor + 1).min(items.len() - 1));
                 }
             }
             "n" | "j" if mods.control => {
                 if !items.is_empty() {
-                    p.cursor = (p.cursor + 1).min(items.len() - 1);
+                    p.select((p.cursor + 1).min(items.len() - 1));
                 }
             }
             _ => {
@@ -5038,7 +5038,7 @@ impl SupApp {
                     |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 ) == KeyOutcome::Changed
                 {
-                    p.cursor = 0;
+                    p.select_first();
                 }
             }
         }
@@ -5854,7 +5854,12 @@ impl Render for SupApp {
             root = root.child(list_view::render_help_overlay(self, cx));
         }
         if let Some(p) = self.palette.clone() {
-            root = root.child(modals::render_palette_modal(self, &p, cx));
+            root = root.child(modals::render_palette_modal(
+                self,
+                &p,
+                window.viewport_size().height.as_f32(),
+                cx,
+            ));
         }
         if let Some(m) = self.merge_modal.clone() {
             root = root.child(modals::render_merge_modal(self, &m, cx));

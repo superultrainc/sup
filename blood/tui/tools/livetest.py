@@ -529,6 +529,85 @@ def workflows():
         s.close()
 
 
+# What the renderer itself writes: cursor moves, resets and styles, clears, modes and the
+# start-up questions. Anything else in the stream came from the data.
+OURS = re.compile(rb"\x1b\[\d+;\d+H|\x1b\[0(;\d+)*m|\x1b\[2[JK]|\x1b\[[?<>=][\d;]*(\$p|[hlu])|\x1b\[16t|\x1b\[c|\x1b\]11;\?\x1b\\|\x1b_Gi=31,[^\x1b]*\x1b\\|\x1b\]8;;\x1b\\|\x1b\[r")
+
+
+def leaks(raw):
+    bad = []
+    rest = OURS.sub(b"", raw)
+    for m in re.finditer(rb"[\x00-\x09\x0b\x0c\x0e-\x1f\x7f]|\xc2[\x80-\x9f]|\r(?!\n)", rest):
+        bad.append(rest[max(0, m.start() - 30):m.end() + 30])
+    return bad
+
+
+def clean(s, what):
+    found = leaks(s.raw)
+    assert not found, (what, len(found), found[:4])
+
+
+def press(s, keys, quiet=0.25):
+    """Sends unless the app has gone; an error screen leaves on the first q."""
+    s.pump()
+    if s.proc.poll() is None:
+        s.send(keys, quiet)
+
+
+@case
+def hostile():
+    s = Session(["--hostile"])
+    try:
+        s.wait("PRs"); s.wait("up to date")
+        press(s, " "); press(s, "j"); press(s, " ")
+        press(s, ENTER); s.wait("Conversation")
+        for keys in ("j", "G", "g", "2", "G", "\x15", "s", "3", "4", "1", "i"):
+            press(s, keys)
+        for i, keys in enumerate(("l", "l", ESC, "r", "a", ESC, "M", "@e", ESC, "c", "C", "?", ESC, "/", "e", ESC, "\x0b", "a", ESC)):
+            press(s, keys)
+            assert s.proc.poll() is None, ("exited at step", i, keys)
+        assert s.proc.poll() is None, "exited early"
+        press(s, "q")
+        s.settle(0.5, 3.0)
+        clean(s, "screens")
+        assert len(s.raw) > 20000, "nothing was drawn"
+    finally:
+        s.close()
+
+
+@case
+def hostile_errors():
+    for fail, extra in (("search", []), ("search", ["--fail", "gqlerror"]), ("/pulls/", []), ("pullRequest(number", ["--fail", "gqlerror"]),
+                        ("assignableUsers", []), ("viewer", [])):
+        s = Session(["--hostile", "--fail", fail, *extra])
+        try:
+            s.settle(1.0)
+            for keys in (ENTER, "2", "1", "r", ESC, "q", "q"):
+                press(s, keys)
+            s.settle(0.5, 3.0)
+            assert "boom" in s.raw.decode("utf-8", "replace") or fail in ("assignableUsers", "viewer"), ("the error never showed", fail)
+            clean(s, fail)
+        finally:
+            s.close()
+
+
+@case
+def hostile_write_errors():
+    # The failure arrives in the status line, and again on stderr when quit doesn't wait for it on screen.
+    for delay in ("0", "2"):
+        s = Session(["--hostile", "--delay", delay, "--fail", "/merge ", "--fail", "addPullRequestReview", "--fail", "/issues", "--fail", "/reviews"])
+        try:
+            s.wait("PRs"); s.wait("up to date")
+            press(s, "A"); press(s, "y", 0.3 if delay == "0" else 0.05)
+            press(s, "m"); press(s, "y", 0.3 if delay == "0" else 0.05)
+            s.settle(0.5)
+            press(s, "q")
+            s.settle(1.0, 10.0)
+            clean(s, "writes, delay " + delay)
+        finally:
+            s.close()
+
+
 def main():
     failed = 0
     for name, fn in CASES.items():

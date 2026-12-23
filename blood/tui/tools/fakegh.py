@@ -57,7 +57,7 @@ for e in demo["prs"]:
     patches[key] = e["patch"]
 
 if args.hostile:
-    fx = os.path.join(ROOT, "../bench/fixtures")
+    fx = os.path.join(ROOT, "bench/fixtures")
     rows = json.load(open(os.path.join(fx, "list_hostile.json")))
     detail = json.load(open(os.path.join(fx, "detail_hostile.json")))["data"]["repository"]["pullRequest"]
     patch = open(os.path.join(fx, "diff_hostile.patch"), "rb").read().decode("utf-8", "surrogateescape")
@@ -75,6 +75,9 @@ if args.images:
         d["body"] = "Shot:\n\n![shot](%sshot)\n\nBroken:\n\n![gone](%sgone)\n\n![anim](%sanim)\n\n![bad](%sbad)\n" % (base, base, base, base)
         details[key] = d
         patches[key] += "diff --git a/art/logo.bin b/art/logo.bin\nindex 1111111..2222222 100644\nBinary files a/art/logo.bin and b/art/logo.bin differ\n"
+
+# Every kind of byte that could take over a terminal.
+NASTY = "boom \x1b]0;pwn\x07\x1b[2J\x1b[31m\x9b31m\x9d0;x\x9c\x08\x0c\x0b\x7f\rover\nline\x1bP1;2q\x1b\\ end"
 
 by_key = {(p["repository"]["owner"]["login"], p["repository"]["name"], p["number"]): p for p in rows}
 ORG = "kestrel-labs"
@@ -97,7 +100,8 @@ def graphql(q):
     if batch:
         return {"data": {a: {"pullRequest": by_key.get((o, n, int(k)))} for a, o, n, k in batch}}
     if "assignableUsers" in q:
-        people = [{"login": l, "name": n} for l, n in (("aparker", "Alex Parker"), ("tnguyen-eng", "Thanh Nguyen"), ("dwalsh", "Declan Walsh"))]
+        nasty = [("evil" + NASTY, NASTY)] if args.hostile else []
+        people = [{"login": l, "name": n} for l, n in nasty + [("aparker", "Alex Parker"), ("tnguyen-eng", "Thanh Nguyen"), ("dwalsh", "Declan Walsh")]]
         return {"data": {"repository": {"assignableUsers": {"nodes": people}, "pullRequest": {"suggestedReviewers": [{"reviewer": people[0]}]}}}}
     if "membersWithRole" in q:
         return {"data": {"organization": {"teams": {"nodes": [{"slug": "infra", "name": "Infra"}]}, "membersWithRole": {"nodes": []}}}}
@@ -145,7 +149,9 @@ class H(BaseHTTPRequestHandler):
         with open(args.log, "a") as f:
             f.write(json.dumps(dict(entry, failed=failed)) + "\n")
         if failed:
-            return self.reply(500, {"message": "injected failure"})
+            if args.hostile and path == "/graphql" and "gqlerror" in args.fail:
+                return self.reply(200, {"errors": [{"message": NASTY}]})
+            return self.reply(500, {"message": NASTY if args.hostile else "injected failure"})
         if path == "/graphql":
             if args.expired:
                 return self.reply(401, {"message": "Bad credentials"})

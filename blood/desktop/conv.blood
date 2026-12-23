@@ -17,6 +17,9 @@ pub struct Set { pub size: f32, pub line: f32, pub base: ui.Color, pub plain: u8
 
 pub fn Set.body(size: f32, line: f32, base: ui.Color) -> Set { Set { size, line, base, plain: ui.FACE_REGULAR } }
 
+/// gpui sets inline code off with a hair space each side.
+const HAIR: f32 = 0.81
+
 /// Flows styled spans into lines of at most `w`, adding ops at `(x, y)`. Returns the height.
 pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Vec<sup.markdown.InlineSpan>, x: f32, y: f32, w: f32, s: Set) -> f32 needs { ui.WindowHost } {
     let cx: f32 = 0.0
@@ -31,7 +34,7 @@ pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Ve
         let face = if code && s.plain == supd.metrics.CODE_FACE { if style == 3 { supd.metrics.CODE_BOLD } else { supd.metrics.CODE_FACE } } else if code { if style == 3 { ui.FACE_BOLD } else { ui.FACE_MEDIUM } } else if style == 2 { if s.plain == supd.metrics.CODE_FACE { supd.metrics.CODE_BOLD } else { ui.FACE_BOLD } }
             else if style == 5 { supd.metrics.UI_ITALIC } else { s.plain }
         let color = if code || style == 2 { t.text_bright } else if style == 4 { t.accent } else { s.base }
-        let pad: f32 = if code { 1.5 } else { 0.0 }
+        let pad: f32 = if code { HAIR } else { 0.0 }
         // One run per line fragment: words are only measured to find the breaks.
         let run: str = ""
         let rw: f32 = 0.0
@@ -78,9 +81,9 @@ fn align(mut p: supd.page.Page, from: u64, spare: f32, how: u8) {
 
 fn emit(mut p: supd.page.Page, t: supd.theme.Theme, text: str, x: f32, y: f32, rw: f32, s: Set, face: u8, color: ui.Color, style: u8) {
     if style == 1 || style == 3 {
-        let w = rw + 3.0
-        p.rect(x, y + 1.5, w, s.line - 3.0, t.chip_bg, 0.0)
-        p.label(x + 1.5, y + 2.0, w + 4.0, s.line - 2.0, text, s.size, face, color)
+        let w = rw + HAIR * 2.0
+        p.rect(x, y + 1.5, w, s.line, t.chip_bg, 0.0)
+        p.label(x + HAIR, y + 2.0, w + 4.0, s.line - 2.0, text, s.size, face, color)
     } else {
         p.label(x, y + 2.0, rw + 6.0, s.line - 2.0, text, s.size, face, color)
         if style == 4 {

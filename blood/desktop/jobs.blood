@@ -86,3 +86,51 @@ pub fn run_demo_job(move job: Job) -> Done needs { std.sys.Env, std.sys.Fs, std.
         run_job(move job)
     }
 }
+
+/// Writes nobody has started, taken as the window closes. Demo mode owes nothing.
+pub fn take_owed(mut a: App, jobs: std.sync.Channel<supd.net.Job>) -> Vec<Job> {
+    let owed: Vec<Job> = []
+    loop {
+        match jobs.try_recv() {
+            .Ok(j) => { if j is .Act { job } { owed.push(job.clone()) } }
+            .Err(_) => break,
+        }
+    }
+    let queued = std.mem.replace(mut a.dlg.jobs, [])
+    if a.net.live {
+        for job in move queued { owed.push(move job) }
+    }
+    owed
+}
+
+/// The head branch a finished merge still has to delete.
+fn follow_up(d: Done) -> Option<Job> {
+    if !d.err.is_empty() || d.queued || d.branch.is_empty() { return .None }
+    if !(d.job.work is .Merge { auto: false, .. }) { return .None }
+    .Some(Job { pr: d.job.pr.clone(), work: Work.DeleteBranch { branch: d.branch.clone() } })
+}
+
+/// Sends what is owed before the process exits, including the branch deletes of merges that
+/// finished after the window closed. Returns what failed: there is no window left to show it.
+pub fn finish_writes(mut a: App, move owed: Vec<Job>, done: std.sync.Channel<supd.net.Done>) -> Vec<str> needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let failed: Vec<str> = []
+    let next: Vec<Job> = move owed
+    loop {
+        match done.try_recv() {
+            .Ok(d) => { if d is .Acted { done: finished } { if follow_up(finished) is .Some(j) { next.push(move j) } } }
+            .Err(_) => break,
+        }
+    }
+    for d in a.dlg.finished { if follow_up(d) is .Some(j) { next.push(move j) } }
+    a.dlg.finished.clear()
+    while !next.is_empty() {
+        let batch = std.mem.replace(mut next, [])
+        for job in move batch {
+            if job.work is .Candidates { continue }
+            let d = run_job(move job)
+            if !d.err.is_empty() { failed.push(d.err.clone()) }
+            if follow_up(d) is .Some(j) { next.push(move j) }
+        }
+    }
+    failed
+}

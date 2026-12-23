@@ -187,7 +187,8 @@ fn cache_dir() -> str needs { std.sys.Env } {
     dir
 }
 
-fn save_preview_width(w: Option<f32>) needs { std.sys.Fs, std.sys.Env } {
+/// False when the choice could not be saved.
+fn save_preview_width(w: Option<f32>) -> bool needs { std.sys.Fs, std.sys.Env } {
     let dir = cache_dir()
     let path = "$dir/preview-width"
     if w is .Some(pt) {
@@ -195,11 +196,11 @@ fn save_preview_width(w: Option<f32>) needs { std.sys.Fs, std.sys.Env } {
         let text = "$n"
         let bytes: Vec<u8> = []
         for i in 0..text.len() { bytes.push(text.byte(i)) }
-        // A width that cannot be saved is only forgotten.
+        // An existing directory fails `create_dir`; the write says whether it worked.
         let _ = try { std.sys.Fs.create_dir(dir)?; true } catch { std.sys.IoError { .. } => false }
-        let _ = try { std.sys.Fs.write(path, bytes)?; true } catch { std.sys.IoError { .. } => false }
+        try { std.sys.Fs.write(path, bytes)?; true } catch { std.sys.IoError { .. } => false }
     } else {
-        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+        try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { kind, .. } => kind is .NotFound }
     }
 }
 
@@ -234,7 +235,7 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { std.tasks
     }
     if a.preview_unsaved && a.preview_grab is .None {
         a.preview_unsaved = false
-        save_preview_width(a.preview_w)
+        if !save_preview_width(a.preview_w) { a.status = "Error: could not save the preview width" }
     }
     if a.conv_dirty && a.detail_open {
         a.conv_dirty = false

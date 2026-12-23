@@ -3,17 +3,27 @@ namespace supd.prefs
 
 fn path(name: str) -> str needs { std.sys.Env, std.sys.Fs } { "${sup.cache.cache_dir()}/$name" }
 
-pub fn read(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+/// The saved value, empty when there is none; `err` is set when a file is there but unreadable.
+pub fn read(name: str, mut err: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let none: str = ""
-    let text = std.sys.Fs.read_text(path(name)) catch { _ => return none }
+    let text = std.sys.Fs.read_text(path(name)) catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { err = "Error: could not read the $name setting" }
+            return none
+        },
+        std.Malformed => {
+            err = "Error: the $name setting is not text"
+            return none
+        },
+    }
     let out: str = ""
     out.push(sup.text.trim(text))
     out
 }
 
-pub fn write(name: str, value: str) needs { std.sys.Env, std.sys.Fs } {
+/// False when the value could not be saved.
+pub fn write(name: str, value: str) -> bool needs { std.sys.Env, std.sys.Fs } {
     let bytes: Vec<u8> = []
     for i in 0..value.len() { bytes.push(value.byte(i)) }
-    // A choice that cannot be saved is only lost at the next launch.
-    std.sys.Fs.write(path(name), bytes) catch { _ => {} }
+    try { std.sys.Fs.write(path(name), bytes)?; true } catch { std.sys.IoError { .. } => false }
 }

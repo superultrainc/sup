@@ -8,7 +8,7 @@ fn idle_ms(l: Live) -> u64 { if l.pending > 0 || l.polling { 8 } else { 500 } }
 
 /// Runs `a` in a window. `shot` renders offscreen instead and writes that PNG once the
 /// scripted keys are done and no answers are due.
-pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, supd.fonts.Families } {
+pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, supd.fonts.Families } {
     let l = Live.new(demo)
     l.mine = env("SUP_MINE").is_some()
     l.quiet = !shot.is_empty() || !api_base().is_empty()
@@ -31,10 +31,8 @@ pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, s
                 start_refresh(mut a, mut l, jobs)
             }
             code = if shot.is_empty() { window_loop(mut a, mut l, jobs, done) } else { shot_loop(mut a, mut l, jobs, done, shot) }
-            // Unstarted jobs are dropped; ones in flight finish first.
-            loop {
-                if !(jobs.try_recv() is .Ok(_)) { break }
-            }
+            // Unstarted reads are dropped; writes already asked for are still sent.
+            let owed = supd.take_owed(mut a, jobs)
             std.sync.Channel.close(jobs)
             let _ = std.tasks.Task.join(move w0)
             let _ = std.tasks.Task.join(move w1)
@@ -42,6 +40,9 @@ pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, s
             let _ = std.tasks.Task.join(move w3)
             let _ = std.tasks.Task.join(move w4)
             let _ = std.tasks.Task.join(move w5)
+            for e in supd.finish_writes(mut a, move owed, done) {
+                std.sys.Stdio.eprintln("sup: a write failed while quitting: $e")
+            }
         }
     }
     }

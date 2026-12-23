@@ -8,16 +8,16 @@ pub fn status_ink(a: App) -> ui.Color { if a.status.starts_with("Error") { a.the
 pub fn load_prefs(mut a: App) needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var("HOME") is .Some(h) { a.dlg.home = h.clone() }
     if env("SUP_THEME") is .None {
-        let saved = supd.prefs.read("theme")
+        let saved = supd.prefs.read("theme", mut a.status)
         if supd.theme.find(saved) is .Some(ix) { a.theme = supd.theme.Theme.from_index(ix) }
     }
     a.dlg.saved_theme = a.theme.spec
-    let code = supd.prefs.read("code-font")
+    let code = supd.prefs.read("code-font", mut a.status)
     if !code.is_empty() {
         a.dlg.fonts.code_id = code.clone()
         a.dlg.fonts.code_family = if code == "sf-mono" { "SF Mono" } else { code }
     }
-    let face = supd.prefs.read("ui-font")
+    let face = supd.prefs.read("ui-font", mut a.status)
     if !face.is_empty() { a.dlg.fonts.ui_id = move face }
     a.metrics.family = a.dlg.fonts.code_family.clone()
 }
@@ -81,13 +81,20 @@ pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs 
     }
     if a.dlg.fonts.save_wanted {
         a.dlg.fonts.save_wanted = false
-        supd.prefs.write("code-font", a.dlg.fonts.code_id)
-        supd.prefs.write("ui-font", a.dlg.fonts.ui_id)
+        let code = supd.prefs.write("code-font", a.dlg.fonts.code_id)
+        let face = supd.prefs.write("ui-font", a.dlg.fonts.ui_id)
+        if !code || !face {
+            a.status = "Error: could not save the font choice"
+            r.invalidate(.Main)
+        }
     }
     // A theme under preview in the picker is not a choice yet.
     if a.modal != .Themes && a.dlg.saved_theme != a.theme.spec {
         a.dlg.saved_theme = a.theme.spec
-        supd.prefs.write("theme", supd.theme.THEME_IDS[a.theme.spec])
+        if !supd.prefs.write("theme", supd.theme.THEME_IDS[a.theme.spec]) {
+            a.status = "Error: could not save the theme"
+            r.invalidate(.Main)
+        }
     }
     if a.dlg.want_shots {
         a.dlg.want_shots = false
@@ -102,7 +109,13 @@ pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs 
         let cmd = std.sys.command("/usr/bin/open")
         std.sys.arg(mut cmd, "-R")
         std.sys.arg(mut cmd, std.mem.replace(mut a.dlg.reveal, ""))
-        let _ = std.sys.Process.run(cmd) catch { _ => return laid }
+        let shown: bool = try { std.sys.Process.run(cmd)?; true } catch {
+            std.sys.IoError { .. } | std.sys.Nonzero { .. } => false
+        }
+        if !shown {
+            a.status = "Error: could not reveal the folder"
+            r.invalidate(.Main)
+        }
     }
     laid
 }

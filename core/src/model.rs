@@ -2,6 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 
 pub type Time = DateTime<Utc>;
 
@@ -99,10 +101,52 @@ where
     pub nodes: Vec<T>,
 }
 
-/// One list row.
+/// One list row. The list, its filtered view and the warm queue hold the same rows, so
+/// this is a shared pointer: cloning is free and writing to a shared row copies it first.
+#[derive(Clone, Default, PartialEq)]
+pub struct PR(Arc<Pull>);
+
+impl Deref for PR {
+    type Target = Pull;
+    fn deref(&self) -> &Pull {
+        &self.0
+    }
+}
+
+impl DerefMut for PR {
+    fn deref_mut(&mut self) -> &mut Pull {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<Pull> for PR {
+    fn from(pull: Pull) -> Self {
+        Self(Arc::new(pull))
+    }
+}
+
+impl std::fmt::Debug for PR {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Serialize for PR {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for PR {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Pull::deserialize(d).map(PR::from)
+    }
+}
+
+/// The fields of a `PR`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
-pub struct PR {
+pub struct Pull {
     #[serde(deserialize_with = "null_as_default")]
     pub number: i64,
     #[serde(deserialize_with = "null_as_default")]

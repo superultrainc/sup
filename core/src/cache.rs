@@ -464,10 +464,10 @@ pub fn prune_disk_caches() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Owner, Repository};
+    use crate::model::{Owner, Pull, Repository};
 
     fn make_pr(num: i64) -> PR {
-        PR {
+        PR::from(Pull {
             number: num,
             repository: Repository {
                 name: "sup".into(),
@@ -476,7 +476,7 @@ mod tests {
                 },
             },
             ..Default::default()
-        }
+        })
     }
 
     #[test]

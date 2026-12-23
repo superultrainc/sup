@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 use crate::github::cache_dir;
-use crate::model::{Owner, PR, Repository};
+use crate::model::{Owner, PR, Pull, Repository};
 use crate::ui::pr_view::PrTab;
 
 pub const SUP_BUNDLE_ID: &str = "com.superultra.sup";
@@ -196,7 +196,7 @@ fn parse_github_path(path: &str) -> Option<GithubLink> {
             // Subpaths like `/pull/123/edit` or `/pull/123/conflicts` belong in the browser
             Some(_) => return None,
         };
-        let pr = PR {
+        let pr = PR::from(Pull {
             number: num,
             repository: Repository {
                 name: repo.to_string(),
@@ -205,7 +205,7 @@ fn parse_github_path(path: &str) -> Option<GithubLink> {
                 },
             },
             ..Default::default()
-        };
+        });
         return Some(GithubLink::Pr { pr, tab });
     }
 

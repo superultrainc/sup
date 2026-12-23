@@ -187,7 +187,7 @@ fn compare_rows(a: &PR, b: &PR, state: SortState) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Actor, Owner, Repository, RequestedReviewer, ReviewRequest};
+    use crate::model::{Actor, Owner, Pull, Repository, RequestedReviewer, ReviewRequest};
 
     fn test_pr(
         repo: &str,
@@ -197,7 +197,7 @@ mod tests {
         decision: &str,
         reviewers: &[&str],
     ) -> PR {
-        let mut pr = PR {
+        let mut pr = PR::from(Pull {
             number: num,
             is_draft: draft,
             review_decision: if decision.is_empty() {
@@ -215,7 +215,7 @@ mod tests {
                 },
             },
             ..Default::default()
-        };
+        });
         for r in reviewers {
             pr.review_requests.nodes.push(ReviewRequest {
                 requested_reviewer: Some(RequestedReviewer {

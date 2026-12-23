@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::model::{Actor, PR, PrDetail, Repository, null_as_default};
+use crate::model::{Actor, PR, PrDetail, Pull, Repository, null_as_default};
 use crate::openarg::slug_from_remote;
 
 pub const DEFAULT_GITHUB_API: &str = "https://api.github.com";
@@ -999,7 +999,7 @@ pub struct PrStub {
 
 impl PrStub {
     pub fn as_pr(&self) -> PR {
-        PR {
+        PR::from(Pull {
             number: self.number,
             updated_at: self.updated_at,
             head_ref_oid: self.head_ref_oid.clone(),
@@ -1010,7 +1010,7 @@ impl PrStub {
             repository: self.repository.clone(),
             partial: true,
             ..Default::default()
-        }
+        })
     }
 }
 

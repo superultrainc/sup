@@ -26,3 +26,5 @@ test files are left out, and `package.blood` paths and sources are rewritten so 
   Hidden or minimised it now builds no scene; state changes wait for the window to be seen.
 - Images composite in sRGB space in `image_fs` (framebuffer fetch, no fixed-function blending), as browsers do.
 - `mac/metal_mac.m`: a face spec `plain:name` keeps the system face but gives it the plain Apple fallback list, for gpui's emoji and CJK advances.
+- `mac/metal_mac.m`: `ui_metal_warm_face` shapes a sample with a face's cached font from any thread, so
+  an app can load fallback fonts before the main thread needs them.

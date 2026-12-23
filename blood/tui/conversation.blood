@@ -1,11 +1,6 @@
 /// The Conversation tab: description, timeline, merge box and sidebar.
 namespace sup.tui
 
-/// A comment body as lines at most `width` cells wide.
-pub fn rich_body(mut out: Doc, body: str, width_: u64, th: Theme) {
-    markdown(mut out, body, width_, th)
-}
-
 /// People who reviewed, then those still asked to: names, and each one's latest verdict or ""
 /// while the review is pending.
 pub struct Reviewers {

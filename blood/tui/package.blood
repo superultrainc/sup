@@ -8,6 +8,7 @@ Package {
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "md", source: .Blood }
+        Dep { name: "image", source: .Blood }
     ]
     // No C symbols of its own; `std.os.Libc` and the terminal host are FFI layers.
     ffi: Ffi {}

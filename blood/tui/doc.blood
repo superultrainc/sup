@@ -241,3 +241,10 @@ pub fn Doc.join_ellipsis(mut d: Doc, o: Doc, i: u64, max: u64) {
         }
     }
 }
+
+pub fn Doc.pop_line(mut d: Doc) {
+    let n: u64 = d.lines.len()
+    if n == 0 { return }
+    d.runs.truncate(d.lines[n - 1].first.to_u64())
+    d.lines.truncate(n - 1)
+}

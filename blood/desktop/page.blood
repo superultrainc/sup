@@ -21,7 +21,7 @@ pub struct Item { pub h: f32, pub first: u64, pub n: u64 }
 
 /// An uploaded image placed inside item `item`.
 @derive(Copy)
-pub struct Placed { pub item: u64, pub id: ui.ImageId, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+pub struct Placed { pub item: u64, pub id: ui.ImageId, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub gone: bool = false }
 
 /// A live control laid over item `item`, right-aligned in `x..x + w`.
 @derive(Copy)
@@ -31,6 +31,8 @@ pub struct Page {
     /// Where the open PR's "Approve workflows" button goes.
     pub approve: Option<Spot> = .None,
     pub images: Vec<Placed> = [],
+    /// The source of each of `images`, so an evicted one in view can be asked for again.
+    pub urls: Vec<str> = [],
     pub ops: Vec<Op> = [],
     pub items: Vec<Item> = [],
     pub text: str = "",
@@ -43,6 +45,7 @@ pub fn Page.empty() -> Page { Page { list: ui.VList.from(1, 0, [], [], 0.0, 0.0)
 pub fn Page.clear(mut p: Page) {
     p.approve = .None
     p.images.clear()
+    p.urls.clear()
     p.ops.clear()
     p.items.clear()
     p.text = ""
@@ -70,9 +73,10 @@ pub fn Page.label_right(mut p: Page, x: f32, y: f32, w: f32, h: f32, s: str, siz
 }
 
 /// Places an image in the item being built.
-pub fn Page.image(mut p: Page, id: ui.ImageId, x: f32, y: f32, w: f32, h: f32) {
+pub fn Page.image(mut p: Page, url: str, id: ui.ImageId, gone: bool, x: f32, y: f32, w: f32, h: f32) {
     let item = p.items.len()
-    p.images.push(Placed { item, id, x, y, w, h })
+    p.images.push(Placed { item, id, x, y, w, h, gone })
+    p.urls.push(url.clone())
 }
 
 /// Closes the item holding every op added since the previous one.
@@ -141,7 +145,7 @@ pub fn draw(p: Page, mut v: ui.View<supd.Msg>, key: str, t: supd.theme.Theme, bu
 pub fn place_images(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.Theme) {
     for k in 0..p.images.len() {
         let im = p.images[k]
-        if im.item != item { continue }
+        if im.item != item || im.gone { continue }
         v.col_ix(k, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: im.x, top: im.y, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.stack("frame", ui.Box { w: .Fixed { pt: im.w }, h: .Fixed { pt: im.h } }) { mut v =>
                 v.image("img", ui.Size { w: im.w, h: im.h }, im.id)

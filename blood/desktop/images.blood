@@ -1,13 +1,21 @@
 /// Markdown images. Only `demo:` URLs resolve so far; remote fetching is not written yet.
 namespace supd.images
 
-pub struct Loaded { pub url: str, pub id: ui.ImageId, pub w: f32, pub h: f32 }
+pub struct Loaded { pub url: str, pub id: ui.ImageId, pub w: f32, pub h: f32, pub gone: bool = false }
 
 pub fn find(all: Vec<Loaded>, url: str) -> Loaded {
     for x in all {
-        if x.url == url { return Loaded { url: "", id: x.id, w: x.w, h: x.h } }
+        if x.url == url { return Loaded { url: "", id: x.id, w: x.w, h: x.h, gone: x.gone } }
     }
     Loaded { url: "", id: ui.ImageId.none(), w: 0.0, h: 0.0 }
+}
+
+/// Whether `url` has been answered, whether or not its pixels are still held.
+pub fn known(all: Vec<Loaded>, url: str) -> bool {
+    for x in all {
+        if x.url == url { return true }
+    }
+    false
 }
 
 pub fn load(mut all: Vec<Loaded>, mut sh: ui.Window, body: str) needs { ui.WindowHost } {

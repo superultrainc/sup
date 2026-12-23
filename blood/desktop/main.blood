@@ -110,7 +110,9 @@ fn post_pointer(sh: ui.Window, spec: str) needs { ui.WindowHost } {
     let p = spec.split("@")
     let xy = p[1].split(",")
     let x: i32 = (std.num.parse_u64(xy[0]) ?? 0).to_i32() * 16
-    let y: i32 = (std.num.parse_u64(xy[1]) ?? 0).to_i32() * 16
+    let up = xy[1].starts_with("-")
+    let far: i32 = (std.num.parse_u64(if up { xy[1][1..xy[1].len()] } else { xy[1] }) ?? 0).to_i32() * 16
+    let y: i32 = if up { -far } else { far }
     // "scroll@x,y": the wheel, y points of it, at wherever the pointer was last moved.
     if p[0] == "scroll" {
         let _ = sh.post_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_PRECISE, 0i32, -y)

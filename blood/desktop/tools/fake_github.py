@@ -1,7 +1,7 @@
 """Local fake of the GitHub endpoints Sup uses, served from the demo data.
 
 fake_github.py PORT [MODE]   MODE: ok slow fail signin imgdiff update badsum unsigned hang
-FAKE_UPDATE_ZIP is the archive the update modes serve; FAKE_LOG records requests (whether
+MODE many gives PR 1428's description 95 distinct images. FAKE_UPDATE_ZIP is the archive the update modes serve; FAKE_LOG records requests (whether
 they carried the dummy token, never a header). Listens on 127.0.0.1 only.
 """
 import hashlib, json, os, re, sys, tempfile, time
@@ -16,6 +16,9 @@ P={(e['pr']['repository']['name'],e['pr']['number']):e for e in D['prs']}
 if MODE=='imgdiff':
     bin=lambda n,a,b: f"diff --git a/{n} b/{n}\n{a}index 111..222 100644\nBinary files {b} differ\n"
     P[('kestrel-desktop',1428)]['patch']=bin('Assets/chart.png','',"a/Assets/chart.png and b/Assets/chart.png")+bin('Assets/new.png','new file mode 100644\n',"/dev/null and b/Assets/new.png")+P[('kestrel-desktop',1428)]['patch']
+if MODE=='many':
+    P[('kestrel-desktop',1428)]['detail']['body']=''.join(f"![shot {i}](http://127.0.0.1:{sys.argv[1]}/user-attachments/assets/billing?n={i})\n\n" for i in range(95))
+    P[('kestrel-desktop',1428)]['detail']['bodyHTML']=''
 LOG=open(os.environ.get('FAKE_LOG') or os.path.join(tempfile.gettempdir(),'fake_github.log'),'a')
 polls=[0]
 class H(BaseHTTPRequestHandler):

@@ -156,11 +156,12 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
                     let asked = width ?? 560u32
                     let most = std.f32.min(std.f32.min(560.0, w), asked.to_f32())
                     let k = std.f32.min(std.f32.min(most / found.w, 300.0 / found.h), 1.0)
-                    p.image(found.id, x, at, found.w * k, found.h * k)
+                    p.image(url, found.id, found.gone, x, at, found.w * k, found.h * k)
                     // gpui's image block ends a point higher than the sum of its parts.
                     at += found.h * k - 1.0
                     continue
                 }
+                p.image(url, ui.ImageId.none(), true, x, at, w, 19.0)
                 let label = "[image: $alt]"
                 p.label(x, at + 2.0, w, 19.0, label, 13.0, ui.FACE_REGULAR, t.faint)
                 at += 21.0

@@ -22,65 +22,38 @@
   const webUrl = `https://github.com/${owner}/${repo}/pull/${num}${tabSuffix}?sup_web=1`;
 
   let closed = false;
-  let closeDisarmed = false;
-  let cleanupListeners = null;
+  let stayOpen = false;
 
-  const sendClose = () => {
-    if (closed || closeDisarmed) return;
+  const close = () => {
+    if (closed || stayOpen) return;
     closed = true;
-    if (cleanupListeners) {
-      cleanupListeners();
-      cleanupListeners = null;
-    }
     try {
-      chrome.storage.local.set({ hasOpenedSupOnce: true });
       chrome.runtime.sendMessage({ type: "close-stub-tab" });
     } catch {
       // Ignore if extension context invalidated.
     }
   };
 
-  // Close at 0ms the instant macOS hands focus from the browser to Sup.
-  const onBlur = () => sendClose();
-  const onVisibility = () => {
-    if (document.hidden) sendClose();
-  };
-  const armTimer = setTimeout(() => {
-    if (cleanupListeners) cleanupListeners();
-  }, 15000);
-  cleanupListeners = () => {
-    clearTimeout(armTimer);
-    window.removeEventListener("blur", onBlur);
-    document.removeEventListener("visibilitychange", onVisibility);
-  };
-  window.addEventListener("blur", onBlur, { once: true });
-  document.addEventListener("visibilitychange", onVisibility);
+  // The browser's "Open Sup?" prompt blurs this page exactly like Sup taking focus does, and closing
+  // the tab dismisses it. So don't close on blur: wait until the browser has focus again (prompt
+  // answered, or back from Sup), or long enough that nobody is still reading the prompt.
+  let blurred = false;
+  window.addEventListener("blur", () => {
+    blurred = true;
+    setTimeout(close, 30000);
+  });
+  window.addEventListener("focus", () => {
+    if (blurred) setTimeout(close, 500);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) close();
+  });
 
   // Dispatch sup:// immediately before waiting on storage or DOM.
   window.location.replace(supUrl);
 
-  // Check autoCloseTab + multi-monitor fallback in parallel.
-  let autoClose = true;
-  let fallbackArmed = false;
-  const maybeCloseFallback = () => {
-    if (autoClose && fallbackArmed && !closed && !closeDisarmed) {
-      setTimeout(sendClose, 120);
-    }
-  };
   chrome.storage.sync.get({ autoCloseTab: true }, (items) => {
-    if (items && items.autoCloseTab === false) {
-      autoClose = false;
-      closeDisarmed = true;
-      if (cleanupListeners) cleanupListeners();
-      return;
-    }
-    maybeCloseFallback();
-  });
-  chrome.storage.local.get({ hasOpenedSupOnce: false }, (local) => {
-    if (local?.hasOpenedSupOnce) {
-      fallbackArmed = true;
-      maybeCloseFallback();
-    }
+    if (items && items.autoCloseTab === false) stayOpen = true;
   });
 
   // Only build fallback UI if the tab stays open >1.5s (e.g. first-time prompt or Sup not installed).
@@ -121,8 +94,7 @@
     openWeb.href = webUrl;
     openWeb.textContent = "Open on GitHub";
     openWeb.addEventListener("click", () => {
-      closeDisarmed = true;
-      if (cleanupListeners) cleanupListeners();
+      stayOpen = true;
     });
     actions.append(openSup, openWeb);
     card.append(img, title, sub, actions);

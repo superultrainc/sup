@@ -513,7 +513,8 @@ pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64
 /// Header and body, without the footer, in the columns from `x0` to `screen`.
 pub fn DetailView.draw_rows(v: DetailView, mut c: Canvas, x0: u64, screen: u64, height: u64, th: Theme) {
     let top: u64 = v.header.len()
-    for i in 0..top { v.header.draw(i, mut c, x0, i, screen - 1) }
+    // The tab rule isn't fitted to the width, so a narrow preview lets it reach the edge.
+    for i in 0..top { v.header.draw(i, mut c, x0, i, if i + 1 == top { screen } else { screen - 1 }) }
     let body: u64 = v.body_height(height)
     let t: u64 = v.tab
     let scroll: u64 = v.panes[t].scroll

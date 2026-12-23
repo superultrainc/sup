@@ -265,6 +265,8 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { supd.Mac,
         laid = true
     }
     if a.diff_pending && a.detail_open {
+        // The diff waits behind the conversation: load its fallback fonts meanwhile.
+        if a.tab != .Files && a.warmed.insert(a.prs[a.open_ix].key()) { let _ = supd.fonts.Families.warm_code(a.patches[a.open_ix], supd.metrics.CODE_FACE.to_u64(), supd.metrics.CODE_ITALIC.to_u64(), supd.diff.CODE) }
         a.load_diff()
         r.invalidate(.Main)
         laid = true

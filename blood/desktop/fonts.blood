@@ -6,6 +6,7 @@ pub extern service Families {
     fn read(mut out: [u8]) -> u64 = "sup_fonts_families"
     fn set_ui(name: [u8]) -> u64 = "sup_fonts_set_ui"
     fn set_smoothing(dark: u64) -> u64 = "sup_fonts_set_smoothing"
+    fn warm_code(text: [u8], upright: u64, italic: u64, size: f32) -> u64 = "sup_fonts_warm_code"
 }
 
 pub struct Font { pub id: str = "", pub name: str = "", pub family: str = "", pub recommended: bool = false }

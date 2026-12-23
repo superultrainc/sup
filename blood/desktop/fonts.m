@@ -91,3 +91,43 @@ uint64_t sup_fonts_set_smoothing(uint64_t dark) {
     sup_smooth = dark != 0;
     return 1;
 }
+
+// The code font's fallback fonts load the first time a line needs one, which costs the first Files
+// view tens of millions of instructions. CoreText keeps them for the process, so shape the patch's
+// own non-ASCII characters off the main thread beforehand. An ASCII patch loads nothing.
+void ui_metal_warm_face(uint32_t face, float size, CFStringRef text);
+
+static void warm_code_font(NSData *patch, uint32_t upright, uint32_t italic, float size) {
+    static uint8_t seen[0x30000 / 8];
+    const uint8_t *p = patch.bytes;
+    size_t n = patch.length;
+    NSMutableString *sample = [NSMutableString new];
+    for (size_t i = 0; i < n && sample.length < 256; i++) {
+        if (p[i] < 0xC0) continue;
+        int more = p[i] >= 0xF0 ? 3 : p[i] >= 0xE0 ? 2 : 1;
+        if (i + more >= n) break;
+        uint32_t cp = p[i] & (0x3F >> more);
+        for (int k = 1; k <= more; k++) cp = cp << 6 | (p[i + k] & 0x3F);
+        i += more;
+        if (cp >= sizeof(seen) * 8 || seen[cp / 8] & 1 << cp % 8) continue;
+        seen[cp / 8] |= 1 << cp % 8;
+        NSString *one = [[NSString alloc] initWithBytes:p + i - more length:more + 1 encoding:NSUTF8StringEncoding];
+        if (one) [sample appendString:one];
+    }
+    if (!sample.length) return;
+    // Comments are italic, and a slant has fallback fonts of its own.
+    ui_metal_warm_face(upright, size, (__bridge CFStringRef)sample);
+    ui_metal_warm_face(italic, size, (__bridge CFStringRef)sample);
+}
+
+uint64_t sup_fonts_warm_code(const uint8_t *text, size_t len, uint64_t upright, uint64_t italic, float size) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("sup.font-warm", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    });
+    // Bounded: the first MiB of a patch, and of that at most 256 new characters.
+    NSData *patch = [NSData dataWithBytes:text length:MIN(len, (size_t)1 << 20)];
+    dispatch_async(queue, ^{ @autoreleasepool { warm_code_font(patch, (uint32_t)upright, (uint32_t)italic, size); } });
+    return len;
+}

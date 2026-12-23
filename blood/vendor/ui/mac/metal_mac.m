@@ -1121,9 +1121,16 @@ static CTFontDescriptorRef with_plain_fallbacks(CTFontDescriptorRef desc) {
     return out;
 }
 
+// SUP: the renderer an app can warm from off the main thread (see ui_metal_warm_face).
+static UiMetal *g_warm_metal;
+static os_unfair_lock g_warm_mu = OS_UNFAIR_LOCK_INIT;
+
 bool ui_metal_register_face(UiMetal *m, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
     if (!m || face < FACE_USER || face >= FACE_SLOTS || !spec || spec_len == 0 || spec_len > 4096) return false;
     if (memchr(spec, 0, (size_t)spec_len) != NULL) return false;
+    os_unfair_lock_lock(&g_warm_mu);  // SUP
+    g_warm_metal = m;
+    os_unfair_lock_unlock(&g_warm_mu);
     // A spec with a slash is a font file; any other is a family or PostScript name.
     bool is_path = memchr(spec, '/', (size_t)spec_len) != NULL;
     CTFontDescriptorRef desc = NULL;
@@ -6978,6 +6985,9 @@ uint64_t ui_metal_read_pixels(UiMetal *m, uint8_t *dst, uint64_t dst_cap) {
 }
 
 void ui_metal_destroy(UiMetal *m) {
+    os_unfair_lock_lock(&g_warm_mu);  // SUP
+    if (g_warm_metal == m) g_warm_metal = NULL;
+    os_unfair_lock_unlock(&g_warm_mu);
     if (!m) return;
     ui_metal_set_post_pass(m, NULL, NULL);
     atomic_store_explicit(&m->icon_shutdown, true, memory_order_release);
@@ -7108,4 +7118,29 @@ void ui_metal_destroy(UiMetal *m) {
         m->glyph_stage[i] = nil;
     }
     free(m);
+}
+
+// SUP: fallback fonts load per CTFont, the first time a line needs one. Shaping `text` with the
+// face's cached font ahead of time takes that off the main thread. Safe from any thread.
+void ui_metal_warm_face(uint32_t face, float size, CFStringRef text) {
+    if (face >= FACE_SLOTS || !text) return;
+    os_unfair_lock_lock(&g_warm_mu);
+    CTFontRef font = g_warm_metal ? copy_font(g_warm_metal, txb_size_milli(size), (uint8_t)face) : NULL;
+    os_unfair_lock_unlock(&g_warm_mu);
+    if (!font) return;
+    const void *key = kCTFontAttributeName, *value = font;
+    CFDictionaryRef attrs = CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFAttributedStringRef as = CFAttributedStringCreate(NULL, text, attrs);
+    CTLineRef line = as ? CTLineCreateWithAttributedString(as) : NULL;
+    if (line) {
+        // Drawing it too loads the color emoji bitmaps, which the first raster would otherwise do.
+        CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = rgb ? CGBitmapContextCreate(NULL, 64, 64, 8, 0, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
+        if (ctx) { CTLineDraw(line, ctx); CGContextRelease(ctx); }
+        if (rgb) CGColorSpaceRelease(rgb);
+        CFRelease(line);
+    }
+    if (as) CFRelease(as);
+    CFRelease(attrs);
+    CFRelease(font);
 }

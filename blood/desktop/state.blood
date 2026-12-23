@@ -167,6 +167,8 @@ pub struct App {
     pub file_threads: Vec<str> = [],
     pub threads_dirty: bool = false,
     pub diff_pending: bool = false,
+    /// PRs whose fallback fonts have been asked for: once each.
+    pub warmed: Set<str> = Set.new(),
     pub tree: supd.page.Page,
     pub file_adds: Vec<str> = [],
     pub file_dels: Vec<str> = [],

@@ -12,7 +12,7 @@ fn load_icon_pref() -> bool needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// How long the loop may sleep: short while answers are due, long when nothing is.
-fn idle_ms(l: Live) -> u64 { if l.pending > 0 || l.polling { 8 } else { 500 } }
+fn idle_ms(l: Live) -> u64 { if l.pending > 0 || l.polling { 8 } else { 2000 } }
 
 /// Runs `a` in a window. `shot` renders offscreen instead and writes that PNG once the
 /// scripted keys are done and no answers are due.

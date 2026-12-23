@@ -1,11 +1,12 @@
 /// Markdown images. Only `demo:` URLs resolve so far; remote fetching is not written yet.
 namespace supd.images
 
-pub struct Loaded { pub url: str, pub id: ui.ImageId, pub w: f32, pub h: f32, pub gone: bool = false }
+/// `err` is set when a fetch or decode failed.
+pub struct Loaded { pub url: str, pub id: ui.ImageId, pub w: f32, pub h: f32, pub gone: bool = false, pub err: str = "" }
 
 pub fn find(all: Vec<Loaded>, url: str) -> Loaded {
     for x in all {
-        if x.url == url { return Loaded { url: "", id: x.id, w: x.w, h: x.h, gone: x.gone } }
+        if x.url == url { return Loaded { url: "", id: x.id, w: x.w, h: x.h, gone: x.gone, err: x.err.clone() } }
     }
     Loaded { url: "", id: ui.ImageId.none(), w: 0.0, h: 0.0 }
 }

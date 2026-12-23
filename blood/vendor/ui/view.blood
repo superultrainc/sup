@@ -2856,7 +2856,7 @@ pub fn View.cursor<Msg>(mut v: ui.View<Msg>, kind: u8) {
     let node = v.last_closed
     let at = v.decl.marks.len()
     while at > 0 && v.decl.marks[at - 1].node > node { at -= 1 }
-    v.decl.marks.insert(at, ui.engine.Mark { node, cursor: kind, flags: 0u8, value_at: 0u32, value_len: 0u32 })
+    try { v.decl.marks.insert(at, ui.engine.Mark { node, cursor: kind, flags: 0u8, value_at: 0u32, value_len: 0u32 })? } catch { std.NotFound => {} }
 }
 
 /// The pointer shape over the hovered control: the nearest marked node, else a pointer over

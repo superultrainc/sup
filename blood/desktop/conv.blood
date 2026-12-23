@@ -221,10 +221,13 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
                     at += found.h * k
                     continue
                 }
-                p.image(url, ui.ImageId.none(), true, x, at, w, 19.0)
-                let label = "[image: $alt]"
-                p.label(x, at + 2.0, w, 19.0, label, 13.0, ui.FACE_REGULAR, t.faint)
-                at += 21.0
+                p.image(url, ui.ImageId.none(), true, x, at, w, 37.0)
+                p.frame(x, at, w, 37.0, t.bg, t.border, 0.0)
+                let failed = !found.err.is_empty()
+                let label = if failed { "Image unavailable (${found.err})${if alt.is_empty() { "" } else { " — " }}$alt" }
+                    else if alt.is_empty() { "Loading image…" } else { "Loading image: $alt…" }
+                p.label(x + 13.0, at + 9.0, w - 26.0, 19.0, label, 12.0, ui.FACE_REGULAR, if failed { t.muted } else { t.amber })
+                at += 37.0
             }
             .Rule => {
                 p.rect(x, at + 4.0, w, 1.0, t.border, 0.0)

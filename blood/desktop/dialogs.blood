@@ -189,6 +189,7 @@ pub fn App.selected_method(a: App) -> Option<u64> {
 /// Why the merge button is off, `""` when it is on.
 pub fn App.block_reason(a: App) -> str {
     let ix = a.dlg.pr
+    if a.details[ix].title.is_empty() { return "Loading pull request…" }
     let state: view str = a.details[ix].state
     if state != "OPEN" { return "This pull request is ${sup.text.ascii_lowered(state)}" }
     if a.details[ix].is_draft { return "Draft: press W to mark it ready for review first" }
@@ -877,7 +878,7 @@ pub fn App.dialog_event(mut a: App, move ev: Ev, mut cmds: ui.Cmds<Msg>) {
         .Footer { help } => { if help { a.open_help() } else { a.run_action(.Feedback) } }
         .CopyHeading => {
             a.copy_out = .Some(a.prs[a.open_ix].title.clone())
-            a.status = "Copied title"
+            a.status = "Copied PR title"
         }
         .CopySha { ix } => {
             let oid = a.details[a.open_ix].all_commits.nodes[ix].commit.abbreviated_oid.clone()

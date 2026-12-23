@@ -125,7 +125,7 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .CopyTitle => {
             if a.cursor < a.shown.len() {
                 a.copy_out = .Some(a.prs[a.shown[a.cursor]].title.clone())
-                a.status = "Copied title"
+                a.status = "Copied PR title"
             }
             cmds.focus(root_id())
         }

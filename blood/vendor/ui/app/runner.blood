@@ -1011,7 +1011,7 @@ pub fn Runner.sync_cursors<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs {
         let want = ui.cursor_at(r.live[i].session.scene.slab.v.decl, hover)
         if want == r.live[i].cursor { continue }
         r.live[i].cursor = want
-        if ui.PointerCursor.from_raw(want) is .Some(shape) { let _ = r.live[i].sh.set_cursor(shape) }
+        if ui.PointerCursor.from_raw(want.to_u32()) is .Some(shape) { let _ = r.live[i].sh.set_cursor(shape) }
     }
 }
 
@@ -1215,6 +1215,9 @@ pub fn Runner.reconcile_wakes<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) need
     }
     r.degraded_fd = degraded
 }
+
+/// SUP: how long an app that pumps events itself may sleep before the next turn.
+pub fn Runner.sup_wait_ms<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 { compute_wait_ms(r) }
 
 priv fn compute_wait_ms<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
     if !r.sup_held && (r.wake_now_flag || (r.sh.wakeup() is .Now)) { return 0u64 }

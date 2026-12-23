@@ -228,7 +228,7 @@ fn place_hots(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.Theme)
             let tint = ui.Color { a: 0.05, ..t.text }
             let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(tint), radius: s.radius, pad: ui.Insets.zero() })
             v.row("area", ui.Box { w: .Fixed { pt: s.w }, h: .Fixed { pt: s.h }, style: st }) { _ => {} }
-            v.on_input { _ => .Pass }
+            v.on_input { move _ => .Pass }
             if s.kind == 1 { supd.dialog_view.click(mut v, .CopySha { ix: s.ix }) }
             if s.kind == 2 { supd.dialog_view.click(mut v, .JumpFile { file: s.ix }) }
         }

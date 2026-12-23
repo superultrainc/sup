@@ -150,6 +150,20 @@ pub fn App.open_gallery(mut a: App) {
     for t in a.details[ix].review_threads.nodes {
         for c in t.comments.nodes { add_shots(mut shots, mut seen, c.body) }
     }
+    // Then the pictures the diff itself changes.
+    for i in 0..std.num.min(a.diff.art.len(), a.diff.files.len()) {
+        let art = a.diff.art[i]
+        let path = a.diff.files[i].path()
+        let before: view str = art.before.url
+        let after: view str = art.after.url
+        if !before.is_empty() && seen.insert(art.before.url.clone()) {
+            shots.push(Shot { url: art.before.url.clone(), alt: if after.is_empty() { "$path (Deleted)" } else { "$path (Before)" } })
+        }
+        if !after.is_empty() && seen.insert(art.after.url.clone()) {
+            let added = a.diff.files[i].status == "added"
+            shots.push(Shot { url: art.after.url.clone(), alt: if added { "$path (Added)" } else { "$path (After)" } })
+        }
+    }
     if shots.is_empty() { return }
     a.dlg.shots = move shots
     a.dlg.shot = 0

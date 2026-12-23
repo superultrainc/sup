@@ -144,7 +144,7 @@ fn option_row(a: supd.App, mut v: ui.View<supd.Msg>, key: str, on: bool, label: 
 fn merge(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let ix = a.dlg.pr
-    let (ok, state_text) = supd.merge_state(a.details[ix])
+    let (ok, state_text) = if a.details[ix].title.is_empty() { (0i8, "Loading pull request status…") } else { supd.merge_state(a.details[ix]) }
     let accent = if ok > 0 { t.green } else if ok < 0 { t.red } else { t.amber }
     let methods = supd.allowed_methods(a.details[ix])
     let selected: u64 = a.selected_method() ?? 3
@@ -785,8 +785,13 @@ fn gallery(a: supd.App, mut v: ui.View<supd.Msg>) {
             if img.w > 0.0 && !img.gone {
                 v.image("img", ui.Size { w, h }, img.id)
             } else {
-                let st = ink(mut v, 14.0, ui.FACE_REGULAR, t.amber)
-                v.text("loading", "Loading full-resolution image…", st)
+                if img.err.is_empty() {
+                    let st = ink(mut v, 14.0, ui.FACE_REGULAR, t.amber)
+                    v.text("loading", "Loading full-resolution image…", st)
+                } else {
+                    let st = ink(mut v, 14.0, ui.FACE_REGULAR, t.red_bright)
+                    v.text("failed", "Could not load image: ${img.err}", st)
+                }
             }
         }
     }

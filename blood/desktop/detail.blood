@@ -302,6 +302,10 @@ fn App.layout_commits(mut a: App) {
     a.commits_page.clear()
     a.commits_page.end(20.0)
     let n = a.details[ix].all_commits.nodes.len()
+    if n == 0 {
+        a.centered("No commits loaded. Press R to reload.", true)
+        a.commits_page.end(a.pr_pane_h() - 20.0)
+    }
     let i: u64 = 0
     while i < n {
         let day = commit_day(a.details[ix], i, a.tz)
@@ -349,6 +353,15 @@ fn commit_day(d: sup.model.PrDetail, i: u64, tz: i64) -> str {
     if d.all_commits.nodes[i].commit.committed_date is .Some(t) { date_text(t, tz) } else { "Unknown date" }
 }
 
+/// The one line of an empty tab, in the middle of the pane.
+fn App.centered(mut a: App, msg: str, commits: bool) {
+    let w = a.metrics.width(supd.metrics.BODY, msg)
+    let x = (a.view_w() - w) / 2.0
+    let y = a.pr_pane_h() / 2.0 - 10.0
+    if commits { a.commits_page.label(x, y - 20.0, w + 8.0, 20.0, msg, 14.0, ui.FACE_REGULAR, a.theme.muted) }
+    else { a.checks_page.label(x, y, w + 8.0, 20.0, msg, 14.0, ui.FACE_REGULAR, a.theme.muted) }
+}
+
 fn App.layout_checks(mut a: App) {
     let t = a.theme
     let ix = a.open_ix
@@ -357,8 +370,8 @@ fn App.layout_checks(mut a: App) {
     a.checks_page.end(20.0)
     let n = a.details[ix].checks_len()
     if n == 0 {
-        a.checks_page.label(x, 100.0, 400.0, 20.0, "No checks reported on the latest commit.", 14.0, ui.FACE_REGULAR, t.muted)
-        a.checks_page.end(140.0)
+        a.centered("No checks reported on the latest commit.", false)
+        a.checks_page.end(a.pr_pane_h())
         a.checks_page.seal(a.pr_pane_h())
         return
     }

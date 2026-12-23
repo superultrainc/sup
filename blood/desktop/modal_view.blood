@@ -190,7 +190,15 @@ fn themes(a: supd.App, mut v: ui.View<supd.Msg>) {
                 v.text("n", "$n/34", st)
             }
         }
-        v.col("rows", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+        // The baseline keeps the list at least 320 high when the filter leaves little in it.
+        let groups: u64 = 0
+        for i in first..end { if i == first || supd.theme.THEMES[a.theme_hits[i - 1]].is_dark != supd.theme.THEMES[a.theme_hits[i]].is_dark { groups += 1 } }
+        let listed = (end - first).to_f32() * 32.0 + groups.to_f32() * 28.0 + 8.0
+        v.col("rows", ui.Box { w: .Fill, h: if listed < 320.0 { .Fixed { pt: 320.0 } } else { .Hug }, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+            if n == 0 {
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+                v.row("none", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(6.0, 24.0) }) { mut v => v.text("t", "No matching themes", st) }
+            }
             for i in first..end {
                 let ix = a.theme_hits[i]
                 let dark = supd.theme.THEMES[ix].is_dark
@@ -241,6 +249,12 @@ fn help(a: supd.App, mut v: ui.View<supd.Msg>) {
         }
         let at = a.help_list.shown()
         v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if a.help_rows.is_empty() {
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+                v.row("none", ui.Box { w: .Fill, h: .Hug, justify: .Center, pad: ui.Insets.xy(0.0, 40.0) }) { mut v =>
+                    v.text("t", "No shortcuts match \"${sup.text.trim(a.modal_input.text)}\"", st)
+                }
+            }
             v.list("items", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
                 for i in at.first..at.end {
                     if a.help_rows[i].label.is_empty() {

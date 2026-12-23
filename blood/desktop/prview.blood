@@ -200,14 +200,8 @@ pub fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
 pub fn conversation(a: supd.App, mut v: ui.View<supd.Msg>) {
     let at = a.conv_page.list.shown()
     v.col("conv", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        // Nothing fetched yet: the pane stays blank, since a loading line would only flicker.
-        if a.net.live && a.detail_open && a.details[a.open_ix].title.is_empty() {
-            if !a.net.detail_error.is_empty() {
-                let st = ink(mut v, 13.0, ui.FACE_REGULAR, a.theme.red_bright)
-                v.row("net", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                    v.text("msg", "Failed to load pull request: ${a.net.detail_error}", st)
-                }
-            }
+        if unfetched(a) {
+            missing(a, mut v, "", "No details loaded")
         } else {
         v.list("items", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
             for i in at.first..at.end {
@@ -253,6 +247,20 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     footer(a, mut v)
 }
 
+/// Live, open, and no detail has arrived yet.
+fn unfetched(a: supd.App) -> bool { a.net.live && a.detail_open && a.details[a.open_ix].title.is_empty() }
+
+/// The pane of an unfetched PR. An empty `wait` stays blank, since a loading line would only flicker.
+fn missing(a: supd.App, mut v: ui.View<supd.Msg>, wait: str, none: str) {
+    if !a.net.detail_error.is_empty() {
+        supd.diff_view.notice(mut v, "Failed to load pull request: ${a.net.detail_error}", a.theme.red_bright)
+    } else if !a.net.asking.contains(a.open_key()) {
+        supd.diff_view.notice(mut v, none.clone(), a.theme.amber)
+    } else if !wait.is_empty() {
+        supd.diff_view.notice(mut v, wait.clone(), a.theme.amber)
+    }
+}
+
 /// Everything between the title bar and the footer.
 pub fn body(a: supd.App, mut v: ui.View<supd.Msg>) {
     let side = (a.view_w() - a.content_w()) / 2.0 + 24.0
@@ -262,8 +270,8 @@ pub fn body(a: supd.App, mut v: ui.View<supd.Msg>) {
         match a.tab {
             .Conversation => conversation(a, mut v),
             .Files => supd.diff_view.draw(a, mut v),
-            .Commits => supd.page.draw(a.commits_page, mut v, "commits", a.theme, false),
-            .Checks => supd.page.draw(a.checks_page, mut v, "checks", a.theme, a.dlg.approving),
+            .Commits => if unfetched(a) { missing(a, mut v, "Loading commits…", "No commits loaded.") } else { supd.page.draw(a.commits_page, mut v, "commits", a.theme, false) },
+            .Checks => if unfetched(a) { missing(a, mut v, "Loading checks…", "No checks loaded.") } else { supd.page.draw(a.checks_page, mut v, "checks", a.theme, a.dlg.approving) },
         }
     }
 }

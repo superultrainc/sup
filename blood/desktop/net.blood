@@ -41,7 +41,7 @@ pub enum Done {
     Batch { gen: u64, prs: Vec<sup.model.PR>, err: str },
     Detail { key: str, detail: sup.model.PrDetail },
     Patch { key: str, patch: str },
-    Loaded { key: str, show: bool, err: str },
+    Loaded { key: str, show: bool, err: str, diff_err: str },
     Image { url: str, w: u64, h: u64, rgba: Vec<u8>, err: str },
     Device { session: u64, user_code: str, uri: str, code: str, interval: u64, expires: u64, err: str },
     /// 0 pending, 1 authorized, 2 slow down, 3 expired, 4 denied, 5 error.
@@ -249,6 +249,7 @@ fn load(pr: sup.model.PR, show: bool, done: std.sync.Channel<Done>) needs { sup.
     let need_detail = !entry.detail_fresh(pr)
     let need_patch = !entry.patch_fresh(pr)
     let err: str = ""
+    let diff_err: str = ""
     if need_detail {
         try {
             let (detail, raw) = sup.github.fetch_pr_detail(pr)?
@@ -264,10 +265,10 @@ fn load(pr: sup.model.PR, show: bool, done: std.sync.Channel<Done>) needs { sup.
             sup.cache.update_pr_disk_cache(key, "", .None, .Some(patch.clone()), pr.head_ref_oid)
             if show { send(done, Done.Patch { key: key.clone(), patch: move patch }) }
         } catch {
-            sup.github.Error { message } => { if err.is_empty() { err = move message } }
+            sup.github.Error { message } => diff_err = move message,
         }
     }
-    send(done, Done.Loaded { key: move key, show, err: move err })
+    send(done, Done.Loaded { key: move key, show, err: move err, diff_err: move diff_err })
 }
 
 // ---- images ----

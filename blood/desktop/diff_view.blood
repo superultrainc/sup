@@ -320,7 +320,21 @@ fn tree(a: supd.App, mut v: ui.View<supd.Msg>) {
     }
 }
 
+/// A line centred in the pane, for a tab with nothing to list.
+pub fn notice(mut v: ui.View<supd.Msg>, msg: str, color: ui.Color) {
+    let st = supd.prview.ink(mut v, 14.0, ui.FACE_REGULAR, color)
+    v.row("notice", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.text("msg", msg, st)
+    }
+}
+
 pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
+    if a.diff.files.is_empty() {
+        if !a.net.diff_error.is_empty() { notice(mut v, a.net.diff_error.clone(), a.theme.red_bright) }
+        else if a.diff_pending || a.net.asking.contains(a.open_key()) { notice(mut v, "Loading diff…", a.theme.amber) }
+        else { notice(mut v, "No file changes.", a.theme.muted) }
+        return
+    }
     toolbar(a, mut v)
     v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if a.diff.tree { tree(a, mut v) }

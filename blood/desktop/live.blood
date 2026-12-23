@@ -290,7 +290,7 @@ fn on_screen(a: App) -> Vec<str> {
 fn drop_loaded(mut a: App, url: str) {
     let kept: Vec<supd.images.Loaded> = []
     for x in a.images {
-        if x.url != url { kept.push(supd.images.Loaded { url: x.url.clone(), id: x.id, w: x.w, h: x.h, gone: x.gone }) }
+        if x.url != url { kept.push(supd.images.Loaded { url: x.url.clone(), id: x.id, w: x.w, h: x.h, gone: x.gone, err: x.err.clone() }) }
     }
     a.images = move kept
 }
@@ -414,8 +414,9 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
             a.patches[i] = patch.clone()
             if a.open_key() == key { a.reload_open() }
         }
-        .Loaded { key, show, err } => {
+        .Loaded { key, show, err, diff_err } => {
             l.pending -= 1
+            let _ = a.net.asking.remove(key)
             if !show {
                 if l.warming > 0 { l.warming -= 1 }
                 return false
@@ -423,6 +424,7 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
             if a.open_key() == key {
                 a.net.detail_loading = false
                 a.net.detail_error = move err
+                a.net.diff_error = move diff_err
             }
         }
         .Rows { prs } => {
@@ -485,7 +487,7 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
                 got_picture(mut a, mut l, mut sh, url, w, h, rgba)
             } else {
                 // A zero size marks the failure, so its card says so.
-                a.images.push(supd.images.Loaded { url: url.clone(), id: ui.ImageId.none(), w: 0.0, h: 0.0 })
+                a.images.push(supd.images.Loaded { url: url.clone(), id: ui.ImageId.none(), w: 0.0, h: 0.0, err: if err.is_empty() { "image decode failed" } else { err.clone() } })
                 if a.detail_open { a.relayout_detail() }
             }
         }
@@ -638,7 +640,8 @@ pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bo
         if l.asked.lookup(key) != .Some(stamp.clone()) {
             l.asked.insert(key.clone(), move stamp)
             if a.prs[i].partial && a.detail_open && !a.net.refreshing { l.put(jobs, .Row { pr: a.prs[i].clone() }) }
-            if a.detail_open { a.net.detail_loading = a.details[i].title.is_empty(); a.net.detail_error = "" }
+            if a.detail_open { a.net.detail_loading = a.details[i].title.is_empty(); a.net.detail_error = ""; a.net.diff_error = "" }
+            let _ = a.net.asking.insert(key.clone())
             l.put(jobs, .Load { pr: a.prs[i].clone(), show: true })
             if !a.details[i].title.is_empty() { queue_images(mut a, mut l, jobs, i) }
             changed = true

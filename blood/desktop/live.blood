@@ -91,29 +91,18 @@ pub fn load_cached(mut a: App, mut l: Live) needs { std.sys.Env, std.sys.Fs } {
             a.details.push(sup.model.PrDetail {})
             a.patches.push("")
         }
-        a.rebuild("")
+        a.rebuild(Place {})
     } else {
         a.net.loading = true
     }
 }
 
-/// Rows, filters and the shown order after `prs` changed, keeping `selected` under the cursor.
-fn App.rebuild(mut a: App, selected: str) {
+/// Rows, filters and the shown order after `prs` changed, holding the place taken before.
+fn App.rebuild(mut a: App, place: Place) {
     a.rows.clear()
     for i in 0..a.prs.len() { a.rows.push(RowVM.from_pr(a.prs[i])) }
     a.filter.sync_repo_list(a.prs)
-    let at = a.list.offset()
-    a.refilter(false)
-    let _ = a.list.scroll_to(at)
-    if selected.is_empty() { return }
-    for i in 0..a.shown.len() {
-        if a.prs[a.shown[i]].key() == selected { a.cursor = i; break }
-    }
-    a.reveal()
-}
-
-fn App.selected_key(a: App) -> str {
-    if a.cursor < a.shown.len() { a.prs[a.shown[a.cursor]].key() } else { "" }
+    a.refilter_in_place(place)
 }
 
 fn App.open_key(a: App) -> str {
@@ -188,7 +177,7 @@ fn next_batch(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) nee
 
 /// Folds the search results in: new rows appended, gone rows dropped, changed rows queued.
 fn discovered(mut a: App, mut l: Live, stubs: Vec<sup.model.PR>, failed: bool) {
-    let selected = a.selected_key()
+    let place = a.list_place()
     let open = a.open_key()
     let index: Map<str, u64> = Map.new()
     for i in 0..a.prs.len() { index.insert(a.prs[i].key(), i) }
@@ -232,18 +221,18 @@ fn discovered(mut a: App, mut l: Live, stubs: Vec<sup.model.PR>, failed: bool) {
         if a.index_of(open) is .Some(i) { a.open_ix = i }
     }
     a.preview_for = 0
-    a.rebuild(selected)
+    a.rebuild(place)
     l.need = move need
     l.need.sort_by(|x: sup.model.PR, y: sup.model.PR| -> std.Ordering { y.number.cmp(x.number) })
 }
 
 fn updated_rows(mut a: App, got: Vec<sup.model.PR>) {
-    let selected = a.selected_key()
+    let place = a.list_place()
     for u in got {
         if a.index_of(u.key()) is .Some(i) { a.prs[i] = u.clone() }
     }
     a.preview_for = 0
-    a.rebuild(selected)
+    a.rebuild(place)
 }
 
 /// Moves `key` to the young end and returns what fell off.
@@ -617,7 +606,7 @@ pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bo
         a.patches = []
         a.detail_open = false
         a.preview_on = false
-        a.rebuild("")
+        a.rebuild(Place {})
         a.net.auth = 0
         a.net.loading = false
         a.net.refreshing = false

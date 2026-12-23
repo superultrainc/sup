@@ -662,6 +662,7 @@ pub fn App.refresh(mut a: App) {
         a.net.want_refresh = true
         return
     }
+    let place = a.list_place()
     let demo = sup.demo.load_demo()
     let prs: Vec<sup.model.PR> = []
     let details: Vec<sup.model.PrDetail> = []
@@ -679,7 +680,7 @@ pub fn App.refresh(mut a: App) {
     a.details = move details
     a.patches = move patches
     a.dlg.gone = Set.new()
-    a.refilter(true)
+    a.refilter_in_place(place)
     a.status = "Demo PR list refreshed"
 }
 
@@ -693,7 +694,8 @@ fn App.row_of_pr(a: App, pr: sup.model.PR) -> Option<u64> {
 
 /// Rebuilds what shows PR data: the row, the order and the open screen's header.
 fn App.refresh_screens(mut a: App) {
-    a.refilter(true)
+    let place = a.list_place()
+    a.refilter_in_place(place)
     if a.detail_open {
         a.load_head()
         a.layout_pages()

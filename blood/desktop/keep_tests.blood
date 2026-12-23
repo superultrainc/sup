@@ -1,0 +1,55 @@
+namespace supd
+
+fn kept_app() -> App needs { std.sys.Clock } {
+    let prs: Vec<sup.model.PR> = []
+    let demo = sup.demo.load_demo()
+    for e in move demo.prs { prs.push(e.pr.clone()) }
+    let a = App.new(move prs, "mchen-dev", "demo", 0, std.sys.Clock.wall())
+    a.resize(1360.0, 860.0)
+    a
+}
+
+fn drop_row(mut a: App, at: u64) {
+    let place = a.list_place()
+    let _ = a.dlg.gone.insert(a.shown[at])
+    a.refilter_in_place(place)
+}
+
+test "the cursor and the rows in view stay when a PR leaves the list" {
+    provide { std.sys.Clock.Test } {
+        let a = kept_app()
+        a.move_to(30)
+        let off = a.list.offset()
+        let next = a.shown[31]
+        drop_row(mut a, 30)
+        assert a.cursor == 30 && a.shown[30] == next && a.list.offset() == off
+        // A row that left above moves the offset by one row, so the view holds still.
+        let here = a.shown[30]
+        drop_row(mut a, 0)
+        assert a.cursor == 29 && a.shown[29] == here && a.list.offset() == off - ui.engine.units(a.row_h())
+    }
+}
+
+test "the last row hands the cursor to the new last row, and a list at the top stays there" {
+    provide { std.sys.Clock.Test } {
+        let a = kept_app()
+        let last = a.shown.len() - 1
+        a.move_to(last)
+        drop_row(mut a, last)
+        assert a.cursor == last - 1
+        a.move_to(0)
+        let second = a.shown[1]
+        drop_row(mut a, 0)
+        assert a.cursor == 0 && a.shown[0] == second && a.list.offset() == 0
+    }
+}
+
+test "a cursor scrolled out of view does not pull the list back" {
+    provide { std.sys.Clock.Test } {
+        let a = kept_app()
+        let _ = a.list.scroll_to(ui.engine.units(a.row_h()) * 40)
+        let off = a.list.offset()
+        drop_row(mut a, 1)
+        assert a.cursor == 0 && a.list.offset() == off - ui.engine.units(a.row_h())
+    }
+}

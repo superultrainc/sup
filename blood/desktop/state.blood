@@ -225,6 +225,50 @@ pub fn App.scope(a: App) -> Scope {
     if a.filter.author_filter == "!${a.me}" { .Mine } else if a.filter.author_filter == "@${a.me}" { .Reviews } else { .All }
 }
 
+/// Where the list stands, taken before its data changes.
+pub struct Place {
+    pub keys: Vec<str> = [],
+    pub cursor: u64 = 0,
+    pub offset: i64 = 0,
+}
+
+pub fn App.list_place(a: App) -> Place {
+    let keys: Vec<str> = []
+    for i in a.shown { keys.push(a.prs[i].key()) }
+    Place { keys: move keys, cursor: a.cursor, offset: a.list.offset() }
+}
+
+/// Filters again after the data changed: the cursor stays on its PR, or takes the next one still
+/// listed, and the rows in view don't move. A filter or sort change goes to the top instead.
+pub fn App.refilter_in_place(mut a: App, old: Place) {
+    a.refilter(false)
+    if old.keys.is_empty() || a.shown.is_empty() { return }
+    let now: Vec<str> = []
+    for i in a.shown { now.push(a.prs[i].key()) }
+    let still: Set<str> = Set.new()
+    for k in now { let _ = still.insert(k.clone()) }
+    a.cursor = a.shown.len() - 1
+    for i in old.cursor..old.keys.len() {
+        if !still.contains(old.keys[i]) { continue }
+        for j in 0..now.len() {
+            if now[j] == old.keys[i] { a.cursor = j; break }
+        }
+        break
+    }
+    let row = ui.engine.units(a.row_h())
+    // A list resting at the top stays there, so new PRs show up.
+    if old.offset > 0 {
+        let above: i64 = 0
+        for i in 0..std.num.min((old.offset / row).to_u64(), old.keys.len()) {
+            if still.contains(old.keys[i]) { above += 1 }
+        }
+        let _ = a.list.scroll_to(above * row + old.offset % row)
+    }
+    // A cursor scrolled out of view doesn't pull the list back.
+    let top = row * old.cursor.to_i64()
+    if top < old.offset + ui.engine.units(a.list_h()) && top + row > old.offset { a.reveal() }
+}
+
 /// Rebuilds the shown order and its labels after a filter or sort change.
 pub fn App.refilter(mut a: App, keep_cursor: bool) {
     a.filter.apply_into(a.prs, mut a.shown)

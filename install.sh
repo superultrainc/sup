@@ -80,17 +80,24 @@ sup() {
   return $rc
 }'
 
+# Written back through the file, not `sed -i`, which refuses a symlinked ~/.zshrc (dotfiles repos)
+remove_function() {
+    local kept
+    kept="$(mktemp)"
+    sed "/$1/,/^}/d" "$SHELL_RC" > "$kept"
+    cat "$kept" > "$SHELL_RC"
+    rm -f "$kept"
+}
+
 # Clean up old gpr function if present (renamed to sup)
-if grep -q "gpr()" "$SHELL_RC" 2>/dev/null; then
-    sed -i.bak '/# gpr - GitHub PR picker/,/^}/d' "$SHELL_RC"
-    rm -f "$SHELL_RC.bak"
+if grep -q "# gpr - GitHub PR picker" "$SHELL_RC" 2>/dev/null; then
+    remove_function "# gpr - GitHub PR picker"
     echo "Removed old gpr() function from $SHELL_RC"
 fi
 
 # Replace a wrapper this script added before, which used a shared /tmp file
 if grep -q "# sup - GitHub PR picker" "$SHELL_RC" 2>/dev/null && grep -q "/tmp/sup-selection" "$SHELL_RC"; then
-    sed -i.bak '/# sup - GitHub PR picker/,/^}/d' "$SHELL_RC"
-    rm -f "$SHELL_RC.bak"
+    remove_function "# sup - GitHub PR picker"
     echo "Removed the old sup() wrapper from $SHELL_RC"
 fi
 

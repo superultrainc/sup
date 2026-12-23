@@ -483,6 +483,11 @@ pub fn strip_json_controls(b: &[u8]) -> Vec<u8> {
                 i += 6;
                 continue;
             }
+            // JSON's short forms of backspace and form feed.
+            if matches!(b[i + 1], b'b' | b'f') {
+                i += 2;
+                continue;
+            }
             out.push(c);
             out.push(b[i + 1]);
             i += 2;
@@ -2239,6 +2244,11 @@ mod tests {
         assert_eq!(
             String::from_utf8(cleaned).unwrap(),
             r#"{"a":"ok[0m\n\t","b":"hi"}"#
+        );
+        let j = br#"{"a":"x\b\by\f","path":"C:\\b\\f","n":"\r\n\t"}"#;
+        assert_eq!(
+            String::from_utf8(strip_json_controls(j)).unwrap(),
+            r#"{"a":"xy","path":"C:\\b\\f","n":"\r\n\t"}"#
         );
     }
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Sup — Open GitHub PRs",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Opens GitHub pull request links directly in the Sup desktop app without loading GitHub or hijacking your default browser.",
   "permissions": ["storage", "activeTab", "declarativeNetRequest"],
   "host_permissions": ["https://github.com/*", "https://www.github.com/*"],

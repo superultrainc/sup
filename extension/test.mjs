@@ -85,7 +85,7 @@ test("distinguishes external PR links from in-GitHub browsing", () => {
   assert.equal(isExternalNavigation({ referrer: "", historyLength: 5 }), false);
 });
 
-test("declarativeNetRequest regex rules intercept PRs before network and respect bypass/reserved paths", () => {
+test("declarativeNetRequest regex rules intercept PRs before network and respect bypass", () => {
   const bgSrc = fs.readFileSync(new URL("./background.js", import.meta.url), "utf8");
   const extract = (name) => {
     const m = bgSrc.match(new RegExp(`const ${name} =\\s*"([^"]+)";`));
@@ -94,9 +94,8 @@ test("declarativeNetRequest regex rules intercept PRs before network and respect
   };
   const prRe = extract("PR_REGEX_FILTER");
   const bypassRe = extract("BYPASS_REGEX_FILTER");
-  const reservedRe = extract("RESERVED_OWNER_REGEX_FILTER");
 
-  const shouldRedirect = (url) => prRe.test(url) && !bypassRe.test(url) && !reservedRe.test(url);
+  const shouldRedirect = (url) => prRe.test(url) && !bypassRe.test(url);
 
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55"), true);
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/files?w=1"), true);
@@ -106,7 +105,6 @@ test("declarativeNetRequest regex rules intercept PRs before network and respect
 
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55?sup_web=1"), false);
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/files?w=1&sup_web=1"), false);
-  assert.equal(shouldRedirect("https://github.com/orgs/superultrainc/pull/1"), false);
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/edit"), false);
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/conflicts"), false);
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup"), false);

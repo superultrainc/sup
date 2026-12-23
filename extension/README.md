@@ -24,3 +24,6 @@ Opens GitHub pull request links (`github.com/<owner>/<repo>/pull/<n>`) directly 
 node --test extension/test.mjs
 (cd extension && zip -r ../sup-extension.zip manifest.json background.js content.js lib.js redirect.html redirect.js popup.html popup.css popup.js icons)
 ```
+
+## Publish
+Bumping `version` in `manifest.json` on main submits it to the Chrome Web Store. See [PUBLISHING.md](PUBLISHING.md).

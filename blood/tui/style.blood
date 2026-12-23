@@ -151,3 +151,6 @@ pub fn push_sgr(mut out: std.bytes.Bytes, st: Style, profile: Profile) {
     push_color(mut out, st.bg, true, profile)
     out.push_byte('m')
 }
+
+/// File paths.
+pub fn path_style() -> Style { fg(idx(117)) }

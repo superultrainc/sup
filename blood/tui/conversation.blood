@@ -1,0 +1,562 @@
+/// The Conversation tab: description, timeline, merge box and sidebar.
+namespace sup.tui
+
+/// A comment body as lines at most `width` cells wide.
+pub fn rich_body(mut out: Doc, body: str, width_: u64, th: Theme) {
+    markdown(mut out, body, width_, th)
+}
+
+/// People who reviewed, then those still asked to: names, and each one's latest verdict or ""
+/// while the review is pending.
+pub struct Reviewers {
+    pub names: Vec<str> = []
+    pub states: Vec<str> = []
+}
+
+/// Each reviewer's latest verdict; a later comment doesn't undo one.
+pub fn latest_review_states(d: sup.model.PrDetail) -> Reviewers {
+    let out = Reviewers {}
+    let author: str = sup.model.login(d.author).to_owned()
+    for r in d.reviews.nodes {
+        let who: str = sup.model.login(r.author).to_owned()
+        if who.is_empty() || who == author || r.state == "PENDING" { continue }
+        let at: u64 = out.names.len()
+        for i in 0..out.names.len() {
+            if out.names[i] == who { at = i }
+        }
+        if at == out.names.len() {
+            out.names.push(who)
+            out.states.push(r.state.clone())
+        } else if r.state != "COMMENTED" || out.states[at] == "COMMENTED" {
+            out.states[at] = r.state.clone()
+        }
+    }
+    out
+}
+
+priv fn reviewers(d: sup.model.PrDetail) -> Reviewers {
+    let out: Reviewers = latest_review_states(d)
+    for r in d.review_requests.nodes {
+        let name: str = r.name().to_owned()
+        if name.is_empty() { continue }
+        // Asked again after reviewing: what's pending matters more.
+        let at: u64 = out.names.len()
+        for i in 0..out.names.len() {
+            if out.names[i] == name { at = i }
+        }
+        if at == out.names.len() {
+            out.names.push(name)
+            out.states.push("")
+        } else {
+            out.states[at] = ""
+        }
+    }
+    out
+}
+
+priv fn verdict_icon(state: str, th: Theme) -> (str, u32) {
+    if state == "APPROVED" { ("✓", th.add_bar) }
+    else if state == "CHANGES_REQUESTED" { ("✗", th.del_bar) }
+    else { ("●", th.muted) }
+}
+
+priv fn hex_color(s: str) -> Option<u32> {
+    if s.len() != 6 { return .None }
+    let v: u32 = 0
+    for i in 0..6u64 {
+        let c: u8 = s.byte(i)
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' }
+            else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+            else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
+            else { return .None }
+        v = v * 16 + d.to_u32()
+    }
+    .Some(v)
+}
+
+priv fn label_chip(mut d: Doc, l: sup.model.Label, width_: u64, th: Theme) {
+    let fore: u32 = th.text
+    let back: u32 = th.chip_bg
+    if hex_color(l.color) is .Some(h) {
+        let r: u32 = (h >> 16) & 0xff
+        let g: u32 = (h >> 8) & 0xff
+        let b: u32 = h & 0xff
+        let light: bool = (r * 299 + g * 587 + b * 114) / 1000 > 150
+        fore = rgb(if light { 0x1f2328 } else { 0xffffff })
+        back = rgb(h)
+    }
+    d.chip(ellipsis(l.name, if width_ > 2 { width_ - 2 } else { 0 }), fore, back)
+}
+
+priv fn side_heading(mut out: Doc, title: str, hint: str, width_: u64, th: Theme) {
+    out.line()
+    out.right_align(Doc.of(title, bold(th.muted)), Doc.of(hint, fg(th.muted)), width_)
+}
+
+priv fn line_of(mut out: Doc, s: str, st: Style) {
+    out.line()
+    out.put(s, st)
+}
+
+priv fn rule(mut out: Doc, width_: u64, th: Theme) {
+    out.line()
+    out.repeat("─", width_, fg(th.divider))
+}
+
+/// GitHub's right column: reviewers, assignees, labels.
+pub fn build_sidebar(mut out: Doc, d: sup.model.PrDetail, width_: u64, th: Theme) {
+    out.clear()
+    side_heading(mut out, "Reviewers", "r to edit", width_, th)
+    let people: Reviewers = reviewers(d)
+    for i in 0..people.names.len() {
+        let status = Doc {}
+        status.line()
+        if people.states[i].is_empty() {
+            status.put("pending", fg(th.thread_border))
+        } else {
+            let (icon, color) = verdict_icon(people.states[i], th)
+            status.put(icon, bold(color))
+        }
+        let name = Doc.of(ellipsis(people.names[i], width_ - 10), fg(th.text))
+        out.line()
+        out.right_align(name, status, width_)
+    }
+    if people.names.is_empty() { line_of(mut out, "No reviews", fg(th.muted)) }
+
+    rule(mut out, width_, th)
+    side_heading(mut out, "Assignees", "", width_, th)
+    if d.assignees.nodes.is_empty() { line_of(mut out, "No one assigned", fg(th.muted)) }
+    for a in d.assignees.nodes { line_of(mut out, a.login, fg(th.text)) }
+
+    rule(mut out, width_, th)
+    side_heading(mut out, "Labels", "", width_, th)
+    if d.labels.nodes.is_empty() { line_of(mut out, "None yet", fg(th.muted)) }
+    let row = Doc {}
+    for l in d.labels.nodes {
+        let c = Doc {}
+        c.line()
+        label_chip(mut c, l, width_, th)
+        if row.len() > 0 && row.width_at(0) + 1 + c.width_at(0) > width_ {
+            out.extend(row, 0)
+            row.clear()
+        }
+        if row.len() == 0 { row.line() } else { row.spaces(1) }
+        row.join(c, 0)
+    }
+    out.extend(row, 0)
+    rule(mut out, width_, th)
+}
+
+/// The sidebar as one line, for narrow terminals.
+priv fn compact_sidebar(mut out: Doc, d: sup.model.PrDetail, width_: u64, th: Theme) {
+    let parts = Doc {}
+    parts.line()
+    let people: Reviewers = reviewers(d)
+    for i in 0..people.names.len() {
+        if i > 0 { parts.spaces(2) }
+        if people.states[i].is_empty() {
+            let name: str = people.names[i].clone()
+            parts.put("○ $name", fg(th.thread_border))
+        } else {
+            let (icon, color) = verdict_icon(people.states[i], th)
+            parts.put(icon, bold(color))
+            parts.spaces(1)
+            parts.put(people.names[i], fg(th.text))
+        }
+    }
+    if people.names.is_empty() { parts.put("No reviewers", fg(th.muted)) }
+    for l in d.labels.nodes {
+        parts.spaces(2)
+        label_chip(mut parts, l, width_, th)
+    }
+    out.line()
+    out.right_align(parts, Doc.of("r to edit", fg(th.muted)), width_)
+}
+
+priv fn comment_card(mut out: Doc, d: sup.model.PrDetail, author: str, at: Option<std.time.Timestamp>, body: str, width_: u64, description: bool, th: Theme) needs { std.sys.Clock } {
+    let muted: Style = fg(th.muted)
+    let left = Doc.of(author, bold(th.text))
+    let when: str = rel_time(at)
+    left.put(" commented $when", muted)
+    let right = Doc {}
+    if author == sup.model.login(d.author) {
+        right.line()
+        right.put("Author", muted)
+    }
+    let text = Doc {}
+    rich_body(mut text, body, width_ - 4, th)
+    if text.len() == 0 && description {
+        line_of(mut text, "No description provided.", Style { fg: th.muted, attr: ITALIC })
+    }
+    out.card(left, right, text, width_, th.border)
+}
+
+priv fn review_lines(mut out: Doc, r: sup.model.Review, width_: u64, th: Theme) needs { std.sys.Clock } {
+    let icon: str = "●"
+    let verb: str = "reviewed"
+    let color: u32 = th.muted
+    if r.state == "APPROVED" {
+        icon = "✓"
+        verb = "approved these changes"
+        color = th.add_bar
+    } else if r.state == "CHANGES_REQUESTED" {
+        icon = "✗"
+        verb = "requested changes"
+        color = th.del_bar
+    } else if r.state == "DISMISSED" {
+        verb = "had a review dismissed"
+    }
+    let who: str = sup.model.login(r.author).to_owned()
+    let when: str = rel_time(r.submitted_at)
+    if clean_body(r.body).is_empty() {
+        out.line()
+        out.spaces(1)
+        out.put(icon, bold(color))
+        out.spaces(2)
+        out.put(who, bold(th.text))
+        out.put(" $verb · $when", fg(th.muted))
+        return
+    }
+    let left = Doc.of(icon, bold(color))
+    left.spaces(1)
+    left.put(who, bold(th.text))
+    left.put(" $verb $when", fg(th.muted))
+    let text = Doc {}
+    rich_body(mut text, r.body, width_ - 4, th)
+    out.card(left, Doc {}, text, width_, color)
+}
+
+priv fn thread_location(t: sup.model.ReviewThread) -> str {
+    let path: str = t.path.clone()
+    if t.line is .Some(n) { return "$path:$n" }
+    if t.original_line is .Some(n) { return "$path:$n" }
+    path
+}
+
+/// The last few diff lines a thread is attached to.
+priv fn thread_snippet(mut out: Doc, t: sup.model.ReviewThread, width_: u64, th: Theme) {
+    if t.comments.nodes.is_empty() { return }
+    let hunk: str = t.comments.nodes[0].diff_hunk.clone()
+    if hunk.is_empty() { return }
+    let p: str = t.path.clone()
+    let files = sup.diff.parse_unified_diff("diff --git a/$p b/$p\n--- a/$p\n+++ b/$p\n$hunk")
+    if files.is_empty() { return }
+    sup.highlight.highlight_file(mut files[0], code_palette(th.light))
+    snippet_rows(mut out, files[0], width_, th)
+}
+
+/// GitHub's review thread box: file header, code context, then each comment.
+priv fn thread_card(mut out: Doc, t: sup.model.ReviewThread, width_: u64, th: Theme) needs { std.sys.Clock } {
+    let muted: Style = fg(th.muted)
+    let right = Doc {}
+    if t.is_outdated {
+        right.line()
+        right.put("Outdated", muted)
+    }
+    let body = Doc {}
+    thread_snippet(mut body, t, width_ - 4, th)
+    for c in t.comments.nodes {
+        if body.len() > 0 {
+            body.line()
+            body.repeat("┄", width_ - 4, fg(th.divider))
+        }
+        body.line()
+        body.put(sup.model.login(c.author).clone(), bold(th.text))
+        let when: str = rel_time(c.created_at)
+        body.put(" $when", muted)
+        rich_body(mut body, c.body, width_ - 4, th)
+    }
+    let left = Doc.of(thread_location(t), fg(th.branch_fg))
+    out.card(left, right, body, width_, th.thread_border)
+}
+
+priv fn commit_group(mut out: Doc, d: sup.model.PrDetail, at: Vec<u64>, from: u64, to: u64, width_: u64, th: Theme) needs { std.sys.Clock } {
+    let muted: Style = fg(th.muted)
+    let count: u64 = to - from
+    let first: sup.model.CommitInfo = d.all_commits.nodes[at[from]].commit.clone()
+    out.line()
+    out.spaces(1)
+    out.put("○", muted)
+    out.spaces(2)
+    out.put(d.all_commits.nodes[at[from]].author_name().clone(), bold(th.text))
+    let s: str = if count == 1 { "" } else { "s" }
+    let when: str = rel_time(first.committed_date)
+    out.put(" added $count commit$s · $when", muted)
+    let room: u64 = if width_ > 26 { width_ - 16 } else { 10 }
+    for i in from..to {
+        if i - from >= 5 { break }
+        let c: sup.model.CommitInfo = d.all_commits.nodes[at[i]].commit.clone()
+        out.line()
+        out.spaces(4)
+        out.put(c.abbreviated_oid, muted)
+        out.spaces(2)
+        out.put(ellipsis(c.message_headline, room), fg(th.text))
+    }
+    if count > 5 {
+        let more: u64 = count - 5
+        out.line()
+        out.spaces(4)
+        out.put("… $more more in Commits", muted)
+    }
+}
+
+const VERDICT_GOOD: u64 = 0
+const VERDICT_PENDING: u64 = 1
+const VERDICT_BAD: u64 = 2
+const VERDICT_MERGED: u64 = 3
+
+struct Verdicts {
+    pub kind: Vec<u64> = []
+    pub title: Vec<str> = []
+    pub sub: Vec<str> = []
+}
+
+priv fn Verdicts.add(mut v: Verdicts, kind: u64, title: str, sub: str) {
+    v.kind.push(kind)
+    v.title.push(title.clone())
+    v.sub.push(sub.clone())
+}
+
+/// "a, b" of the people whose latest review is `state`, and how many.
+priv fn by_state(r: Reviewers, state: str) -> (str, u64) {
+    let out: str = ""
+    let n: u64 = 0
+    for i in 0..r.names.len() {
+        if r.states[i] != state { continue }
+        if n > 0 { out.push(", ") }
+        out.push(r.names[i])
+        n += 1
+    }
+    (out, n)
+}
+
+priv fn merge_rows(d: sup.model.PrDetail) -> Verdicts {
+    let rows = Verdicts {}
+    if d.state == "MERGED" {
+        rows.add(VERDICT_MERGED, "Pull request successfully merged and closed", "")
+        return rows
+    }
+    if d.state == "CLOSED" {
+        rows.add(VERDICT_BAD, "Closed with unmerged commits", "")
+        return rows
+    }
+    if d.is_draft {
+        rows.add(VERDICT_PENDING, "This pull request is still a draft", "Mark it ready to notify reviewers and allow merging")
+    }
+    let reviewed: Reviewers = latest_review_states(d)
+    let (approvers, approved) = by_state(reviewed, "APPROVED")
+    let (blockers, blocked) = by_state(reviewed, "CHANGES_REQUESTED")
+    let decision: str = ""
+    if d.review_decision is .Some(x) { decision = x.clone() }
+    if decision == "CHANGES_REQUESTED" || blocked > 0 {
+        let s: str = if blocked == 1 { "" } else { "s" }
+        let sub: str = if blocked == 0 { "" } else { "$blocked review$s requesting changes by $blockers" }
+        rows.add(VERDICT_BAD, "Changes requested", sub)
+    } else if decision == "REVIEW_REQUIRED" {
+        rows.add(VERDICT_PENDING, "Review required", "At least 1 approving review is required to merge")
+    } else if decision == "APPROVED" || approved > 0 {
+        let s: str = if approved == 1 { "" } else { "s" }
+        let sub: str = if approved == 0 { "" } else { "$approved approving review$s by $approvers" }
+        rows.add(VERDICT_GOOD, "Changes approved", sub)
+    } else {
+        rows.add(VERDICT_PENDING, "No reviews yet", "")
+    }
+
+    let tally: [u64; 3] = [0, 0, 0]
+    let n: u64 = d.checks_len()
+    for i in 0..n {
+        let r: str = d.check(i).result()
+        tally[check_state(r)] += 1
+    }
+    let held: u64 = d.runs_awaiting_approval().len()
+    tally[PENDING] += held
+    let failed: u64 = tally[FAILED]
+    let pending: u64 = tally[PENDING]
+    let passed: u64 = tally[PASSED]
+    if failed > 0 {
+        rows.add(VERDICT_BAD, "Some checks were not successful", "$failed failing, $passed successful, $pending pending")
+    } else if pending > 0 {
+        rows.add(VERDICT_PENDING, "Some checks haven't completed yet", "$pending pending, $passed successful")
+    } else if passed > 0 {
+        let s: str = if passed == 1 { "" } else { "s" }
+        rows.add(VERDICT_GOOD, "All checks have passed", "$passed successful check$s")
+    }
+
+    if held > 0 {
+        let s: str = if held == 1 { "" } else { "s" }
+        rows.add(VERDICT_PENDING, "$held workflow$s awaiting approval",
+            if held == 1 { "This workflow requires approval from a maintainer · ctrl+k to approve" } else { "These workflows require approval from a maintainer · ctrl+k to approve" })
+    }
+
+    if d.mergeable == "MERGEABLE" {
+        rows.add(VERDICT_GOOD, "This branch has no conflicts with the base branch", "")
+    } else if d.mergeable == "CONFLICTING" {
+        rows.add(VERDICT_BAD, "This branch has conflicts that must be resolved", "")
+    } else {
+        rows.add(VERDICT_PENDING, "Checking for ability to merge…", "")
+    }
+    rows
+}
+
+priv fn boxed(mut out: Doc, row: Doc, inner: u64, bs: Style) {
+    out.line()
+    out.put("│", bs)
+    out.spaces(1)
+    out.join_fit(row, 0, inner - 2)
+    out.spaces(1)
+    out.put("│", bs)
+}
+
+priv fn rule_line(mut out: Doc, left: str, right: str, inner: u64, bs: Style) {
+    out.line()
+    out.put(left, bs)
+    out.repeat("─", inner, bs)
+    out.put(right, bs)
+}
+
+/// The status summary GitHub shows at the end of the conversation.
+priv fn merge_box(mut out: Doc, d: sup.model.PrDetail, width_: u64, th: Theme) {
+    let rows: Verdicts = merge_rows(d)
+    let bad: bool = false
+    let pending: bool = false
+    for k in rows.kind {
+        if k == VERDICT_BAD { bad = true }
+        if k == VERDICT_PENDING { pending = true }
+    }
+    let bs: Style = fg(if bad { th.del_bar } else if pending { th.thread_border } else { th.add_bar })
+    let inner: u64 = width_ - 2
+    rule_line(mut out, "╭", "╮", inner, bs)
+    for i in 0..rows.kind.len() {
+        if i > 0 { rule_line(mut out, "├", "┤", inner, bs) }
+        let k: u64 = rows.kind[i]
+        let icon: str = if k == VERDICT_BAD { "✗" } else if k == VERDICT_PENDING { "●" } else { "✓" }
+        let color: u32 = if k == VERDICT_GOOD { th.add_bar } else if k == VERDICT_MERGED { rgb(0x8957e5) } else if k == VERDICT_BAD { th.del_bar } else { th.thread_border }
+        let title = Doc.of(icon, bold(color))
+        title.spaces(2)
+        title.put(rows.title[i], bold(th.text))
+        boxed(mut out, title, inner, bs)
+        if !rows.sub[i].is_empty() {
+            let sub = Doc.of("   ", Style {})
+            sub.put(rows.sub[i], fg(th.muted))
+            boxed(mut out, sub, inner, bs)
+        }
+    }
+    if d.state == "OPEN" {
+        rule_line(mut out, "├", "┤", inner, bs)
+        let action = Doc.of(if d.is_draft { "W" } else { "m" }, bold(th.add_bar))
+        action.put(if d.is_draft { " mark ready for review" } else { " merge pull request" }, fg(th.muted))
+        boxed(mut out, action, inner, bs)
+    }
+    rule_line(mut out, "╰", "╯", inner, bs)
+}
+
+const ITEM_COMMENT: u64 = 0
+const ITEM_REVIEW: u64 = 1
+const ITEM_THREAD: u64 = 2
+const ITEM_COMMIT: u64 = 3
+
+priv fn nanos(t: Option<std.time.Timestamp>) -> i64 {
+    let epoch: std.time.Timestamp = try {
+        std.time.parse_rfc3339("1970-01-01T00:00:00Z")?
+    } catch {
+        std.Malformed { .. } => return 0
+    }
+    if t is .Some(at) { std.time.between(epoch, at).ns } else { std.i64.MIN }
+}
+
+/// Lays the conversation out into `p`. Cards are `cw` wide behind a one-column margin.
+pub fn conversation_tab(mut p: Pane, d: sup.model.PrDetail, cw: u64, compact: bool, th: Theme) needs { std.sys.Clock } {
+    let out = Doc {}
+    if compact {
+        compact_sidebar(mut out, d, cw, th)
+        out.line()
+    }
+
+    // GitHub shows the description as the author's opening comment.
+    p.marks.push(out.len())
+    comment_card(mut out, d, sup.model.login(d.author).clone(), d.created_at, d.body, cw, true, th)
+
+    let at: Vec<i64> = []
+    let kind: Vec<u64> = []
+    let index: Vec<u64> = []
+    for i in 0..d.comments.nodes.len() {
+        at.push(nanos(d.comments.nodes[i].created_at))
+        kind.push(ITEM_COMMENT)
+        index.push(i)
+    }
+    for i in 0..d.reviews.nodes.len() {
+        let state: view str = d.reviews.nodes[i].state
+        // Empty COMMENTED reviews only wrap inline threads, which show on their own.
+        if state == "PENDING" || (state == "COMMENTED" && clean_body(d.reviews.nodes[i].body).is_empty()) { continue }
+        at.push(nanos(d.reviews.nodes[i].submitted_at))
+        kind.push(ITEM_REVIEW)
+        index.push(i)
+    }
+    for i in 0..d.review_threads.nodes.len() {
+        if d.review_threads.nodes[i].comments.nodes.is_empty() { continue }
+        at.push(nanos(d.review_threads.nodes[i].comments.nodes[0].created_at))
+        kind.push(ITEM_THREAD)
+        index.push(i)
+    }
+    for i in 0..d.all_commits.nodes.len() {
+        at.push(nanos(d.all_commits.nodes[i].commit.committed_date))
+        kind.push(ITEM_COMMIT)
+        index.push(i)
+    }
+    // Stable by time.
+    let order: Vec<u64> = []
+    for i in 0..at.len() {
+        order.push(i)
+        let k: u64 = i
+        while k > 0 && at[order[k - 1]] > at[i] {
+            order[k] = order[k - 1]
+            k -= 1
+        }
+        order[k] = i
+    }
+    let sorted: Vec<u64> = []
+    for i in order { sorted.push(index[i]) }
+
+    let connector: Style = fg(th.divider)
+    let i: u64 = 0
+    while i < order.len() {
+        line_of(mut out, " │", connector)
+        p.marks.push(out.len())
+        let k: u64 = kind[order[i]]
+        if k == ITEM_COMMENT {
+            let c: sup.model.Comment = d.comments.nodes[sorted[i]].clone()
+            comment_card(mut out, d, sup.model.login(c.author).clone(), c.created_at, c.body, cw, false, th)
+        } else if k == ITEM_REVIEW {
+            review_lines(mut out, d.reviews.nodes[sorted[i]], cw, th)
+        } else if k == ITEM_THREAD {
+            let j: u64 = sorted[i]
+            if d.review_threads.nodes[j].is_resolved {
+                // GitHub folds resolved conversations; the Files tab still shows them in full.
+                let line = Doc.of(" ", Style {})
+                line.put("✓", fg(idx(78)))
+                line.spaces(2)
+                line.put("Resolved conversation on ", fg(th.muted))
+                line.put(thread_location(d.review_threads.nodes[j]), path_style())
+                let n: u64 = d.review_threads.nodes[j].comments.nodes.len()
+                let s: str = if n == 1 { "" } else { "s" }
+                line.put(" · $n comment$s", fg(th.muted))
+                out.line()
+                out.join_ellipsis(line, 0, cw)
+            } else {
+                thread_card(mut out, d.review_threads.nodes[j], cw, th)
+            }
+        } else {
+            // Consecutive commits collapse into one "added N commits" event.
+            let to: u64 = i + 1
+            while to < order.len() && kind[order[to]] == ITEM_COMMIT { to += 1 }
+            commit_group(mut out, d, sorted, i, to, cw, th)
+            i = to
+            continue
+        }
+        i += 1
+    }
+    line_of(mut out, " │", connector)
+    p.marks.push(out.len())
+    merge_box(mut out, d, cw, th)
+    p.doc.extend(out, 1)
+}

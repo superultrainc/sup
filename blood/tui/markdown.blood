@@ -1,0 +1,948 @@
+/// GitHub markdown to styled lines, laid out as the baseline does over pkg/md's events.
+namespace sup.tui
+
+/// Quotes and lists nested deeper than this stop indenting, so hostile input stays cheap.
+const MAX_DEPTH: u64 = 16
+
+/// One grapheme cluster with its style; `\n` ends a line.
+@derive(Copy)
+struct Ch {
+    start: u32 = 0
+    len: u32 = 0
+    w: u32 = 0
+    st: Style = Style {}
+}
+
+const KIND_DOC: u8 = 0
+const KIND_QUOTE: u8 = 1
+const KIND_LIST: u8 = 2
+const KIND_ITEM: u8 = 3
+
+/// One open container block.
+struct Frame {
+    kind: u8 = 0
+    buf: Vec<Ch> = []
+    avail: u64 = 1
+    /// Block children so far; the second and later ones get a separating line.
+    blocks: u64 = 0
+    /// Next ordinal of an ordered list.
+    ordered: bool = false
+    number: u64 = 0
+    /// Buffer length before an item's bullet, so a checkbox can replace it.
+    bullet_at: u64 = 0
+    last_was_list: bool = false
+}
+
+struct Md {
+    /// Every cluster's bytes, which `Ch` indexes.
+    pool: str = ""
+    stack: Vec<Frame> = []
+    /// Containers opened past `MAX_DEPTH`, which have no frame of their own.
+    flattened: u64 = 0
+    /// Text of the open paragraph, heading or table cell.
+    inline: Vec<Ch> = []
+    in_inline: bool = false
+    styles: Vec<Style> = []
+    /// Open links: destination and where the label starts in the target buffer.
+    link_urls: Vec<str> = []
+    link_at: Vec<u64> = []
+    image_depth: u64 = 0
+    image_url: str = ""
+    image_alt: str = ""
+    /// Set by `<br>`, whose following space would otherwise indent the new line.
+    after_br: bool = false
+    /// Adjacent text events, joined so URLs and shortcodes are seen whole.
+    pending: str = ""
+    text: Style = Style {}
+    light: bool = false
+    theme: Theme = theme(false)
+}
+
+priv fn Md.pick(m: Md, dark: u32, light: u32) -> u32 {
+    idx(if m.light { light } else { dark })
+}
+
+priv fn newline() -> Ch { Ch { start: 0, len: 0, w: 0 } }
+priv fn is_newline(c: Ch) -> bool { c.len == 0 }
+
+priv fn Md.is_space(m: Md, c: Ch) -> bool {
+    c.len == 1 && m.pool.byte(c.start.to_u64()) == ' '
+}
+
+/// The only way text enters a buffer: control characters (decoded entities included) stop here.
+priv fn push_text(mut pool: str, mut buf: Vec<Ch>, s: str, st: Style) {
+    let n: u64 = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == '\n' {
+            buf.push(newline())
+            i += 1
+            continue
+        }
+        if b == '\t' {
+            for _ in 0..4 {
+                buf.push(Ch { start: pool.len().to_u32(), len: 1, w: 1, st })
+                pool.push(" ")
+            }
+            i += 1
+            continue
+        }
+        if b < 32 || b == 127 {
+            i += 1
+            continue
+        }
+        if b == 0xc2 && i + 1 < n && s.byte(i + 1) < 0xa0 {
+            i += 2
+            continue
+        }
+        let next: u64 = if b < 128 && (i + 1 >= n || s.byte(i + 1) < 128) { i + 1 } else { std.text.next_grapheme(s, i) }
+        let g: view str = s[i..next]
+        let at: u64 = pool.len()
+        pool.push(g)
+        buf.push(Ch { start: at.to_u32(), len: (next - i).to_u32(), w: cluster_width(g).to_u32(), st })
+        i = next
+    }
+}
+
+priv fn width_of(chs: Vec<Ch>, from: u64, to: u64) -> u64 {
+    let w: u64 = 0
+    for i in from..to { w += chs[i].w.to_u64() }
+    w
+}
+
+priv fn append_range(mut out: Vec<Ch>, from_buf: Vec<Ch>, from: u64, to: u64) {
+    for i in from..to { out.push(from_buf[i]) }
+}
+
+priv fn Md.ch_is(m: Md, c: Ch, set: str) -> bool {
+    c.len == 1 && set.contains(m.pool[c.start.to_u64()..c.start.to_u64() + 1])
+}
+
+/// Where each unbreakable part of a word wider than the line ends.
+priv fn Md.chunks(m: Md, buf: Vec<Ch>, from: u64, to: u64, limit: u64, mut ends: Vec<u64>) {
+    ends.clear()
+    if width_of(buf, from, to) <= limit {
+        ends.push(to)
+        return
+    }
+    let start: u64 = from
+    let w: u64 = 0
+    for i in from..to {
+        let cw: u64 = buf[i].w.to_u64()
+        if w + cw > limit && i > start {
+            ends.push(i)
+            start = i
+            w = 0
+        }
+        w += cw
+        if m.ch_is(buf[i], ",.;-+|") {
+            ends.push(i + 1)
+            start = i + 1
+            w = 0
+        }
+    }
+    if start < to { ends.push(to) }
+}
+
+/// Greedy word wrap. Words also break after `-`; ones wider than a line break after
+/// punctuation, then anywhere. Lines come back flat, with each line's end in `ends`.
+priv fn Md.wrap(m: Md, buf: Vec<Ch>, limit_in: u64, mut out: Vec<Ch>, mut ends: Vec<u64>) {
+    let limit: u64 = if limit_in > 0 { limit_in } else { 1 }
+    let n: u64 = buf.len()
+    let parts: Vec<u64> = []
+    let hard: u64 = 0
+    loop {
+        let end: u64 = hard
+        while end < n && !is_newline(buf[end]) { end += 1 }
+        let line_start: u64 = out.len()
+        let used: u64 = 0
+        let i: u64 = hard
+        while i < end {
+            let gap_from: u64 = i
+            while i < end && m.is_space(buf[i]) { i += 1 }
+            let gap_to: u64 = i
+            let start: u64 = i
+            while i < end && !m.is_space(buf[i]) {
+                i += 1
+                if m.ch_is(buf[i - 1], "-") { break }
+            }
+            // Padding inside a code chip stays with the chip when the line breaks beside it.
+            let tail: u64 = 0
+            while gap_from + tail < gap_to && buf[gap_from + tail].st.bg != NONE { tail += 1 }
+            let lead: u64 = 0
+            while gap_to > gap_from + tail + lead && buf[gap_to - 1 - lead].st.bg != NONE { lead += 1 }
+            let room: u64 = if limit > used { limit - used } else { 0 }
+            if start == i {
+                let fits: u64 = if tail < room { tail } else { room }
+                append_range(mut out, buf, gap_from, gap_from + fits)
+                break
+            }
+            m.chunks(buf, start, i, limit, mut parts)
+            let gap: u64 = gap_from
+            let at: u64 = start
+            for p in 0..parts.len() {
+                let to: u64 = parts[p]
+                let w: u64 = width_of(buf, at, to)
+                if out.len() > line_start && used + width_of(buf, gap, gap_to) + w > limit {
+                    let left: u64 = if limit > used { limit - used } else { 0 }
+                    let fits: u64 = if tail < left { tail } else { left }
+                    if fits > gap_to - gap { fits = gap_to - gap }
+                    append_range(mut out, buf, gap, gap + fits)
+                    ends.push(out.len())
+                    line_start = out.len()
+                    used = 0
+                    let pad: u64 = if limit > w { limit - w } else { 0 }
+                    if pad > lead { pad = lead }
+                    if pad > gap_to - gap { pad = gap_to - gap }
+                    gap = gap_to - pad
+                }
+                used += width_of(buf, gap, gap_to) + w
+                append_range(mut out, buf, gap, gap_to)
+                append_range(mut out, buf, at, to)
+                gap = gap_to
+                at = to
+            }
+        }
+        ends.push(out.len())
+        if end >= n { break }
+        hard = end + 1
+    }
+}
+
+priv fn line_from(ends: Vec<u64>, i: u64) -> u64 {
+    if i == 0 { 0 } else { ends[i - 1] }
+}
+
+priv fn Md.line_blank(m: Md, buf: Vec<Ch>, from: u64, to: u64) -> bool {
+    for i in from..to {
+        if !m.is_space(buf[i]) { return false }
+    }
+    true
+}
+
+priv fn Md.put(mut m: Md, s: str, st: Style) {
+    if m.in_inline {
+        push_text(mut m.pool, mut m.inline, s, st)
+    } else {
+        let top: u64 = m.stack.len() - 1
+        push_text(mut m.pool, mut m.stack[top].buf, s, st)
+    }
+}
+
+priv fn Md.target_len(m: Md) -> u64 {
+    if m.in_inline { m.inline.len() } else { m.stack[m.stack.len() - 1].buf.len() }
+}
+
+priv fn Md.style(m: Md) -> Style {
+    if m.styles.is_empty() { m.text } else { m.styles[m.styles.len() - 1] }
+}
+
+priv fn Md.top(m: Md) -> u64 { m.stack.len() - 1 }
+
+/// Counts a block child and returns how many came before it.
+priv fn Md.block(mut m: Md) -> u64 {
+    let t: u64 = m.top()
+    m.stack[t].blocks += 1
+    m.stack[t].last_was_list = false
+    m.stack[t].blocks - 1
+}
+
+priv fn Md.newline(mut m: Md) {
+    let t: u64 = m.top()
+    m.stack[t].buf.push(newline())
+}
+
+priv fn Md.open(mut m: Md, kind: u8, avail: u64) -> bool {
+    if m.stack.len() >= MAX_DEPTH {
+        m.flattened += 1
+        return false
+    }
+    m.stack.push(Frame { kind, avail: if avail > 0 { avail } else { 1 } })
+    true
+}
+
+/// Appends wrapped lines to the open frame with `prefix` before each.
+priv fn Md.append_lines(mut m: Md, lines: Vec<Ch>, ends: Vec<u64>, first: u64, last: u64, prefix: str, st: Style) {
+    let t: u64 = m.top()
+    for i in first..last {
+        push_text(mut m.pool, mut m.stack[t].buf, prefix, st)
+        append_range(mut m.stack[t].buf, lines, line_from(ends, i), ends[i])
+        m.stack[t].buf.push(newline())
+    }
+}
+
+/// Pops a quote or list into its parent with `prefix` before every line.
+priv fn Md.close(mut m: Md, prefix: str) {
+    if m.flattened > 0 {
+        m.flattened -= 1
+        return
+    }
+    if m.stack.len() < 2 { return }
+    let frame: Frame = try { m.stack.pop()? } catch { std.NotFound { .. } => return }
+    let lines: Vec<Ch> = []
+    let ends: Vec<u64> = []
+    m.wrap(frame.buf, frame.avail, mut lines, mut ends)
+    let first: u64 = 0
+    let last: u64 = ends.len()
+    if frame.kind == KIND_QUOTE {
+        while last > 0 && m.line_blank(lines, line_from(ends, last - 1), ends[last - 1]) { last -= 1 }
+        while first < last && m.line_blank(lines, line_from(ends, first), ends[first]) { first += 1 }
+    } else if last > 0 && line_from(ends, last - 1) == ends[last - 1] {
+        last -= 1
+    }
+    m.append_lines(lines, ends, first, last, prefix, m.text)
+}
+
+priv fn Md.flush_inline(mut m: Md) {
+    // A tight item's text goes straight into its frame, so there is nothing to flush.
+    if !m.in_inline { return }
+    m.in_inline = false
+    let t: u64 = m.top()
+    // A bullet already on this line counts toward the width.
+    let start: u64 = m.stack[t].buf.len()
+    while start > 0 && !is_newline(m.stack[t].buf[start - 1]) { start -= 1 }
+    let line: Vec<Ch> = []
+    append_range(mut line, m.stack[t].buf, start, m.stack[t].buf.len())
+    m.stack[t].buf.truncate(start)
+    append_range(mut line, m.inline, 0, m.inline.len())
+    m.inline.clear()
+    let lines: Vec<Ch> = []
+    let ends: Vec<u64> = []
+    m.wrap(line, m.stack[t].avail, mut lines, mut ends)
+    m.append_lines(lines, ends, 0, ends.len(), "", Style {})
+}
+
+priv fn Md.open_inline(mut m: Md) {
+    m.inline.clear()
+    m.in_inline = true
+}
+
+priv fn Md.url_style(m: Md) -> Style {
+    Style { fg: m.pick(30, 36), attr: UNDERLINE | (m.style().attr & BOLD) }
+}
+
+/// Appends ` url` after the link text, or nothing when the text already says it.
+priv fn Md.end_link(mut m: Md) {
+    if m.link_urls.is_empty() { return }
+    let last: u64 = m.link_urls.len() - 1
+    let url: str = m.link_urls[last].clone()
+    let at: u64 = m.link_at[last]
+    m.link_urls.truncate(last)
+    m.link_at.truncate(last)
+    if url.is_empty() || url.starts_with("#") { return }
+    let st: Style = m.url_style()
+    let label: str = ""
+    let n: u64 = m.target_len()
+    let t: u64 = m.top()
+    for i in at..n {
+        let c: Ch = if m.in_inline { m.inline[i] } else { m.stack[t].buf[i] }
+        label.push(m.pool[c.start.to_u64()..c.start.to_u64() + c.len.to_u64()])
+    }
+    let mail: str = "mailto:$label"
+    if label == url || url == mail {
+        for i in at..n {
+            if m.in_inline { m.inline[i].st = st } else { m.stack[t].buf[i].st = st }
+        }
+    } else {
+        m.put(" ", m.text)
+        m.put(url, st)
+    }
+}
+
+/// The next bare URL at or after `from`, with trailing punctuation left out, as GFM autolinks it.
+priv fn find_url(s: str, from: u64) -> Option<(u64, u64)> {
+    let n: u64 = s.len()
+    for start in from..n {
+        let b: u8 = s.byte(start)
+        if b != 'h' && b != 'w' { continue }
+        let rest: view str = s[start..n]
+        let prefix: u64 = if rest.starts_with("http://") { 7 } else if rest.starts_with("https://") { 8 } else if rest.starts_with("www.") { 4 } else { 0 }
+        if prefix == 0 { continue }
+        if start > from {
+            let p: u8 = s.byte(start - 1)
+            if !(p == ' ' || p == '\n' || p == '\t' || p == '*' || p == '_' || p == '~' || p == '(') { continue }
+        }
+        let end: u64 = start
+        while end < n {
+            let c: u8 = s.byte(end)
+            if c == ' ' || c == '\n' || c == '\t' || c == '<' { break }
+            end += 1
+        }
+        // A closing paren belongs to the URL only if the URL opened it.
+        let opens: u64 = 0
+        let closes: u64 = 0
+        for i in start..end {
+            if s.byte(i) == '(' { opens += 1 }
+            if s.byte(i) == ')' { closes += 1 }
+        }
+        let unopened: u64 = if closes > opens { closes - opens } else { 0 }
+        while end > start {
+            let c: u8 = s.byte(end - 1)
+            if c == ')' && unopened > 0 {
+                unopened -= 1
+            } else if !(c == '?' || c == '!' || c == '.' || c == ',' || c == ':' || c == ';' || c == '*' || c == '_' || c == '~' || c == '\'' || c == '"') {
+                break
+            }
+            end -= 1
+        }
+        if end > start + prefix { return .Some((start, end)) }
+    }
+    .None
+}
+
+/// Replaces known `:shortcode:`s; unknown ones stay as written.
+pub fn emojify(s: str) -> str {
+    if !s.contains(":") { return s.clone() }
+    let out: str = ""
+    let n: u64 = s.len()
+    let done: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        if s.byte(i) != ':' {
+            i += 1
+            continue
+        }
+        let j: u64 = i + 1
+        while j < n && s.byte(j) != ':' && s.byte(j) != ' ' && j - i < 40 { j += 1 }
+        if j < n && s.byte(j) == ':' && j > i + 1 {
+            let name: str = s[i + 1..j].clone()
+            let key: str = ";$name "
+            let at: u64 = EMOJI.find(key) ?? EMOJI.len()
+            if at < EMOJI.len() {
+                let from: u64 = at + key.len()
+                let to: u64 = from
+                while EMOJI.byte(to) != ';' { to += 1 }
+                out.push(s[done..i])
+                out.push(EMOJI[from..to])
+                done = j + 1
+                i = j + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(s[done..n])
+    out
+}
+
+priv fn Md.flush_text(mut m: Md) {
+    if m.pending.is_empty() { return }
+    let all: str = m.pending.clone()
+    m.pending.clear()
+    let t: str = all.clone()
+    if m.after_br {
+        m.after_br = false
+        let at: u64 = sup.text.start_of_text(all)
+        t = all[at..all.len()].clone()
+    }
+    let a: Style = m.style()
+    if !m.link_urls.is_empty() {
+        // Autolinks must keep their text as written to be recognized as such.
+        if m.link_urls[m.link_urls.len() - 1] == t {
+            m.put(t, a)
+        } else {
+            m.put(emojify(t), a)
+        }
+        return
+    }
+    let from: u64 = 0
+    while find_url(t, from) is .Some((start, end)) {
+        m.put(emojify(t[from..start].clone()), a)
+        m.put(t[start..end].clone(), m.url_style())
+        from = end
+    }
+    m.put(emojify(t[from..t.len()].clone()), a)
+}
+
+priv fn Md.pop_style(mut m: Md) {
+    let n: u64 = m.styles.len()
+    if n > 0 { m.styles.truncate(n - 1) }
+}
+
+priv fn Md.push_style(mut m: Md, add: u32) {
+    let s: Style = m.style()
+    s.attr = s.attr | add
+    m.styles.push(s)
+}
+
+priv fn Md.span(mut m: Md, ev: md.Inline) {
+    if ev is .Text { text } {
+        let s: str = utf8(text)
+        if m.image_depth > 0 { m.image_alt.push(s) } else { m.pending.push(s) }
+        return
+    }
+    m.flush_text()
+    match ev {
+        .Text { .. } => {},
+        .Code { text } => {
+            let s: str = utf8(text)
+            if m.image_depth > 0 {
+                m.image_alt.push(s)
+            } else {
+                let chip: Style = Style { fg: m.theme.text, bg: m.theme.chip_bg, attr: m.style().attr }
+                m.put(" $s ", chip)
+            }
+        },
+        .Html { text } => {
+            let tag: str = utf8(text).lower()
+            if tag.starts_with("<br") && tag.len() > 3 && (tag.byte(3) == '>' || tag.byte(3) == '/' || tag.byte(3) == ' ') {
+                m.put("\n", m.style())
+                m.after_br = true
+            }
+        },
+        .Autolink { text, .. } => m.put(utf8(text), m.url_style()),
+        .Open { tag } => {
+            if tag is .Em { m.push_style(ITALIC) } else if tag is .Strong { m.push_style(BOLD) } else { m.push_style(STRIKE) }
+        },
+        .Close { .. } => m.pop_style(),
+        .Link { dest, .. } => {
+            m.link_urls.push(utf8(dest))
+            m.link_at.push(m.target_len())
+            let s: Style = m.style()
+            s.fg = m.pick(35, 29)
+            s.attr = s.attr | BOLD
+            m.styles.push(s)
+        },
+        .EndLink => {
+            m.pop_style()
+            m.end_link()
+        },
+        .Image { dest, .. } => {
+            if m.image_depth == 0 {
+                m.image_url = utf8(dest)
+                m.image_alt.clear()
+            }
+            m.image_depth += 1
+        },
+        .EndImage => {
+            if m.image_depth > 0 { m.image_depth -= 1 }
+            if m.image_depth == 0 {
+                let base: Style = m.style()
+                if !m.image_alt.is_empty() {
+                    let a: Style = base
+                    a.fg = idx(243)
+                    let alt: str = m.image_alt.clone()
+                    m.put("Image: $alt →", a)
+                }
+                if !m.image_url.is_empty() {
+                    m.put(" ", m.text)
+                    let a: Style = base
+                    a.fg = m.pick(212, 205)
+                    a.attr = a.attr | UNDERLINE
+                    let url: str = m.image_url.clone()
+                    m.put(url, a)
+                }
+            }
+        },
+        .Break { kind } => {
+            // List items keep the author's line breaks, as glamour does.
+            let keep: bool = !m.in_inline && m.stack[m.top()].kind == KIND_ITEM
+            m.put(if kind is .Hard || keep { "\n" } else { " " }, m.style())
+        },
+    }
+}
+
+priv fn utf8(b: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(b.len)
+    out.push_bytes(b)
+    out.to_str() ?? ""
+}
+
+priv fn Md.spans(mut m: Md, mut sc: md.Inlines, bytes: [u8]) {
+    sc.parse(bytes) { ev => m.span(ev) }
+    m.flush_text()
+}
+
+/// Code wraps at spaces but keeps its own indentation and spacing.
+priv fn Md.hard_wrap(mut m: Md, line: Vec<Ch>, limit: u64, plain: Style) {
+    let t: u64 = m.top()
+    let from: u64 = 0
+    let n: u64 = line.len()
+    let emitted: bool = false
+    while width_of(line, from, n) > limit {
+        let w: u64 = 0
+        let fit: u64 = 0
+        for i in from..n {
+            w += line[i].w.to_u64()
+            if w > limit { break }
+            fit += 1
+        }
+        if fit == 0 { fit = 1 }
+        let cut: u64 = from + fit
+        let skip: u64 = 0
+        let i: u64 = if from + fit + 1 < n { from + fit + 1 } else { n }
+        while i > from {
+            i -= 1
+            if m.is_space(line[i]) {
+                if !m.line_blank(line, from, i) {
+                    cut = i
+                    skip = 1
+                }
+                break
+            }
+        }
+        push_text(mut m.pool, mut m.stack[t].buf, "  ", plain)
+        append_range(mut m.stack[t].buf, line, from, cut)
+        m.stack[t].buf.push(newline())
+        emitted = true
+        from = if cut + skip < n { cut + skip } else { n }
+    }
+    if from < n || !emitted {
+        push_text(mut m.pool, mut m.stack[t].buf, "  ", plain)
+        append_range(mut m.stack[t].buf, line, from, n)
+        m.stack[t].buf.push(newline())
+    }
+}
+
+priv fn Md.code_block(mut m: Md, lang: str, code: str) {
+    let plain: Style = fg(rgb(if m.light { 0x2a2a2a } else { 0xc4c4c4 }))
+    m.newline()
+    let t: u64 = m.top()
+    let avail: u64 = m.stack[t].avail
+    let limit: u64 = if avail > 3 { avail - 2 } else { 1 }
+    let body: str = if code.ends_with("\n") { code[0..code.len() - 1].clone() } else { code.clone() }
+    let language: sup.highlight.Lang = sup.highlight.Lang.from_path("x.$lang")
+    let pal: sup.highlight.Palette = code_palette(m.light)
+    for raw in body.split("\n") {
+        let text: str = raw.replace("\t", "    ")
+        let buf: Vec<Ch> = []
+        let at: u64 = 0
+        let spans = sup.highlight.highlight_line(text, language, pal)
+        for s in spans {
+            let start: u64 = s.start.to_u64()
+            let end: u64 = s.end.to_u64()
+            if start < at || end > text.len() || end < start { continue }
+            push_text(mut m.pool, mut buf, text[at..start].clone(), plain)
+            let c: [u8; 4] = s.rgba
+            let color: u32 = c[0].to_u32() * 65536 + c[1].to_u32() * 256 + c[2].to_u32()
+            let st: Style = fg(rgb(color))
+            if s.bold() { st.attr = st.attr | BOLD }
+            if s.italic() { st.attr = st.attr | ITALIC }
+            push_text(mut m.pool, mut buf, text[start..end].clone(), st)
+            at = end
+        }
+        push_text(mut m.pool, mut buf, text[at..text.len()].clone(), plain)
+        // Unlike glamour, continuation lines keep the block's indent.
+        m.hard_wrap(buf, limit, plain)
+    }
+}
+
+/// Cuts a cell to `w` cells, ending in an ellipsis when shortened.
+priv fn Md.clip_cell(mut m: Md, cell: Vec<Ch>, w: u64, mut out: Vec<Ch>) {
+    if width_of(cell, 0, cell.len()) <= w {
+        append_range(mut out, cell, 0, cell.len())
+        return
+    }
+    let used: u64 = 0
+    for c in cell {
+        if used + c.w.to_u64() + 1 > w { break }
+        used += c.w.to_u64()
+        out.push(c)
+    }
+    if w > 0 {
+        let st: Style = if cell.is_empty() { Style {} } else { cell[0].st }
+        push_text(mut m.pool, mut out, "…", st)
+    }
+}
+
+/// Column widths the way lipgloss sizes them: spread spare room evenly, shrink the padded
+/// columns first. `cells[row][col]` widths come in `sizes`, header first.
+priv fn column_widths(sizes: Vec<u64>, rows: u64, cols: u64, width: u64) -> Vec<u64> {
+    let widths: Vec<u64> = []
+    for i in 0..cols {
+        let w: u64 = 0
+        for r in 0..rows {
+            if sizes[r * cols + i] > w { w = sizes[r * cols + i] }
+        }
+        widths.push(w)
+    }
+    // Separators between columns take one cell each.
+    let room: u64 = if width + 1 > cols { width + 1 - cols } else { 0 }
+    let total: u64 = 0
+    for w in widths { total += w }
+    if total < room {
+        for k in 0..room - total { widths[k % cols] += 1 }
+        return widths
+    }
+    let spare: Vec<u64> = []
+    for i in 0..cols {
+        let ws: Vec<u64> = []
+        for r in 1..rows {
+            let v: u64 = sizes[r * cols + i] + 1
+            ws.push(v)
+            let k: u64 = ws.len() - 1
+            while k > 0 && ws[k - 1] > v {
+                ws[k] = ws[k - 1]
+                k -= 1
+            }
+            ws[k] = v
+        }
+        let n: u64 = ws.len()
+        let median: u64 = if n == 0 { 0 } else if n % 2 == 0 { (ws[n / 2 - 1] + ws[n / 2]) / 2 } else { ws[n / 2] }
+        spare.push(if widths[i] > median { widths[i] - median } else { 0 })
+    }
+    while total > room {
+        let i: u64 = largest(spare)
+        if spare[i] == 0 { break }
+        let shrink: u64 = if spare[i] < total - room { spare[i] } else { total - room }
+        widths[i] -= shrink
+        total -= shrink
+        spare[i] = 0
+    }
+    while total > room {
+        let i: u64 = largest(widths)
+        if widths[i] == 0 { break }
+        widths[i] -= 1
+        total -= 1
+    }
+    widths
+}
+
+/// The first index of the largest value.
+priv fn largest(v: Vec<u64>) -> u64 {
+    let best: u64 = 0
+    for i in 1..v.len() {
+        if v[i] > v[best] { best = i }
+    }
+    best
+}
+
+priv fn Md.table_cell(mut m: Md, mut sc: md.Inlines, cell: [u8], mut cells: Vec<Ch>, mut ends: Vec<u64>) {
+    m.open_inline()
+    sc.parse_cell(cell) { ev => m.span(ev) }
+    m.flush_text()
+    m.in_inline = false
+    append_range(mut cells, m.inline, 0, m.inline.len())
+    m.inline.clear()
+    ends.push(cells.len())
+}
+
+priv fn Md.table_row(mut m: Md, cells: Vec<Ch>, ends: Vec<u64>, row: u64, widths: Vec<u64>, aligns: Vec<u8>) {
+    let t: u64 = m.top()
+    let cols: u64 = widths.len()
+    for i in 0..cols {
+        if i > 0 { push_text(mut m.pool, mut m.stack[t].buf, "│", m.text) }
+        let k: u64 = row * cols + i
+        let cell: Vec<Ch> = []
+        append_range(mut cell, cells, line_from(ends, k), ends[k])
+        let cut: Vec<Ch> = []
+        m.clip_cell(cell, widths[i], mut cut)
+        if row == 0 {
+            for j in 0..cut.len() { cut[j].st.attr = cut[j].st.attr | BOLD }
+        }
+        let used: u64 = width_of(cut, 0, cut.len())
+        let spare: u64 = if widths[i] > used { widths[i] - used } else { 0 }
+        let left: u64 = if aligns[i] == 2 { spare } else if aligns[i] == 1 { spare / 2 } else { 0 }
+        for _ in 0..left { push_text(mut m.pool, mut m.stack[t].buf, " ", m.text) }
+        append_range(mut m.stack[t].buf, cut, 0, cut.len())
+        for _ in 0..spare - left { push_text(mut m.pool, mut m.stack[t].buf, " ", m.text) }
+    }
+    m.stack[t].buf.push(newline())
+}
+
+priv fn Md.table(mut m: Md, mut sc: md.Inlines, body: [u8], body_at: u64, heads: [md.TableColumn]) {
+    let t: u64 = m.top()
+    let avail: u64 = m.stack[t].avail
+    // Columns past the width can't show, and sizing thousands of them is quadratic.
+    let cols: u64 = if heads.len < avail { heads.len } else { avail }
+    if cols == 0 { return }
+    let cells: Vec<Ch> = []
+    let ends: Vec<u64> = []
+    let aligns: Vec<u8> = []
+    for i in 0..cols {
+        let a: md.Align = heads[i].align
+        aligns.push(if a is .Center { 1 } else if a is .Right { 2 } else { 0 })
+        m.table_cell(mut sc, body[heads[i].cell.start..heads[i].cell.end], mut cells, mut ends)
+    }
+    let rows: u64 = 1
+    let at: u64 = body_at
+    let spans: Vec<md.Span> = []
+    while at < body.len {
+        let stop: u64 = at
+        while stop < body.len && body[stop] != '\n' { stop += 1 }
+        let row: [u8] = body[at..stop]
+        md.split_table_row(row, mut spans)
+        for i in 0..cols {
+            let cell: [u8] = if i < spans.len() { row[spans[i].start..spans[i].end] } else { row[0..0] }
+            m.table_cell(mut sc, cell, mut cells, mut ends)
+        }
+        rows += 1
+        at = stop + 1
+    }
+    let sizes: Vec<u64> = []
+    for k in 0..ends.len() { sizes.push(width_of(cells, line_from(ends, k), ends[k])) }
+    let widths: Vec<u64> = column_widths(sizes, rows, cols, avail)
+    m.newline()
+    m.table_row(cells, ends, 0, widths, aligns)
+    for i in 0..cols {
+        if i > 0 { push_text(mut m.pool, mut m.stack[t].buf, "┼", m.text) }
+        for _ in 0..widths[i] { push_text(mut m.pool, mut m.stack[t].buf, "─", m.text) }
+    }
+    m.stack[t].buf.push(newline())
+    for r in 1..rows { m.table_row(cells, ends, r, widths, aligns) }
+}
+
+priv fn Md.start_item(mut m: Md, kind: md.ListKind, position: md.ItemPosition, task: md.TaskState) {
+    if position is .First { .. } {
+        m.block()
+        let t: u64 = m.top()
+        m.stack[t].last_was_list = true
+        m.newline()
+        let nested: bool = false
+        for f in m.stack {
+            if f.kind == KIND_LIST { nested = true }
+        }
+        let avail: u64 = m.stack[m.top()].avail
+        let indent: u64 = if nested { 2 } else { 0 }
+        if m.open(KIND_LIST, if avail > indent { avail - indent } else { 0 }) {
+            let top: u64 = m.top()
+            if kind is .Ordered { start } {
+                m.stack[top].ordered = true
+                m.stack[top].number = start
+            }
+        }
+    }
+    if m.flattened > 0 {
+        m.flattened += 1
+        m.newline()
+        return
+    }
+    let l: u64 = m.top()
+    // Set by the previous item: a nested list already ended its own line.
+    if m.stack[l].blocks > 0 && !m.stack[l].last_was_list { m.newline() }
+    m.stack[l].blocks += 1
+    let bullet: str = "• "
+    if m.stack[l].ordered {
+        let n: u64 = m.stack[l].number
+        bullet = "$n. "
+        m.stack[l].number += 1
+    }
+    let avail: u64 = m.stack[l].avail
+    if m.open(KIND_ITEM, avail) {
+        let t: u64 = m.top()
+        m.stack[t].bullet_at = m.stack[t].buf.len()
+        if task is .Checked { bullet = "[✓] " } else if task is .Unchecked { bullet = "[ ] " }
+        push_text(mut m.pool, mut m.stack[t].buf, bullet, m.text)
+    }
+}
+
+priv fn Md.end_item(mut m: Md) {
+    if m.flattened > 0 {
+        m.flattened -= 1
+    } else if m.stack.len() > 1 {
+        let item: Frame = try { m.stack.pop()? } catch { std.NotFound { .. } => return }
+        let l: u64 = m.top()
+        m.stack[l].last_was_list = item.last_was_list
+        append_range(mut m.stack[l].buf, item.buf, 0, item.buf.len())
+    }
+}
+
+priv fn Md.event(mut m: Md, ev: md.Block, s: [u8], heads: [md.TableColumn], mut sc: md.Inlines) {
+    match ev {
+        .Quote { count } => {
+            for _ in 0..count {
+                m.block()
+                m.newline()
+                let avail: u64 = m.stack[m.top()].avail
+                m.open(KIND_QUOTE, if avail > 2 { avail - 2 } else { 0 })
+            }
+        },
+        .EndQuote { count } => {
+            for _ in 0..count { m.close("│ ") }
+        },
+        .Item { kind, position, task } => m.start_item(kind, position, task),
+        .EndItem => m.end_item(),
+        .EndList { count, .. } => {
+            // A list's last item has no `EndItem` of its own: `EndList` closes both.
+            for _ in 0..count {
+                m.end_item()
+                let lists: u64 = 0
+                for f in m.stack {
+                    if f.kind == KIND_LIST { lists += 1 }
+                }
+                m.close(if lists > 1 { "  " } else { "" })
+                let t: u64 = m.top()
+                m.stack[t].last_was_list = true
+            }
+        },
+        .Para { text, .. } => {
+            if m.stack[m.top()].kind == KIND_ITEM {
+                // Glamour glues an item's paragraphs together; start each on its own line.
+                if m.block() > 0 {
+                    let t: u64 = m.top()
+                    let n: u64 = m.stack[t].buf.len()
+                    if n == 0 || !is_newline(m.stack[t].buf[n - 1]) { m.newline() }
+                }
+            } else {
+                if m.block() > 0 { m.newline() }
+                m.open_inline()
+            }
+            m.spans(mut sc, s[text.start..text.end])
+            m.flush_inline()
+        },
+        .Heading { text, .. } => {
+            if m.block() > 0 { m.newline() }
+            m.open_inline()
+            m.styles.push(bold(m.theme.text))
+            m.spans(mut sc, s[text.start..text.end])
+            m.pop_style()
+            m.flush_inline()
+        },
+        .Rule => {
+            m.block()
+            let t: u64 = m.top()
+            push_text(mut m.pool, mut m.stack[t].buf, "\n--------\n", fg(m.pick(240, 249)))
+        },
+        .Code { info, text } => {
+            let raw: str = utf8(s[info.start..info.end])
+            let at: u64 = sup.text.start_of_text(raw)
+            let end: u64 = at
+            while end < raw.len() && raw.byte(end) != ' ' && raw.byte(end) != ',' && raw.byte(end) != '{' { end += 1 }
+            let lang: str = raw[at..end].lower()
+            m.block()
+            m.code_block(lang, utf8(s[text.start..text.end]))
+        },
+        .Raw { .. } => { let _ = m.block() },
+        .Table { text, layout } => {
+            m.block()
+            m.table(mut sc, s[text.start..text.end], layout.body, heads[layout.start..layout.end])
+        },
+    }
+}
+
+/// Appends `body`, at most `width` cells wide, to `out` as new lines.
+pub fn markdown(mut out: Doc, body: str, width: u64, th: Theme) {
+    let clean: str = clean_body(body)
+    if clean.is_empty() || width == 0 { return }
+    let m = Md { light: th.light, theme: th }
+    m.text = fg(m.pick(252, 234))
+    m.styles.push(m.text)
+    m.stack.push(Frame { kind: KIND_DOC, avail: width })
+    md.parse_events(clean, md.Flavor.Gfm) { batch, inlines =>
+        for ev in batch.events {
+            m.event(ev, batch.text, batch.columns, mut inlines)
+        }
+    }
+    let lines: Vec<Ch> = []
+    let ends: Vec<u64> = []
+    m.wrap(m.stack[0].buf, width, mut lines, mut ends)
+    let first: u64 = 0
+    let last: u64 = ends.len()
+    while last > 0 && m.line_blank(lines, line_from(ends, last - 1), ends[last - 1]) { last -= 1 }
+    while first < last && m.line_blank(lines, line_from(ends, first), ends[first]) { first += 1 }
+    for i in first..last {
+        out.line()
+        let from: u64 = line_from(ends, i)
+        let to: u64 = ends[i]
+        while to > from && m.is_space(lines[to - 1]) && lines[to - 1].st.bg == NONE { to -= 1 }
+        // Deep nesting or a double-width character can still overrun a very narrow width.
+        let used: u64 = 0
+        for k in from..to {
+            let c: Ch = lines[k]
+            if used + c.w.to_u64() > width { break }
+            used += c.w.to_u64()
+            out.put(m.pool[c.start.to_u64()..c.start.to_u64() + c.len.to_u64()], c.st)
+        }
+    }
+}

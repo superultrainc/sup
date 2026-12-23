@@ -218,3 +218,26 @@ pub fn Doc.card(mut d: Doc, left: Doc, right: Doc, body: Doc, w: u64, border: u3
     d.repeat("─", inner, bs)
     d.put("╯", bs)
 }
+
+/// Appends line `i` of `o`, ending in an ellipsis when it is wider than `max` cells.
+pub fn Doc.join_ellipsis(mut d: Doc, o: Doc, i: u64, max: u64) {
+    if o.width_at(i) <= max {
+        d.join(o, i)
+        return
+    }
+    if max == 0 { return }
+    let left: u64 = max - 1
+    for r in o.first_run(i)..o.last_run(i) {
+        let s: view str = o.run_text(r)
+        let w: u64 = width(s)
+        if w <= left {
+            d.put(s, o.runs[r].st)
+            left -= w
+        } else {
+            let head: str = clip(s, left)
+            d.put(head, o.runs[r].st)
+            d.put("…", o.runs[r].st)
+            break
+        }
+    }
+}

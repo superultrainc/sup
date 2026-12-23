@@ -43,21 +43,40 @@ pub struct DetailView {
     pub sidebar: Doc = Doc {}
     pub width: u64 = 0
     pub search: Search = Search {}
+    pub patch: str = ""
+    pub diff: Vec<sup.diff.DiffFile> = []
+    pub diffed: bool = false
+    /// 0 auto, 1 split, 2 unified.
+    pub layout: u64 = 0
+    pub wrap: bool = true
+    /// Files whose collapsed state was toggled, and to what.
+    pub toggled: Vec<str> = []
+    pub collapsed: Vec<bool> = []
+    /// Where n and N jump to in the files tab.
+    pub thread_marks: Vec<u64> = []
+    /// The files tab's left column, and the file each row stands for.
+    pub tree: Doc = Doc {}
+    pub tree_rows: Vec<u64> = []
+    tree_key: u64 = 0
 }
 
-pub fn DetailView.new(move pr: sup.model.PR, move detail: sup.model.PrDetail) -> DetailView {
+pub fn DetailView.new(move pr: sup.model.PR, move detail: sup.model.PrDetail, patch: str) -> DetailView {
     let panes: Vec<Pane> = []
     for _ in 0..4 { panes.push(Pane {}) }
-    DetailView { open: true, pr, detail, panes }
+    DetailView { open: true, pr, detail, panes, patch: patch.clone() }
 }
 
 pub fn DetailView.sidebar_width(v: DetailView) -> u64 {
     if v.width >= 120 { SIDEBAR_WIDTH } else { 0 }
 }
 
+pub fn DetailView.tree_width(v: DetailView) -> u64 {
+    if v.width >= 150 && v.diff.len() > 1 { TREE_WIDTH } else { 0 }
+}
+
 /// Width of a tab's scrolling column, after any side column.
 pub fn DetailView.main_width(v: DetailView, tab: u64) -> u64 {
-    let side: u64 = if tab == TAB_CONVERSATION { v.sidebar_width() } else { 0 }
+    let side: u64 = if tab == TAB_CONVERSATION { v.sidebar_width() } else if tab == TAB_FILES { v.tree_width() } else { 0 }
     if side > 0 { v.width - side - 1 } else { v.width }
 }
 
@@ -75,6 +94,9 @@ pub fn DetailView.text_end(v: DetailView, term_height: u64) -> u64 {
 
 pub fn DetailView.clamp_scroll(mut v: DetailView, term_height: u64) {
     let max: u64 = v.text_end(term_height)
+    // Lets the last files reach the top, so jumping to them highlights them in the tree.
+    let n: u64 = v.panes[v.tab].marks.len()
+    if v.tab == TAB_FILES && n > 0 && v.panes[v.tab].marks[n - 1] > max { max = v.panes[v.tab].marks[n - 1] }
     if v.panes[v.tab].scroll > max { v.panes[v.tab].scroll = max }
 }
 
@@ -112,14 +134,71 @@ pub fn DetailView.ensure(mut v: DetailView, th: Theme) needs { std.sys.Clock } {
     if !v.panes[t].dirty { return }
     let scroll: u64 = v.panes[t].scroll
     let p = Pane { scroll, dirty: false }
+    if t == TAB_FILES && !v.diffed {
+        v.diff = sup.diff.parse_unified_diff(v.patch)
+        sup.highlight.highlight_files(mut v.diff, code_palette(th.light))
+        v.diffed = true
+    }
     let w: u64 = v.main_width(t) - 2
-    if t == TAB_COMMITS {
+    if t == TAB_CONVERSATION {
+        let side: u64 = v.sidebar_width()
+        if side > 0 { build_sidebar(mut v.sidebar, v.detail, side, th) } else { v.sidebar.clear() }
+        conversation_tab(mut p, v.detail, w, side == 0, th)
+    } else if t == TAB_FILES {
+        let at: u64 = v.current_file()
+        let split: bool = v.layout == 1 || (v.layout == 0 && w + 2 >= 150)
+        render_diff(mut p, mut v.thread_marks, v.diff, v.detail, w, split, v.wrap, v.tree_width() == 0, v.toggled, v.collapsed, th)
+        // Stay on the same file when the layout changes under it.
+        if at < v.panes[t].marks.len() && at < p.marks.len() { p.scroll = p.marks[at] }
+        v.tree_key = 0
+    } else if t == TAB_COMMITS {
         commits_tab(mut p, v.detail, w, th)
     } else if t == TAB_CHECKS {
         checks_tab(mut p, v.detail, w, th)
     }
     v.panes[t] = p
     v.refresh_search()
+}
+
+/// The file at the top of the files pane, or the file count when above them all.
+pub fn DetailView.current_file(v: DetailView) -> u64 {
+    let at: u64 = v.panes[TAB_FILES].scroll + 1
+    let found: u64 = v.diff.len()
+    for i in 0..v.panes[TAB_FILES].marks.len() {
+        if v.panes[TAB_FILES].marks[i] <= at { found = i }
+    }
+    found
+}
+
+/// Rebuilds the file tree when the current file or the height changed.
+pub fn DetailView.sync(mut v: DetailView, term_height: u64, th: Theme) {
+    if !v.open || v.tab != TAB_FILES || v.tree_width() == 0 { return }
+    let current: u64 = v.current_file()
+    let height: u64 = v.body_height(term_height)
+    let key: u64 = 1 + current * 100_000 + height
+    if key == v.tree_key { return }
+    v.tree_key = key
+    file_tree(mut v.tree, mut v.tree_rows, v.diff, current, v.detail, v.tree_width(), height, th)
+}
+
+priv fn DetailView.toggle_collapsed(mut v: DetailView) {
+    let i: u64 = v.current_file()
+    if i >= v.diff.len() { return }
+    let now: bool = is_collapsed(v.toggled, v.collapsed, v.diff[i])
+    let path: str = v.diff[i].path().to_owned()
+    for k in 0..v.toggled.len() {
+        if v.toggled[k] == path {
+            v.collapsed[k] = !now
+            return
+        }
+    }
+    v.toggled.push(path)
+    v.collapsed.push(!now)
+}
+
+priv fn DetailView.redo_files(mut v: DetailView, th: Theme) needs { std.sys.Clock } {
+    v.panes[TAB_FILES].dirty = true
+    v.ensure(th)
 }
 
 // --- search ---
@@ -396,6 +475,21 @@ pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64
         v.scroll_by(true, page, height)
     } else if name == "ctrl+b" || name == "pgup" {
         v.scroll_by(false, page, height)
+    } else if (name == "n" || name == "N") && v.tab == TAB_FILES && !v.search.on {
+        let marks: Vec<u64> = std.mem.replace(mut v.panes[TAB_FILES].marks, [])
+        v.panes[TAB_FILES].marks = std.mem.replace(mut v.thread_marks, [])
+        v.jump(name == "n")
+        v.thread_marks = std.mem.replace(mut v.panes[TAB_FILES].marks, [])
+        v.panes[TAB_FILES].marks = std.mem.replace(mut marks, [])
+    } else if name == "s" && v.tab == TAB_FILES {
+        v.layout = (v.layout + 1) % 3
+        v.redo_files(th)
+    } else if name == "w" && v.tab == TAB_FILES {
+        v.wrap = !v.wrap
+        v.redo_files(th)
+    } else if name == "x" && v.tab == TAB_FILES {
+        v.toggle_collapsed()
+        v.redo_files(th)
     } else if name == "g" || name == "home" {
         v.panes[v.tab].scroll = 0
     } else if name == "G" || name == "end" {
@@ -410,6 +504,7 @@ pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64
     } else {
         return false
     }
+    if v.open { v.clamp_scroll(height) }
     true
 }
 
@@ -423,15 +518,18 @@ pub fn DetailView.draw(v: DetailView, mut c: Canvas, screen: u64, height: u64, s
     let t: u64 = v.tab
     let scroll: u64 = v.panes[t].scroll
     let side: u64 = if t == TAB_CONVERSATION { v.sidebar_width() } else { 0 }
+    let tree: u64 = if t == TAB_FILES { v.tree_width() } else { 0 }
+    let left: u64 = if tree > 0 { tree + 1 } else { 0 }
     let end: u64 = if side > 0 { v.main_width(t) } else { screen }
     for i in 0..body {
-        v.panes[t].doc.draw(scroll + i, mut c, 0, top + i, end)
+        v.panes[t].doc.draw(scroll + i, mut c, left, top + i, end)
         if side > 0 { v.sidebar.draw(i, mut c, end + 1, top + i, screen) }
+        if tree > 0 { v.tree.draw(i, mut c, 0, top + i, tree) }
     }
     if v.search.current is .Some(m) && m < v.search.matches.len() {
         let line: u64 = v.search.matches[m]
         if line >= scroll && line - scroll < body {
-            let _ = c.put(0, top + line - scroll, end, "▶", bold(th.accent))
+            let _ = c.put(left, top + line - scroll, end, "▶", bold(th.accent))
         }
     }
     let y: u64 = top + body

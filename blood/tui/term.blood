@@ -284,7 +284,10 @@ pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Env, terminal.Host
                 app.width = cols.to_u64()
                 app.height = rows.to_u64()
                 canvas.resize(app.width, app.height)
-                if app.detail.open { app.detail.rebuild(app.width, app.th) }
+                if app.detail.open {
+                    app.detail.rebuild(app.width, app.th)
+                    app.detail.sync(app.height, app.th)
+                }
             } else {
                 apply_event(mut app, ev, rx.view_of())
             }

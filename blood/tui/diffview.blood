@@ -1,0 +1,570 @@
+/// The Files tab: diffs as cards with highlighted code and review threads.
+namespace sup.tui
+
+const COLLAPSE_LINES: u64 = 1500
+
+struct DiffOut {
+    pub width: u64 = 0
+    pub split: bool = false
+    pub wrap: bool = true
+    pub doc: Doc = Doc {}
+    pub file_marks: Vec<u64> = []
+    pub thread_marks: Vec<u64> = []
+    pub th: Theme = theme(false)
+}
+
+pub fn is_collapsed(overrides: Vec<str>, flipped: Vec<bool>, f: sup.diff.DiffFile) -> bool {
+    for i in 0..overrides.len() {
+        if overrides[i] == f.path() { return flipped[i] }
+    }
+    f.is_generated() || f.line_count() > COLLAPSE_LINES
+}
+
+priv fn num_width(f: sup.diff.DiffFile) -> u64 {
+    let max: u64 = 0
+    for h in f.hunks {
+        let a: u64 = h.old_start + h.old_count
+        let b: u64 = h.new_start + h.new_count
+        if a > max { max = a }
+        if b > max { max = b }
+    }
+    let s: str = "$max"
+    if s.len() > 3 { s.len() } else { 3 }
+}
+
+priv fn status_color(f: sup.diff.DiffFile, th: Theme) -> u32 {
+    if f.status == "added" { th.add_bar }
+    else if f.status == "deleted" { th.del_bar }
+    else if f.status == "renamed" { th.branch_fg }
+    else { th.thread_border }
+}
+
+/// Background, changed-word background, gutter bar and line number colors.
+@derive(Copy)
+priv struct LineColors {
+    bg: u32 = 0
+    emph: u32 = 0
+    bar: u32 = 0
+    num: u32 = 0
+}
+
+priv fn line_colors(kind: sup.diff.DiffLineKind, th: Theme) -> LineColors {
+    if kind is .Add { LineColors { bg: th.add_bg, emph: th.add_emph, bar: th.add_bar, num: th.add_num } }
+    else if kind is .Del { LineColors { bg: th.del_bg, emph: th.del_emph, bar: th.del_bar, num: th.del_num } }
+    else { LineColors { num: th.num_fg } }
+}
+
+/// A line's highlighted text as rows exactly `w_in` cells wide, wrapped, or cut with a › when
+/// wrap is off. Rows are appended to `d` behind the `prefix` lines that `gutter` draws.
+priv fn code_rows(mut d: Doc, f: sup.diff.DiffFile, l: sup.diff.DiffLine, nums: str, width_in: u64, wrap: bool, th: Theme) {
+    let c: LineColors = line_colors(l.kind, th)
+    let room: u64 = if width_in > nums.len() + 4 { width_in - nums.len() - 4 } else { 0 }
+    let w_max: u64 = if room > 2 { room } else { 2 }
+    let text: view str = f.line_text(l)
+    let cut: bool = !wrap && width(text) > w_max
+    let limit: u64 = if cut { w_max - 1 } else { w_max }
+    let blank: Style = sty(NONE, c.bg, false)
+    let spans: [sup.diff.HighlightSpan] = f.line_spans(l)
+    let emph: [sup.diff.Span] = f.line_emph(l)
+    let si: u64 = 0
+    let ei: u64 = 0
+    let w: u64 = 0
+    let n: u64 = text.len()
+    let i: u64 = 0
+    gutter(mut d, nums, c, true)
+    while i < n {
+        let next: u64 = std.text.next_grapheme(text, i)
+        let g: view str = text[i..next]
+        let gw: u64 = cluster_width(g)
+        while si < spans.len && spans[si].end.to_u64() <= i { si += 1 }
+        while ei < emph.len && emph[ei].end.to_u64() <= i { ei += 1 }
+        let st = Style { fg: th.text, bg: c.bg }
+        if si < spans.len && spans[si].start.to_u64() <= i {
+            let s: sup.diff.HighlightSpan = spans[si]
+            st.fg = rgb(s.rgba[0].to_u32() * 65536 + s.rgba[1].to_u32() * 256 + s.rgba[2].to_u32())
+            if s.bold() { st.attr = st.attr | BOLD }
+            if s.italic() { st.attr = st.attr | ITALIC }
+        }
+        if ei < emph.len && emph[ei].start.to_u64() <= i { st.bg = c.emph }
+        if w + gw > limit {
+            if !wrap { break }
+            d.repeat(" ", w_max - w, blank)
+            d.line()
+            gutter(mut d, nums, c, false)
+            w = 0
+        }
+        d.put(g, st)
+        w += gw
+        i = next
+    }
+    if cut {
+        // A wide character may have left a one-cell hole before the marker.
+        d.repeat(" ", limit - w, blank)
+        d.put("›", sty(th.sep_fg, c.bg, false))
+        w = w_max
+    }
+    d.repeat(" ", w_max - w, blank)
+}
+
+priv fn gutter(mut d: Doc, nums: str, c: LineColors, first: bool) {
+    if c.bar == NONE { d.spaces(1) } else { d.put("▌", sty(c.bar, c.bg, false)) }
+    let num: Style = sty(c.num, c.bg, false)
+    if first {
+        d.put(" $nums  ", num)
+    } else {
+        d.repeat(" ", nums.len() + 3, num)
+    }
+}
+
+priv fn line_no(n: u32, w: u64) -> str {
+    if n == 0 { pad_left("", w) } else { pad_left("$n", w) }
+}
+
+pub fn pad_left(s: str, w: u64) -> str {
+    let have: u64 = width(s)
+    let out: str = ""
+    if w > have {
+        for _ in 0..w - have { out.push(" ") }
+    }
+    out.push(s)
+    out
+}
+
+priv fn DiffOut.inner(r: DiffOut) -> u64 { r.width - 2 }
+
+/// A line inside the file's card.
+priv fn DiffOut.row(mut r: DiffOut, src: Doc, i: u64) {
+    let side: Style = fg(r.th.border)
+    let inner: u64 = r.inner()
+    r.doc.line()
+    r.doc.spaces(1)
+    r.doc.put("│", side)
+    r.doc.join_fit(src, i, inner)
+    r.doc.put("│", side)
+}
+
+priv fn DiffOut.blank_row(mut r: DiffOut) {
+    r.row(Doc {}, 0)
+}
+
+/// Appends every line of `src` as its own line behind the one-space margin.
+priv fn DiffOut.emit(mut r: DiffOut, src: Doc) {
+    r.doc.extend(src, 1)
+}
+
+priv fn thread_count(mut d: Doc, n: u64) {
+    if n > 0 { d.put("  ◆ $n", fg(idx(214))) }
+}
+
+priv fn threads_for(d: sup.model.PrDetail, f: sup.diff.DiffFile) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..d.review_threads.nodes.len() {
+        let path: view str = d.review_threads.nodes[i].path
+        if path == f.path() || (!f.old_path.is_empty() && path == f.old_path) { out.push(i) }
+    }
+    out
+}
+
+priv fn DiffOut.file_list(mut r: DiffOut, files: Vec<sup.diff.DiffFile>, d: sup.model.PrDetail) {
+    let adds: u64 = 0
+    let dels: u64 = 0
+    let max_add: u64 = 0
+    let max_del: u64 = 0
+    for f in files {
+        adds += f.additions
+        dels += f.deletions
+        if f.additions > max_add { max_add = f.additions }
+        if f.deletions > max_del { max_del = f.deletions }
+    }
+    let a: str = "$max_add"
+    let b: str = "$max_del"
+    let add_w: u64 = a.len() + 1
+    let del_w: u64 = b.len() + 1
+    let count: u64 = files.len()
+    let left = Doc.of("Files changed", bold(r.th.text))
+    left.put(" $count", fg(r.th.muted))
+    let right = Doc.of("+$adds", fg(r.th.add_bar))
+    right.put(" −$dels", fg(r.th.del_bar))
+    let body = Doc {}
+    for i in 0..files.len() {
+        body.line()
+        body.put(files[i].status_letter(), bold(status_color(files[i], r.th)))
+        body.spaces(2)
+        let plus: u64 = files[i].additions
+        let minus: u64 = files[i].deletions
+        body.put(pad_left("+$plus", add_w), fg(idx(78)))
+        body.spaces(1)
+        body.put(pad_left("-$minus", del_w), fg(idx(196)))
+        body.spaces(2)
+        body.put(files[i].path().clone(), path_style())
+        thread_count(mut body, threads_for(d, files[i]).len())
+    }
+    let card = Doc {}
+    card.card(left, right, body, r.width, r.th.border)
+    r.emit(card)
+}
+
+priv fn binary_note(f: sup.diff.DiffFile) -> str {
+    "Binary file not shown"
+}
+
+priv fn DiffOut.file_body(mut r: DiffOut, f: sup.diff.DiffFile, threads: Vec<u64>, d: sup.model.PrDetail, collapsed: bool) needs { std.sys.Clock } {
+    let note: str = ""
+    if f.binary {
+        let what: str = binary_note(f)
+        note = "  $what"
+    } else if f.hunks.is_empty() {
+        note = "  No content changes"
+    } else if collapsed {
+        let why: str = if f.is_generated() { "generated file" } else { "large diff" }
+        let n: u64 = f.line_count()
+        let s: str = if n == 1 { "" } else { "s" }
+        note = "  ▸ Collapsed: $why · $n line$s · x to expand"
+    }
+    if !note.is_empty() {
+        r.row(Doc.of(note, fg(idx(241))), 0)
+        return
+    }
+
+    // Threads waiting for their line, as (old side, line, thread).
+    let wait_left: Vec<bool> = []
+    let wait_line: Vec<i64> = []
+    let wait_at: Vec<u64> = []
+    for t in threads {
+        if d.review_threads.nodes[t].line is .Some(line) {
+            wait_left.push(d.review_threads.nodes[t].diff_side == "LEFT")
+            wait_line.push(line)
+            wait_at.push(t)
+        } else {
+            let label: str = "outdated"
+            if d.review_threads.nodes[t].original_line is .Some(n) { label = "outdated · was line $n" }
+            r.thread(d, t, label)
+        }
+    }
+    let done: Vec<bool> = []
+    for _ in wait_at { done.push(false) }
+
+    let nw: u64 = num_width(f)
+    let prev_end: u64 = 1
+    for h in 0..f.hunks.len() {
+        let start: u64 = f.hunks[h].new_start
+        r.separator(if start > prev_end { start - prev_end } else { 0 }, f.hunks[h].header)
+        prev_end = start + f.hunks[h].new_count
+        // A one-sided file would leave half the split empty.
+        let split: bool = r.split && f.status != "added" && f.status != "deleted"
+        let n: u64 = f.hunks[h].lines.len()
+        let i: u64 = 0
+        while i < n {
+            let l: sup.diff.DiffLine = f.hunks[h].lines[i]
+            if !split {
+                let nums: str = line_no(l.old_no, nw)
+                nums.push(" ")
+                nums.push(line_no(l.new_no, nw))
+                let rows = Doc {}
+                rows.line()
+                code_rows(mut rows, f, l, nums, r.inner(), r.wrap, r.th)
+                for k in 0..rows.len() { r.row(rows, k) }
+                if !(l.kind is .Del) { r.place(d, wait_left, wait_line, wait_at, mut done, false, l.new_no.to_i64()) }
+                if !(l.kind is .Add) { r.place(d, wait_left, wait_line, wait_at, mut done, true, l.old_no.to_i64()) }
+                i += 1
+                continue
+            }
+            let dels: u64 = 0
+            while i + dels < n && f.hunks[h].lines[i + dels].kind is .Del { dels += 1 }
+            let adds: u64 = 0
+            while i + dels + adds < n && f.hunks[h].lines[i + dels + adds].kind is .Add { adds += 1 }
+            if dels + adds == 0 {
+                r.split_row(f, .Some(l), .Some(l), nw)
+                r.place(d, wait_left, wait_line, wait_at, mut done, true, l.old_no.to_i64())
+                r.place(d, wait_left, wait_line, wait_at, mut done, false, l.new_no.to_i64())
+                i += 1
+                continue
+            }
+            let pairs: u64 = if dels > adds { dels } else { adds }
+            for k in 0..pairs {
+                let old: Option<sup.diff.DiffLine> = if k < dels { .Some(f.hunks[h].lines[i + k]) } else { .None }
+                let new: Option<sup.diff.DiffLine> = if k < adds { .Some(f.hunks[h].lines[i + dels + k]) } else { .None }
+                r.split_row(f, old, new, nw)
+                if old is .Some(a) { r.place(d, wait_left, wait_line, wait_at, mut done, true, a.old_no.to_i64()) }
+                if new is .Some(b) { r.place(d, wait_left, wait_line, wait_at, mut done, false, b.new_no.to_i64()) }
+            }
+            i += dels + adds
+        }
+    }
+    // Threads on lines outside the hunks still get shown, new side first, by line.
+    loop {
+        let best: u64 = wait_at.len()
+        for i in 0..wait_at.len() {
+            if done[i] { continue }
+            if best == wait_at.len() || (!wait_left[i] && wait_left[best]) || (wait_left[i] == wait_left[best] && wait_line[i] < wait_line[best]) {
+                best = i
+            }
+        }
+        if best == wait_at.len() { break }
+        done[best] = true
+        let line: i64 = wait_line[best]
+        r.thread(d, wait_at[best], "line $line")
+    }
+}
+
+/// Draws the threads waiting for this line.
+priv fn DiffOut.place(mut r: DiffOut, d: sup.model.PrDetail, left: Vec<bool>, line: Vec<i64>, at: Vec<u64>, mut done: Vec<bool>, old: bool, n: i64) needs { std.sys.Clock } {
+    for i in 0..at.len() {
+        if !done[i] && left[i] == old && line[i] == n {
+            done[i] = true
+            r.thread(d, at[i], "")
+        }
+    }
+}
+
+priv fn DiffOut.separator(mut r: DiffOut, gap: u64, header: str) {
+    if gap == 0 && header.is_empty() { return }
+    let text: str = "  ⋯"
+    if gap > 0 {
+        let noun: str = if gap == 1 { "line" } else { "lines" }
+        text = "  ⋯ $gap unchanged $noun"
+    }
+    if !header.is_empty() {
+        text.push("   ")
+        text.push(header)
+    }
+    let st: Style = sty(r.th.sep_fg, r.th.sep_bg, false)
+    let inner: u64 = r.inner()
+    let cut: str = clip(text, inner)
+    let used: u64 = width(cut)
+    let line = Doc.of(cut, st)
+    line.repeat(" ", inner - used, st)
+    r.row(line, 0)
+}
+
+priv fn DiffOut.split_row(mut r: DiffOut, f: sup.diff.DiffFile, old: Option<sup.diff.DiffLine>, new: Option<sup.diff.DiffLine>, nw: u64) {
+    let left_w: u64 = (r.inner() - 1) / 2
+    let right_w: u64 = r.inner() - 1 - left_w
+    let left = Doc {}
+    let left_bg: u32 = r.th.empty_bg
+    if old is .Some(l) {
+        left_bg = line_colors(l.kind, r.th).bg
+        left.line()
+        code_rows(mut left, f, l, line_no(l.old_no, nw), left_w, r.wrap, r.th)
+    }
+    let right = Doc {}
+    let right_bg: u32 = r.th.empty_bg
+    if new is .Some(l) {
+        right_bg = line_colors(l.kind, r.th).bg
+        right.line()
+        code_rows(mut right, f, l, line_no(l.new_no, nw), right_w, r.wrap, r.th)
+    }
+    let n: u64 = if left.len() > right.len() { left.len() } else { right.len() }
+    for i in 0..n {
+        let row = Doc {}
+        row.line()
+        if i < left.len() { row.join(left, i) } else { row.repeat(" ", left_w, sty(NONE, left_bg, false)) }
+        row.put("│", fg(r.th.divider))
+        if i < right.len() { row.join(right, i) } else { row.repeat(" ", right_w, sty(NONE, right_bg, false)) }
+        r.row(row, 0)
+    }
+}
+
+/// A review thread as a card inside the file's card.
+priv fn DiffOut.thread(mut r: DiffOut, d: sup.model.PrDetail, t: u64, label: str) needs { std.sys.Clock } {
+    let n: u64 = d.review_threads.nodes[t].comments.nodes.len()
+    if n == 0 { return }
+    let muted: Style = fg(r.th.muted)
+    let width: u64 = r.inner() - 4
+    r.thread_marks.push(r.doc.len())
+    let left = Doc {}
+    left.line()
+    for i in 0..n {
+        let c: sup.model.Comment = d.review_threads.nodes[t].comments.nodes[i].clone()
+        if i > 0 { break }
+        left.put(sup.model.login(c.author).clone(), bold(r.th.text))
+        let when: str = rel_time(c.created_at)
+        left.put(" commented $when", muted)
+    }
+    if !label.is_empty() { left.put(" · $label", muted) }
+    let right = Doc {}
+    let border: u32 = r.th.thread_border
+    if d.review_threads.nodes[t].is_resolved {
+        right.line()
+        right.put("✓ Resolved", fg(r.th.add_bar))
+        border = r.th.border
+    }
+    let body = Doc {}
+    for i in 0..n {
+        let c: sup.model.Comment = d.review_threads.nodes[t].comments.nodes[i].clone()
+        if i > 0 {
+            body.line()
+            body.repeat("┄", width - 4, fg(r.th.divider))
+            body.line()
+            body.put(sup.model.login(c.author).clone(), bold(r.th.text))
+            let when: str = rel_time(c.created_at)
+            body.put(" $when", muted)
+        }
+        let before: u64 = body.len()
+        rich_body(mut body, c.body, width - 4, r.th)
+        if body.len() == before {
+            body.line()
+            body.put("(empty)", Style { fg: r.th.muted, attr: ITALIC })
+        }
+    }
+    let card = Doc {}
+    card.card(left, right, body, width, border)
+    r.blank_row()
+    for i in 0..card.len() {
+        let row = Doc.of("  ", Style {})
+        row.join(card, i)
+        r.row(row, 0)
+    }
+    r.blank_row()
+}
+
+priv fn DiffOut.file(mut r: DiffOut, f: sup.diff.DiffFile, d: sup.model.PrDetail, collapsed: bool) needs { std.sys.Clock } {
+    let bs: Style = fg(r.th.border)
+    let threads: Vec<u64> = threads_for(d, f)
+    let title = Doc {}
+    title.line()
+    title.put(f.status_letter(), bold(status_color(f, r.th)))
+    title.spaces(1)
+    if f.status == "renamed" && f.old_path != f.new_path {
+        let old: str = f.old_path.clone()
+        title.put("$old → ", fg(idx(241)))
+    }
+    title.put(f.path().clone(), path_style())
+    title.spaces(2)
+    let plus: u64 = f.additions
+    let minus: u64 = f.deletions
+    title.put("+$plus", fg(idx(78)))
+    title.spaces(1)
+    title.put("-$minus", fg(idx(196)))
+    thread_count(mut title, threads.len())
+    let max: u64 = if r.width > 7 { r.width - 6 } else { 1 }
+    let shown = Doc {}
+    shown.line()
+    shown.join_ellipsis(title, 0, max)
+    let used: u64 = shown.width_at(0)
+    let fill: u64 = if r.width > 5 + used { r.width - 5 - used } else { 0 }
+    r.doc.line()
+    r.doc.spaces(1)
+    r.doc.put("╭─ ", bs)
+    r.doc.join(shown, 0)
+    r.doc.put(" ", bs)
+    r.doc.repeat("─", fill, bs)
+    r.doc.put("╮", bs)
+    r.file_body(f, threads, d, collapsed)
+    r.doc.line()
+    r.doc.spaces(1)
+    r.doc.put("╰", bs)
+    r.doc.repeat("─", r.inner(), bs)
+    r.doc.put("╯", bs)
+}
+
+/// Lays the whole diff out into `p`; `thread_marks` gets where each thread starts.
+pub fn render_diff(mut p: Pane, mut thread_marks: Vec<u64>, files: Vec<sup.diff.DiffFile>, d: sup.model.PrDetail, width: u64, split: bool, wrap: bool, summary: bool, over: Vec<str>, flipped: Vec<bool>, th: Theme) needs { std.sys.Clock } {
+    let r = DiffOut { width, split, wrap, th }
+    if files.is_empty() {
+        r.emit(Doc.of("No file changes.", fg(idx(241))))
+    } else {
+        if summary { r.file_list(files, d) }
+        for i in 0..files.len() {
+            if i > 0 || summary { r.doc.line() }
+            r.file_marks.push(r.doc.len())
+            r.file(files[i], d, is_collapsed(over, flipped, files[i]))
+        }
+    }
+    p.doc = std.mem.replace(mut r.doc, Doc {})
+    p.marks = std.mem.replace(mut r.file_marks, [])
+    thread_marks = std.mem.replace(mut r.thread_marks, [])
+}
+
+/// The Files tab's left column: files under their folders, with the one at the top of the diff
+/// highlighted. `rows` says which file each line stands for, or the file count for none.
+pub fn file_tree(mut out: Doc, mut rows: Vec<u64>, files: Vec<sup.diff.DiffFile>, current: u64, d: sup.model.PrDetail, width_: u64, height: u64, th: Theme) {
+    let none: u64 = files.len()
+    let list = Doc {}
+    let which: Vec<u64> = []
+    let prev_dir: str = ""
+    let current_row: u64 = 0
+    for i in 0..files.len() {
+        let path: str = files[i].path().to_owned()
+        let cut: u64 = path.len()
+        while cut > 0 && path.byte(cut - 1) != '/' { cut -= 1 }
+        let dir: str = if cut > 0 { path[0..cut - 1].clone() } else { "" }
+        let name: str = path[cut..path.len()].clone()
+        if dir != prev_dir && !dir.is_empty() {
+            list.line()
+            list.put(ellipsis("▾ $dir", width_ - 1), fg(th.muted))
+            which.push(none)
+        }
+        prev_dir = dir.clone()
+        let on: bool = current == i
+        if on { current_row = list.len() }
+        let bg: u32 = if on { th.sel_bg } else { NONE }
+        let stats = Doc {}
+        stats.line()
+        let threads: u64 = 0
+        for t in 0..d.review_threads.nodes.len() {
+            if d.review_threads.nodes[t].path == path { threads += 1 }
+        }
+        if threads > 0 { stats.put("◆$threads ", sty(th.thread_border, bg, false)) }
+        let plus: u64 = files[i].additions
+        let minus: u64 = files[i].deletions
+        stats.put("+$plus", sty(th.add_bar, bg, false))
+        stats.put(" −$minus", sty(th.del_bar, bg, false))
+        let left = Doc {}
+        left.line()
+        if on { left.put("▎", sty(th.accent, bg, true)) } else { left.put(" ", sty(NONE, bg, false)) }
+        let indent: str = if dir.is_empty() { "" } else { "  " }
+        let taken: u64 = indent.len() + 6 + stats.width_at(0)
+        let room: u64 = if width_ > taken { width_ - taken } else { 0 }
+        left.put(indent, sty(th.text, bg, false))
+        left.put(files[i].status_letter(), sty(status_color(files[i], th), bg, true))
+        let shown: str = ellipsis(name, if room > 4 { room } else { 4 })
+        left.put(" $shown", sty(th.text, bg, on))
+        let used: u64 = left.width_at(0) + stats.width_at(0) + 1
+        let gap: u64 = if width_ > used + 1 { width_ - used } else { 1 }
+        left.repeat(" ", gap, sty(NONE, bg, false))
+        left.join(stats, 0)
+        left.put(" ", sty(NONE, bg, false))
+        list.line()
+        list.join_cut(left, 0, width_)
+        which.push(i)
+    }
+    out.clear()
+    rows.clear()
+    out.line()
+    out.put(" Files ", bold(th.muted))
+    let count: u64 = files.len()
+    out.chip("$count", th.text, th.chip_bg)
+    out.line()
+    rows.push(none)
+    rows.push(none)
+    let room: u64 = if height > 3 { height - 2 } else { 1 }
+    // Keep the current file near the middle of a list that doesn't fit.
+    let start: u64 = 0
+    if current_row >= room {
+        start = current_row - room / 2
+        if start + room > list.len() { start = list.len() - room }
+    }
+    for i in start..list.len() {
+        if i - start >= room { break }
+        out.line()
+        out.join(list, i)
+        rows.push(which[i])
+    }
+}
+
+/// The last four lines of a one-file diff, unified, `width_` cells wide.
+pub fn snippet_rows(mut out: Doc, f: sup.diff.DiffFile, width_: u64, th: Theme) {
+    if f.hunks.is_empty() { return }
+    let nw: u64 = num_width(f)
+    let n: u64 = f.hunks[0].lines.len()
+    let from: u64 = if n > 4 { n - 4 } else { 0 }
+    for i in from..n {
+        let l: sup.diff.DiffLine = f.hunks[0].lines[i]
+        let nums: str = line_no(l.old_no, nw)
+        nums.push(" ")
+        nums.push(line_no(l.new_no, nw))
+        out.line()
+        code_rows(mut out, f, l, nums, width_, false, th)
+    }
+}

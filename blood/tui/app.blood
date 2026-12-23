@@ -39,9 +39,10 @@ pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock } {
     let key: str = app.prs[i].key()
     for j in 0..app.demo_data.prs.len() {
         if app.demo_data.prs[j].pr.key() == key {
-            let v: DetailView = DetailView.new(app.prs[i].clone(), app.demo_data.prs[j].detail.clone())
+            let v: DetailView = DetailView.new(app.prs[i].clone(), app.demo_data.prs[j].detail.clone(), app.demo_data.prs[j].patch)
             v.tab = tab
             v.rebuild(app.width, app.th)
+            v.sync(app.height, app.th)
             app.detail = v
             return
         }
@@ -80,6 +81,7 @@ pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock } {
         if app.detail.handle_key(k, app.width, app.height, app.th) && !app.detail.open {
             app.status.clear()
         }
+        app.detail.sync(app.height, app.th)
     } else if app.filter_mode {
         app.handle_filter_key(k)
     } else {

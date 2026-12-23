@@ -50,3 +50,22 @@ pub fn theme(light: bool) -> Theme {
         }
     }
 }
+
+priv fn px(hex: u32) -> [u8; 4] {
+    [((hex >> 16) & 0xff).to_u8(), ((hex >> 8) & 0xff).to_u8(), (hex & 0xff).to_u8(), 255]
+}
+
+/// Syntax colours, GitHub's.
+pub fn code_palette(light: bool) -> sup.highlight.Palette {
+    if light {
+        sup.highlight.Palette {
+            keyword: px(0xcf222e), ty: px(0x953800), string: px(0x0a3069), comment: px(0x57606a), number: px(0x0550ae),
+            function: px(0x6639ba), attribute: px(0x0550ae), property: px(0x0550ae), constant: px(0x0550ae), tag: px(0x116329),
+        }
+    } else {
+        sup.highlight.Palette {
+            keyword: px(0xff7b72), ty: px(0xffa657), string: px(0xa5d6ff), comment: px(0x8b949e), number: px(0x79c0ff),
+            function: px(0xd2a8ff), attribute: px(0x79c0ff), property: px(0x79c0ff), constant: px(0x79c0ff), tag: px(0x7ee787),
+        }
+    }
+}

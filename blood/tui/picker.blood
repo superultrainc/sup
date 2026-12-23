@@ -1,0 +1,312 @@
+/// The reviewer picker (`r` in a PR). `--demo` only: saving changes the sample data.
+namespace sup.tui
+
+pub struct Picker {
+    pub open: bool = false
+    pub ids: Vec<str> = []
+    pub names: Vec<str> = []
+    pub suggested: Vec<bool> = []
+    pub selected: Vec<bool> = []
+    /// Requested before the picker opened.
+    pub initial: Vec<bool> = []
+    pub query: str = ""
+    pub cursor: u64 = 0
+}
+
+priv fn has(list: Vec<str>, id: str) -> bool {
+    for x in list {
+        if x == id { return true }
+    }
+    false
+}
+
+/// Who is asked to review, as picker ids.
+priv fn requested_ids(d: sup.model.PrDetail, owner: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in d.review_requests.nodes {
+        if r.requested_reviewer is .Some(u) {
+            if !u.login.is_empty() {
+                out.push(u.login.clone())
+            } else if !u.slug.is_empty() {
+                let slug: str = u.slug.clone()
+                out.push("$owner/$slug")
+            }
+        }
+    }
+    out
+}
+
+/// Requested people first, then suggested, then past reviewers, people, teams.
+priv fn Picker.of(d: sup.model.PrDetail, pr: sup.model.PR) -> Picker {
+    let owner: str = pr.repository.owner.login.clone()
+    let asked: Vec<str> = requested_ids(d, owner)
+    let org_id: Vec<str> = []
+    let org_name: Vec<str> = []
+    demo_people(mut org_id, mut org_name)
+    let author: str = pr.author_login().to_owned()
+    let ids: Vec<str> = []
+    let names: Vec<str> = []
+    for i in 0..org_id.len() {
+        if org_id[i] != author {
+            ids.push(org_id[i].clone())
+            names.push(org_name[i].clone())
+        }
+    }
+    // Requested reviewers may not be assignable; keep them visible.
+    for id in asked {
+        if !has(ids, id) {
+            ids.push(id.clone())
+            names.push("")
+        }
+    }
+    let reviewed: Reviewers = latest_review_states(d)
+    let keys: Vec<str> = []
+    for id in ids {
+        let rank: u64 = if has(asked, id) { 0 }
+            else if id == "aparker" { 1 }
+            else if has(reviewed.names, id) { 2 }
+            else if !id.contains("/") { 3 }
+            else { 4 }
+        let low: str = id.lower()
+        keys.push("$rank$low")
+    }
+    let order: Vec<u64> = []
+    for i in 0..ids.len() {
+        order.push(i)
+        let at: u64 = i
+        while at > 0 && keys[order[at]] < keys[order[at - 1]] {
+            let held: u64 = order[at - 1]
+            order[at - 1] = order[at]
+            order[at] = held
+            at -= 1
+        }
+    }
+    let p = Picker { open: true }
+    for i in order {
+        p.ids.push(ids[i].clone())
+        p.names.push(names[i].clone())
+        p.suggested.push(ids[i] == "aparker")
+        let on: bool = has(asked, ids[i])
+        p.selected.push(on)
+        p.initial.push(on)
+    }
+    p
+}
+
+priv fn Picker.visible(p: Picker) -> Vec<u64> {
+    let q: str = p.query.lower()
+    let out: Vec<u64> = []
+    for i in 0..p.ids.len() {
+        if p.ids[i].lower().contains(q) || p.names[i].lower().contains(q) { out.push(i) }
+    }
+    out
+}
+
+/// Ids whose selection went to `to`, in order.
+priv fn Picker.changes(p: Picker, to: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..p.ids.len() {
+        if p.selected[i] == to && p.initial[i] != to { out.push(p.ids[i].clone()) }
+    }
+    out.sort()
+    out
+}
+
+priv fn comma_list(v: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..v.len() {
+        if i > 0 { out.push(", ") }
+        out.push(v[i])
+    }
+    out
+}
+
+pub fn App.open_picker(mut app: App) {
+    app.status.clear()
+    app.picker = Picker.of(app.detail.detail, app.detail.pr)
+}
+
+pub fn App.picker_key(mut app: App, k: Key) needs { std.sys.Clock } {
+    let visible: Vec<u64> = app.picker.visible()
+    let count: u64 = visible.len()
+    let name: view str = k.name
+    if name == "esc" {
+        app.picker.open = false
+    } else if name == "enter" {
+        // Nothing toggled: Enter requests the highlighted person in one keystroke.
+        if app.picker.changes(true).is_empty() && app.picker.changes(false).is_empty() && app.picker.cursor < count {
+            app.picker.selected[visible[app.picker.cursor]] = true
+        }
+        app.picker.open = false
+        app.save_reviewers()
+    } else if name == "up" || name == "ctrl+p" || name == "ctrl+k" {
+        if app.picker.cursor > 0 { app.picker.cursor -= 1 }
+    } else if name == "down" || name == "ctrl+n" || name == "ctrl+j" {
+        if app.picker.cursor + 1 < count { app.picker.cursor += 1 }
+    } else if name == " " || name == "tab" {
+        if app.picker.cursor < count {
+            let at: u64 = visible[app.picker.cursor]
+            app.picker.selected[at] = !app.picker.selected[at]
+        }
+    } else if name == "ctrl+u" {
+        app.picker.query.clear()
+        app.picker.cursor = 0
+    } else if name == "backspace" || name == "ctrl+h" {
+        if !app.picker.query.is_empty() {
+            pop_char(mut app.picker.query)
+            app.picker.cursor = 0
+        }
+    } else if !k.text.is_empty() {
+        push_line(mut app.picker.query, k.text)
+        app.picker.cursor = 0
+    }
+}
+
+priv fn change_requests(mut nodes: Vec<sup.model.ReviewRequest>, add: Vec<str>, remove: Vec<str>) {
+    let kept: Vec<sup.model.ReviewRequest> = []
+    for n in nodes {
+        let gone: bool = false
+        if n.requested_reviewer is .Some(r) {
+            for id in remove {
+                let parts = id.split("/")
+                if parts.len() < 2 {
+                    if r.login == id { gone = true }
+                } else {
+                    // List rows know a team only by name.
+                    let s: str = parts[1].clone()
+                    if r.login.is_empty() && (r.slug == s || (r.slug.is_empty() && r.name == s)) { gone = true }
+                }
+            }
+        }
+        if !gone { kept.push(n.clone()) }
+    }
+    for id in add {
+        let parts = id.split("/")
+        let r = if parts.len() < 2 {
+            sup.model.RequestedReviewer { login: id.clone() }
+        } else {
+            sup.model.RequestedReviewer { name: parts[1].clone(), slug: parts[1].clone() }
+        }
+        kept.push(sup.model.ReviewRequest { requested_reviewer: .Some(r) })
+    }
+    nodes = kept
+}
+
+/// Shows the new reviewers in the view and the list row.
+priv fn App.save_reviewers(mut app: App) needs { std.sys.Clock } {
+    let add: Vec<str> = app.picker.changes(true)
+    let remove: Vec<str> = app.picker.changes(false)
+    if add.is_empty() && remove.is_empty() { return }
+    let .Some(j) = app.demo_find(app.detail.pr) else { return }
+    change_requests(mut app.demo_data.prs[j].detail.review_requests.nodes, add, remove)
+    let status: str = "✓ Reviewers: "
+    if !add.is_empty() {
+        status.push("requested ")
+        status.push(comma_list(add))
+    }
+    if !remove.is_empty() {
+        if !add.is_empty() { status.push("; ") }
+        status.push("removed ")
+        status.push(comma_list(remove))
+    }
+    app.status = status
+    for i in 0..app.prs.len() {
+        if app.prs[i].same(app.detail.pr) {
+            change_requests(mut app.prs[i].review_requests.nodes, add, remove)
+            app.detail.pr = app.prs[i].clone()
+        }
+    }
+    app.resort()
+    app.detail.detail = app.demo_data.prs[j].detail.clone()
+    app.detail.rebuild(app.width, app.th)
+    app.detail.sync(app.height, app.th)
+}
+
+/// `s` cut or padded to `w` cells.
+priv fn padded(s: str, cut: u64, w: u64) -> str {
+    let out: str = ellipsis(s, cut)
+    let used: u64 = width(out)
+    for _ in used..w { out.push(" ") }
+    out
+}
+
+pub fn picker_box(p: Picker, d: sup.model.PrDetail, screen: u64, height: u64, th: Theme) -> Doc {
+    let w: u64 = if screen < 38 { 30 } else if screen - 8 > 76 { 76 } else { screen - 8 }
+    let muted: Style = fg(th.muted)
+    let accent: Style = bold(idx(220))
+    let body = Doc {}
+    body.line()
+    body.put("Request reviewers", bold(th.text))
+    body.line()
+    body.line()
+    body.put("› ", accent)
+    body.put(p.query, Style {})
+    body.put("█", accent)
+    body.line()
+    let reviewed: Reviewers = latest_review_states(d)
+    let visible: Vec<u64> = p.visible()
+    let list_h: u64 = if height < 19 { 3 } else if height - 16 > 14 { 14 } else { height - 16 }
+    if visible.is_empty() {
+        body.line()
+        body.put("No matches.", fg(idx(241)))
+    } else {
+        let start: u64 = if p.cursor + 1 > list_h { p.cursor + 1 - list_h } else { 0 }
+        let n: u64 = start
+        while n < visible.len() && n < start + list_h {
+            let c: u64 = visible[n]
+            let on: bool = n == p.cursor
+            let row = Doc {}
+            row.line()
+            if on { row.put("» ", bold(idx(33))) } else { row.put("  ", Style {}) }
+            if p.selected[c] { row.put("[✓] ", fg(idx(78))) } else { row.put("[ ] ", fg(idx(241))) }
+            row.put(padded(p.ids[c], 22, 24), if on { bold(idx(15)) } else { fg(idx(252)) })
+            row.put(padded(p.names[c], 20, 22), fg(idx(241)))
+            let tags: u64 = 0
+            let state: str = ""
+            for i in 0..reviewed.names.len() {
+                if reviewed.names[i] == p.ids[c] { state = reviewed.states[i].clone() }
+            }
+            if state == "APPROVED" {
+                row.put("✓ approved", fg(idx(78)))
+                tags += 1
+            } else if state == "CHANGES_REQUESTED" {
+                row.put("✗ changes", fg(idx(196)))
+                tags += 1
+            } else if state == "COMMENTED" {
+                row.put("● commented", fg(idx(117)))
+                tags += 1
+            }
+            if p.suggested[c] {
+                if tags > 0 { row.spaces(2) }
+                row.put("suggested", fg(idx(214)))
+                tags += 1
+            }
+            if p.ids[c].contains("/") {
+                if tags > 0 { row.spaces(2) }
+                row.put("team", fg(idx(117)))
+            }
+            body.line()
+            body.join_cut(row, 0, w)
+            n += 1
+        }
+    }
+    // One size while filtering.
+    while body.len() < 4 + list_h { body.line() }
+    body.line()
+    let add: Vec<str> = p.changes(true)
+    let remove: Vec<str> = p.changes(false)
+    body.line()
+    if !add.is_empty() {
+        let names: str = comma_list(add)
+        body.put("+ $names", fg(idx(78)))
+    }
+    if !remove.is_empty() {
+        if !add.is_empty() { body.spaces(3) }
+        let names: str = comma_list(remove)
+        body.put("− $names", fg(idx(196)))
+    }
+    body.line()
+    body.line()
+    button_row(mut body, "enter", th.add_bar, "Save", "Cancel", "space pick many · ↑↓ move", w, th)
+    dialog(body, th.thread_border, w)
+}

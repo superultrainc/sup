@@ -21,7 +21,9 @@ pub fn App.action_key(mut app: App, k: Key) needs { std.sys.Process } {
     app.status.clear()
     let name: view str = k.name
     let n: i64 = pr.number
-    if name == "m" {
+    if name == "r" && app.detail.open {
+        app.open_picker()
+    } else if name == "m" {
         app.merge = MergeDialog { open: true, pr }
     } else if name == "A" {
         app.confirm = Confirm { what: CONFIRM_APPROVE, pr }
@@ -162,6 +164,24 @@ pub fn App.merge_key(mut app: App, k: Key) needs { std.sys.Clock } {
     app.status = if act == ACT_AUTO_MERGE { "✓ Auto-merge enabled for #$n ($method)" } else { "✓ Merged #$n ($method)" }
 }
 
+/// Sorts and filters again, staying on the same PR, else the same row.
+priv fn App.resort_keeping(mut app: App, at: u64, selected: str) {
+    sup.sort.sort_prs(mut app.prs, app.sort)
+    app.filter.apply_into(app.prs, mut app.order)
+    let count: u64 = app.order.len()
+    app.cursor = if count == 0 { 0 } else if at < count { at } else { count - 1 }
+    for k in 0..count {
+        if app.prs[app.order[k]].key() == selected { app.cursor = k }
+    }
+    app.measure()
+    app.preview.open = false
+}
+
+pub fn App.resort(mut app: App) {
+    let selected: str = if app.current() is .Some(i) { app.prs[i].key() } else { "" }
+    app.resort_keeping(app.cursor, selected)
+}
+
 /// Makes the sample data look as GitHub would after `act`.
 priv fn App.apply(mut app: App, act: u64, pr: sup.model.PR) needs { std.sys.Clock } {
     let .Some(j) = app.demo_find(pr) else { return }
@@ -220,16 +240,8 @@ priv fn App.apply(mut app: App, act: u64, pr: sup.model.PR) needs { std.sys.Cloc
     } else if row is .Some(i) {
         if app.detail.open { app.detail.pr = app.prs[i].clone() }
     }
-    sup.sort.sort_prs(mut app.prs, app.sort)
-    app.filter.apply_into(app.prs, mut app.order)
-    let count: u64 = app.order.len()
-    app.cursor = if count == 0 { 0 } else if at < count { at } else { count - 1 }
-    for k in 0..count {
-        if app.prs[app.order[k]].key() == selected { app.cursor = k }
-    }
-    app.measure()
-    // Both views hold copies of the PR.
-    app.preview.open = false
+    app.resort_keeping(at, selected)
+    // The view holds a copy of the PR.
     if app.detail.open {
         app.detail.detail = app.demo_data.prs[j].detail.clone()
         app.detail.rebuild(app.width, app.th)

@@ -37,6 +37,7 @@ pub struct App {
     /// The cursor's PR beside the list.
     pub preview: DetailView = DetailView {}
     pub confirm: Confirm = Confirm {}
+    pub picker: Picker = Picker {}
     pub merge: MergeDialog = MergeDialog {}
     pub comment: CommentDialog = CommentDialog {}
     /// The cursor has moved, so its PR's detail would have been prefetched by now.
@@ -230,6 +231,8 @@ pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Proce
     } else if app.detail.open && k.name == "?" && !app.detail.search.typing {
         app.help = true
         app.help_scroll = 0
+    } else if app.picker.open {
+        app.picker_key(k)
     } else if app.detail.open {
         if !app.detail.handle_key(k, app.width, app.height, app.th) {
             app.action_key(k)

@@ -30,7 +30,8 @@ SCENARIOS = {
     "comment": [("open", "M"), ("typed", "hello world"), ("nl", "\r"), ("at", "see @a"), ("down", DOWN), ("tab", "\t"), ("left", "\x1b[D\x1b[D"),
                 ("up", "\x1b[A"), ("word", "\x17"), ("cesc", ESC), ("reopen", "M"), ("send", "\x13"), ("req", "D"), ("reqt", "please fix"), ("reqsend", "\x13")],
     "detailactions": [("open", ENTER), ("approve", "A"), ("ay", "y"), ("merge", "m"), ("my", "y"), ("back", ESC)],
-    "picker": [("open", ENTER), ("rev", "R"), ("down", DOWN), ("typed", "a"), ("esc", ESC), ("back", ESC)],
+    "picker": [("open", ENTER), ("rev", "r"), ("down", DOWN), ("toggle", " "), ("typed", "a"), ("sp", " "), ("bs", "\x7f"), ("esc", ESC),
+               ("rev2", "r"), ("enter", ENTER), ("rev3", "r"), ("t3", " "), ("d3", DOWN), ("t4", " "), ("e3", ENTER), ("back", ESC)],
     "feedback": [("open", "!"), ("typed", "it works"), ("esc", ESC)],
 }
 

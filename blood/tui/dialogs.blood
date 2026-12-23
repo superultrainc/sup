@@ -58,7 +58,7 @@ priv fn button(mut d: Doc, key: str, color: u32, label: str, th: Theme) {
 }
 
 /// A dialog's bottom row; the hint goes when there's no room for it.
-priv fn button_row(mut out: Doc, key: str, color: u32, label: str, cancel: str, hint: str, w: u64, th: Theme) {
+pub fn button_row(mut out: Doc, key: str, color: u32, label: str, cancel: str, hint: str, w: u64, th: Theme) {
     button(mut out, key, color, label, th)
     out.spaces(4)
     out.chip("esc", th.text, th.chip_bg)

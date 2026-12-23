@@ -220,7 +220,7 @@ pub fn App.open_palette(mut app: App) {
 
 /// Whether a prompt owns typed keys, so ctrl+k stays with it.
 pub fn App.typing(app: App) -> bool {
-    app.filter_mode || app.confirm.what != CONFIRM_NONE || app.merge.open || app.comment.open || (app.detail.open && app.detail.search.on && app.detail.search.typing)
+    app.filter_mode || app.confirm.what != CONFIRM_NONE || app.merge.open || app.comment.open || app.picker.open || (app.detail.open && app.detail.search.on && app.detail.search.typing)
 }
 
 priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { std.sys.Clock, std.sys.Process } {
@@ -546,6 +546,8 @@ pub fn App.draw_overlays(app: App, mut c: Canvas) {
         let b: Doc = app.help_box()
         let y: u64 = if app.height > b.len() { (app.height - b.len()) / 2 } else { 0 }
         overlay(mut c, b, app.width, y, app.height)
+    } else if app.picker.open {
+        app.center(mut c, picker_box(app.picker, app.detail.detail, app.width, app.height, app.th))
     }
 }
 

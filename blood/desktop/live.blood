@@ -42,11 +42,15 @@ pub struct Live {
     pub next_refresh: u64 = 0,
     pub next_clock: u64 = 0,
     pub match_icon: bool = true,
+    /// The running `.app`, empty for a bare binary, and its version.
+    pub bundle: str = "",
+    pub version: str = "",
+    pub release: supd.updater.Release,
     /// Theme and choice the Dock icon was last painted for.
     pub icon_key: str = "",
 }
 
-pub fn Live.new(demo: bool) -> Live { Live { demo, asked: Map.new(), asked_images: Set.new() } }
+pub fn Live.new(demo: bool) -> Live { Live { demo, asked: Map.new(), asked_images: Set.new(), release: supd.updater.Release {} } }
 
 fn Live.put(mut l: Live, jobs: std.sync.Channel<supd.net.Job>, move j: supd.net.Job) {
     l.pending += 1
@@ -375,6 +379,41 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
             updated_rows(mut a, prs)
             if changed_open { a.reload_open() }
         }
+        .Update { manual, release, err } => {
+            l.pending -= 1
+            if release is .Some(r) {
+                l.release = r.dup()
+                a.net.update_version = r.version.clone()
+                let tenths = (r.zip_size * 10 + 524_288) / 1_048_576
+                let cents = (r.zip_size * 100 + 524_288) / 1_048_576
+                a.net.update_size = if cents < 1000 { "${cents / 100}.${cents % 100 / 10}${cents % 10} MB" } else { "${tenths / 10}.${tenths % 10} MB" }
+                a.net.update_notes = []
+                for n in r.notes { a.net.update_notes.push(n.clone()) }
+                a.net.update_hidden = false
+                if manual { a.dlg.update = .Available }
+            } else if manual {
+                a.net.update_error = err.clone()
+                a.dlg.update = if err.is_empty() { .UpToDate } else { .Failed }
+            }
+        }
+        .Installed { staged, dir, bundle, err } => {
+            l.pending -= 1
+            // Closing the dialog is Cancel: nothing is swapped.
+            if a.modal != .Update || a.dlg.update != .Installing {
+                l.put(jobs, .Cleanup { dir: dir.clone(), relaunch: "" })
+                return false
+            }
+            let failed: str = err.clone()
+            if failed.is_empty() && Mac.swap(utf8(staged), utf8(bundle)) == 0 { failed.push("could not replace Sup.app") }
+            if failed.is_empty() {
+                l.put(jobs, .Cleanup { dir: dir.clone(), relaunch: bundle.clone() })
+                a.net.want_quit = true
+            } else {
+                l.put(jobs, .Cleanup { dir: dir.clone(), relaunch: "" })
+                a.net.update_error = move failed
+                a.dlg.update = .Failed
+            }
+        }
         .Icon { w, h, rgba } => {
             l.pending -= 1
             if w > 0 { let _ = Mac.set_icon(rgba, w, h) }
@@ -437,6 +476,21 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
 pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bool needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let changed = false
     let now = std.sys.Clock.now()
+    if a.net.want_check {
+        a.net.want_check = false
+        changed = true
+        l.put(jobs, .CheckUpdate { current: l.version.clone(), manual: true })
+    }
+    if a.net.want_install {
+        a.net.want_install = false
+        changed = true
+        l.put(jobs, .InstallUpdate { release: l.release.dup(), bundle: l.bundle.clone() })
+    }
+    if a.net.want_skip {
+        a.net.want_skip = false
+        changed = true
+        l.put(jobs, .DismissUpdate { version: a.net.update_version.clone() })
+    }
     if a.net.live && !a.dlg.jobs.is_empty() {
         let queued = std.mem.replace(mut a.dlg.jobs, [])
         for job in move queued { l.put(jobs, .Act { job: move job }) }

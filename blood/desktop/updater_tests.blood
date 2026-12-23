@@ -1,0 +1,32 @@
+namespace supd.updater
+
+test "versions order like the baseline" {
+    assert newer("v1.2.0", "1.1.9")
+    assert newer("gpui-v1.0.0", "1.0.0-rc.1")
+    assert newer("1.0.0-rc.10", "1.0.0-rc.9")
+    assert !newer("1.0.0-rc.1", "1.0.0")
+    assert !newer("v1.1.0+build", "1.1.0")
+    assert !newer("nightly", "1.0.0")
+}
+
+test "only a release with this arch's zip and checksums is offered" {
+    let json = r#"[{"tag_name":"v3.0.0","draft":true,"assets":[]},
+      {"tag_name":"v2.0.0","assets":[{"name":"sup-linux.tar.gz","browser_download_url":"u"}]},
+      {"tag_name":"v1.5.0","body":"- one\n- two","assets":[{"name":"Sup-1.5.0-macos-arm64.zip","size":10,"browser_download_url":"z"},{"name":"SHA256SUMS.txt","browser_download_url":"s"}]}]"#
+    let .Some(r) = select(json, "arm64") else { assert false; return }
+    assert r.version == "1.5.0"
+    assert r.zip_url == "z" && r.sums_url == "s" && r.notes.len() == 2
+    assert select(json, "x86_64") is .None
+}
+
+test "checksum lines and signatures" {
+    let h = "0000000000000000000000000000000000000000000000000000000000000000"
+    assert sum_for("$h  *./Sup.zip\n", "Sup.zip") is .Some(_)
+    assert sum_for("$h  Other.zip\n", "Sup.zip") is .None
+    let good = "Identifier=com.superultra.sup\nTeamIdentifier=XDP69BYUP9\n"
+    try { check_signature("", good)? } catch { Error { .. } => assert false }
+    let refused = try { check_signature("", "Identifier=com.superultra.sup\nTeamIdentifier=EVIL\n")?; false } catch { Error { .. } => true }
+    assert refused
+    let unsigned = try { check_signature("", "Identifier=com.superultra.sup\nTeamIdentifier=not set\n")?; false } catch { Error { .. } => true }
+    assert unsigned
+}

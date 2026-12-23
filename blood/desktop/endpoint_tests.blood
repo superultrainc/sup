@@ -1,0 +1,11 @@
+namespace supd
+
+test "a token leaves only for GitHub over HTTPS" {
+    for url in ["https://api.github.com/graphql", "https://github.com/a/b", "https://raw.githubusercontent.com/a/b/c"] {
+        assert token_for(url, "x", false) == "x"
+    }
+    for url in ["http://api.github.com/graphql", "https://api.github.com.evil.example/x", "https://evil.example/https://github.com/", "http://127.0.0.1:1/x", "https://objects.githubusercontent.com/a"] {
+        assert token_for(url, "x", false) == ""
+    }
+    assert token_for("https://api.github.com/graphql", "x", true) == "test-token"
+}

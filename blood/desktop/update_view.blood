@@ -7,6 +7,6 @@ pub enum Phase {
     Checking,
     UpToDate,
     Available,
-    /// Live builds: there is no updater yet, so nothing can be claimed about newer versions.
-    Unavailable,
+    Installing,
+    Failed,
 }

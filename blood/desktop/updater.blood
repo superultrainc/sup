@@ -1,0 +1,293 @@
+/// Self-update from GitHub Releases: a port of baseline updater.rs. The archive must match its
+/// published SHA-256, and the unpacked app must carry our Developer ID and bundle id, before
+/// it is swapped in.
+namespace supd.updater
+
+pub const TEAM_ID: str = "XDP69BYUP9"
+pub const BUNDLE_ID: str = "com.superultra.sup"
+const RELEASES: str = "https://api.github.com/repos/superultrainc/sup/releases?per_page=30"
+const MAX_ARCHIVE: u64 = 262_144_000
+const DAY_NS: i64 = 86_400_000_000_000
+
+pub struct Release {
+    pub version: str = "",
+    pub zip_name: str = "",
+    pub zip_url: str = "",
+    pub zip_size: u64 = 0,
+    pub sums_url: str = "",
+    pub page: str = "",
+    pub notes: Vec<str> = [],
+}
+
+pub fn Release.dup(r: Release) -> Release {
+    let notes: Vec<str> = []
+    for n in r.notes { notes.push(n.clone()) }
+    Release { version: r.version.clone(), zip_name: r.zip_name.clone(), zip_url: r.zip_url.clone(), zip_size: r.zip_size, sums_url: r.sums_url.clone(), page: r.page.clone(), notes: move notes }
+}
+
+pub struct Error { pub message: str }
+
+fn fail_with(message: str) -> Error {
+    let m: str = ""
+    m.push(message)
+    Error { message: move m }
+}
+
+/// `v1.2.3`, `gpui-v1.2.3-rc.1+build`: the three numbers and the prerelease text.
+fn parse_tag(raw: str) -> Option<(u64, u64, u64, str)> {
+    let s = sup.text.trim(raw)
+    if s.starts_with("gpui-") { s = s[5..s.len()] }
+    if s.starts_with("v") || s.starts_with("V") { s = s[1..s.len()] }
+    let core: str = ""
+    core.push(s[0..(s.find("+") ?? s.len())])
+    let pre: str = ""
+    let dash = core.find("-") ?? core.len()
+    if dash < core.len() {
+        if dash + 1 == core.len() { return .None }
+        pre.push(core[(dash + 1)..core.len()])
+    }
+    let nums: Vec<u64> = []
+    let head: str = ""
+    head.push(core[0..dash])
+    for part in head.split(".") {
+        let n = std.num.parse_u64(part) ?? 18_000_000_000_000_000_000
+        if n == 18_000_000_000_000_000_000 { return .None }
+        nums.push(n)
+    }
+    if nums.len() != 3 { return .None }
+    .Some((nums[0], nums[1], nums[2], pre))
+}
+
+/// Dot-separated prerelease parts: numbers compare as numbers and sort before words.
+fn pre_less(a: str, b: str) -> bool {
+    let x: Vec<str> = []
+    for p in a.split(".") { let s: str = ""; s.push(p); x.push(move s) }
+    let y: Vec<str> = []
+    for p in b.split(".") { let s: str = ""; s.push(p); y.push(move s) }
+    for i in 0..std.num.min(x.len(), y.len()) {
+        if x[i] == y[i] { continue }
+        let m = std.num.parse_u64(x[i]) ?? 18_000_000_000_000_000_000
+        let n = std.num.parse_u64(y[i]) ?? 18_000_000_000_000_000_000
+        if m != n { return m < n }
+        return x[i].cmp(y[i]) == .Less
+    }
+    x.len() < y.len()
+}
+
+pub fn newer(candidate: str, current: str) -> bool {
+    let .Some((a, b, c, pre)) = parse_tag(candidate) else { return false }
+    let .Some((d, e, f, was)) = parse_tag(current) else { return false }
+    if a != d { return a > d }
+    if b != e { return b > e }
+    if c != f { return c > f }
+    if pre.is_empty() { return !was.is_empty() }
+    !was.is_empty() && pre_less(was, pre)
+}
+
+fn display_version(tag: str) -> str {
+    let .Some((a, b, c, pre)) = parse_tag(tag) else { return "" }
+    if pre.is_empty() { "$a.$b.$c" } else { "$a.$b.$c-$pre" }
+}
+
+fn note_lines(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in body.split("\n") {
+        let s = sup.text.trim(line)
+        if out.len() >= 3 || s.is_empty() || s.starts_with("#") { continue }
+        let text: str = ""
+        let from: u64 = if s.starts_with("- ") || s.starts_with("* ") { 2 } else { 0 }
+        text.push(s[from..s.len()])
+        out.push(move text)
+    }
+    out
+}
+
+/// The newest release that ships a macOS zip for `arch` and its checksums.
+pub fn select(json: [u8], arch: str) -> Option<Release> {
+    let best: Option<Release> = .None
+    let best_tag: str = ""
+    for item in sup.wire.json_items(json, []) {
+        if sup.wire.json_true(item, ["draft"]) { continue }
+        let tag = sup.wire.json_text(item, ["tag_name"])
+        if parse_tag(tag) is .None { continue }
+        let r = Release { version: display_version(tag), page: sup.wire.json_text(item, ["html_url"]), notes: note_lines(sup.wire.json_text(item, ["body"])) }
+        let universal: str = ""
+        for asset in sup.wire.json_items(item, ["assets"]) {
+            let name = sup.wire.json_text(asset, ["name"])
+            let url = sup.wire.json_text(asset, ["browser_download_url"])
+            if name == "SHA256SUMS.txt" { r.sums_url = move url; continue }
+            if !name.starts_with("Sup-") { continue }
+            let exact = name.ends_with("-macos-$arch.zip")
+            if exact || (name.ends_with("-macos-universal.zip") && r.zip_url.is_empty()) {
+                r.zip_size = sup.wire.json_number(asset, ["size"]) ?? 0
+                r.zip_name = name.clone()
+                r.zip_url = move url
+                if !exact { universal.push("yes") }
+            }
+        }
+        if r.zip_url.is_empty() || r.sums_url.is_empty() { continue }
+        if !best_tag.is_empty() && !newer(tag, best_tag) { continue }
+        best_tag = tag.clone()
+        best = .Some(move r)
+    }
+    best
+}
+
+pub fn sum_for(sums: str, name: str) -> Option<str> {
+    for line in sums.split("\n") {
+        let s = sup.text.trim(line)
+        let gap = s.find(" ") ?? s.len()
+        if gap != 64 || gap == s.len() { continue }
+        let file = sup.text.trim(s[gap..s.len()])
+        if file.starts_with("*") { file = file[1..file.len()] }
+        if file.starts_with("./") { file = file[2..file.len()] }
+        if file != name { continue }
+        return .Some(std.text.lower(s[0..gap]))
+    }
+    .None
+}
+
+pub fn hex(bytes: [u8]) -> str {
+    let digits: str = "0123456789abcdef"
+    let out: str = ""
+    for b in bytes {
+        let hi: u64 = (b >> 4).to_u64()
+        let lo: u64 = (b & 15).to_u64()
+        out.push(digits[hi..hi + 1])
+        out.push(digits[lo..lo + 1])
+    }
+    out
+}
+
+fn field(report: str, name: str) -> str {
+    let out: str = ""
+    for line in report.split("\n") {
+        let s = sup.text.trim(line)
+        if s.starts_with(name) {
+            let v = sup.text.trim(s[name.len()..s.len()])
+            if v != "not set" { out.push(v) }
+        }
+    }
+    out
+}
+
+/// `running` and `staged` are `codesign -dv` reports.
+pub fn check_signature(running: str, staged: str) -> () fails { Error } {
+    let team = field(staged, "TeamIdentifier=")
+    if team.is_empty() { fail fail_with("downloaded Sup.app has no Developer ID Team Identifier") }
+    let want = field(running, "TeamIdentifier=")
+    if want.is_empty() { want.push(TEAM_ID) }
+    if team != want { fail fail_with("code signature Team ID mismatch (expected $want, got $team); aborting update") }
+    let id = field(staged, "Identifier=")
+    let want_id = field(running, "Identifier=")
+    if want_id.is_empty() { want_id.push(BUNDLE_ID) }
+    if id != want_id { fail fail_with("bundle identifier mismatch (expected $want_id, got $id); aborting update") }
+}
+
+fn fetch(url: str, token: str, max: u64) -> Vec<u8> needs { sup.github.Http } fails { Error } {
+    let request = sup.github.Request { url: url.clone(), token: token.clone(), max_bytes: max }
+    request.headers.push("User-Agent: sup")
+    let replies = sup.github.Http.send_all([move request])
+    let reply = replies[0].clone()
+    if reply.status == 0 { fail fail_with("request failed: ${reply.error}") }
+    if reply.status < 200 || reply.status >= 300 { fail fail_with("GitHub returned HTTP ${reply.status}") }
+    reply.body.clone()
+}
+
+fn state_path() -> str needs { std.sys.Env } { "${supd.net.icon_dir()}/blood-update-check" }
+
+/// Lines: time of the last check, dismissed version.
+fn read_state() -> (i64, str) needs { std.sys.Env, std.sys.Fs } {
+    let text = std.sys.Fs.read_text(state_path()) catch { _ => return (0, "") }
+    let lines = text.split("\n")
+    let at = std.num.parse_u64(lines[0]) ?? 0
+    let skip: str = ""
+    if lines.len() > 1 { skip.push(lines[1]) }
+    (at.to_i64(), move skip)
+}
+
+fn write_state(at: i64, dismissed: str) needs { std.sys.Env, std.sys.Fs } {
+    let dir = supd.net.icon_dir()
+    let _ = try { std.sys.Fs.create_dir(dir)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = try { std.sys.Fs.write(state_path(), supd.utf8("$at\n$dismissed"))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn dismiss(version: str) needs { std.sys.Env, std.sys.Fs } {
+    let (at, _) = read_state()
+    write_state(at, version)
+}
+
+/// The release newer than `current`. A quiet check runs at most daily and skips a dismissed one.
+pub fn check(current: str, manual: bool) -> Option<Release> needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Error } {
+    let (at, dismissed) = read_state()
+    let now = std.sys.Clock.wall().ns
+    if !manual && (std.sys.Env.var("SUP_NO_UPDATE_CHECK") is .Some(_) || now - at < DAY_NS) { return .None }
+    // Recorded before the request, so being offline does not retry on every launch.
+    write_state(now, dismissed)
+    let token: str = try { sup.github.load_token()? } catch { sup.github.Error { .. } => "" }
+    let found = select(fetch(RELEASES, token, 4_194_304)?, arch()?)
+    let .Some(r) = found else { return .None }
+    if !newer(r.version, current) || (!manual && r.version == dismissed) { return .None }
+    .Some(r.dup())
+}
+
+fn run(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command(program)
+    for a in args { cmd.args.push(a.clone()) }
+    let out: str = ""
+    try {
+        let done = std.sys.Process.run(cmd)?
+        out.push(done.stdout)
+        out.push(done.stderr)
+    } catch {
+        std.sys.IoError { .. } => fail fail_with("could not run $program"),
+        std.sys.Nonzero { output } => fail fail_with("$program: ${sup.text.trim(output.stderr)}"),
+    }
+    out
+}
+
+fn arch() -> str needs { std.sys.Process } fails { Error } {
+    let out: str = ""
+    out.push(sup.text.trim(run("/usr/bin/uname", ["-m"])?))
+    out
+}
+
+/// The version in the bundle's Info.plist, else the built-in one.
+pub fn current_version(bundle: str) -> str needs { std.sys.Fs } {
+    let out: str = ""
+    if !bundle.is_empty() {
+        let plist = std.sys.Fs.read_text("$bundle/Contents/Info.plist") catch { _ => "" }
+        let key = "<key>CFBundleShortVersionString</key><string>"
+        let at = plist.find(key) ?? plist.len()
+        if at < plist.len() {
+            let rest = plist[(at + key.len())..plist.len()]
+            out.push(rest[0..(rest.find("<") ?? 0)])
+        }
+    }
+    if out.is_empty() { out.push(supd.VERSION) }
+    out
+}
+
+/// Downloads, checks and unpacks `r` beside `bundle`; returns the staged app, not yet swapped in.
+pub fn stage(r: Release, bundle: str, dir: str) -> str needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    if bundle.is_empty() { fail fail_with("Self-update requires running from Sup.app. Download Sup.app from GitHub Releases to install.") }
+    if bundle.contains("/AppTranslocation/") { fail fail_with("Sup is running from a read-only translocated path. Move Sup.app to /Applications and relaunch to enable self-update.") }
+    let sums = std.text.from_utf8_lossy(fetch(r.sums_url, "", 1_048_576)?)
+    let .Some(want) = sum_for(sums, r.zip_name) else { fail fail_with("SHA256SUMS.txt has no entry for ${r.zip_name}") }
+    let zip = fetch(r.zip_url, "", MAX_ARCHIVE)?
+    let got = hex(std.crypto.sha256(zip))
+    if got != want { fail fail_with("SHA-256 checksum mismatch (expected ${want[0..12]}…, got ${got[0..12]}…)") }
+    try {
+        std.sys.Fs.create_dir(dir)?
+        std.sys.Fs.write("$dir/update.zip", zip)?
+    } catch {
+        std.sys.IoError { .. } => fail fail_with("Cannot write next to Sup.app. Download the release manually or move Sup.app to ~/Applications."),
+    }
+    let _ = run("/usr/bin/ditto", ["-xk", "$dir/update.zip", "$dir/unpacked"])?
+    let staged = "$dir/unpacked/Sup.app"
+    let _ = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.clone()])?
+    let theirs = run("/usr/bin/codesign", ["-dv", "--verbose=4", staged.clone()])?
+    let ours: str = try { run("/usr/bin/codesign", ["-dv", "--verbose=4", bundle.clone()])? } catch { Error { .. } => "" }
+    check_signature(ours, theirs)?
+    staged
+}

@@ -83,14 +83,18 @@ fn App.font_text(mut a: App, text: str) {
 pub fn App.open_update(mut a: App) {
     a.modal = .Update
     // Demo mode shows the baseline's sample release.
-    a.dlg.update = if a.net.live { .Unavailable } else { .Available }
+    a.dlg.update = if a.net.live { .Checking } else { .Available }
+    a.net.want_check = a.net.live
 }
 
 fn App.update_enter(mut a: App) {
     match a.dlg.update {
         .UpToDate => a.modal = .None,
-        .Available | .Unavailable => {
-            // Installing belongs to the updater; until it lands, open the release page.
+        .Available if a.net.live && a.net.can_install => {
+            a.dlg.update = .Installing
+            a.net.want_install = true
+        }
+        .Available | .Failed => {
             a.open_urls.push("https://github.com/superultrainc/sup/releases/latest")
             a.modal = .None
         }

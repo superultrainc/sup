@@ -15,19 +15,26 @@ pub fn api_base() -> str needs { std.sys.Env } {
     if v.starts_with("http://127.0.0.1:") { v } else { "" }
 }
 
+/// A real token goes only to GitHub's own hosts over HTTPS; curl drops it on a redirect elsewhere.
+pub fn token_for(url: str, token: str, faked: bool) -> str {
+    let out: str = ""
+    if token.is_empty() { return out }
+    // The fake server only ever sees a dummy.
+    if faked { out.push("test-token") } else if sup.github.is_github_host(url) { out.push(token) }
+    out
+}
+
 pub layer Http.Endpoint(base: str): sup.github.Http needs { sup.github.Http } {
     fn remembered_token() -> str { sup.github.Http.remembered_token() }
     fn remember_token(token: str) { sup.github.Http.remember_token(token) }
     fn send_all(requests: Vec<sup.github.Request>) -> Vec<sup.github.Reply> {
-        if base.is_empty() { return sup.github.Http.send_all(requests) }
         let out: Vec<sup.github.Request> = []
         for r in requests {
             let headers: Vec<str> = []
             for h in r.headers { headers.push(h.clone()) }
-            out.push(sup.github.Request {
-                method: r.method.clone(), url: swap_host(r.url, base), headers: move headers,
-                token: if r.token.is_empty() { "" } else { "test-token" }, body: r.body.clone(), max_bytes: r.max_bytes,
-            })
+            let url: str = if base.is_empty() { r.url.clone() } else { swap_host(r.url, base) }
+            let token = token_for(r.url, r.token, !base.is_empty())
+            out.push(sup.github.Request { method: r.method.clone(), url: move url, headers: move headers, token: move token, body: r.body.clone(), max_bytes: r.max_bytes })
         }
         sup.github.Http.send_all(out)
     }

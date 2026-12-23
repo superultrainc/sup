@@ -19,6 +19,9 @@ fn idle_ms(l: Live) -> u64 { if l.pending > 0 || l.polling { 8 } else { 500 } }
 pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, supd.fonts.Families, Mac } {
     let l = Live.new(demo)
     l.match_icon = load_icon_pref()
+    l.bundle = bundle_path()
+    a.net.can_install = !l.bundle.is_empty()
+    l.version = supd.updater.current_version(l.bundle)
     l.mine = env("SUP_MINE").is_some()
     l.quiet = !shot.is_empty() || !api_base().is_empty()
     if demo { a.net.live = false } else { load_cached(mut a, mut l) }
@@ -38,6 +41,7 @@ pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, s
             if !demo {
                 l.put(jobs, .Prune)
                 start_refresh(mut a, mut l, jobs)
+                l.put(jobs, .CheckUpdate { current: l.version.clone(), manual: false })
             }
             code = if shot.is_empty() { window_loop(mut a, mut l, jobs, done) } else { shot_loop(mut a, mut l, jobs, done, shot) }
             // Unstarted reads are dropped; writes already asked for are still sent.
@@ -150,7 +154,7 @@ fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, do
             if pump(mut a, mut l, jobs) { r.invalidate(.Main) }
         }
         r.set_idle_wait_ms(idle_ms(l))
-        if !more { break }
+        if !more || a.net.want_quit { break }
     }
     0
 }

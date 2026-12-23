@@ -430,6 +430,7 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                 }
             }
             v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                if !a.net.update_version.is_empty() && !a.net.update_hidden { supd.update_pill(a, mut v) }
                 v.row("feedback", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, gap: 4.5, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
                     supd.icon.show(mut v, "icon", .Comment, 11.0, t.faint)
                     let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)

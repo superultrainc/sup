@@ -22,6 +22,11 @@ pub enum Job {
     Row { pr: sup.model.PR },
     Icon { png: Vec<u8>, tones: supd.icon.Tones },
     PlainIcon { png: Vec<u8> },
+    CheckUpdate { current: str, manual: bool },
+    InstallUpdate { release: supd.updater.Release, bundle: str },
+    DismissUpdate { version: str },
+    /// Removes a staging folder this run made, then opens `relaunch` when it is not empty.
+    Cleanup { dir: str, relaunch: str },
     /// The "match icon to theme" choice, kept beside the baseline's.
     SaveIconPref { on: bool },
     /// A GitHub write or other action a dialog asked for.
@@ -43,6 +48,9 @@ pub enum Done {
     Quiet,
     Rows { prs: Vec<sup.model.PR> },
     Icon { w: u64, h: u64, rgba: Vec<u8> },
+    Update { manual: bool, release: Option<supd.updater.Release>, err: str },
+    /// A checked app waiting at `staged` to be swapped in, or `err`.
+    Installed { staged: str, dir: str, bundle: str, err: str },
     Acted { done: supd.Done },
 }
 
@@ -50,6 +58,15 @@ pub enum Done {
 pub fn icon_dir() -> str needs { std.sys.Env } {
     if std.sys.Env.var("XDG_CACHE_HOME") is .Some(x) && !x.is_empty() { return "$x/sup" }
     "${if std.sys.Env.var("HOME") is .Some(h) { h.clone() } else { "." }}/.cache/sup"
+}
+
+fn parent_of(path: str) -> str {
+    let b: [u8] = path
+    let at = b.len()
+    while at > 0 && b[at - 1] != '/' { at -= 1 }
+    let out: str = ""
+    if at > 1 { out.push(path[0..(at - 1)]) }
+    out
 }
 
 pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
@@ -93,6 +110,41 @@ fn run(move job: Job, done: std.sync.Channel<Done>) needs { sup.github.Http, std
             let rgba: Vec<u8> = []
             let _ = decode(png, mut w, mut h, mut rgba)
             send(done, Done.Icon { w, h, rgba: move rgba })
+        }
+        .CheckUpdate { current, manual } => {
+            let err: str = ""
+            let release: Option<supd.updater.Release> = try { supd.updater.check(current, manual)? } catch {
+                supd.updater.Error { message } => { err = move message; .None }
+            }
+            send(done, Done.Update { manual, release: move release, err: move err })
+        }
+        .InstallUpdate { release, bundle } => {
+            let err: str = ""
+            let dir = "${parent_of(bundle)}/.sup-update-${std.sys.Clock.now()}"
+            let staged: str = try { supd.updater.stage(release, bundle, dir)? } catch {
+                supd.updater.Error { message } => { err = move message; "" }
+            }
+            send(done, Done.Installed { staged: move staged, dir: move dir, bundle: move bundle, err: move err })
+        }
+        .DismissUpdate { version } => {
+            supd.updater.dismiss(version)
+            send(done, .Quiet)
+        }
+        .Cleanup { dir, relaunch } => {
+            // Only ever a folder `InstallUpdate` named.
+            if dir.contains("/.sup-update-") {
+                let cmd = std.sys.command("/bin/rm")
+                cmd.args.push("-rf")
+                cmd.args.push(dir.clone())
+                let _ = try { std.sys.Process.run(cmd)?; true } catch { _ => false }
+            }
+            if !relaunch.is_empty() {
+                let cmd = std.sys.command("/usr/bin/open")
+                cmd.args.push("-n")
+                cmd.args.push(relaunch.clone())
+                let _ = try { std.sys.Process.run(cmd)?; true } catch { _ => false }
+            }
+            send(done, .Quiet)
         }
         .SaveIconPref { on } => {
             let dir = icon_dir()

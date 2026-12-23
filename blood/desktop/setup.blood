@@ -21,10 +21,22 @@ pub struct Net {
     pub want_cancel: bool = false,
     pub want_icon_toggle: bool = false,
     pub want_signout: bool = false,
+    pub want_check: bool = false,
+    pub want_install: bool = false,
+    pub want_skip: bool = false,
+    /// A newer release, `""` when none is known.
+    pub update_version: str = "",
+    pub update_size: str = "",
+    pub update_notes: Vec<str> = [],
+    pub update_error: str = "",
+    pub update_hidden: bool = false,
+    pub want_quit: bool = false,
+    /// Running from a `.app`, so an update can replace it.
+    pub can_install: bool = false,
 }
 
 @derive(Copy, Eq)
-pub enum NetAct { Refresh, SignIn, CancelSignIn, CopyCode, OpenVerify, SignOut, OpenImage { file: u64, left: bool } }
+pub enum NetAct { Refresh, SignIn, CancelSignIn, CopyCode, OpenVerify, SignOut, OpenImage { file: u64, left: bool }, ShowUpdate, SkipUpdate }
 
 pub fn App.net_act(mut a: App, act: NetAct) {
     match act {
@@ -35,6 +47,8 @@ pub fn App.net_act(mut a: App, act: NetAct) {
         .OpenVerify => a.open_urls.push(a.net.uri.clone()),
         .SignOut => a.net.want_signout = true,
         .OpenImage { file, left } => a.open_diff_image(file, left),
+        .ShowUpdate => { a.modal = .Update; a.dlg.update = .Available }
+        .SkipUpdate => { a.net.update_hidden = true; a.net.want_skip = true }
     }
 }
 
@@ -171,4 +185,24 @@ fn App.open_diff_image(mut a: App, file: u64, left: bool) {
     a.dlg.shot = at
     a.dlg.want_shots = true
     a.modal = .Gallery
+}
+
+/// The footer's "Update x.y.z" pill, with its dismiss button.
+pub fn update_pill(a: App, mut v: ui.View<Msg>) {
+    let t = a.theme
+    v.row("update", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
+        let box = v.style(ui.Style { hover_bg: .Some(t.surface_hover), radius: 6.0, pad: ui.Insets.zero() })
+        v.row("open", ui.Box { w: .Hug, h: .Hug, gap: 5.5, align: .Center, style: box, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+            v.on_click(Msg.Net { act: .ShowUpdate })
+            let dot = v.style(ui.Style { bg: .Some(t.accent), radius: 3.0, pad: ui.Insets.zero() })
+            v.row("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot }) { mut v => }
+            let st = supd.prview.ink(mut v, 11.5, ui.FACE_REGULAR, t.text_secondary)
+            v.text("label", "Update ${a.net.update_version}", st)
+        }
+        v.row("skip", ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, align: .Center, justify: .Center }) { mut v =>
+            v.on_click(Msg.Net { act: .SkipUpdate })
+            let st = supd.prview.ink(mut v, 11.0, ui.FACE_REGULAR, t.faint)
+            v.text("x", "×", st)
+        }
+    }
 }

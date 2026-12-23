@@ -9,6 +9,8 @@ pub extern service Mac {
     fn set_icon(rgba: [u8], w: u64, h: u64) -> u64 = "sup_mac_set_icon"
     fn describe(mut out: [u8]) -> u64 = "sup_mac_describe"
     fn test_url(url: [u8]) -> u64 = "sup_mac_test_url"
+    fn swap(a: [u8], b: [u8]) -> u64 = "sup_mac_swap"
+    fn bundle(mut out: [u8]) -> u64 = "sup_mac_bundle"
 }
 
 /// The next queued menu command or link, empty when there is none.
@@ -23,6 +25,12 @@ pub fn utf8(s: str) -> Vec<u8> {
     let out: Vec<u8> = []
     for i in 0..s.len() { out.push(s.byte(i)) }
     out
+}
+
+pub fn bundle_path() -> str needs { Mac } {
+    let buf: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = Mac.bundle(mut buf)
+    std.text.from_utf8_lossy(buf[0..std.num.min(n, buf.len())])
 }
 
 pub fn icon_bytes() -> Vec<u8> needs { Mac } {

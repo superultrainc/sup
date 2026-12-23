@@ -2,6 +2,7 @@
 // Blood drains them between frames.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#include <stdio.h>
 
 static const unsigned char kIconPng[] = {
 #embed "assets/machined-titanium.png"
@@ -158,6 +159,28 @@ uint64_t sup_mac_set_icon(const uint8_t *rgba, size_t len, uint64_t w, uint64_t 
         [NSApplication sharedApplication].applicationIconImage = image;
     }
     return 1;
+}
+
+// The running .app's path, empty for a bare binary.
+uint64_t sup_mac_bundle(uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSString *path = NSBundle.mainBundle.bundlePath;
+        if (![path hasSuffix:@".app"]) return 0;
+        const char *u = path.UTF8String;
+        size_t len = strlen(u);
+        if (len > cap) return 0;
+        memcpy(out, u, len);
+        return len;
+    }
+}
+
+// Atomically exchanges two app bundles.
+uint64_t sup_mac_swap(const uint8_t *a, size_t an, const uint8_t *b, size_t bn) {
+    char x[4096], y[4096];
+    if (an >= sizeof x || bn >= sizeof y) return 0;
+    memcpy(x, a, an); x[an] = 0;
+    memcpy(y, b, bn); y[bn] = 0;
+    return renamex_np(x, y, RENAME_SWAP) == 0;
 }
 
 // The menu tree as text, so a headless run can check it.

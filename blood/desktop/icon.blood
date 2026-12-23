@@ -1,0 +1,70 @@
+/// The Dock icon colored to the theme: a port of baseline app_icon.rs's grade.
+namespace supd.icon
+
+@derive(Copy)
+pub struct Rgb { pub r: f32, pub g: f32, pub b: f32 }
+
+@derive(Copy)
+pub struct Tones { pub dark: bool, pub bg: Rgb, pub surface: Rgb, pub border: Rgb, pub accent: Rgb, pub secondary: Rgb, pub bright: Rgb }
+
+fn lerp(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let k = std.f32.min(std.f32.max(t, 0.0), 1.0)
+    Rgb { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k }
+}
+
+fn scale(c: Rgb, k: f32) -> Rgb { lerp(Rgb { r: 0.0, g: 0.0, b: 0.0 }, c, k) }
+
+fn smooth(lo: f32, hi: f32, x: f32) -> f32 {
+    let t = std.f32.min(std.f32.max((x - lo) / (hi - lo), 0.0), 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn byte(v: f32) -> u8 { (std.f32.min(std.f32.max(v, 0.0), 1.0) * 255.0 + 0.5).to_u64().to_u8() }
+
+fn dark_tone(t: Tones, lum: f32) -> Rgb {
+    let shadow = scale(t.bg, 0.42)
+    let plate = scale(t.bg, 0.86)
+    let mid = lerp(lerp(t.bg, t.surface, 0.36), t.accent, 0.04)
+    let trans = lerp(Rgb { r: 0.52, g: 0.54, b: 0.57 }, lerp(t.secondary, t.accent, 0.32), 0.50)
+    let glass = lerp(Rgb { r: 0.85, g: 0.87, b: 0.89 }, lerp(t.bright, t.accent, 0.16), 0.34)
+    let spec = lerp(Rgb { r: 0.97, g: 0.98, b: 0.99 }, t.bright, 0.22)
+    if lum < 0.09 { lerp(shadow, plate, lum / 0.09) }
+    else if lum < 0.18 { lerp(plate, mid, (lum - 0.09) / 0.09) }
+    else if lum < 0.54 { lerp(mid, trans, (lum - 0.18) / 0.36) }
+    else if lum < 0.82 { lerp(trans, glass, (lum - 0.54) / 0.28) }
+    else { lerp(glass, spec, (lum - 0.82) / 0.18) }
+}
+
+fn light_tone(t: Tones, lum: f32) -> Rgb {
+    let shadow = lerp(t.bg, t.border, 0.36)
+    let base = lerp(t.bg, t.border, 0.14)
+    let light = lerp(t.bg, t.surface, 0.62)
+    let edge = lerp(t.border, t.accent, 0.18)
+    let trans = lerp(t.secondary, t.bg, 0.24)
+    let deep = lerp(t.bright, t.accent, 0.10)
+    let spec = lerp(t.secondary, t.accent, 0.20)
+    if lum < 0.09 { lerp(shadow, base, lum / 0.09) }
+    else if lum < 0.18 { lerp(base, light, (lum - 0.09) / 0.09) }
+    else if lum < 0.48 { lerp(light, edge, (lum - 0.18) / 0.30) }
+    else if lum < 0.62 { lerp(edge, trans, smooth(0.48, 0.62, lum)) }
+    else if lum < 0.86 { lerp(trans, deep, (lum - 0.62) / 0.24) }
+    else { lerp(deep, spec, (lum - 0.86) / 0.14) }
+}
+
+/// Grades straight-alpha RGBA in place. The soft outer shadow keeps its original pixels.
+pub fn grade(mut rgba: Vec<u8>, t: Tones) {
+    let i: u64 = 0
+    while i + 3 < rgba.len() {
+        let a = rgba[i + 3]
+        if a >= 185 {
+            let orig = Rgb { r: rgba[i].to_f32() / 255.0, g: rgba[i + 1].to_f32() / 255.0, b: rgba[i + 2].to_f32() / 255.0 }
+            let lum = 0.2126 * orig.r + 0.7152 * orig.g + 0.0722 * orig.b
+            let graded = if t.dark { dark_tone(t, lum) } else { light_tone(t, lum) }
+            let c = lerp(orig, graded, if a < 245 { (a - 185).to_f32() / 60.0 } else { 1.0 })
+            rgba[i] = byte(c.r)
+            rgba[i + 1] = byte(c.g)
+            rgba[i + 2] = byte(c.b)
+        }
+        i += 4
+    }
+}

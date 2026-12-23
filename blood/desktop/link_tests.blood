@@ -1,0 +1,25 @@
+namespace supd.link
+
+test "sup and GitHub links parse to the same PR" {
+    let want: Link = .Pr { owner: "acme", repo: "app", number: 7, tab: 1 }
+    assert parse("sup://acme/app/pull/7/files") == want
+    assert parse("sup://github.com/acme/app/pull/7/changes?x=1#frag") == want
+    assert parse("HTTPS://www.github.com/acme/app/pull/7/files/") == want
+    assert parse("sup://open?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F7%2Ffiles") == want
+}
+
+test "lists, reserved paths and other hosts" {
+    assert parse("https://github.com/pulls/assigned") == (Link.List { repo: "" })
+    assert parse("sup://acme/app/pulls") == (Link.List { repo: "app" })
+    assert parse("https://github.com/settings/app/pull/1") == .None
+    assert parse("https://evil.com/acme/app/pull/1") == .None
+    assert parse("https://github.com/acme/app/pull/1/edit") == .None
+    assert parse("https://github.com/acme/app/pull/0") == .None
+    assert parse("") == .None
+}
+
+test "bypass mark goes before the fragment and only on PR links" {
+    assert with_bypass("https://github.com/a/b/pull/1#x") == "https://github.com/a/b/pull/1?sup_web=1#x"
+    assert with_bypass("https://github.com/a/b/pull/1?y=1") == "https://github.com/a/b/pull/1?y=1&sup_web=1"
+    assert with_bypass("https://github.com/login/device") == "https://github.com/login/device"
+}

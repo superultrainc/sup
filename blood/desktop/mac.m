@@ -1,0 +1,200 @@
+// Menus, dock menu, sup:// Apple events, app activation and the Dock icon. Events queue here and
+// Blood drains them between frames.
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+
+static const unsigned char kIconPng[] = {
+#embed "assets/machined-titanium.png"
+};
+
+static NSMutableArray<NSString *> *g_events;
+
+static void push_event(NSString *event) {
+    if (!g_events) g_events = [NSMutableArray array];
+    [g_events addObject:event];
+    if (!NSApp) return;
+    // Ends the event wait so the command runs now rather than at the next timeout.
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
+                                      timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+    if (wake) [NSApp postEvent:wake atStart:NO];
+}
+
+@interface SupMenuTarget : NSObject
+- (void)run:(NSMenuItem *)item;
+@end
+@implementation SupMenuTarget
+- (void)run:(NSMenuItem *)item {
+    push_event([@"menu:" stringByAppendingString:item.representedObject]);
+}
+@end
+static SupMenuTarget *g_target;
+
+static void open_urls(id self, SEL cmd, NSApplication *app, NSArray<NSURL *> *urls) {
+    for (NSURL *url in urls) push_event([@"url:" stringByAppendingString:url.absoluteString]);
+}
+
+static NSMenuItem *item(NSString *title, NSString *command, NSString *key, NSEventModifierFlags mods) {
+    NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:title action:@selector(run:) keyEquivalent:key];
+    it.representedObject = command;
+    if (key.length) it.keyEquivalentModifierMask = mods;
+    if (!g_target) g_target = [[SupMenuTarget alloc] init];
+    it.target = g_target;
+    return it;
+}
+
+static NSMenu *dock_menu(id self, SEL cmd, NSApplication *app) {
+    NSMenu *menu = [[NSMenu alloc] init];
+    [menu addItem:item(@"Refresh Pull Requests", @"refresh", @"", 0)];
+    return menu;
+}
+
+// The delegate is the toolkit's. Adding the methods before main covers a cold launch by link.
+__attribute__((constructor)) static void extend_delegate(void) {
+    Class c = objc_getClass("UiAppDelegate");
+    if (!c) return;
+    class_addMethod(c, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
+    class_addMethod(c, @selector(applicationDockMenu:), (IMP)dock_menu, "@@:@");
+}
+
+static NSMenu *top_menu(NSString *title, NSInteger at) {
+    NSMenu *bar = NSApp.mainMenu;
+    NSMenuItem *found = [bar itemWithTitle:title];
+    for (NSMenuItem *top in bar.itemArray)
+        if (!found && [top.submenu.title isEqualToString:title]) found = top;
+    if (found) return found.submenu;
+    NSMenuItem *top = [[NSMenuItem alloc] init];
+    top.submenu = [[NSMenu alloc] initWithTitle:title];
+    [bar insertItem:top atIndex:(at < 0 || at > bar.numberOfItems) ? bar.numberOfItems : at];
+    return top.submenu;
+}
+
+static NSInteger fill(NSMenu *menu, NSInteger at, NSArray<NSMenuItem *> *items) {
+    for (NSMenuItem *it in items) [menu insertItem:it atIndex:at++];
+    return at;
+}
+
+uint64_t sup_mac_install(void) {
+    static BOOL done;
+    if (done) return 1;
+    done = YES;
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        if (!NSApp.mainMenu) NSApp.mainMenu = [[NSMenu alloc] init];
+        const NSEventModifierFlags cmd = NSEventModifierFlagCommand;
+        NSMenuItem *sep;
+#define SEP (sep = [NSMenuItem separatorItem])
+        NSMenu *app = NSApp.mainMenu.numberOfItems ? [NSApp.mainMenu itemAtIndex:0].submenu : top_menu(@"Sup", 0);
+        NSMenuItem *about = [[NSMenuItem alloc] initWithTitle:@"About Sup" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+        about.target = NSApp;
+        NSMenuItem *services = [[NSMenuItem alloc] initWithTitle:@"Services" action:nil keyEquivalent:@""];
+        services.submenu = [[NSMenu alloc] initWithTitle:@"Services"];
+        NSApp.servicesMenu = services.submenu;
+        fill(app, 0, @[ about, item(@"Check for Updates…", @"update", @"", 0), SEP,
+                        item(@"Switch Theme…", @"theme", @",", cmd), item(@"Change Font…", @"font", @"", 0),
+                        item(@"Browser Extension (GitHub PR Links)…", @"extension", @"", 0),
+                        item(@"Command Palette…", @"palette", @"k", cmd), SEP, services, SEP ]);
+
+        NSMenu *file = top_menu(@"File", 1);
+        fill(file, 0, @[ item(@"Refresh Pull Requests", @"refresh", @"r", cmd) ]);
+
+        NSMenu *edit = top_menu(@"Edit", 2);
+        [edit addItem:SEP];
+        [edit addItem:item(@"Find…", @"find", @"f", cmd)];
+
+        NSMenu *view = top_menu(@"View", 3);
+        fill(view, 0, @[ item(@"Command Palette…", @"palette", @"", 0), item(@"Toggle Preview Pane", @"preview", @"", 0),
+                         item(@"Switch Theme…", @"theme", @"", 0), item(@"Change Font…", @"font", @"", 0), SEP,
+                         item(@"All Pull Requests", @"all", @"", 0), item(@"My Pull Requests", @"mine", @"", 0),
+                         item(@"Review Requests", @"reviews", @"", 0), SEP ]);
+
+        NSMenu *window = top_menu(@"Window", 4);
+        [window addItem:SEP];
+        NSMenuItem *front = [[NSMenuItem alloc] initWithTitle:@"Bring All to Front" action:@selector(arrangeInFront:) keyEquivalent:@""];
+        front.target = NSApp;
+        [window addItem:front];
+        NSApp.windowsMenu = window;
+
+        NSMenu *help = top_menu(@"Help", -1);
+        fill(help, 0, @[ item(@"Send Feedback…", @"feedback", @"", 0), item(@"Star Sup on GitHub", @"star", @"", 0), SEP,
+                         item(@"Keyboard Shortcuts", @"shortcuts", @"", 0) ]);
+        NSApp.helpMenu = help;
+#undef SEP
+        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil
+                                                    usingBlock:^(NSNotification *note) { push_event(@"active"); }];
+    }
+    return 1;
+}
+
+// Copies the oldest queued event and returns its length, 0 when there is none.
+uint64_t sup_mac_poll(uint8_t *out, size_t cap) {
+    if (!g_events.count) return 0;
+    @autoreleasepool {
+        const char *s = g_events.firstObject.UTF8String;
+        size_t len = strlen(s);
+        if (len > cap) len = cap;
+        memcpy(out, s, len);
+        [g_events removeObjectAtIndex:0];
+        return len;
+    }
+}
+
+uint64_t sup_mac_icon_png(uint8_t *out, size_t cap) {
+    if (out && cap >= sizeof kIconPng) memcpy(out, kIconPng, sizeof kIconPng);
+    return sizeof kIconPng;
+}
+
+// Straight (unpremultiplied) RGBA.
+uint64_t sup_mac_set_icon(const uint8_t *rgba, size_t len, uint64_t w, uint64_t h) {
+    if (!w || !h || len < w * h * 4) return 0;
+    @autoreleasepool {
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+            initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+                            isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
+                         bytesPerRow:w * 4 bitsPerPixel:32];
+        if (!rep) return 0;
+        memcpy(rep.bitmapData, rgba, w * h * 4);
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(w, h)];
+        [image addRepresentation:rep];
+        [NSApplication sharedApplication].applicationIconImage = image;
+    }
+    return 1;
+}
+
+// The menu tree as text, so a headless run can check it.
+static void describe(NSMenu *menu, NSMutableString *out, int depth) {
+    for (NSMenuItem *it in menu.itemArray) {
+        NSString *title = it.isSeparatorItem ? @"---" : (it.submenu && !depth ? it.submenu.title : it.title);
+        [out appendFormat:@"%*s%@", depth * 2, "", title];
+        if (it.keyEquivalent.length) {
+            NSEventModifierFlags m = it.keyEquivalentModifierMask;
+            [out appendFormat:@"  [%s%s%s%s%@]", m & NSEventModifierFlagControl ? "ctrl-" : "", m & NSEventModifierFlagOption ? "alt-" : "",
+                              m & NSEventModifierFlagShift ? "shift-" : "", m & NSEventModifierFlagCommand ? "cmd-" : "", it.keyEquivalent];
+        }
+        [out appendString:@"\n"];
+        if (it.submenu) describe(it.submenu, out, depth + 1);
+    }
+}
+
+uint64_t sup_mac_describe(uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSMutableString *s = [NSMutableString string];
+        describe(NSApp.mainMenu, s, 0);
+        const char *u = s.UTF8String;
+        size_t len = strlen(u);
+        if (len > cap) len = cap;
+        memcpy(out, u, len);
+        return len;
+    }
+}
+
+// Test hook: delivers `url` through the delegate method a real Apple event reaches.
+uint64_t sup_mac_test_url(const uint8_t *url, size_t len) {
+    @autoreleasepool {
+        NSString *s = [[NSString alloc] initWithBytes:url length:len encoding:NSUTF8StringEncoding];
+        NSURL *u = s ? [NSURL URLWithString:s] : nil;
+        id delegate = [[objc_getClass("UiAppDelegate") alloc] init];
+        if (!u || ![delegate respondsToSelector:@selector(application:openURLs:)]) return 0;
+        [delegate application:NSApp openURLs:@[ u ]];
+        return 1;
+    }
+}

@@ -1,0 +1,119 @@
+/// Menus, links, activation and the Dock icon: the Blood side of mac.m.
+namespace supd
+
+@derive(abi.C)
+pub extern service Mac {
+    fn install() -> u64 = "sup_mac_install"
+    fn poll(mut out: [u8]) -> u64 = "sup_mac_poll"
+    fn icon_png(mut out: [u8]) -> u64 = "sup_mac_icon_png"
+    fn set_icon(rgba: [u8], w: u64, h: u64) -> u64 = "sup_mac_set_icon"
+    fn describe(mut out: [u8]) -> u64 = "sup_mac_describe"
+    fn test_url(url: [u8]) -> u64 = "sup_mac_test_url"
+}
+
+/// The next queued menu command or link, empty when there is none.
+pub fn mac_event() -> str needs { Mac } {
+    let buf: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = Mac.poll(mut buf)
+    std.text.from_utf8_lossy(buf[0..std.num.min(n, buf.len())])
+}
+
+/// Text as the bytes a file write takes.
+pub fn utf8(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() { out.push(s.byte(i)) }
+    out
+}
+
+pub fn icon_bytes() -> Vec<u8> needs { Mac } {
+    let empty: Vec<u8> = []
+    let n = Mac.icon_png(mut empty)
+    let buf: Vec<u8> = Vec.filled(n, 0u8)
+    let _ = Mac.icon_png(mut buf)
+    buf
+}
+
+fn rgb(c: ui.Color) -> supd.icon.Rgb {
+    supd.icon.Rgb { r: ui.linear_to_srgb_u8(c.r).to_f32() / 255.0, g: ui.linear_to_srgb_u8(c.g).to_f32() / 255.0, b: ui.linear_to_srgb_u8(c.b).to_f32() / 255.0 }
+}
+
+pub fn tones(t: supd.theme.Theme) -> supd.icon.Tones {
+    supd.icon.Tones { dark: t.is_dark, bg: rgb(t.bg), surface: rgb(t.surface), border: rgb(t.border_strong), accent: rgb(t.accent), secondary: rgb(t.text_secondary), bright: rgb(t.text_bright) }
+}
+
+/// Puts the PR a link names on screen, adding it to the list when it is not there yet.
+pub fn App.open_link(mut a: App, url: str) {
+    match supd.link.parse(url) {
+        .None => {}
+        .List { repo } => {
+            a.close_modal()
+            if a.detail_open { a.close_detail() }
+            a.filter.clear_all()
+            a.filter_input.set_text("")
+            if !repo.is_empty() { a.filter.filter_text = "#$repo" }
+            a.filter_input.set_text(a.filter.filter_text.clone())
+            a.refilter(false)
+        }
+        .Pr { owner, repo, number, tab } => {
+            a.close_modal()
+            a.filter.clear_all()
+            a.filter_input.set_text("")
+            a.filter_mode = false
+            a.refilter(false)
+            let at: Option<u64> = .None
+            let want = std.text.lower("$owner/$repo")
+            for i in 0..a.prs.len() {
+                if a.prs[i].number == number && std.text.lower("${a.prs[i].repository.owner.login}/${a.prs[i].repository.name}") == want { at = .Some(i) }
+            }
+            if at is .None {
+                let p = sup.model.PR { number, title: "#$number", partial: true, repository: sup.model.Repository { name: repo.clone(), owner: sup.model.Owner { login: owner.clone() } } }
+                a.rows.push(RowVM.from_pr(p))
+                at = .Some(a.prs.len())
+                a.prs.push(move p)
+                a.details.push(sup.model.PrDetail {})
+                a.patches.push("")
+                a.refilter(false)
+            }
+            if at is .Some(ix) {
+                for i in 0..a.shown.len() {
+                    if a.shown[i] == ix { a.cursor = i }
+                }
+                a.reveal()
+                a.open_detail(match tab { 1 => Tab.Files, 2 => .Commits, 3 => .Checks, _ => .Conversation })
+            }
+        }
+    }
+}
+
+/// Runs one queued event. Commands with a shortcut go through `update` like the key would.
+pub fn run_mac_event(mut r: ui.app.Runner<Win, Msg>, mut a: App, event: str) needs { ui.WindowHost } {
+    if event.starts_with("url:") {
+        a.open_link(event[4..event.len()])
+        r.invalidate(.Main)
+        return
+    }
+    if !event.starts_with("menu:") { return }
+    let name = event[5..event.len()]
+    let chord: str = match name { "palette" => "k", "theme" => ",", "find" => "f", _ => "" }
+    if !chord.is_empty() {
+        let ch = match name { "palette" => 'k', "theme" => ',', _ => 'f' }
+        let mods = ui.Mods { cmd: true, shift: false, ctrl: false, opt: false }
+        r.send(mut a, .Main, Msg.Key { key: ui.KeyIn.Char { ch }, mods }, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+    } else {
+        match name {
+            "update" => a.open_update(),
+            "font" => a.open_fonts(false),
+            "extension" => a.open_extension(),
+            "refresh" => a.refresh(),
+            "preview" => a.toggle_preview(),
+            "all" => a.clear_all_filters(),
+            "mine" => a.toggle_mine(),
+            "reviews" => a.toggle_reviews(),
+            "feedback" => a.open_feedback(),
+            "star" => a.star(),
+            "shortcuts" => a.open_help(),
+            _ => {}
+        }
+    }
+    r.invalidate(.Main)
+}

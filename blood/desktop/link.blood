@@ -1,0 +1,128 @@
+/// `sup://` links and GitHub PR URLs: a port of baseline url_handler.rs.
+namespace supd.link
+
+@derive(Eq)
+pub enum Link {
+    Pr { owner: str, repo: str, number: i64, tab: u8 },
+    /// The PR list, filtered to `repo` when it is not empty.
+    List { repo: str },
+    None,
+}
+
+const RESERVED: [str; 15] = ["settings", "notifications", "explore", "marketplace", "sponsors", "orgs", "enterprises", "login", "signup", "sessions", "features", "pricing", "topics", "collections", "search"]
+
+fn after_scheme(s: str, scheme: str) -> Option<str> {
+    if s.len() < scheme.len() || std.text.lower(s[0..scheme.len()]) != scheme { return .None }
+    let out: str = ""
+    out.push(s[scheme.len()..s.len()])
+    .Some(move out)
+}
+
+fn position(s: str, mark: str) -> Option<u64> {
+    let at = s.find(mark) ?? s.len()
+    if at == s.len() { .None } else { .Some(at) }
+}
+
+fn before(s: str, mark: str) -> str {
+    let out: str = ""
+    out.push(s[0..(s.find(mark) ?? s.len())])
+    out
+}
+
+fn hex(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { .Some(b - '0') }
+    else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) }
+    else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) }
+    else { .None }
+}
+
+fn percent_decode(text: str) -> str {
+    let s: [u8] = text
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        if s[i] == '%' && i + 2 < s.len() {
+            if hex(s[i + 1]) is .Some(hi) {
+                if hex(s[i + 2]) is .Some(lo) {
+                    out.push(hi * 16 + lo)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        out.push(if s[i] == '+' { ' ' } else { s[i] })
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Appends `sup_web=1` to PR links opened from Sup so the browser extension leaves them alone.
+pub fn with_bypass(url: str) -> str {
+    let out: str = ""
+    if parse(url) == .None || url.contains("sup_web=1") {
+        out.push(url)
+        return out
+    }
+    let hash = url.find("#") ?? url.len()
+    out.push(url[0..hash])
+    let mark = if out.contains("?") { "&sup_web=1" } else { "?sup_web=1" }
+    out.push(mark)
+    out.push(url[hash..url.len()])
+    out
+}
+
+pub fn parse(raw: str) -> Link {
+    let trimmed = sup.text.trim(raw)
+    if after_scheme(trimmed, "sup://") is .Some(rest) {
+        if position(rest, "?") is .Some(q) {
+            let head = before(rest, "?")
+            if std.text.lower(before(head, "/")) == "open" {
+                let query = before(rest[(q + 1)..rest.len()], "#")
+                for pair in query.split("&") {
+                    if position(pair, "=") is .Some(eq) {
+                        if std.text.lower(pair[0..eq]) == "url" { return parse(percent_decode(pair[(eq + 1)..pair.len()])) }
+                    }
+                }
+                return .None
+            }
+        }
+    }
+    let clean = before(before(trimmed, "#"), "?")
+    if after_scheme(clean, "sup://") is .Some(rest) {
+        if after_scheme(rest, "github.com/") is .Some(p) { return path(p) }
+        if after_scheme(rest, "www.github.com/") is .Some(p) { return path(p) }
+        return path(rest)
+    }
+    let web: str = if after_scheme(clean, "https://") is .Some(r) { r.clone() } else if after_scheme(clean, "http://") is .Some(r) { r.clone() } else { return .None }
+    let .Some(slash) = position(web, "/") else { return .None }
+    let host = std.text.lower(web[0..slash])
+    if host != "github.com" && host != "www.github.com" { return .None }
+    path(web[(slash + 1)..web.len()])
+}
+
+fn path(p: str) -> Link {
+    let parts: Vec<str> = []
+    for part in p.split("/") {
+        if !part.is_empty() {
+            let s: str = ""
+            s.push(part)
+            parts.push(move s)
+        }
+    }
+    if parts.is_empty() { return .None }
+    if std.text.lower(parts[0]) == "pulls" { return .List { repo: "" } }
+    if parts.len() < 3 { return .None }
+    let owner = std.text.lower(parts[0])
+    for r in RESERVED {
+        if owner == r { return .None }
+    }
+    let kind = std.text.lower(parts[2])
+    if parts.len() == 3 && kind == "pulls" { return .List { repo: parts[1].clone() } }
+    if parts.len() < 4 || kind != "pull" { return .None }
+    let n = std.num.parse_u64(parts[3]) ?? 0
+    if n == 0 || n > 9_000_000_000 { return .None }
+    let tab: u8 = if parts.len() == 4 { 0 } else {
+        match std.text.lower(parts[4]) { "files" => 1, "changes" => 1, "commits" => 2, "checks" => 3, _ => return .None }
+    }
+    .Pr { owner: parts[0].clone(), repo: parts[1].clone(), number: n.to_i64(), tab }
+}

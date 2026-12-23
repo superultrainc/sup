@@ -252,6 +252,8 @@ class H(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
 
 
+# The default backlog of 5 resets an app that opens many connections at once.
+ThreadingHTTPServer.request_queue_size = 128
 srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
 if args.port_file:
     with open(args.port_file + ".tmp", "w") as f:

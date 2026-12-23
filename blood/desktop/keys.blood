@@ -201,12 +201,13 @@ pub fn App.paste(mut a: App, text: str) {
         }
         return
     }
+    if a.search.typing { if a.search.input.insert_str(text) { a.sync_tab_search() }; return }
     if a.filter_mode && a.filter_input.insert_str(text) { a.sync_filter() }
 }
 
 fn App.route_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
     let name = key_name(key)
-    let typing = a.filter_mode
+    let typing = a.filter_mode || a.search.typing
     if a.modal != .None {
         a.modal_key(name, mods, mut cmds)
         return
@@ -225,13 +226,15 @@ fn App.route_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
     }
     if mods.cmd {
         // The menu shortcuts that work without a menu.
-        if name == "f" && !a.detail_open { a.focus_search(); return }
+        if name == "f" { if a.detail_open { a.open_tab_search() } else { a.focus_search() }; return }
         let nav = name == "backspace" || name == "delete" || name == "left" || name == "right" || name == "up"
             || name == "down" || name == "home" || name == "end" || name == "a" || name == "c" || name == "x"
             || name == "v" || name == "z"
         if !(typing && nav) { return }
     }
     if a.detail_open {
+        if a.search.typing { a.tab_search_key(name, mods); return }
+        if name == "escape" && a.search.open { a.close_tab_search(); return }
         a.detail_key(name, mods)
         return
     }
@@ -283,6 +286,10 @@ fn App.route_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
 fn App.route_text(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
     if a.modal != .None {
         a.modal_text(text)
+        return
+    }
+    if a.search.typing {
+        if a.search.input.type_str(text) { a.sync_tab_search() }
         return
     }
     if !a.filter_mode && text == "t" {
@@ -433,6 +440,7 @@ fn App.cycle_layout(mut a: App) {
 fn App.detail_text(mut a: App, text: str) {
     match text {
         "q" => a.close_detail(),
+        "/" => a.open_tab_search(),
         " " => a.scroll_tab(22, 460.0),
         "j" => a.scroll_tab(3, 72.0),
         "k" => a.scroll_tab(-3, -72.0),

@@ -112,6 +112,7 @@ pub struct App {
     pub detail_open: bool = false,
     pub tab: Tab = Tab.Conversation,
     pub filter_mode: bool = false,
+    pub search: supd.search.TabSearch = supd.search.TabSearch {},
     pub filter_input: supd.edit.Field = supd.edit.Field {},
     pub modal: Modal = Modal.None,
     pub modal_input: supd.edit.Field = supd.edit.Field {},

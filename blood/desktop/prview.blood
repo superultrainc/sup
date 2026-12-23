@@ -110,6 +110,7 @@ fn tabs(a: supd.App, mut v: ui.View<supd.Msg>, side: f32) {
         tab(a, mut v, "files", "Files changed", .Files, 1)
         tab(a, mut v, "commits", "Commits", .Commits, 2)
         tab(a, mut v, "checks", "Checks", .Checks, 3)
+        v.row("find", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End }) { mut v => supd.search.pill(a, mut v) }
     }
     supd.ui_list.hline(mut v, "tabs-line", a.theme.border)
 }
@@ -137,6 +138,9 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                 if !a.status.is_empty() {
                     let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.blue)
                     v.text("status", a.status, st)
+                } else if a.search.open {
+                    let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.text_secondary)
+                    v.text("searching", "Searching: \"${a.search.input.text}\"", st)
                 }
             }
             v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>

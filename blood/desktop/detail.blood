@@ -124,6 +124,7 @@ pub fn App.open_detail(mut a: App, tab: Tab) {
 }
 
 pub fn App.close_detail(mut a: App) {
+    a.close_tab_search()
     a.detail_open = false
 }
 

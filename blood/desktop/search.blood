@@ -1,0 +1,74 @@
+/// In-tab `/` search on the PR screen: the pill beside the tabs marks matching cards.
+namespace supd.search
+
+pub struct TabSearch {
+    pub open: bool = false,
+    pub typing: bool = false,
+    pub input: supd.edit.Field = supd.edit.Field {},
+    /// The lowercased query cards are matched against; empty marks nothing.
+    pub query: str = "",
+}
+
+pub fn TabSearch.hit(s: TabSearch, text: str) -> bool {
+    if s.query.is_empty() { return false }
+    let low = std.text.lower(text)
+    low.contains(s.query)
+}
+
+pub fn supd.App.open_tab_search(mut a: supd.App) {
+    a.search.open = true
+    a.search.typing = true
+    a.search.input.to_end()
+}
+
+pub fn supd.App.close_tab_search(mut a: supd.App) {
+    let marked = !a.search.query.is_empty()
+    a.search.open = false
+    a.search.typing = false
+    a.search.input.set_text("")
+    a.search.query = ""
+    if marked { a.conv_dirty = true }
+}
+
+pub fn supd.App.sync_tab_search(mut a: supd.App) {
+    let q = std.text.lower(a.search.input.text)
+    if q != a.search.query {
+        a.search.query = move q
+        a.conv_dirty = true
+    }
+}
+
+/// Keys while the pill has focus; everything stays in the field.
+pub fn supd.App.tab_search_key(mut a: supd.App, name: str, mods: ui.Mods) {
+    if name == "escape" {
+        a.close_tab_search()
+    } else if name == "enter" {
+        a.search.typing = false
+        if a.search.input.text.is_empty() { a.close_tab_search() }
+    } else if mods.cmd && name == "v" {
+        a.paste_wanted = true
+    } else {
+        let m = supd.edit.Mods { cmd: mods.cmd, alt: mods.opt, ctrl: mods.ctrl, shift: mods.shift }
+        let _ = a.search.input.handle_key(name, m, "")
+        if std.mem.replace(mut a.search.input.copied, .None) is .Some(c) { a.copy_out = .Some(c.clone()) }
+        a.sync_tab_search()
+    }
+}
+
+pub fn pill(a: supd.App, mut v: ui.View<supd.Msg>) {
+    if !a.search.open { return }
+    let t = a.theme
+    let typing = a.search.typing
+    let st = v.style(ui.Style { bg: .Some(if typing { t.surface } else { t.surface_alt }), border_w: 1.0, border: .Some(t.border), radius: 12.0, squircle: true, pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("tab-search", ui.Box { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 24.0 }, style: st, align: .Center, gap: 6.0 }) { mut v =>
+        let slash = supd.prview.ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+        v.text("slash", "/", slash)
+        if typing {
+            supd.field.show(mut v, t, a.search.input, "Search tab…", 12.0)
+        } else {
+            let empty = a.search.input.text.is_empty()
+            let text = supd.prview.ink(mut v, 12.0, ui.FACE_REGULAR, if empty { t.faint } else { t.text_bright })
+            v.text("q", if empty { "Search tab…" } else { a.search.input.text }, text)
+        }
+    }
+}

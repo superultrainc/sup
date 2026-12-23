@@ -25,6 +25,13 @@ pub enum Msg {
     Layout { split: bool },
     ToggleWrap,
     ToggleFile { file: u64 },
+    DividerDown { x: f32, clicks: u32 },
+    DividerMove { x: f32 },
+    DividerUp,
+    DividerHover { on: bool },
+    PreviewWheel { dy: f32 },
+    OpenSelected,
+    CopyTitle,
 }
 
 pub const ROW_H: f32 = 38.0
@@ -47,7 +54,16 @@ pub struct App {
     pub win_w: f32 = 1360.0,
     pub win_h: f32 = 860.0,
     pub preview_on: bool = false,
-    pub preview_scroll: f32 = 0.0,
+    /// Width the preview was dragged to; `None` follows the window.
+    pub preview_w: Option<f32> = .None,
+    /// Pointer x plus preview width while the divider is held.
+    pub preview_grab: Option<f32> = .None,
+    pub preview_unsaved: bool = false,
+    /// The PR (index + 1) and pane width the preview page was laid out for.
+    pub preview_for: u64 = 0,
+    pub preview_laid: f32 = 0.0,
+    /// The pointer cursor to apply: resize over the divider.
+    pub resize_cursor: Option<bool> = .None,
     pub detail_open: bool = false,
     pub tab: Tab = Tab.Conversation,
     pub filter_mode: bool = false,
@@ -143,6 +159,17 @@ pub fn App.resize(mut a: App, w: f32, h: f32) {
         a.layout_pages()
     }
 }
+
+/// Preview pane width: the dragged width if there is one, held between its limits.
+pub fn preview_width(win_w: f32, dragged: Option<f32>) -> f32 {
+    let inner = std.f32.max(win_w, 460.0)
+    let default = std.f32.min(std.f32.min(std.f32.max(win_w * 0.42, 420.0), 620.0), inner)
+    // The default stays reachable in windows too narrow for the list's minimum.
+    let most = std.f32.max(inner - 640.0, default)
+    if dragged is .Some(w) { std.f32.min(std.f32.max(w, 360.0), most) } else { default }
+}
+
+pub fn App.pane_width(a: App) -> f32 { preview_width(a.win_w, a.preview_w) }
 
 /// Scrolls just enough to show the cursor row.
 pub fn App.reveal(mut a: App) {

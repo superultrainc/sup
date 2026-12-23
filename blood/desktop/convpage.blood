@@ -71,16 +71,73 @@ fn App.load_images(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
 }
 
 pub fn App.layout_conversation(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
-    a.load_images(mut sh)
-    let t = a.theme
-    let ix = a.open_ix
     let outer = a.content_w()
     let left = (a.win_w - outer) / 2.0 + 24.0
     let sidebar = a.win_w >= 1020.0
     let w = std.f32.min(outer - 48.0 - (if sidebar { 312.0 } else { 0.0 }), 920.0)
+    a.layout_timeline(mut sh, left, w, sidebar, false, pane_height(a.win_h))
+}
+
+/// Lays out the selected PR's conversation for the preview pane, once per PR and pane width.
+pub fn App.layout_preview(mut a: App, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    if a.cursor >= a.shown.len() { return false }
+    let ix = a.shown[a.cursor]
+    let pane = a.pane_width()
+    if a.preview_for == ix + 1 && a.preview_laid == pane { return false }
+    if ix >= a.details.len() { return false }
+    let same = a.preview_for == ix + 1
+    if !same { a.conv_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0) }
+    a.preview_for = ix + 1
+    a.preview_laid = pane
+    a.open_ix = ix
+    a.side_page.clear()
+    a.layout_timeline(mut sh, 24.0, pane - 49.0, false, true, std.f32.max(a.win_h - 119.0 - 32.0, 0.0))
+    true
+}
+
+/// Reviewers as plain text and the labels, above the preview's description.
+fn App.compact_row(mut a: App, sh: ui.Window, x: f32, w: f32) needs { ui.WindowHost } {
+    let t = a.theme
+    let ix = a.open_ix
+    let (names, states) = latest_reviews(a.details[ix])
+    let at: f32 = x
+    if !names.is_empty() {
+        a.conv_page.label(at, 2.0, 60.0, 17.0, "Reviewer", 12.0, ui.FACE_REGULAR, t.faint)
+        at += sh.measure_text("Reviewer", 12.0, ui.FACE_REGULAR, "") + 6.0
+        a.conv_page.label(at, 2.0, 8.0, 17.0, "·", 12.0, ui.FACE_REGULAR, t.faint)
+        at += sh.measure_text("·", 12.0, ui.FACE_REGULAR, "") + 6.0
+        for i in 0..names.len() {
+            if i > 0 {
+                a.conv_page.label(at, 2.0, 8.0, 17.0, ",", 12.0, ui.FACE_REGULAR, t.faint)
+                at += sh.measure_text(",", 12.0, ui.FACE_REGULAR, "") + 6.0
+            }
+            let color = if states[i] == "APPROVED" { t.green_bright } else if states[i] == "CHANGES_REQUESTED" { t.red_bright } else { t.text_secondary }
+            let nw = sh.measure_text(names[i], 12.0, ui.FACE_MEDIUM, "")
+            a.conv_page.label(at, 2.0, nw + 4.0, 17.0, names[i], 12.0, ui.FACE_MEDIUM, color)
+            at += nw + 6.0
+        }
+        at += 6.0
+    }
+    for i in 0..a.details[ix].labels.nodes.len() {
+        let name = a.details[ix].labels.nodes[i].name.clone()
+        let (bg, fg) = label_tint(a.details[ix].labels.nodes[i].color, t)
+        let lw = sh.measure_text(name, 11.0, ui.FACE_SEMIBOLD, "") + 20.0
+        if at + lw > x + w { break }
+        a.conv_page.rect(at, 0.0, lw, 21.0, bg, 10.5)
+        a.conv_page.label(at + 10.0, 3.0, lw - 8.0, 15.0, name, 11.0, ui.FACE_SEMIBOLD, fg)
+        at += lw + 12.0
+    }
+    a.conv_page.end(38.0)
+}
+
+fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar: bool, preview: bool, view: f32) needs { ui.WindowHost } {
+    a.load_images(mut sh)
+    let t = a.theme
+    let ix = a.open_ix
     let d_author = owned_str(sup.model.login(a.details[ix].author))
     a.conv_page.clear()
     a.conv_page.end(20.0)
+    if preview { a.compact_row(sh, left, w) }
 
     // The description sits on the background with a divider under it.
     let opened = "opened ${rel_time(a.details[ix].created_at, a.now, a.tz)}"
@@ -201,7 +258,7 @@ pub fn App.layout_conversation(mut a: App, mut sh: ui.Window) needs { ui.WindowH
     a.merge_box(left, w)
     a.conv_page.end(32.0)
     if sidebar { a.layout_sidebar(sh, left + w + 32.0) }
-    a.conv_page.seal(pane_height(a.win_h))
+    a.conv_page.seal(view)
 }
 
 fn App.thread_card(mut a: App, sh: ui.Window, x: f32, w: f32, k: u64) needs { ui.WindowHost } {

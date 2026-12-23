@@ -54,13 +54,41 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(root_id())
         }
         .TogglePreview => { a.toggle_preview(); cmds.focus(root_id()) }
+        .DividerDown { x, clicks } => {
+            if clicks >= 2 {
+                a.preview_w = .None
+                a.preview_grab = .None
+                a.preview_unsaved = true
+            } else {
+                a.preview_grab = .Some(x + a.pane_width())
+            }
+            cmds.focus(root_id())
+        }
+        .DividerMove { x } => {
+            a.resize_cursor = .Some(true)
+            if a.preview_grab is .Some(grab) {
+                // Keep what is on screen, so a drag past a limit doesn't come back in a bigger window.
+                a.preview_w = .Some(preview_width(a.win_w, .Some(grab - x)))
+                a.preview_unsaved = true
+            }
+        }
+        .DividerUp => a.preview_grab = .None,
+        .DividerHover { on } => a.resize_cursor = .Some(on),
+        .PreviewWheel { dy } => { let _ = a.conv_page.list.scroll_by(dy) }
+        .OpenSelected => { a.open_detail(.Conversation); cmds.focus(root_id()) }
+        .CopyTitle => {
+            if a.cursor < a.shown.len() {
+                a.copy_out = .Some(a.prs[a.shown[a.cursor]].title.clone())
+                a.status = "Copied title"
+            }
+            cmds.focus(root_id())
+        }
     }
 }
 
 pub fn App.select_row(mut a: App, row: u64) {
     if row >= a.shown.len() { return }
     a.cursor = row
-    a.preview_scroll = 0.0
     a.reveal()
 }
 
@@ -73,7 +101,8 @@ fn App.step(mut a: App, down: bool) {
 
 pub fn App.toggle_preview(mut a: App) {
     a.preview_on = !a.preview_on
-    a.preview_scroll = 0.0
+    a.preview_for = 0
+    a.preview_grab = .None
 }
 
 fn App.clear_all_filters(mut a: App) {
@@ -179,8 +208,7 @@ fn App.route_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
         return
     }
     if a.preview_on && mods.ctrl && (name == "d" || name == "u") {
-        let next = a.preview_scroll + (if name == "d" { 260.0 } else { -260.0 })
-        a.preview_scroll = if next < 0.0 { 0.0 } else { next }
+        let _ = a.conv_page.list.scroll_by(if name == "d" { 260.0 } else { -260.0 })
         return
     }
     a.status = ""

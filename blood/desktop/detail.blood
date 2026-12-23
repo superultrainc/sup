@@ -87,6 +87,7 @@ pub fn App.open_detail(mut a: App, tab: Tab) {
     if a.cursor >= a.shown.len() { return }
     let at = a.shown[a.cursor]
     a.open_ix = at
+    a.preview_for = 0
     a.detail_open = true
     a.tab = tab
     a.load_head()

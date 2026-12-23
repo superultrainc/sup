@@ -2,6 +2,8 @@
 namespace supd
 
 pub struct RowVM {
+    /// "owner/repo #n · author", the preview header's second half.
+    pub subtitle: str = "",
     pub kind: sup.model.StatusKind,
     pub repo: str, pub number: str, pub title: str, pub author: str, pub reviewer: str, pub branch: str,
     pub additions: str, pub deletions: str,
@@ -10,6 +12,7 @@ pub struct RowVM {
 
 pub fn RowVM.from_pr(pr: sup.model.PR) -> RowVM {
     RowVM {
+        subtitle: "${pr.slug()} #${pr.number} · ${pr.author_login()}",
         kind: sup.model.status_kind(pr),
         repo: pr.repository.name.clone(),
         number: "#${pr.number}",

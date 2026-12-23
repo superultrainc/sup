@@ -52,6 +52,10 @@ fn key_code(name: str) -> u32 {
 
 /// Sends one scripted key ("j", "down", "cmd-a") through the window's own event queue.
 pub fn post_key(sh: ui.Window, spec: str) needs { ui.WindowHost } {
+    if spec.contains("@") {
+        post_pointer(sh, spec)
+        return
+    }
     let mods: u32 = 0
     let name = spec.clone()
     if spec.len() > 1 && spec.contains("-") {
@@ -64,8 +68,18 @@ pub fn post_key(sh: ui.Window, spec: str) needs { ui.WindowHost } {
     let _ = if text { sh.post_event(ui.engine.EV_TEXT, mods, 0i32, code.to_i32()) } else { sh.post_event(ui.engine.EV_KEY, mods, code.to_i32(), 0i32) }
 }
 
+/// "move@x,y", "down@x,y" or "up@x,y" in points, as the pointer would.
+fn post_pointer(sh: ui.Window, spec: str) needs { ui.WindowHost } {
+    let p = spec.split("@")
+    let xy = p[1].split(",")
+    let x: i32 = (std.num.parse_u64(xy[0]) ?? 0).to_i32() * 16
+    let y: i32 = (std.num.parse_u64(xy[1]) ?? 0).to_i32() * 16
+    let kind = match p[0] { "down" => ui.engine.EV_DOWN, "up" => ui.engine.EV_UP, _ => ui.engine.EV_MOVE }
+    let _ = sh.post_event(kind, 0u32, x, y)
+}
+
 /// Runs the real event loop on an offscreen window, replays `SUP_KEYS`, and writes the last frame.
-fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: Tab) -> u8 needs { ui.WindowHost, std.sys.Process } {
+fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: Tab) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let r = ui.app.Runner.open_headless<Win, Msg>()
     defer r.close()
     a.resize(w, h)
@@ -115,8 +129,56 @@ fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: 
     if ok { 0 } else { 1 }
 }
 
+fn cache_dir() -> str needs { std.sys.Env } {
+    let base = env("XDG_CACHE_HOME") ?? ""
+    let dir: str = ""
+    if base.is_empty() {
+        dir.push(env("HOME") ?? ".")
+        dir.push("/.cache")
+    } else {
+        dir.push(base)
+    }
+    dir.push("/sup")
+    dir
+}
+
+fn save_preview_width(w: Option<f32>) needs { std.sys.Fs, std.sys.Env } {
+    let dir = cache_dir()
+    let path = "$dir/preview-width"
+    if w is .Some(pt) {
+        let n: i64 = (pt + 0.5).to_i64()
+        let text = "$n"
+        let bytes: Vec<u8> = []
+        for i in 0..text.len() { bytes.push(text.byte(i)) }
+        std.sys.Fs.create_dir(dir) catch { _ => {} }
+        std.sys.Fs.write(path, bytes) catch { _ => {} }
+    } else {
+        std.sys.Fs.remove(path) catch { _ => {} }
+    }
+}
+
+fn load_preview_width() -> Option<f32> needs { std.sys.Fs, std.sys.Env } {
+    let dir = cache_dir()
+    let text = std.sys.Fs.read_text("$dir/preview-width") catch { _ => return .None }
+    let n = std.num.parse_u64(sup.text.trim(text)) ?? return .None
+    .Some(n.to_f32())
+}
+
 /// Work `update` asked for that needs the window: pasteboard and opening links.
-fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, std.sys.Process } {
+fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if a.preview_on && !a.detail_open {
+        let changed = false
+        let _ = r.with_window(.Main) { mut sh => changed = a.layout_preview(mut sh) }
+        if changed { r.invalidate(.Main) }
+    }
+    if a.resize_cursor is .Some(on) {
+        a.resize_cursor = .None
+        let _ = r.with_window(.Main) { mut sh => let _ = sh.set_cursor(if on { ui.PointerCursor.ResizeEW } else { ui.PointerCursor.Default }) }
+    }
+    if a.preview_unsaved && a.preview_grab is .None {
+        a.preview_unsaved = false
+        save_preview_width(a.preview_w)
+    }
     if a.conv_dirty && a.detail_open {
         a.conv_dirty = false
         let _ = r.with_window(.Main) { mut sh => a.layout_conversation(mut sh) }
@@ -141,7 +203,7 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, st
     r.invalidate(.Main)
 }
 
-fn run_window(mut a: App) -> u8 needs { ui.WindowHost, std.sys.Process } {
+fn run_window(mut a: App) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let theme_uploaded = false
@@ -183,6 +245,7 @@ pub fn main() -> u8 {
         let theme: u64 = 0
         if env("SUP_THEME") is .Some(t) { theme = supd.theme.find(t) ?? 0 }
         let a = if demo { demo_app(theme) } else { App.new([], "", "", theme, std.sys.Clock.wall()) }
+        a.preview_w = load_preview_width()
         if env("SUP_SCREENSHOT") is .Some(path) {
             let w = env_size("SUP_WINDOW_W", 1360.0)
             let h = env_size("SUP_WINDOW_H", 860.0)

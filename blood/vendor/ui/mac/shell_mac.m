@@ -1936,6 +1936,18 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
 @end
 
 @implementation UiWinDelegate
+// SUP: nothing else redraws a window that was minimised, hidden or covered, so it showed old content
+// until the next input.
+- (void)windowDidChangeOcclusionState:(NSNotification *)n {
+    NSWindow *w = (NSWindow *)n.object;
+    if (!(w.occlusionState & NSWindowOcclusionStateVisible)) return;
+    BORROW_SHELL(s, self.shellHandle);
+    if (!s || !s->metal) return;
+    SupGate *g = ui_metal_sup_gate(s->metal);
+    if (g) atomic_store(&g->retries, 0);
+    on_icon_ready(s);
+}
+
 - (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
     notify_fullscreen_transition_failed(
         self.shellHandle, window, @UI_MAC_WINDOW_DID_FAIL_TO_ENTER_FULLSCREEN_NOTIFICATION
@@ -3270,9 +3282,19 @@ void blood_ui_wait(uint64_t wait_ms) {
     (void)poll(NULL, 0, (int)capped);
 }
 
-SupGate *ui_metal_sup_gate(UiMetal *m);
 
 void sup_post_wakeup(void) { post_wakeup_event(); }
+
+// SUP: redraw a window whose newest frame was dropped, if it is on screen. Callable from any thread.
+void sup_repaint_if_visible(uint64_t host, SupGate *g) {
+    if (host == 0u) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BORROW_SHELL(s, host);
+        if (!s || s->headless || !(s->window.occlusionState & NSWindowOcclusionStateVisible)) return;
+        if (atomic_fetch_add(&g->retries, 1) >= 3) return; // counted only for frames that should show
+        on_icon_ready(s); // queues the same repaint a late image does
+    });
+}
 
 // SUP: whether a scene built now would have no drawable. Never blocks; arms a wake for when one is shown.
 static bool sup_drawables_full(SupGate *g) {
@@ -3284,10 +3306,23 @@ static bool sup_drawables_full(SupGate *g) {
     return false;
 }
 
+static SupGate *sup_gate_for(UiMetal *m, uint64_t host) {
+    SupGate *g = ui_metal_sup_gate(m);
+    if (g) atomic_store(&g->host, host);
+    return g;
+}
+
 uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) {
     BORROW_SHELL(s, host);
     // SUP: an impossible ticket asks the drawable question, so the host service keeps its shape.
-    if (token == UINT64_MAX) return s && !s->headless && s->metal && sup_drawables_full(ui_metal_sup_gate(s->metal));
+    // 0: build the scene. 1: every drawable is queued. 2: the window is out of sight.
+    if (token == UINT64_MAX) {
+        if (!s || s->headless || !s->metal) return 0;
+        SupGate *g = sup_gate_for(s->metal, host);
+        // The first frame is drawn before the window is shown, so only a window that has one can be held.
+        if (g && atomic_load(&g->latest) > 0 && (s->window.miniaturized || !s->window.visible)) return 2;
+        return sup_drawables_full(g) ? 1 : 0;
+    }
     return s ? ui_metal_gpu_fence(s->metal, token) : 0;
 }
 

@@ -382,8 +382,10 @@ pub struct Runner<WinId, Msg> {
     priv quit_flag: bool = false
     priv quit_req: bool = false
     priv wake_now_flag: bool = false
-    /// SUP: a window's scene was left unbuilt because it had no drawable to go to.
+    /// SUP: a window's scene was left unbuilt: no drawable to go to, or nobody to see it.
     priv sup_held: bool = false
+    /// SUP: held for a drawable, which may never be shown, so look again shortly.
+    priv sup_retry: bool = false
     priv had_any_window: bool = false
     priv degraded_fd: bool = false
     // Turn driver state (reused across turns with zero steady-state allocations).
@@ -932,9 +934,13 @@ priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.Tur
             r.cur_slot += 1u64
             continue
         }
-        // SUP: the host wakes the poll once a drawable is shown; the slot stays dirty until then.
-        if ui.WindowHost.gpu_fence(r.live[ix].sh.host_handle(), std.u64.MAX) != 0u64 {
+        // SUP: the host wakes the poll once a drawable is shown or the window is seen again; the slot
+        // stays dirty until then.
+        let held = ui.WindowHost.gpu_fence(r.live[ix].sh.host_handle(), std.u64.MAX)
+        if held != 0u64 {
             r.sup_held = true
+            if held == 1u64 { r.sup_retry = true }
+            if r.live[ix].session.quit() { r.quit_flag = true }
             r.cur_slot += 1u64
             continue
         }
@@ -966,6 +972,7 @@ priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.Tur
 pub fn Runner.begin_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
     r.shell_then_step = false
     r.sup_held = false
+    r.sup_retry = false
     r.cur_slot = 0u64
     r.phase = .Stepping
     advance_step(mut r)
@@ -1205,7 +1212,7 @@ priv fn compute_wait_ms<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
         r.idle_wait_ms
     }
     // SUP: a held scene must be retried even if no drawable is ever shown.
-    if r.sup_held && cap > 100u64 { cap = 100u64 }
+    if r.sup_retry && cap > 100u64 { cap = 100u64 }
     // Cap multi-window wait so secondary windows without a shared wake queue do not stall indefinitely.
     if r.live.len() > 1u64 && cap > ui.app.ACTIVE_WAIT_MS {
         cap = ui.app.ACTIVE_WAIT_MS

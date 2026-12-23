@@ -20,5 +20,9 @@ test files are left out, and `package.blood` paths and sources are rewritten so 
   115 -> 91 ms, input delivered late 21 -> 1 ms. Holding at one queued frame halved the frame rate;
   a third drawable measured no better. 120 Hz is untested: the bench build takes
   `SUP_GATE_DRAWABLES=3` to compare.
+- `mac/shell_mac.m`, `mac/metal_mac.m`, `app/runner.blood`: a window redraws when it comes back into
+  sight (restore, show, uncover), and a newest frame that Core Animation drops while the window is
+  visible is redrawn, at most 3 times in a row. Before, it kept old content until the next input.
+  Hidden or minimised it now builds no scene; state changes wait for the window to be seen.
 - Images composite in sRGB space in `image_fs` (framebuffer fetch, no fixed-function blending), as browsers do.
 - `mac/metal_mac.m`: a face spec `plain:name` keeps the system face but gives it the plain Apple fallback list, for gpui's emoji and CJK advances.

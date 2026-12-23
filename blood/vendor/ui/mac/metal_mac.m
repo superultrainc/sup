@@ -5399,13 +5399,19 @@ SupGate *ui_metal_sup_gate(UiMetal *m) {
 }
 
 void sup_post_wakeup(void);
+void sup_repaint_if_visible(uint64_t host, SupGate *g);
 
 // SUP: count a drawable until Core Animation shows or drops it.
 static void sup_gate_track(SupGate *g, id<CAMetalDrawable> drawable) {
     if (!g) return;
     atomic_store(&g->moved_ns, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
     atomic_fetch_add(&g->inflight, 1);
+    uint64_t number = atomic_fetch_add(&g->latest, 1) + 1;
     [drawable addPresentedHandler:^(id<MTLDrawable> d) {
+        // Core Animation can drop the first frames after a window reappears; if nothing newer is
+        // coming the screen would stay stale.
+        if (d.presentedTime > 0) atomic_store(&g->retries, 0);
+        else if (atomic_load(&g->latest) == number) sup_repaint_if_visible(atomic_load(&g->host), g);
         // The fallback may have zeroed the count already.
         int n = atomic_load(&g->inflight);
         while (n > 0 && !atomic_compare_exchange_weak(&g->inflight, &n, n - 1)) {}

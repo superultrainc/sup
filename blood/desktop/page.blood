@@ -272,7 +272,7 @@ pub fn place_approve(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme
     if s.item != item { return }
     v.col("approve", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: s.x, top: s.y, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.row("line", ui.Box { w: .Fixed { pt: s.w }, h: .Fixed { pt: 28.0 }, justify: .End }) { mut v =>
-            let box = v.style(ui.Style { bg: .Some(t.surface_alt), border: .Some(t.border_strong), border_w: 1.0, radius: 6.0, pad: ui.Insets.zero() })
+            let box = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border: .Some(t.border_strong), border_w: 1.0, radius: 6.0, pad: ui.Insets.zero() })
             v.row("button", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, style: box, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 v.on_click(supd.Msg.Dialog { ev: .ApproveRuns })
                 // The label keeps the button's width while the approval is in flight.

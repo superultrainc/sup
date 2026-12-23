@@ -174,7 +174,8 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
                     v.text("k", "Esc", st)
                 }
             } else {
-                v.row("clear", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
+                let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.pill_active_bg()), radius: 10.0, pad: ui.Insets.zero() })
+                v.row("clear", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, style: soft, align: .Center, justify: .Center }) { mut v =>
                     v.on_click(supd.Msg.ClearSearch)
                     supd.icon.show(mut v, "x", .XMark, 10.0, t.muted)
                 }
@@ -186,7 +187,8 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
                     for i in 0..a.chips.len() { filter_chip(a, mut v, i) }
                 }
             }
-            v.row("clear", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
+            let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.pill_active_bg()), radius: 10.0, pad: ui.Insets.zero() })
+            v.row("clear", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, style: soft, align: .Center, justify: .Center }) { mut v =>
                 v.on_click(supd.Msg.ClearChips)
                 supd.icon.show(mut v, "x", .XMark, 10.0, t.muted)
             }

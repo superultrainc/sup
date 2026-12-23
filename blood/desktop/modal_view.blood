@@ -237,7 +237,8 @@ fn help(a: supd.App, mut v: ui.View<supd.Msg>) {
         v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
             let st = ink(mut v, 15.0, ui.FACE_SEMIBOLD, t.text_bright)
             v.text("t", "Shortcuts", st)
-            v.row("close", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center }) { mut v =>
+            let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 12.0, pad: ui.Insets.zero() })
+            v.row("close", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, style: soft, align: .Center, justify: .Center }) { mut v =>
                 supd.icon.show(mut v, "x", .XMark, 10.5, t.muted)
             }
             v.on_click(supd.Msg.CloseModal)
@@ -246,6 +247,13 @@ fn help(a: supd.App, mut v: ui.View<supd.Msg>) {
         v.row("filter", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, style: pill, align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
             supd.icon.show(mut v, "icon", .Search, 13.0, t.muted)
             supd.field.show(mut v, t, a.modal_input, "Filter shortcuts…", 13.0)
+            if !a.modal_input.is_empty() {
+                let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.pill_active_bg()), radius: 10.0, pad: ui.Insets.zero() })
+                v.row("clear", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, style: soft, align: .Center, justify: .Center }) { mut v =>
+                    supd.icon.show(mut v, "x", .XMark, 10.0, t.text_secondary)
+                }
+                supd.dialog_view.click(mut v, .HelpClear)
+            }
         }
         let at = a.help_list.shown()
         v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>

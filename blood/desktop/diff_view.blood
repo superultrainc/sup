@@ -171,6 +171,9 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                 if !a.file_threads[r.file].is_empty() {
                     paint_right(mut v, a.file_threads[r.file], right - 100.0, 6.0, 100.0, 11.5, ui.FACE_REGULAR, t.muted)
                 }
+                // The row's hover, as a tint over what is painted.
+                let lit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color { a: 0.05, ..t.text }), pad: ui.Insets.zero(), inherit_hover: true })
+                v.rect("lit", ui.Box { w: .Fill, h: .Fill, style: lit })
             }
             .Notice => {
                 fill(mut v, 0.0, 0.0, d_main, r.h, t.surface_alt)
@@ -287,10 +290,11 @@ fn toolbar(a: supd.App, mut v: ui.View<supd.Msg>) {
                     }
                 }
             }
-            v.row("wrap", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_alt), radius: 8.0, squircle: true, pad: ui.Insets.zero() })
+            v.row("wrap", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, style: soft, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
                 v.on_click(supd.Msg.ToggleWrap)
                 if a.diff.wrap { supd.icon.show(mut v, "check", .CheckMark, 10.5, t.muted) }
-                let st = supd.prview.ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+                let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), hover_color: .Some(t.text_bright), pad: ui.Insets.zero(), inherit_hover: true })
                 v.text("label", "Wrap", st)
             }
         }

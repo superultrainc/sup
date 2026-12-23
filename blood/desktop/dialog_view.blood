@@ -62,7 +62,7 @@ fn pill(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, label: str, w: 
     let st = v.style(ui.Style {
         gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true }),
         border_w: 1.0, border: .Some(ui.Color.over_srgb(bottom, edge, if t.is_dark { 0.34 } else { 0.28 })),
-        radius: 15.0, pad: ui.Insets.zero(), opacity: if dim { 0.5 } else { 1.0 },
+        radius: 15.0, pad: ui.Insets.zero(), opacity: if dim { 0.5 } else { 1.0 }, hover_opacity: if dim { .None } else { .Some(0.9) },
         shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if t.is_dark { 0.22 } else { 0.10 },
     })
     v.row(key, ui.Box { w, h: .Fixed { pt: 30.0 }, style: st, align: .Center, justify: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
@@ -460,9 +460,9 @@ fn feedback(a: supd.App, mut v: ui.View<supd.Msg>) {
             v.row("cats", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
                 for i in 0..3u64 {
                     let on = a.dlg.category == i
-                    let chip = v.style(ui.Style { bg: .Some(if on { t.surface_alt } else { t.surface }), border_w: 1.0, border: .Some(if on { t.border_strong } else { t.border }), radius: 8.5, squircle: true, pad: ui.Insets.zero() })
+                    let chip = v.style(ui.Style { bg: .Some(if on { t.surface_alt } else { t.surface }), hover_bg: .Some(if on { t.surface_alt } else { t.surface_hover }), border_w: 1.0, border: .Some(if on { t.border_strong } else { t.border }), radius: 8.5, squircle: true, pad: ui.Insets.zero() })
                     v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, style: chip, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
+                        let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(if on { t.text_bright } else { t.muted }), hover_color: .Some(t.text_bright), pad: ui.Insets.zero(), inherit_hover: true })
                         v.text("label", supd.CATEGORIES[i], st)
                     }
                     click(mut v, .Category { ix: i })
@@ -521,7 +521,7 @@ pub fn first_font(cursor: u64) -> u64 { if cursor >= FONT_ROWS { cursor + 1 - FO
 fn segment(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, label: str, on: bool, ui_font: bool) {
     let st = v.style(ui.Style { bg: .Some(if on { t.row_selected } else { ui.Color.clear() }), border_w: 1.0, border: .Some(if on { t.border_strong } else { ui.Color.clear() }), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, style: st, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
+        let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(if on { t.text_bright } else { t.muted }), hover_color: .Some(if on { t.text_bright } else { t.text_secondary }), pad: ui.Insets.zero(), inherit_hover: true })
         v.text("label", label, st)
     }
     click(mut v, .FontTab { ui_font })

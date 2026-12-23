@@ -70,3 +70,9 @@ pub fn App.modal_pop(a: App, mut v: ui.View<Msg>) -> (f32, f32) {
     }
     (p, (1.0 - p) * from)
 }
+
+/// A spring over a length in points. `ui.motion` lands within 0.01 of whatever it is given, so
+/// hand it the length scaled down: it then stops within gpui's 0.25 pt and the tail draws no frames.
+pub fn spring_pt(mut v: ui.View<Msg>, name: str, target: f32, token: ui.motion.Token) -> f32 {
+    v.spring(name, target * 0.04, token) / 0.04
+}

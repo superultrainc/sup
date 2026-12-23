@@ -1,7 +1,8 @@
 #!/bin/bash
 # Release build of the desktop app from a clean export of a revision, with ThinLTO and PGO:
-# build.sh OUT [REV]. Training is a tour of the embedded demo data, never of bench fixtures.
-# The tour opens a window (bench mode: shown without taking focus).
+# build.sh OUT [REV] writes OUT (what ships: no bench driver, no probe hooks) and OUT-bench.
+# Training is a tour of the embedded demo data, never of bench fixtures; it opens a window
+# (bench mode: shown without taking focus). Do not run this through share.sh: it calls it.
 set -euo pipefail
 out=${1:?output binary}
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
@@ -22,8 +23,25 @@ printf '%s\n' wait_idle "key j" "key j" "key k" "open_pr 1428" "key tab" "scroll
     "key escape" "key space" "key j" "key space" "key /" "type fix" "key escape" "key escape" "key cmd-k" "type the" \
     "key escape" "key ?" "key escape" "open_pr 1426" "key tab" "scroll 200 6" "scroll -200 6" "key escape" quit >"$tmp/tour"
 "$share" blood build supd.main -o "$tmp/train" "${flags[@]}" --pgo "generate=$tmp/raw" >"$tmp/train.log" 2>&1
-for _ in 1 2; do SUP_BENCH="$tmp/tour" SUP_BENCH_OUT="$tmp/tour.json" "$tmp/train" --demo; done
+# Under the build lock too, so a tour never runs beside a benchmark.
+for _ in 1 2; do "$share" env SUP_BENCH="$tmp/tour" SUP_BENCH_OUT="$tmp/tour.json" "$tmp/train" --demo; done
 "$(xcrun -f llvm-profdata)" merge -o "$tmp/all.profdata" "$tmp/raw"/*.profraw
-"$share" blood build supd.main -o "$tmp/app" "${flags[@]}" --pgo "use=$tmp/all.profdata" >"$tmp/use.log" 2>&1 || { tail -20 "$tmp/use.log"; exit 1; }
+release() {
+    "$share" blood build supd.main -o "$1" "${flags[@]}" --pgo "use=$tmp/all.profdata" >"$tmp/use.log" 2>&1 || { tail -20 "$tmp/use.log"; exit 1; }
+}
+release "$tmp/bench-app"
+# What ships: the Probe declaration stays, the driver goes, and probe.m becomes functions that do nothing.
+{
+    sed '/^pub const P_FRAMES/,$d' desktop/bench.blood
+    grep '^pub fn run_bench' desktop/bench.blood
+    printf '    std.sys.Stdio.eprintln("sup-blood: built without the bench driver")\n    1\n}\n'
+} >"$tmp/stub.blood"
+mv "$tmp/stub.blood" desktop/bench.blood
+{
+    printf '#include <stdint.h>\n'
+    for f in install now arm spread read mouse; do printf 'uint64_t sup_probe_%s() { return 0; }\n' "$f"; done
+} >desktop/probe.m
+release "$tmp/app"
 cp "$tmp/app" "$out"
+cp "$tmp/bench-app" "$out-bench"
 echo "$rev"

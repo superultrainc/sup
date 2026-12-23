@@ -122,7 +122,7 @@ fn top_bar(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
             v.row("scope", ui.Box { w: .Fixed { pt: 214.0 }, h: .Fixed { pt: 30.0 }, style: seg }) { mut v =>
                 v.stack("segments", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     let at: f32 = match a.scope() { .All => 0.0, .Mine => 70.0, .Reviews => 140.0 }
-                    let x = v.spring("scope-thumb", at, supd.PILL_SPRING)
+                    let x = supd.spring_pt(mut v, "scope-thumb", at, supd.PILL_SPRING)
                     let edge = if !t.is_dark { t.pill_active_bg() } else if t.glass { supd.theme.tint(t.text, t.bg, 0.14) } else { ui.Color.over_srgb(t.surface_alt, t.text, 0.14) }
                     let thumb = v.style(ui.Style { bg: .Some(t.pill_active_bg()), radius: 8.0, squircle: true, border_w: 1.0, border: .Some(edge), shadow_blur: if t.glass { 3.0 } else { 0.0 }, shadow_dy: 1.5, shadow_alpha: if !t.glass { 0.0 } else if t.is_dark { 0.22 } else { 0.08 }, pad: ui.Insets.zero() })
                     v.row("thumb-track", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: if a.still { at } else { x }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -152,7 +152,7 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
     let most = std.f32.min(std.f32.max(v.width() * 0.5 - 76.0, 240.0), 520.0)
     let chips = !a.filter_mode && !a.chips.is_empty()
     let width = if a.filter_mode { std.f32.min(std.f32.max(typed, 276.0), most) } else if chips { a.chips_w } else { 228.0 }
-    let sprung = v.spring("search-width", width, supd.SEARCH_SPRING)
+    let sprung = supd.spring_pt(mut v, "search-width", width, supd.SEARCH_SPRING)
     v.row("search", ui.Box { w: .Fixed { pt: if a.still { width } else { sprung } }, h: .Fixed { pt: 30.0 }, style: pill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
         if !a.filter_mode { v.on_click(supd.Msg.FocusSearch) }
         if a.filter_mode {

@@ -237,7 +237,7 @@ fn toolbar(a: supd.App, mut v: ui.View<supd.Msg>) {
             v.row("layout", ui.Box { w: .Fixed { pt: 140.0 }, h: .Fixed { pt: 30.0 }, style: seg }) { mut v =>
                 v.stack("segments", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     let at: f32 = if a.diff.split { 0.0 } else { 68.0 }
-                    let x = v.spring("layout-thumb", at, supd.PILL_SPRING)
+                    let x = supd.spring_pt(mut v, "layout-thumb", at, supd.PILL_SPRING)
                     let thumb = v.style(ui.Style { bg: .Some(t.surface_alt), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
                     v.row("thumb-track", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: if a.still { at } else { x }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                         v.rect("thumb", ui.Box { w: .Fixed { pt: 66.0 }, h: .Fixed { pt: 24.0 }, style: thumb })

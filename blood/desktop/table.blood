@@ -1,0 +1,217 @@
+/// Markdown tables, to the baseline's measure (gpui ui/pr_view.rs `render_markdown_table`).
+namespace supd.table
+
+const BREAK: str = "\u{2028}"
+
+fn plain(cell: str) -> str {
+    let out: str = ""
+    for span in sup.markdown.parse_inline(cell) {
+        match span {
+            .Text(x) => out.push(x), .Code(x) => out.push(x), .Bold(x) => out.push(x),
+            .BoldCode(x) => out.push(x), .Italic(x) => out.push(x),
+            .Link { label, .. } => out.push(label),
+            .Image { alt, .. } => out.push(alt),
+        }
+    }
+    out
+}
+
+fn looks_like_metric(s: str) -> bool {
+    let t = sup.text.trim(s)
+    if t.is_empty() || std.text.char_count(t) > 20 { return false }
+    let digit = false
+    for i in 0..t.len() { if t.byte(i) >= '0' && t.byte(i) <= '9' { digit = true } }
+    if !digit { return false }
+    let b = t.byte(0)
+    (b >= '0' && b <= '9') || b == '+' || b == '-' || b == '$' || b == '~' || b == '<' || b == '>' || t.starts_with("−") || t.starts_with("≈")
+}
+
+/// Scalars in the longest space-separated word.
+fn longest_word(s: str) -> u64 {
+    let most: u64 = 0
+    let run: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == ' ' { run = 0 } else if (b & 0xc0) != 0x80 { run += 1 }
+        most = std.num.max(most, run)
+    }
+    most
+}
+
+struct Cols { w: Vec<f32>, numeric: Vec<bool>, min_total: f32 }
+
+fn clamp(v: f32, lo: f32, hi: f32) -> f32 { std.f32.min(std.f32.max(v, lo), hi) }
+
+/// Column shares from the longest line and word of each column, as the baseline weighs them.
+fn columns(md: sup.markdown.MdTable) -> Cols {
+    let n = std.num.max(md.headers.len(), 1)
+    let mins: Vec<f32> = []
+    let prefs: Vec<f32> = []
+    let numeric: Vec<bool> = []
+    for c in 0..n {
+        let head = if c < md.headers.len() { plain(md.headers[c]) } else { "" }
+        let head_chars: u64 = 0
+        for part in head.split(BREAK) { let seg = part.clone(); head_chars = std.num.max(head_chars, std.text.char_count(sup.text.trim(seg))) }
+        let line = head_chars
+        let word: u64 = 0
+        word = std.num.max(word, longest_word(head))
+        let image = c < md.headers.len() && !sup.images.find_images(md.headers[c]).is_empty()
+        let filled: u64 = 0
+        let metrics: u64 = 0
+        for r in md.rows {
+            if c >= r.len() { continue }
+            if !sup.images.find_images(r[c]).is_empty() { image = true }
+            let p = plain(r[c])
+            if !sup.text.trim(p).is_empty() {
+                filled += 1
+                if looks_like_metric(p) { metrics += 1 }
+            }
+            for part in p.split(BREAK) {
+                let seg = part.clone()
+                line = std.num.max(line, std.text.char_count(sup.text.trim(seg)))
+                word = std.num.max(word, longest_word(seg))
+            }
+        }
+        let right = c < md.alignments.len() && md.alignments[c] == .Right
+        numeric.push(right || (filled > 0 && metrics == filled && !image))
+        let mn: f32 = 0.0
+        let pref: f32 = 0.0
+        if image {
+            mn = 220.0
+            pref = 320.0
+        } else {
+            let head_w = head_chars.to_f32() * 8.2 + 28.0
+            if line <= 24 {
+                mn = clamp(std.f32.max(line.to_f32() * 7.8 + 28.0, head_w), 56.0, 220.0)
+                pref = mn
+            } else {
+                let soft = if line <= 30 { line.to_f32() * 7.6 + 28.0 } else { 256.0 + (line - 30).to_f32() * 4.8 }
+                mn = clamp(std.f32.max(std.num.min(word, 34).to_f32() * 7.6 + 28.0, head_w), 168.0, 260.0)
+                pref = clamp(soft, mn, 560.0)
+            }
+        }
+        mins.push(mn)
+        prefs.push(pref)
+    }
+    let min_total: f32 = 0.0
+    for m in mins { min_total += m }
+    let wide = min_total > 760.0
+    let total: f32 = 0.0
+    for c in 0..n {
+        if wide { prefs[c] = clamp(prefs[c], mins[c], 340.0) }
+        total += prefs[c]
+    }
+    for c in 0..n { prefs[c] = prefs[c] / std.f32.max(total, 1.0) }
+    Cols { w: prefs, numeric, min_total }
+}
+
+/// One cell's lines at `x` in width `w`, from `y` down. Returns the height used.
+fn cell(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images: Vec<supd.images.Loaded>, raw: str, x: f32, y: f32, w: f32, s: supd.conv.Set) -> f32 needs { ui.WindowHost } {
+    let h: f32 = 0.0
+    for part in raw.split(BREAK) {
+        let whole = part.clone()
+        let seg = sup.text.trim(whole)
+        if seg.is_empty() { continue }
+        if h > 0.0 { h += 4.0 }
+        let refs = sup.images.find_images(seg)
+        let shown = false
+        for r in refs {
+            if sup.images.is_bot_action_image(r.alt, r.url) { continue }
+            let found = supd.images.find(images, r.url)
+            if found.w <= 0.0 { continue }
+            let asked = std.num.min(r.width ?? 320u32, 320u32)
+            let most = std.f32.min(w, asked.to_f32())
+            let k = std.f32.min(std.f32.min(most / found.w, 300.0 / found.h), 1.0)
+            let iw = found.w * k
+            let dx = if s.align == 1 { (w - iw) / 2.0 } else if s.align == 2 { w - iw } else { 0.0 }
+            p.image(r.url, found.id, found.gone, x + dx, y + h, iw, found.h * k)
+            h += found.h * k
+            shown = true
+        }
+        if !shown { h += supd.conv.flow(mut p, sh, t, sup.markdown.parse_inline(seg), x, y + h, w, s) }
+    }
+    h
+}
+
+fn align_code(a: sup.markdown.TableAlign) -> u8 {
+    match a { .Left => 0u8, .Center => 1u8, .Right => 2u8 }
+}
+
+/// A background band inside the rounded frame: square where it meets another row.
+fn band(mut p: supd.page.Page, x: f32, y: f32, w: f32, h: f32, color: ui.Color, top: bool, bottom: bool) {
+    if !top && !bottom {
+        p.rect(x, y, w, h, color, 0.0)
+        return
+    }
+    p.rect(x, y, w, h, color, 9.0)
+    if !top { p.rect(x, y, w, 9.0, color, 0.0) }
+    if !bottom { p.rect(x, y + h - 9.0, w, 9.0, color, 0.0) }
+}
+
+/// Draws `md` at `(x, y)` in width `w`. Returns the height, margins included.
+pub fn lay(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images: Vec<supd.images.Loaded>, md: sup.markdown.MdTable, x: f32, y: f32, w: f32) -> f32 needs { ui.WindowHost } {
+    let n = md.headers.len()
+    if n == 0 { return 0.0 }
+    let cols = columns(md)
+    let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let black = ui.Color.from_rgb(0u32, 1.0)
+    let body_bg = supd.theme.mix(t.canvas(), white, if t.is_dark { 0.022 } else { 0.65 })
+    let head_bg = supd.theme.mix(body_bg, if t.is_dark { white } else { black }, if t.is_dark { 0.055 } else { 0.038 })
+    let zebra = supd.theme.mix(body_bg, if t.is_dark { white } else { black }, if t.is_dark { 0.020 } else { 0.018 })
+    let sep = supd.theme.mix(body_bg, t.divider, 0.55)
+    let top = y + 6.0
+    let frame = p.ops.len()
+    p.frame(x, top, w, 0.0, body_bg, t.border, 10.0)
+    let inner = w - 2.0
+    let at = top + 1.0
+    let header = false
+    for c in md.headers { if !sup.text.trim(c).is_empty() { header = true } }
+    let rows = md.rows.len()
+    let first: u64 = if header { 0 } else { 1 }
+    for k in first..rows + 1 {
+        let head = k == 0
+        if !head && (header || k > 1) {
+            p.rect(x + 1.0, at, inner, 1.0, if k == 1 && header { t.border } else { t.divider }, 0.0)
+            at += 1.0
+        }
+        let fill: Option<ui.Color> = if head { .Some(head_bg) } else if k % 2 == 0 { .Some(zebra) } else { .None }
+        let back = p.ops.len()
+        if fill is .Some(color) { band(mut p, x + 1.0, at, inner, 18.0, color, at <= top + 1.0, k == rows) }
+        let painted = p.ops.len()
+        let high: f32 = 0.0
+        let cx = x + 1.0
+        for c in 0..n {
+            let cw = inner * cols.w[c]
+            let raw: str = ""
+            if head { raw.push(md.headers[c]) } else if c < md.rows[k - 1].len() { raw.push(md.rows[k - 1][c]) }
+            let lead: f32 = if c > 0 { 1.0 } else { 0.0 }
+            let code = cols.numeric[c] && !head
+            let s = supd.conv.Set {
+                size: if head || code { 12.5 } else { 13.0 },
+                line: 19.0,
+                base: if head { t.text_bright } else { t.text },
+                plain: if head { ui.FACE_SEMIBOLD } else if code { supd.metrics.CODE_FACE } else { ui.FACE_REGULAR },
+                align: if c < md.alignments.len() { align_code(md.alignments[c]) } else { 0u8 },
+            }
+            let h = cell(mut p, sh, t, images, raw, cx + 12.0 + lead, at + 8.0, cw - 24.0 - lead, s)
+            high = std.f32.max(high, h)
+            cx += cw
+        }
+        let rh = high + 16.0
+        // The band is drawn before the text, at the height the text turned out to need.
+        if fill is .Some(color) {
+            let again: supd.page.Page = supd.page.Page.empty()
+            band(mut again, x + 1.0, at, inner, rh, color, at <= top + 1.0, k == rows)
+            for i in back..painted { p.ops[i] = again.ops[i - back] }
+        }
+        let sx = x + 1.0
+        for c in 1..n {
+            sx += inner * cols.w[c - 1]
+            p.rect(sx, at, 1.0, rh, sep, 0.0)
+        }
+        at += rh
+    }
+    let h = at + 1.0 - top
+    p.ops[frame].h = h
+    h + 12.0
+}

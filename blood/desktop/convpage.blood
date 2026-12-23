@@ -67,8 +67,10 @@ fn App.comment_card(mut a: App, sh: ui.Window, x: f32, w: f32, author: str, when
 /// Decodes and uploads the demo images this conversation shows.
 fn App.load_images(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
     let ix = a.open_ix
-    supd.images.load(mut a.images, mut sh, a.details[ix].body)
-    for i in 0..a.details[ix].comments.nodes.len() { supd.images.load(mut a.images, mut sh, a.details[ix].comments.nodes[i].body) }
+    let bg = a.theme.canvas()
+    let under = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b
+    supd.images.load(mut a.images, mut sh, a.details[ix].body, under)
+    for i in 0..a.details[ix].comments.nodes.len() { supd.images.load(mut a.images, mut sh, a.details[ix].comments.nodes[i].body, under) }
 }
 
 pub fn App.layout_conversation(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
@@ -96,12 +98,40 @@ pub fn App.layout_preview(mut a: App, mut sh: ui.Window) -> bool needs { ui.Wind
     true
 }
 
+/// Asked and not yet reviewed, in the order GitHub lists the requests.
+fn waiting(a: supd.App, reviewed: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let asked = a.details[a.open_ix].review_requests.nodes.len()
+    for i in 0..asked {
+        add_name(mut out, reviewed, a.details[a.open_ix].review_requests.nodes[i].name())
+    }
+    if out.is_empty() && asked == 0 {
+        for i in 0..a.prs[a.open_ix].review_requests.nodes.len() {
+            add_name(mut out, reviewed, a.prs[a.open_ix].review_requests.nodes[i].name())
+        }
+    }
+    out
+}
+
+fn add_name(mut out: Vec<str>, reviewed: Vec<str>, name: str) {
+    if name.is_empty() { return }
+    for n in reviewed { if n == name { return } }
+    for n in out { if n == name { return } }
+    let own: str = ""
+    own.push(name)
+    out.push(own)
+}
+
 /// Reviewers as plain text and the labels, above the preview's description.
 fn App.compact_row(mut a: App, sh: ui.Window, x: f32, w: f32) needs { ui.WindowHost } {
     let t = a.theme
     let ix = a.open_ix
     let (names, states) = latest_reviews(a.details[ix])
     let at: f32 = x
+    for name in waiting(a, names) {
+        names.push(name.clone())
+        states.push("REQUESTED")
+    }
     if !names.is_empty() {
         a.conv_page.label(at, 2.0, 60.0, 17.0, "Reviewer", 12.0, ui.FACE_REGULAR, t.faint)
         at += sh.measure_text("Reviewer", 12.0, ui.FACE_REGULAR, "") + 6.0
@@ -112,7 +142,7 @@ fn App.compact_row(mut a: App, sh: ui.Window, x: f32, w: f32) needs { ui.WindowH
                 a.conv_page.label(at, 2.0, 8.0, 17.0, ",", 12.0, ui.FACE_REGULAR, t.faint)
                 at += sh.measure_text(",", 12.0, ui.FACE_REGULAR, "") + 6.0
             }
-            let color = if states[i] == "APPROVED" { t.green_bright } else if states[i] == "CHANGES_REQUESTED" { t.red_bright } else { t.text_secondary }
+            let color = if states[i] == "APPROVED" { t.green_bright } else if states[i] == "CHANGES_REQUESTED" { t.red_bright } else if states[i] == "REQUESTED" { t.amber } else { t.text_secondary }
             let nw = sh.measure_text(names[i], 12.0, ui.FACE_MEDIUM, "")
             a.conv_page.label(at, 2.0, nw + 4.0, 17.0, names[i], 12.0, ui.FACE_MEDIUM, color)
             at += nw + 6.0
@@ -432,12 +462,18 @@ fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost }
     for i in 0..names.len() {
         let color = if states[i] == "APPROVED" { t.green_bright } else if states[i] == "CHANGES_REQUESTED" { t.red_bright } else { t.muted }
         let label = if states[i] == "APPROVED" { "Approved" } else if states[i] == "CHANGES_REQUESTED" { "Denied" } else { "Commented" }
-        let face = if states[i] == "COMMENTED" { ui.FACE_REGULAR } else { ui.FACE_SEMIBOLD }
+        let face = if states[i] == "APPROVED" || states[i] == "CHANGES_REQUESTED" { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
         a.side_page.label(x, y + 3.0, 180.0, 18.0, names[i], 13.0, ui.FACE_MEDIUM, t.text_bright)
         a.side_page.label_right(x + w - 100.0, y + 3.0, 100.0, 18.0, label, 12.5, face, color)
         y += 32.0
     }
-    if names.is_empty() {
+    let asked = waiting(a, names)
+    for name in asked {
+        a.side_page.label(x, y + 1.0, 180.0, 18.0, name, 12.5, ui.FACE_REGULAR, t.text)
+        a.side_page.label_right(x + w - 100.0, y + 2.0, 100.0, 17.0, "Pending", 11.5, ui.FACE_MEDIUM, t.amber)
+        y += 28.0
+    }
+    if names.is_empty() && asked.is_empty() {
         a.side_page.label(x, y, w, 16.0, "No reviewers", 12.0, ui.FACE_REGULAR, t.faint)
         y += 24.0
     }
@@ -448,14 +484,14 @@ fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost }
     y += 25.0
     if a.details[ix].assignees.nodes.is_empty() {
         a.side_page.label(x, y, w, 16.0, "No one assigned", 12.0, ui.FACE_REGULAR, t.faint)
-        y += 22.0
+        y += 26.0
     }
     for i in 0..a.details[ix].assignees.nodes.len() {
         let login = a.details[ix].assignees.nodes[i].login.clone()
         a.side_page.label(x, y, w, 17.0, login, 12.5, ui.FACE_REGULAR, t.text)
-        y += 22.0
+        y += 26.0
     }
-    y += 8.0
+    y += 3.0
     a.side_page.rect(x, y, w, 1.0, t.divider, 0.0)
     y += 15.0
     a.side_page.label(x, y, w, 15.0, "LABELS", 11.0, ui.FACE_SEMIBOLD, t.muted)

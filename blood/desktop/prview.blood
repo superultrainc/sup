@@ -155,7 +155,7 @@ pub fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                     keycap(a, mut v, "layout", "Layout", "s")
                     keycap(a, mut v, "thread", "Thread", "n")
                 }
-                if a.tab != .Files && !a.images.is_empty() { keycap(a, mut v, "images", "Images", "g") }
+                if a.tab != .Files && !a.conv_page.images.is_empty() { keycap(a, mut v, "images", "Images", "g") }
                 keycap(a, mut v, "commands", "Commands", "⌘K")
                 v.row("back-hit", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                     v.on_click(supd.Msg.Back)

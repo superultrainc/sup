@@ -324,7 +324,10 @@ fn ask_again(a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, ix: u64)
 }
 
 fn got_picture(mut a: App, mut l: Live, mut sh: ui.Window, url: str, w: u64, h: u64, rgba: [u8]) needs { ui.WindowHost } {
-    let id = sh.upload_image(rgba, w, h)
+    let px = rgba.to_vec()
+    let bg = a.theme.canvas()
+    supd.images.relight(mut px, 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b)
+    let id = sh.upload_image(px.view_of(), w, h)
     // SVGs are rasterized at 2x, so they show at half their pixel size.
     let scale: f32 = if url.contains(".svg") || url.contains("img.shields.io") { 2.0 } else { 1.0 }
     l.pictures.push(Picture { url: url.clone(), bytes: w * h * 4 })

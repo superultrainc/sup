@@ -159,7 +159,9 @@ pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs 
         if !a.net.live {
             let body: str = ""
             for s in a.dlg.shots { body.push("![](${s.url})\n\n") }
-            let _ = r.with_window(.Main) { mut sh => supd.images.load(mut a.images, mut sh, body) }
+            let bg = a.theme.canvas()
+            let under = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b
+            let _ = r.with_window(.Main) { mut sh => supd.images.load(mut a.images, mut sh, body, under) }
         }
         r.invalidate(.Main)
     }

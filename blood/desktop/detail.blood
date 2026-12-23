@@ -217,20 +217,33 @@ fn App.layout_tree(mut a: App) {
         if on {
             if t.glass { a.tree.frame(8.0, 0.0, w - 15.0, 30.0, t.row_selected, t.border, 8.0) } else { a.tree.rect(0.0, 0.0, w, 30.0, t.row_selected, 0.0) }
         }
+        let inset: f32 = if t.glass { 8.0 } else { 0.0 }
         let status: view str = a.diff.files[i].status
         let letter_color = if status == "added" { t.green_bright } else if status == "deleted" { t.red_bright } else if status == "renamed" { t.purple } else { t.amber }
-        a.tree.label(24.0, 8.0, 10.0, 15.0, supd.diff_view.status_letter(a.diff.files[i].status), 10.5, supd.metrics.CODE_FACE, letter_color)
-        a.tree.label_right(w - 12.0 - 22.0, 8.0, 22.0, 15.0, a.file_dels[i], 10.5, supd.metrics.CODE_FACE, t.red)
-        a.tree.label_right(w - 12.0 - 52.0, 8.0, 26.0, 15.0, a.file_adds[i], 10.5, supd.metrics.CODE_FACE, t.green)
+        a.tree.label(24.0 - inset, 8.0, 10.0, 15.0, supd.diff_view.status_letter(a.diff.files[i].status), 10.5, supd.metrics.CODE_FACE, letter_color)
+        // Counts run leftwards from the edge, as wide as they are.
+        let right = w - (if t.glass { 16.0 } else { 12.0 })
+        let adv = 10.5 * a.metrics.mono
+        let dels = std.text.char_count(a.file_dels[i]).to_f32() * adv
+        if dels > 0.0 {
+            a.tree.label_right(right - dels - 4.0, 8.0, dels + 4.0, 15.0, a.file_dels[i], 10.5, supd.metrics.CODE_FACE, t.red)
+            right -= dels + 4.0
+        }
+        let adds = std.text.char_count(a.file_adds[i]).to_f32() * adv
+        if adds > 0.0 {
+            a.tree.label_right(right - adds - 4.0, 8.0, adds + 4.0, 15.0, a.file_adds[i], 10.5, supd.metrics.CODE_FACE, t.green)
+            right -= adds + 4.0
+        }
         let count = a.file_threads[i].len()
         if count > 0 {
-            let x = w - 64.0 - a.file_adds[i].len().to_f32() * 6.5 - 14.0
+            let x = right - 14.0
             let digits = a.file_threads[i][0..(a.file_threads[i].find(" ") ?? 0)]
             a.tree.frame(x - 11.0, 11.5, 9.0, 7.0, ui.Color.clear(), t.muted, 1.5)
             a.tree.rect(x - 10.0, 18.5, 2.0, 2.0, t.muted, 0.0)
             a.tree.label(x, 8.0, 14.0, 15.0, digits, 10.5, supd.metrics.CODE_FACE, t.muted)
+            right = x - 15.0
         }
-        a.tree.label(38.0, 7.0, w - 38.0 - 70.0, 17.0, name, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
+        a.tree.label(38.0 - inset, 7.0, right - 38.0 + inset - 4.0, 17.0, name, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
         a.tree.end(30.0)
     }
     a.tree.seal(a.pr_pane_h() - 40.0)

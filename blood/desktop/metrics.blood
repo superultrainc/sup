@@ -4,6 +4,11 @@ namespace supd.metrics
 pub const CODE_FACE: u8 = ui.FACE_USER
 /// Semibold code, for the PR number in the header.
 pub const CODE_BOLD: u8 = ui.FACE_USER + 1u8
+/// Code comments.
+pub const CODE_ITALIC: u8 = ui.FACE_USER + 2u8
+/// Emphasis in markdown.
+pub const UI_ITALIC: u8 = ui.FACE_USER + 3u8
+pub const CODE_STRONG: u8 = ui.FACE_USER + 4u8
 
 pub const BODY: u64 = 0
 pub const BODY_BOLD: u64 = 1
@@ -33,6 +38,11 @@ pub fn Metrics.load(mut m: Metrics, mut sh: ui.Window) needs { ui.WindowHost } {
     // The system font file's default instance is Light, so ask for the instance by name.
     if !ok { let _ = sh.font(supd.metrics.CODE_FACE, ".AppleSystemUIFontMonospaced-Regular", 0) }
     let _ = sh.font(supd.metrics.CODE_BOLD, ".AppleSystemUIFontMonospaced-Semibold", 0)
+    if m.family.is_empty() || !sh.font(supd.metrics.CODE_ITALIC, "${m.family} Italic", 0) {
+        let _ = sh.font(supd.metrics.CODE_ITALIC, ".AppleSystemUIFontMonospaced-RegularItalic", 0)
+    }
+    let _ = sh.font(supd.metrics.UI_ITALIC, ".AppleSystemUIFontItalic", 0)
+    let _ = sh.font(supd.metrics.CODE_STRONG, ".AppleSystemUIFontMonospaced-Bold", 0)
     let w = sh.measure_text("0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 13.0, supd.metrics.CODE_FACE, "")
     if w > 0.0 { m.mono = w / 1300.0 }
 

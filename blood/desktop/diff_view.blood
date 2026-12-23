@@ -27,6 +27,16 @@ fn number(mut v: ui.View<supd.Msg>, n: u64, x: f32, y: f32, w: f32, color: ui.Co
     }
 }
 
+/// Whether `s` holds anything from a script or symbol block the mono grid cannot place.
+fn odd(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        // Lead bytes from U+0590 up: Hebrew, Arabic, CJK, symbols and emoji.
+        if b >= 0xd6 { return true }
+    }
+    false
+}
+
 /// Word-diff background and syntax colours for one wrapped line of code.
 fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: sup.diff.DiffLine, x: f32, cols: u64, emph: ui.Color, mono: f32) {
     let text: view str = f.text[l.start.to_u64()..l.end.to_u64()]
@@ -47,8 +57,8 @@ fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: 
             let a = std.num.max(s.start.to_u64(), from)
             let b = std.num.min(s.end.to_u64(), to)
             if a < b {
-                let x0 = x + std.text.char_count(text[from..a]).to_f32() * adv
-                let w = std.text.char_count(text[a..b]).to_f32() * adv
+                let x0 = x + supd.diff.units_of(text[from..a]).to_f32() * adv / 100.0
+                let w = supd.diff.units_of(text[a..b]).to_f32() * adv / 100.0
                 fill(mut v, x0, y + 1.0, w, 19.0, emph)
             }
             if s.end.to_u64() > to { break }
@@ -56,7 +66,7 @@ fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: 
         }
         ei = e
         let at = from
-        let col: u64 = 0
+        let cx = x
         while at < to {
             // The next run: up to the current span's edge.
             let color = t.text
@@ -68,18 +78,18 @@ fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: 
                 if s.start.to_u64() <= at {
                     color = ui.Color.srgb(s.rgba[0], s.rgba[1], s.rgba[2], s.rgba[3].to_f32() / 255.0)
                     end = std.num.min(s.end.to_u64(), to)
+                    if s.italic() { face = supd.metrics.CODE_ITALIC } else if s.bold() { face = supd.metrics.CODE_STRONG }
                 } else {
                     end = std.num.min(s.start.to_u64(), to)
                 }
             }
-            let width: u64 = 0
-            let i = at
-            while i < end {
-                if text.byte(i) < 128 || (text.byte(i) & 0xc0) != 0x80 { width += 1 }
-                i += 1
-            }
-            paint_text(mut v, text[at..end], x + col.to_f32() * adv, y + 1.0, width.to_f32() * adv + 8.0, supd.diff.CODE, face, color)
-            col += width
+            let part: view str = text[at..end]
+            // Wide and right-to-left glyphs fall back to other fonts, so only CoreText knows where
+            // the next run starts; plain code stays on the grid.
+            let units = supd.diff.units_of(part)
+            let w = if odd(part) { v.measure_text(part, ui.Font.sized(supd.diff.CODE, face)) } else { units.to_f32() * adv / 100.0 }
+            paint_text(mut v, part, cx, y + 1.0, w + 24.0, supd.diff.CODE, face, color)
+            cx += w
             at = end
         }
         from = to
@@ -136,12 +146,22 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                 fill(mut v, 30.0, 8.0, 14.0, 16.0, t.chip_bg)
                 paint_text(mut v, status_letter(a.diff.files[r.file].status), 34.0, 7.0, 10.0, 10.5, supd.metrics.CODE_FACE, status_color(t, a.diff.files[r.file].status))
                 paint_text(mut v, a.diff.files[r.file].path(), 52.0, 6.0, d_main - 180.0, 12.0, supd.metrics.CODE_FACE, t.text_bright)
+                // Counts run leftwards from the edge, as wide as they are.
+                let adv = 12.0 * a.diff.mono
+                let dels = std.text.char_count(a.file_dels[r.file]).to_f32() * adv
+                let adds = std.text.char_count(a.file_adds[r.file]).to_f32() * adv
+                let right = d_main - 16.0
+                if dels > 0.0 {
+                    paint_right(mut v, a.file_dels[r.file], right - dels - 4.0, 6.0, dels + 4.0, 12.0, supd.metrics.CODE_FACE, t.red_bright)
+                    right -= dels + 8.0
+                }
+                if adds > 0.0 {
+                    paint_right(mut v, a.file_adds[r.file], right - adds - 4.0, 6.0, adds + 4.0, 12.0, supd.metrics.CODE_FACE, t.green_bright)
+                    right -= adds + 12.0
+                }
                 if !a.file_threads[r.file].is_empty() {
-                    let right = d_main - 56.0 - a.file_adds[r.file].len().to_f32() * 7.5 - 12.0
                     paint_right(mut v, a.file_threads[r.file], right - 100.0, 6.0, 100.0, 11.5, ui.FACE_REGULAR, t.muted)
                 }
-                paint_right(mut v, a.file_adds[r.file], d_main - 116.0, 6.0, 60.0, 12.0, supd.metrics.CODE_FACE, t.green_bright)
-                paint_right(mut v, a.file_dels[r.file], d_main - 76.0, 6.0, 60.0, 12.0, supd.metrics.CODE_FACE, t.red_bright)
             }
             .Notice => {
                 fill(mut v, 0.0, 0.0, d_main, r.h, t.surface_alt)

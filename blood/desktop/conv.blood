@@ -11,17 +11,24 @@ fn owned(s: str) -> str {
 
 fn measure(sh: ui.Window, s: str, size: f32, face: u8) -> f32 needs { ui.WindowHost } { sh.measure_text(s, size, face, "") }
 
+/// How one run of inline text is set: `align` 0 left, 1 centre, 2 right.
+@derive(Copy)
+pub struct Set { pub size: f32, pub line: f32, pub base: ui.Color, pub plain: u8, pub align: u8 = 0 }
+
+pub fn Set.body(size: f32, line: f32, base: ui.Color) -> Set { Set { size, line, base, plain: ui.FACE_REGULAR } }
+
 /// Flows styled spans into lines of at most `w`, adding ops at `(x, y)`. Returns the height.
-pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Vec<sup.markdown.InlineSpan>, x: f32, y: f32, w: f32, size: f32, line: f32, base: ui.Color, bold: bool) -> f32 needs { ui.WindowHost } {
+pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Vec<sup.markdown.InlineSpan>, x: f32, y: f32, w: f32, s: Set) -> f32 needs { ui.WindowHost } {
     let cx: f32 = 0.0
     let cy: f32 = 0.0
+    let row = p.ops.len()
     for span in spans {
         let (text, style) = piece(span)
         let code = style == 1 || style == 3
         // Inline code keeps the interface face, a little heavier, on a chip.
-        let face = if code { ui.FACE_MEDIUM } else if bold || style == 2 { ui.FACE_BOLD } else { ui.FACE_REGULAR }
-        let fs = size
-        let color = if code || style == 2 { t.text_bright } else if style == 4 { t.blue } else { base }
+        let face = if code { if style == 3 { ui.FACE_BOLD } else { ui.FACE_MEDIUM } } else if style == 2 { if s.plain == supd.metrics.CODE_FACE { supd.metrics.CODE_BOLD } else { ui.FACE_BOLD } }
+            else if style == 5 { supd.metrics.UI_ITALIC } else { s.plain }
+        let color = if code || style == 2 { t.text_bright } else if style == 4 { t.accent } else { s.base }
         let pad: f32 = if code { 1.5 } else { 0.0 }
         // One run per line fragment: words are only measured to find the breaks.
         let run: str = ""
@@ -30,60 +37,67 @@ pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Ve
         for k in 0..words.len() {
             let word = if k + 1 < words.len() { "${words[k]} " } else { words[k].clone() }
             if word.is_empty() { continue }
-            let ww = measure(sh, word, fs, face)
-            if cx + rw + ww - (if word.ends_with(" ") { fs * 0.25 } else { 0.0 }) > w && cx + rw > 0.0 {
+            let ww = measure(sh, word, s.size, face)
+            if cx + rw + ww - (if word.ends_with(" ") { s.size * 0.25 } else { 0.0 }) > w && cx + rw > 0.0 {
                 if !run.is_empty() {
-                    emit(mut p, t, run, x + cx, y + cy, rw + pad * 2.0, line, fs, face, color, code)
+                    emit(mut p, t, run, x + cx, y + cy, rw, s, face, color, style)
                     run = ""
+                    cx += rw + pad * 2.0
                     rw = 0.0
                 }
+                align(mut p, row, w - cx, s.align)
+                row = p.ops.len()
                 cx = 0.0
-                cy += line
+                cy += s.line
             }
             run.push(word)
             rw += ww
         }
         if !run.is_empty() {
-            emit(mut p, t, run, x + cx, y + cy, rw + pad * 2.0, line, fs, face, color, code)
+            emit(mut p, t, run, x + cx, y + cy, rw, s, face, color, style)
             cx += rw + pad * 2.0
         }
     }
-    cy + line
+    align(mut p, row, w - cx, s.align)
+    cy + s.line
 }
 
-fn emit(mut p: supd.page.Page, t: supd.theme.Theme, s: str, x: f32, y: f32, w: f32, line: f32, size: f32, face: u8, color: ui.Color, code: bool) {
-    if code {
-        p.rect(x, y + 1.5, w, line - 3.0, t.chip_bg, 0.0)
-        p.label(x + 1.5, y + 2.0, w + 4.0, line - 2.0, s, size, face, color)
+/// Shifts the ops of one finished line into place.
+fn align(mut p: supd.page.Page, from: u64, spare: f32, how: u8) {
+    if how == 0 || spare <= 0.0 { return }
+    let by = if how == 1 { spare / 2.0 } else { spare }
+    for i in from..p.ops.len() { p.ops[i].x += by }
+}
+
+fn emit(mut p: supd.page.Page, t: supd.theme.Theme, text: str, x: f32, y: f32, rw: f32, s: Set, face: u8, color: ui.Color, style: u8) {
+    if style == 1 || style == 3 {
+        let w = rw + 3.0
+        p.rect(x, y + 1.5, w, s.line - 3.0, t.chip_bg, 0.0)
+        p.label(x + 1.5, y + 2.0, w + 4.0, s.line - 2.0, text, s.size, face, color)
     } else {
-        p.label(x, y + 2.0, w + 6.0, line - 2.0, s, size, face, color)
+        p.label(x, y + 2.0, rw + 6.0, s.line - 2.0, text, s.size, face, color)
+        if style == 4 {
+            let tail = if text.ends_with(" ") { s.size * 0.27 } else { 0.0 }
+            p.rect(x, std.f32.floor(y + s.line / 2.0 + s.size * 0.46), rw - tail, 1.0, t.accent, 0.0)
+        }
     }
 }
 
-/// The span's text and look: 0 plain, 1 code, 2 bold, 3 bold code, 4 link.
+/// The span's text and look: 0 plain, 1 code, 2 bold, 3 bold code, 4 link, 5 italic.
 fn piece(s: sup.markdown.InlineSpan) -> (str, u8) {
     match s {
         .Text(x) => (owned(x), 0),
         .Code(x) => (owned(x), 1),
         .Bold(x) => (owned(x), 2),
         .BoldCode(x) => (owned(x), 3),
-        .Italic(x) => (owned(x), 0),
+        .Italic(x) => (owned(x), 5),
         .Link { label, .. } => (owned(label), 4),
         .Image { alt, .. } => ("[image: $alt]", 4),
     }
 }
 
-fn rich(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, text: str, x: f32, y: f32, w: f32, size: f32, line: f32, base: ui.Color, bold: bool) -> f32 needs { ui.WindowHost } {
-    flow(mut p, sh, t, sup.markdown.parse_inline(text), x, y, w, size, line, base, bold)
-}
-
-fn table_row(mut p: supd.page.Page, t: supd.theme.Theme, cells: Vec<str>, x: f32, y: f32, w: f32, head: bool) {
-    if head { p.rect(x, y, w, 30.0, t.surface_alt, 0.0) }
-    p.rect(x, y + 29.0, w, 1.0, t.border, 0.0)
-    let cw = w / std.num.max(cells.len(), 1).to_f32()
-    for k in 0..cells.len() {
-        p.label(x + 10.0 + k.to_f32() * cw, y + 6.0, cw - 14.0, 18.0, cells[k], 12.5, if head { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, t.text)
-    }
+fn rich(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, text: str, x: f32, y: f32, w: f32, s: Set) -> f32 needs { ui.WindowHost } {
+    flow(mut p, sh, t, sup.markdown.parse_inline(text), x, y, w, s)
 }
 
 /// The blocks of one body, 10pt apart. Returns the height used.
@@ -98,9 +112,9 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
                 let lh: f32 = if level == 1 { 23.0 } else if level == 2 { 21.0 } else if level == 3 { 19.5 } else { 19.0 }
                 let top: f32 = if level <= 2 { 4.0 } else { 2.0 }
                 at += top
-                at += rich(mut p, sh, t, text, x, at, w, size, lh, t.text_bright, true)
+                at += rich(mut p, sh, t, text, x, at, w, Set { size, line: lh, base: t.text_bright, plain: ui.FACE_BOLD })
             }
-            .Paragraph(text) => { at += rich(mut p, sh, t, text, x, at, w, 14.0, 21.0, t.text, false) }
+            .Paragraph(text) => { at += rich(mut p, sh, t, text, x, at, w, Set.body(14.0, 21.0, t.text)) }
             .Bullet { text, checked } => {
                 let indent: f32 = 28.0
                 if checked is .Some(on) {
@@ -114,16 +128,21 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
                     p.rect(x + 4.0, at + 8.0, 5.0, 5.0, t.muted, 0.0)
                     indent = 19.0
                 }
-                at += rich(mut p, sh, t, text, x + indent, at, w - indent, 14.0, 21.0, t.text, false)
+                at += rich(mut p, sh, t, text, x + indent, at, w - indent, Set.body(14.0, 21.0, t.text))
             }
             .Numbered { marker, text } => {
                 let mw = measure(sh, marker, 13.0, ui.FACE_MEDIUM)
                 p.label(x + 4.0, at + 2.0, mw + 6.0, 19.0, marker, 13.0, ui.FACE_MEDIUM, t.muted)
                 let indent = 4.0 + mw + 8.0
-                at += rich(mut p, sh, t, text, x + indent, at, w - indent, 14.0, 21.0, t.text, false)
+                at += rich(mut p, sh, t, text, x + indent, at, w - indent, Set.body(14.0, 21.0, t.text))
             }
             .Quote(text) => {
-                let h = rich(mut p, sh, t, text, x + 14.0, at + 4.0, w - 14.0, 13.0, 19.0, t.muted, false)
+                // The baseline shows a quote's source as it is: its own lines, no inline marks.
+                let h: f32 = 0.0
+                for line in text.split("\n") {
+                    let spans: Vec<sup.markdown.InlineSpan> = [.Text(line.clone())]
+                    h += flow(mut p, sh, t, spans, x + 14.0, at + 4.0 + h, w - 14.0, Set.body(13.0, 21.0, t.muted))
+                }
                 p.rect(x, at, 2.0, h + 8.0, t.border_strong, 0.0)
                 at += h + 8.0
             }
@@ -141,14 +160,7 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
                 }
                 at += h
             }
-            .Table(table) => {
-                table_row(mut p, t, table.headers, x, at, w, true)
-                at += 30.0
-                for r in table.rows {
-                    table_row(mut p, t, r, x, at, w, false)
-                    at += 30.0
-                }
-            }
+            .Table(md) => { at += supd.table.lay(mut p, sh, t, images, md, x, at, w) }
             .Image { url, alt, width } => {
                 let found = supd.images.find(images, url)
                 if found.w > 0.0 {

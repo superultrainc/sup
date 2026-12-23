@@ -55,35 +55,85 @@ pub fn View.load(mut d: View, move files: Vec<sup.diff.DiffFile>) {
     d.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
 }
 
-/// Display columns of one scalar in a monospace grid.
-fn cells(c: u32) -> u64 {
-    if c < 0x1100u32 { return 1 }
-    if c <= 0x115fu32 || (c >= 0x2e80u32 && c <= 0xa4cfu32) || (c >= 0xac00u32 && c <= 0xd7a3u32)
-        || (c >= 0xf900u32 && c <= 0xfaffu32) || (c >= 0xff00u32 && c <= 0xff60u32) || c >= 0x1f300u32 { return 2 }
-    1
+/// Advances of wide glyphs in hundredths of a mono cell, as CoreText falls back for them.
+const CJK: u64 = 161
+const EMOJI: u64 = 237
+const KANA: u64 = 155
+const HANGUL: u64 = 140
+
+fn joins(c: u32) -> bool {
+    (c >= 0x300u32 && c <= 0x36fu32) || (c >= 0x483u32 && c <= 0x489u32) || (c >= 0x591u32 && c <= 0x5c7u32)
+        || (c >= 0x610u32 && c <= 0x61au32) || (c >= 0x64bu32 && c <= 0x65fu32) || (c >= 0x1ab0u32 && c <= 0x1affu32)
+        || (c >= 0x1dc0u32 && c <= 0x1dffu32) || (c >= 0x200bu32 && c <= 0x200fu32) || (c >= 0x2060u32 && c <= 0x2064u32)
+        || (c >= 0x20d0u32 && c <= 0x20ffu32) || (c >= 0xfe00u32 && c <= 0xfe0fu32) || (c >= 0xfe20u32 && c <= 0xfe2fu32)
+        || (c >= 0x1f3fbu32 && c <= 0x1f3ffu32) || (c >= 0xe0000u32 && c <= 0xe007fu32)
+}
+
+/// Width of one scalar after `prev`, in hundredths of a cell. Zero: it joins the glyph before.
+pub fn cell_units(c: u32, prev: u32) -> u64 {
+    if c < 0x300u32 { return 100 }
+    if joins(c) || prev == 0x200du32 { return 0 }
+    if c >= 0x1f1e6u32 && c <= 0x1f1ffu32 { return EMOJI / 2 }
+    if c >= 0x1f000u32 || (c >= 0x2600u32 && c <= 0x27bfu32 && c != 0x2713u32 && c != 0x2717u32) { return EMOJI }
+    if c < 0x1100u32 { return 100 }
+    if c >= 0xac00u32 && c <= 0xd7a3u32 { return HANGUL }
+    if c >= 0x3040u32 && c <= 0x30ffu32 { return KANA }
+    if c <= 0x115fu32 || (c >= 0x2e80u32 && c <= 0xa4cfu32)
+        || (c >= 0xf900u32 && c <= 0xfaffu32) || (c >= 0xff00u32 && c <= 0xff60u32) { return CJK }
+    100
+}
+
+/// Width of `s` in hundredths of a cell.
+pub fn units_of(s: str) -> u64 {
+    let n = s.len()
+    let i: u64 = 0
+    let used: u64 = 0
+    let prev: u32 = 0
+    while i < n {
+        let b = s.byte(i)
+        if b < 128 {
+            used += if prev == 0x200du32 { 0 } else { 100 }
+            prev = 0
+            i += 1
+        } else {
+            let d = std.text.decode_char(s, i)
+            let c: u32 = d.c
+            used += cell_units(c, prev)
+            prev = c
+            i += d.len
+        }
+    }
+    used
 }
 
 /// End byte of the visual line starting at `from`: up to `cols` cells, breaking after a space.
 pub fn wrap_at(s: str, from: u64, cols: u64) -> u64 {
     let n = s.len()
     let i = from
+    let room = cols * 100
     let used: u64 = 0
     let space: u64 = 0
+    let prev: u32 = 0
     while i < n {
         let b = s.byte(i)
-        let w: u64 = 1
+        let w: u64 = 100
         let step: u64 = 1
+        let c: u32 = 0
         if b >= 128 {
             let d = std.text.decode_char(s, i)
-            let c: u32 = d.c
-            w = cells(c)
+            let scalar: u32 = d.c
+            c = scalar
+            w = cell_units(c, prev)
             step = d.len
+        } else if prev == 0x200du32 {
+            w = 0
         }
-        if used + w > cols {
+        if used + w > room {
             if b == ' ' { return i + 1 }
             return if space > from { space } else if i > from { i } else { i + step }
         }
         used += w
+        prev = c
         i += step
         if b == ' ' { space = i }
     }

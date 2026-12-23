@@ -4763,7 +4763,8 @@ static bool build_pipeline(UiMetalPipelines *p, UiPipeline pass, char *diag, siz
 
     MTLRenderPipelineColorAttachmentDescriptor *color = pd.colorAttachments[0];
     color.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
-    if (pass != PIPE_BLUR) {
+    // image_fs composites by itself.
+    if (pass != PIPE_BLUR && pass != PIPE_IMAGE) {
         // Premultiplied source-over except for the dual-source mask of vibrancy
         // quads (punch a hole) and the alpha of a frosted composite.
         MTLBlendFactor dst = pass == PIPE_QUAD ? MTLBlendFactorOneMinusSource1Alpha : MTLBlendFactorOneMinusSourceAlpha;

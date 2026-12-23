@@ -22,11 +22,13 @@ pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Ve
     let cx: f32 = 0.0
     let cy: f32 = 0.0
     let row = p.ops.len()
+    let ends_in_chip = false
     for span in spans {
         let (text, style) = piece(span)
         let code = style == 1 || style == 3
+        if !text.is_empty() { ends_in_chip = code }
         // Inline code keeps the interface face, a little heavier, on a chip.
-        let face = if code { if style == 3 { ui.FACE_BOLD } else { ui.FACE_MEDIUM } } else if style == 2 { if s.plain == supd.metrics.CODE_FACE { supd.metrics.CODE_BOLD } else { ui.FACE_BOLD } }
+        let face = if code && s.plain == supd.metrics.CODE_FACE { if style == 3 { supd.metrics.CODE_BOLD } else { supd.metrics.CODE_FACE } } else if code { if style == 3 { ui.FACE_BOLD } else { ui.FACE_MEDIUM } } else if style == 2 { if s.plain == supd.metrics.CODE_FACE { supd.metrics.CODE_BOLD } else { ui.FACE_BOLD } }
             else if style == 5 { supd.metrics.UI_ITALIC } else { s.plain }
         let color = if code || style == 2 { t.text_bright } else if style == 4 { t.accent } else { s.base }
         let pad: f32 = if code { 1.5 } else { 0.0 }
@@ -59,6 +61,11 @@ pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Ve
         }
     }
     align(mut p, row, w - cx, s.align)
+    // gpui closes a chip that ends the text at the unaligned line end, so alignment eats into it.
+    if s.align != 0 && w - cx > 0.0 && ends_in_chip {
+        let at = p.ops.len() - 2
+        p.ops[at].w = std.f32.max(p.ops[at].w - (if s.align == 1 { (w - cx) / 2.0 } else { w - cx }), 0.0)
+    }
     cy + s.line
 }
 
@@ -78,7 +85,8 @@ fn emit(mut p: supd.page.Page, t: supd.theme.Theme, text: str, x: f32, y: f32, r
         p.label(x, y + 2.0, rw + 6.0, s.line - 2.0, text, s.size, face, color)
         if style == 4 {
             let tail = if text.ends_with(" ") { s.size * 0.27 } else { 0.0 }
-            p.rect(x, std.f32.floor(y + s.line / 2.0 + s.size * 0.46), rw - tail, 1.0, t.accent, 0.0)
+            // 2 px under the baseline, where gpui draws it.
+            p.rect(x, std.f32.floor(y + s.line / 2.0 + s.size * 0.69), rw - tail, 1.0, t.accent, 0.0)
         }
     }
 }

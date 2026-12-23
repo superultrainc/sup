@@ -98,6 +98,7 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .DividerUp => a.preview_grab = .None,
         .DividerHover { on } => a.resize_cursor = .Some(on),
         .PreviewWheel { dy } => { let _ = a.conv_page.list.scroll_by(dy) }
+        .Slide { thread, k, dx } => { if thread { a.thread_page.slide(k, dx) } else { a.conv_page.slide(k, dx) } }
         .OpenSelected => { a.open_detail(.Conversation); cmds.focus(root_id()) }
         .Net { act } => { a.net_act(act); cmds.focus(root_id()) }
         .Finished { done } => a.apply_done(done, mut cmds),

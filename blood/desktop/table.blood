@@ -38,7 +38,8 @@ fn longest_word(s: str) -> u64 {
     most
 }
 
-struct Cols { w: Vec<f32>, numeric: Vec<bool>, min_total: f32 }
+/// `span` is the narrowest the table may be laid out; a narrower page scrolls it.
+struct Cols { w: Vec<f32>, numeric: Vec<bool>, span: f32 }
 
 fn clamp(v: f32, lo: f32, hi: f32) -> f32 { std.f32.min(std.f32.max(v, lo), hi) }
 
@@ -102,7 +103,13 @@ fn columns(md: sup.markdown.MdTable) -> Cols {
         total += prefs[c]
     }
     for c in 0..n { prefs[c] = prefs[c] / std.f32.max(total, 1.0) }
-    Cols { w: prefs, numeric, min_total }
+    let span = total
+    if !wide {
+        let need = min_total
+        for c in 0..n { if prefs[c] > 0.001 { need = std.f32.max(need, mins[c] / prefs[c]) } }
+        span = std.f32.max(std.f32.min(need, 760.0), min_total)
+    }
+    Cols { w: prefs, numeric, span }
 }
 
 /// One cell's lines at `x` in width `w`, from `y` down. Returns the height used.
@@ -162,7 +169,9 @@ pub fn lay(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images: Ve
     let top = y + 6.0
     let frame = p.ops.len()
     p.frame(x, top, w, 0.0, body_bg, t.border, 10.0)
-    let inner = w - 2.0
+    let inner = std.f32.max(w - 2.0, cols.span)
+    let first_op = p.ops.len()
+    let first_image = p.images.len()
     let at = top + 1.0
     let header = false
     for c in md.headers { if !sup.text.trim(c).is_empty() { header = true } }
@@ -213,5 +222,8 @@ pub fn lay(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images: Ve
     }
     let h = at + 1.0 - top
     p.ops[frame].h = h
+    if inner > w - 2.0 {
+        p.widen(supd.page.Wide { item: p.items.len(), x: x + 1.0, y: top + 1.0, w: w - 2.0, h: h - 2.0, span: inner, first: first_op, n: p.ops.len() - first_op, image: first_image, images: p.images.len() - first_image })
+    }
     h + 12.0
 }

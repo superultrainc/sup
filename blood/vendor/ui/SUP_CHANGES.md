@@ -11,3 +11,5 @@ test files are left out, and `package.blood` paths and sources are rewritten so 
 | 5ecad97 | `mac/metal_mac.m` | Color emoji: single-line runs skip color-font glyphs in the R8 pass and draw them from the BGRA icon atlas, up to 40 px. Wrapped runs do the same since the emoji advance commit. |
 | (next) | `mac/metal_mac.m` | A face spec `path#PostScriptName` loads that instance of a font file, so the code font falls back to the same emoji and CJK fonts as gpui; wrapped runs draw emoji in color. |
 | a8fa52b, d4a7634 | `mac/metal_mac.m` | `SUP_BENCH_TEXT=<file>` writes the last frame's text rows (bench content check; unset in every measured run). |
+
+- Images composite in sRGB space in `image_fs` (framebuffer fetch, no fixed-function blending), as browsers do.

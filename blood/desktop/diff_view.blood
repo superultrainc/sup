@@ -222,6 +222,7 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                 // Cards are measured after the update that opened the PR.
                 if m >= a.thread_page.items.len() { return }
                 supd.page.paint_item(a.thread_page, mut v, a.thread_page.items[m], 0.0)
+                supd.page.place_wides(a.thread_page, mut v, m, true)
                 supd.page.place_images(a.thread_page, mut v, m, t)
                 let mark = a.diff.threads[m]
                 let label: view str = if r.hunk == 0 { mark.at_line } else if r.hunk == 1 { mark.off_line } else { mark.outdated }

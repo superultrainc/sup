@@ -950,8 +950,17 @@ vertex ImageVOut image_vs(
     return out;
 }
 
+static float3 image_encode(float3 c) {
+    return select(1.055f * pow(c, 1.0f / 2.4f) - 0.055f, c * 12.92f, c <= 0.0031308f);
+}
+static float3 image_decode(float3 c) {
+    return select(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, c <= 0.04045f);
+}
+
 // The texture holds sRGB texels the sampler reads back linear, straight alpha unless bit 0 of
 // `texels` says an external texture's are premultiplied already: premultiply, then tint.
+// See-through pixels are composited in sRGB space, as browsers and image editors do, so the
+// pipeline has no fixed-function blending and reads the pixel underneath instead.
 fragment float4 image_fs(
     ImageVOut in                   [[stage_in]],
     device const ImageInst *images [[buffer(0)]],
@@ -959,7 +968,8 @@ fragment float4 image_fs(
     device const ClipRect *clips   [[buffer(2)]],
     constant FrameUniforms &u      [[buffer(3)]],
     constant float2 &target_px     [[buffer(4)]],
-    texture2d<float> tex           [[texture(0)]]
+    texture2d<float> tex           [[texture(0)]],
+    float4 under                   [[color(0)]]
 ) {
     device const ImageInst &m = images[in.iid];
     float clip_cov = 1.0f;
@@ -977,7 +987,12 @@ fragment float4 image_fs(
     float4 pm = (texels & 1u) != 0u ? c : float4(c.rgb * c.a, c.a);
     float4 out_col = pm * float4(m.tint) * clip_cov;
     if (out_col.a <= 0.0005f) discard_fragment();
-    return out_col;
+    if (out_col.a >= 0.999f) return out_col;
+    float keep = under.a * (1.0f - out_col.a);
+    float a = out_col.a + keep;
+    float3 top = image_encode(out_col.rgb / out_col.a);
+    float3 bottom = image_encode(under.rgb / max(under.a, 0.0001f));
+    return float4(image_decode((top * out_col.a + bottom * keep) / a) * a, a);
 }
 
 // Frosted backdrop. vs_fullscreen covers the target with one triangle; fs_blur is one direction of a

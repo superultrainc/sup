@@ -101,6 +101,7 @@ pub fn App.open_detail(mut a: App, tab: Tab) {
     a.commits_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
     a.checks_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
     a.conv_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
+    a.conv_page.slid.clear()
     a.layout_pages()
 }
 

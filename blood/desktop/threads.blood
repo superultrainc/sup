@@ -112,8 +112,7 @@ pub fn supd.App.layout_threads(mut a: supd.App, mut sh: ui.Window) needs { ui.Wi
             }
             y += 23.0
             let body = a.details[ix].review_threads.nodes[k].comments.nodes[c].body.clone()
-            let bg = a.theme.canvas()
-            supd.images.load(mut a.images, mut sh, body, 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b)
+            supd.images.load(mut a.images, mut sh, body)
             y += supd.conv.blocks(mut a.thread_page, sh, t, a.images, body, 16.0, y, std.f32.min(w - 32.0, 760.0))
         }
         y += 14.0

@@ -18,51 +18,14 @@ pub fn known(all: Vec<Loaded>, url: str) -> bool {
     false
 }
 
-fn linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
-}
-
-/// The GPU blends in linear light and the baseline in sRGB, so see-through pixels get the alpha
-/// that lands on the baseline's colour over a page of linear luminance `under`.
-pub fn relight(mut px: Vec<u8>, under: f32) {
-    let lut: Vec<f32> = Vec.with_capacity<f32>(256)
-    for v in 0..256u64 { lut.push(linear(v.to_f32() / 255.0)) }
-    let back: f32 = if under <= 0.0031308 { under * 12.92 } else { 1.055 * std.f32.pow(under, 1.0 / 2.4) - 0.055 }
-    let back8 = back * 255.0
-    // Fills and grid lines are long runs of one pixel, so the last answer is kept.
-    let seen: u64 = 0
-    let answer: u8 = 0
-    let n = px.len() / 4
-    for k in 0..n {
-        let i = k * 4 + 3
-        let a = px[i]
-        if a == 0 || a == 255 { continue }
-        let ink: u64 = (px[i - 3].to_u64() * 54 + px[i - 2].to_u64() * 183 + px[i - 1].to_u64() * 19) / 256
-        let key = ink * 256 + a.to_u64()
-        if key != seen {
-            seen = key
-            answer = a
-            let span = lut[ink] - under
-            if span > 0.02 || span < -0.02 {
-                let share = a.to_f32() / 255.0
-                let mixed = ink.to_f32() * share + back8 * (1.0 - share)
-                let at: u64 = std.num.min((mixed + 0.5).to_u64(), 255)
-                let fixed = std.f32.max(0.0, std.f32.min((lut[at] - under) / span, 1.0))
-                answer = (fixed * 255.0 + 0.5).to_u64().to_u8()
-            }
-        }
-        px[i] = answer
-    }
-}
-
-pub fn load(mut all: Vec<Loaded>, mut sh: ui.Window, body: str, under: f32) needs { ui.WindowHost } {
+pub fn load(mut all: Vec<Loaded>, mut sh: ui.Window, body: str) needs { ui.WindowHost } {
     for b in sup.markdown.parse_markdown(body) {
         match b {
-            .Image { url, .. } => load_one(mut all, mut sh, url, under),
+            .Image { url, .. } => load_one(mut all, mut sh, url),
             .Table(t) => {
                 for r in t.rows {
                     for c in r {
-                        for found in sup.images.find_images(c) { load_one(mut all, mut sh, found.url, under) }
+                        for found in sup.images.find_images(c) { load_one(mut all, mut sh, found.url) }
                     }
                 }
             },
@@ -71,15 +34,13 @@ pub fn load(mut all: Vec<Loaded>, mut sh: ui.Window, body: str, under: f32) need
     }
 }
 
-fn load_one(mut all: Vec<Loaded>, mut sh: ui.Window, url: str, under: f32) needs { ui.WindowHost } {
+fn load_one(mut all: Vec<Loaded>, mut sh: ui.Window, url: str) needs { ui.WindowHost } {
         if !url.starts_with("demo:") || find(all, url).w > 0.0 { return }
         let name: str = ""
         name.push(url[5..url.len()])
         let .Some(bytes) = sup.demo.demo_image_bytes(name) else { return }
         let decoded: Option<image.Image> = try { .Some(image.decode(bytes, image.Caps.default())?) } catch { _ => .None }
         let .Some(img) = decoded else { return }
-        let px = img.pixels.clone()
-        relight(mut px, under)
-        let id = sh.upload_image(px.view_of(), img.w.to_u64(), img.h.to_u64())
+        let id = sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
         all.push(Loaded { url: url.clone(), id, w: img.w.to_u64().to_f32(), h: img.h.to_u64().to_f32() })
 }

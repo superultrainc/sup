@@ -27,7 +27,14 @@ pub struct Placed { pub item: u64, pub id: ui.ImageId, pub x: f32, pub y: f32, p
 @derive(Copy)
 pub struct Spot { pub item: u64, pub x: f32, pub y: f32, pub w: f32 }
 
+/// A part of an item wider than its frame: clipped to `x, y, w, h` and scrolled sideways.
+@derive(Copy)
+pub struct Wide { pub item: u64, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub span: f32, pub first: u64, pub n: u64, pub image: u64, pub images: u64 }
+
 pub struct Page {
+    pub wides: Vec<Wide> = [],
+    /// How far each of `wides` is scrolled; outlives a relayout of the same page.
+    pub slid: Vec<f32> = [],
     /// Where the open PR's "Approve workflows" button goes.
     pub approve: Option<Spot> = .None,
     pub images: Vec<Placed> = [],
@@ -44,6 +51,7 @@ pub fn Page.empty() -> Page { Page { list: ui.VList.from(1, 0, [], [], 0.0, 0.0)
 
 pub fn Page.clear(mut p: Page) {
     p.approve = .None
+    p.wides.clear()
     p.images.clear()
     p.urls.clear()
     p.ops.clear()
@@ -70,6 +78,27 @@ pub fn Page.label_right(mut p: Page, x: f32, y: f32, w: f32, h: f32, s: str, siz
     p.label(x, y, w, h, s, size, face, color)
     let n = p.ops.len()
     p.ops[n - 1].right = true
+}
+
+pub fn Page.widen(mut p: Page, wide: Wide) {
+    p.wides.push(wide)
+    if p.slid.len() < p.wides.len() { p.slid.push(0.0) }
+}
+
+pub fn Page.slide(mut p: Page, k: u64, dx: f32) {
+    if k >= p.wides.len() { return }
+    let most = std.f32.max(p.wides[k].span - p.wides[k].w, 0.0)
+    p.slid[k] = std.f32.max(0.0, std.f32.min(p.slid[k] + dx, most))
+}
+
+fn hidden(p: Page, k: u64) -> bool {
+    for w in p.wides { if k >= w.first && k < w.first + w.n { return true } }
+    false
+}
+
+fn image_hidden(p: Page, k: u64) -> bool {
+    for w in p.wides { if k >= w.image && k < w.image + w.images { return true } }
+    false
 }
 
 /// Places an image in the item being built.
@@ -108,14 +137,49 @@ pub fn Page.seal(mut p: Page, view: f32) {
 /// Paints one item's ops into the open group.
 pub fn paint_item(p: Page, mut v: ui.View<supd.Msg>, it: Item, dy: f32) {
     for k in it.first..it.first + it.n {
-        let o = p.ops[k]
-        let at = ui.Rect.new(o.x, o.y + dy, o.w, o.h)
-        if o.text {
-            let font = ui.Font.sized(o.size, o.face)
-            let font = if o.right { ui.Font { align: .Right, ..font } } else { font }
-            let _ = v.paint_text(p.text[o.from..o.to], ui.PaintText { at, color: o.color, font })
-        } else {
-            let _ = v.paint_rect(ui.PaintRect { at, fill: o.color, radius: o.radius, border_w: o.border_w, border_color: o.border })
+        if !p.wides.is_empty() && hidden(p, k) { continue }
+        paint_op(p, mut v, p.ops[k], 0.0, dy)
+    }
+}
+
+fn paint_op(p: Page, mut v: ui.View<supd.Msg>, o: Op, dx: f32, dy: f32) {
+    let at = ui.Rect.new(o.x + dx, o.y + dy, o.w, o.h)
+    if o.text {
+        let font = ui.Font.sized(o.size, o.face)
+        let font = if o.right { ui.Font { align: .Right, ..font } } else { font }
+        let _ = v.paint_text(p.text[o.from..o.to], ui.PaintText { at, color: o.color, font })
+    } else {
+        let _ = v.paint_rect(ui.PaintRect { at, fill: o.color, radius: o.radius, border_w: o.border_w, border_color: o.border })
+    }
+}
+
+/// The item's wide parts, each clipped and offset; call inside a stack, after `paint_item`.
+pub fn place_wides(p: Page, mut v: ui.View<supd.Msg>, item: u64, thread: bool) {
+    for k in 0..p.wides.len() {
+        let w = p.wides[k]
+        if w.item != item { continue }
+        let off = p.slid[k]
+        v.col_at("wide", k, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: w.x, top: w.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let clip = v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() })
+            v.stack("clip", ui.Box { w: .Fixed { pt: w.w }, h: .Fixed { pt: w.h }, style: clip }) { mut v =>
+                for i in w.first..w.first + w.n { paint_op(p, mut v, p.ops[i], -w.x - off, -w.y) }
+                for i in w.image..w.image + w.images {
+                    let im = p.images[i]
+                    if im.gone { continue }
+                    let left = im.x - w.x - off
+                    if left < 0.0 || left >= w.w { continue }
+                    v.col_ix(i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top: im.y - w.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        v.image("img", ui.Size { w: im.w, h: im.h }, im.id)
+                    }
+                }
+            }
+            // Attaches to the node just closed, the clip box.
+            v.on_input { move e =>
+                match e.kind {
+                    .Wheel { dx, dy, .. } => if std.f32.abs(dx) > std.f32.abs(dy) { .Send(supd.Msg.Slide { thread, k, dx }) } else { .Pass },
+                    _ => .Pass,
+                }
+            }
         }
     }
 }
@@ -145,7 +209,7 @@ pub fn draw(p: Page, mut v: ui.View<supd.Msg>, key: str, t: supd.theme.Theme, bu
 pub fn place_images(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.Theme) {
     for k in 0..p.images.len() {
         let im = p.images[k]
-        if im.item != item || im.gone { continue }
+        if im.item != item || im.gone || image_hidden(p, k) { continue }
         v.col_ix(k, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: im.x, top: im.y, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.stack("frame", ui.Box { w: .Fixed { pt: im.w }, h: .Fixed { pt: im.h } }) { mut v =>
                 v.image("img", ui.Size { w: im.w, h: im.h }, im.id)

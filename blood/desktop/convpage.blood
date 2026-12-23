@@ -67,10 +67,8 @@ fn App.comment_card(mut a: App, sh: ui.Window, x: f32, w: f32, author: str, when
 /// Decodes and uploads the demo images this conversation shows.
 fn App.load_images(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
     let ix = a.open_ix
-    let bg = a.theme.canvas()
-    let under = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b
-    supd.images.load(mut a.images, mut sh, a.details[ix].body, under)
-    for i in 0..a.details[ix].comments.nodes.len() { supd.images.load(mut a.images, mut sh, a.details[ix].comments.nodes[i].body, under) }
+    supd.images.load(mut a.images, mut sh, a.details[ix].body)
+    for i in 0..a.details[ix].comments.nodes.len() { supd.images.load(mut a.images, mut sh, a.details[ix].comments.nodes[i].body) }
 }
 
 pub fn App.layout_conversation(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
@@ -89,7 +87,10 @@ pub fn App.layout_preview(mut a: App, mut sh: ui.Window) -> bool needs { ui.Wind
     if a.preview_for == ix + 1 && a.preview_laid == pane { return false }
     if ix >= a.details.len() { return false }
     let same = a.preview_for == ix + 1
-    if !same { a.conv_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0) }
+    if !same {
+        a.conv_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
+        a.conv_page.slid.clear()
+    }
     a.preview_for = ix + 1
     a.preview_laid = pane
     a.open_ix = ix

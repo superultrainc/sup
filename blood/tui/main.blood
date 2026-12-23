@@ -20,6 +20,15 @@ priv fn out(s: str) needs { std.sys.Stdio } {
     std.sys.Stdio.write_out(std.bytes.of_str(s).view_of()) catch { std.sys.IoError { .. } => {} }
 }
 
+/// Lines for shell completion, from the cached list.
+priv fn complete(repo: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let prs: Vec<sup.model.PR> = sup.cache.load_cached_prs() ?? []
+    let orgs: Vec<str> = if sup.cache.load_cached_meta() is .Some(m) { m.orgs.clone() } else { [] }
+    for line in sup.openarg.completions(repo, prs, orgs) {
+        out("$line\n")
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
         let args = std.os.args()
@@ -35,19 +44,40 @@ pub fn main() -> u8 {
         }
         let demo = false
         let mine = false
-        for a in args {
+        let pr_args: Vec<str> = []
+        for i in 0..args.len() {
+            let a: str = args[i].clone()
             if a == "--demo" {
                 demo = true
             } else if a == "--mine" || a == "-m" {
                 mine = true
+            } else if a == "--complete" {
+                complete(if i + 1 < args.len() { args[i + 1].clone() } else { "" })
+                return 0
+            } else if a == "--zsh-completion" {
+                out(sup.openarg.zsh_completion("sup"))
+                return 0
             } else if a.starts_with("-") {
                 std.sys.Stdio.eprintln("Error: unknown option $a\n\n$USAGE")
                 return 1
+            } else {
+                pr_args.push(a)
             }
+        }
+        if !demo {
+            std.sys.Stdio.eprintln("Error: this build only runs with --demo; GitHub access isn't wired up yet")
+            return 1
         }
         let app = App { demo, mine }
         app.now_ns = std.perf.now_ns()
         app.open_demo()
+        if !pr_args.is_empty() {
+            let failed: str = app.open_arg(pr_args)
+            if !failed.is_empty() {
+                std.sys.Stdio.eprintln("Error: $failed")
+                return 1
+            }
+        }
         run(mut app)
         0
     }

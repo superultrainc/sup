@@ -41,6 +41,8 @@ pub struct App {
     pub comment: CommentDialog = CommentDialog {}
     /// The cursor has moved, so its PR's detail would have been prefetched by now.
     pub hovered: bool = false
+    /// A PR named on the command line, opened once the terminal's size is known.
+    pub open_on_start: Option<str> = .None
     /// Unsent comments, by action and PR.
     pub draft_keys: Vec<str> = []
     pub draft_texts: Vec<str> = []
@@ -132,6 +134,19 @@ pub fn App.resize(mut app: App, w: u64, h: u64) needs { std.sys.Clock } {
     app.sync_preview()
 }
 
+/// Puts the cursor on the command line's PR and opens it.
+pub fn App.open_pending(mut app: App) needs { std.sys.Clock } {
+    let pending: Option<str> = std.mem.replace(mut app.open_on_start, .None)
+    let .Some(key) = pending else { return }
+    for k in 0..app.order.len() {
+        if app.prs[app.order[k]].key() == key {
+            app.cursor = k
+            app.open_detail(TAB_CONVERSATION)
+            break
+        }
+    }
+}
+
 /// Opens the PR at the cursor.
 pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock } {
     let .Some(i) = app.current() else { return }
@@ -141,6 +156,23 @@ pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock } {
     v.rebuild(app.width, app.th)
     v.sync(app.height, app.th)
     app.detail = v
+}
+
+/// Opens the PR named on the command line; returns why it couldn't, or "".
+pub fn App.open_arg(mut app: App, args: Vec<str>) -> str needs { std.sys.Process } {
+    let orgs: Vec<str> = []
+    orgs.push(DEMO_ORG.clone())
+    try {
+        let want: sup.model.PR = sup.openarg.parse_pr_args(args, app.prs, orgs)?
+        if app.demo_find(want) is .Some(j) {
+            app.open_on_start = .Some(app.demo_data.prs[j].pr.key())
+            ""
+        } else {
+            "no such PR in the sample data"
+        }
+    } catch {
+        sup.openarg.ArgError { message } => message
+    }
 }
 
 pub fn App.set_prs(mut app: App, move prs: Vec<sup.model.PR>) {

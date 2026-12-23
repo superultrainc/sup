@@ -256,6 +256,7 @@ pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Process, std.sys.E
     app.width = size.ws_col.to_u64()
     app.height = size.ws_row.to_u64()
     let canvas: Canvas = Canvas.new(app.width, app.height)
+    app.open_pending()
     let out = std.bytes.Bytes.with_capacity(64 * 1024)
     let rx = std.bytes.Bytes.with_capacity(8192)
     let buf: Vec<u8> = zeros(4096)

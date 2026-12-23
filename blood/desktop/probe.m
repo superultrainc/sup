@@ -47,11 +47,14 @@ uint64_t sup_probe_install(void) {
         Class cb = object_getClass([q commandBuffer]);
         present = swap(cb, @selector(presentDrawable:), ^void(id self_, id drawable) {
             objc_setAssociatedObject(self_, &g_present_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            if (atomic_load(&g_frames) == 0 && atomic_load(&g_present) == 0) {
+            // The first frame of the step to reach the screen: an animation can replace one
+            // before it is shown, which then reports 0.
+            if (atomic_load(&g_present) == 0) {
                 uint64_t step = atomic_load(&g_step);
                 [(id<MTLDrawable>)drawable addPresentedHandler:^(id<MTLDrawable> shown) {
-                    uint64_t at = (uint64_t)(shown.presentedTime * 1e9), none = 0;
-                    if (at && atomic_load(&g_step) == step) atomic_compare_exchange_strong(&g_present, &none, at);
+                    uint64_t at = (uint64_t)(shown.presentedTime * 1e9), seen = atomic_load(&g_present);
+                    while (at && atomic_load(&g_step) == step && (!seen || at < seen)
+                           && !atomic_compare_exchange_weak(&g_present, &seen, at)) {}
                 }];
             }
             ((void (*)(id, SEL, id))present)(self_, @selector(presentDrawable:), drawable);

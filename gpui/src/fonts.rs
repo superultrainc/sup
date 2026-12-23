@@ -125,12 +125,12 @@ fn resolve_sf_mono_family(cx: &App, installed: &[String]) -> SharedString {
         let _ = ts.add_fonts(sys_faces);
     }
 
-    let updated = ts.all_font_names();
-    if updated.iter().any(|n| n == "SF Mono") {
-        return SharedString::from("SF Mono");
-    }
-    if updated.iter().any(|n| n == ".SF NS Mono") {
-        return SharedString::from(".SF NS Mono");
+    // Asking for one family costs microseconds; listing every font costs ~13ms of startup.
+    let missing = ts.resolve_font(&gpui::font("Sup Missing Font"));
+    for family in ["SF Mono", ".SF NS Mono"] {
+        if ts.resolve_font(&gpui::font(family)) != missing {
+            return SharedString::from(family);
+        }
     }
     SharedString::from("Menlo")
 }

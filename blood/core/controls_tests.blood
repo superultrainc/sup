@@ -70,3 +70,31 @@ test "the block scan strips what the byte loop strips" {
         assert strip_json_controls(b) == strip_slowly(b)
     }
 }
+
+/// The character-at-a-time rule of the Rust app.
+fn strip_chars_slowly(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        let control = (c < ' ' && c != '\n' && c != '\r' && c != '\t') || (c >= 127 && c <= 159)
+        if !control { out.push_char(c) }
+    }
+    out
+}
+
+test "text strips the same at any control density, across block edges" {
+    let pieces: Vec<str> = ["a", "word ", "é", "\u{a0}", "€", "\n", "\t", "\r", "\x1b", "\x00", "\x7f", "\u{80}", "\u{9b}", "\u{9f}", "xyzxyzxyzxyzxyzxyzxyzxyzxyzxyz"]
+    let state: u64 = 99
+    for round in 0..20000 {
+        state = next_random(mut state)
+        let len: u64 = state % 90
+        // Some rounds draw only controls, some only clean text.
+        let from: u64 = if round % 5 == 0 { 8 } else { 0 }
+        let span: u64 = if round % 7 == 0 { 7 } else { pieces.len() - from }
+        let text: str = ""
+        for _ in 0..len {
+            state = next_random(mut state)
+            text.push(pieces[from + state % span])
+        }
+        assert strip_controls(text) == strip_chars_slowly(text)
+    }
+}

@@ -1,6 +1,6 @@
 """Local fake of the GitHub endpoints Sup uses, served from the demo data.
 
-fake_github.py PORT [MODE]   MODE: ok slow fail signin imgdiff update badsum unsigned hang
+fake_github.py PORT [MODE]   MODE: ok slow slowwrite fail signin imgdiff update badsum unsigned hang
 MODE many gives PR 1428's description 95 distinct images. FAKE_UPDATE_ZIP is the archive the update modes serve; FAKE_LOG records requests (whether
 they carried the dummy token, never a header). Listens on 127.0.0.1 only.
 """
@@ -28,7 +28,7 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code); self.send_header('Content-Type',ct); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
     def note(self,what):
         a=self.headers.get('Authorization','')
-        LOG.write(f"{self.command} {self.path} auth={'test-token' if a=='Bearer test-token' else ('none' if not a else 'OTHER')} {what}\n"); LOG.flush()
+        LOG.write(f"{self.command} {self.path} auth={'test-token' if a=='Bearer test-token' else ('none' if not a else 'OTHER')} {what} t={time.time():.4f}\n"); LOG.flush()
     def do_GET(self):
         self.note('')
         if MODE=='slow': time.sleep(20)
@@ -64,6 +64,8 @@ class H(BaseHTTPRequestHandler):
             polls[0]+=1; self.note('poll')
             if MODE=='signin' and polls[0]>=2: return self.send(200,{'access_token':'fake-oauth-token'})
             return self.send(200,{'error':'authorization_pending'})
+        if MODE=='slowwrite' and (body.lstrip('{ "').startswith('query') is False or '/reviews' in self.path) and ('mutation' in body or '/reviews' in self.path):
+            self.note('write-start'); time.sleep(3); self.note('write-done'); return self.send(200,{'data':{}})
         q=json.loads(body)['query']
         self.note(q[:40].replace('\n',' '))
         if MODE=='slow': time.sleep(20)

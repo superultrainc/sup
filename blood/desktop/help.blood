@@ -54,7 +54,7 @@ pub fn App.refresh_help(mut a: App) {
         hs.push(ui.engine.units(if r.label.is_empty() { 36.0 } else { 43.0 }))
         heads.push(false)
     }
-    a.help_list = ui.VList.from(a.help_rows.len() + 1, 0, hs, heads, 580.0 - 32.0 - 82.0, 43.0)
+    a.help_list = ui.VList.from(a.help_rows.len() + 1, 0, hs, heads, 580.0 - 16.0 - 84.0, 43.0)
 }
 
 pub fn App.open_help(mut a: App) {

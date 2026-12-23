@@ -81,9 +81,9 @@ fn button(mut v: ui.View<Msg>, a: App, key: str, label: str, primary: bool, w: f
         radius: 9.5, squircle: true, pad: ui.Insets.zero(),
     })
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: if primary { 36.0 } else { 34.0 } }, align: .Center, justify: .Center, gap: 8.0, style: box }) { mut v =>
+        v.on_click(move msg)
         if label.starts_with("Sign in") { supd.icon.show(mut v, "gh", .Github, 14.5, white) }
         text_line(mut v, "label", label, 13.0, ui.FACE_MEDIUM, if primary { white } else { t.text })
-        v.on_click(move msg)
     }
 }
 
@@ -142,16 +142,16 @@ fn setup(a: App, mut v: ui.View<Msg>) {
                     }
                 } else {
                     v.row_ix(i, ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 48.0 }, align: .Center, justify: .Center, style: cell }) { mut v =>
-                        v.text("c", a.net.user_code[i..i + 1], glyph)
                         v.on_click(Msg.Net { act: .CopyCode })
+                        v.text("c", a.net.user_code[i..i + 1], glyph)
                     }
                 }
             }
         }
         v.row("hint", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            v.on_click(Msg.Net { act: .CopyCode })
             if a.net.copied { supd.icon.show(mut v, "ok", .CheckMark, 12.0, t.blue) }
             text_line(mut v, "text", if a.net.copied { "Copied to clipboard" } else { "Click code to copy" }, 11.5, ui.FACE_REGULAR, if a.net.copied { t.blue } else { t.muted })
-            v.on_click(Msg.Net { act: .CopyCode })
         }
         v.row("wait", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             supd.icon.show(mut v, "spin", .Refresh, 12.0, t.blue)
@@ -170,9 +170,9 @@ fn setup(a: App, mut v: ui.View<Msg>) {
         if a.net.auth == 3 { text_line(mut v, "msg", a.net.auth_msg, 12.0, ui.FACE_REGULAR, t.red) }
         button(mut v, a, "signin", "Sign in with GitHub", true, 176.0, Msg.Net { act: .SignIn })
         v.row("gh", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            v.on_click(Msg.Net { act: .Refresh })
             supd.icon.show(mut v, "icon", .Refresh, 11.0, t.muted)
             text_line(mut v, "text", if a.net.refreshing { "Checking GitHub CLI..." } else { "Already signed in with gh? Retry (R)" }, 11.5, ui.FACE_REGULAR, t.muted)
-            v.on_click(Msg.Net { act: .Refresh })
         }
     }
 }

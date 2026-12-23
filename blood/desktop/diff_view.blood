@@ -38,7 +38,7 @@ fn odd(s: str) -> bool {
 }
 
 /// Word-diff background and syntax colours for one wrapped line of code.
-fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: sup.diff.DiffLine, x: f32, cols: u64, emph: ui.Color, mono: f32) {
+fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: sup.diff.DiffLine, breaks: Vec<u32>, wrap: u64, x: f32, cols: u64, emph: ui.Color, mono: f32) {
     let text: view str = f.text[l.start.to_u64()..l.end.to_u64()]
     let n = text.len()
     let adv = supd.diff.CODE * mono
@@ -47,8 +47,10 @@ fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: 
     let si: u64 = 0
     let ei: u64 = 0
     let done = false
+    let next = wrap
     while !done {
-        let to = if n <= cols { n } else { supd.diff.wrap_at(text, from, cols) }
+        let to = if n <= cols { n } else { breaks[next].to_u64() }
+        next += 1
         done = to >= n
         // Emphasis rects first: rects paint under text.
         let e = ei
@@ -105,7 +107,7 @@ fn colors(t: supd.theme.Theme, k: sup.diff.DiffLineKind) -> (ui.Color, ui.Color,
     }
 }
 
-fn side(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, hunk: u64, li: i64, x: f32, w: f32, h: f32, left: bool, context: bool, cols: u64, mono: f32) {
+fn side(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, hunk: u64, li: i64, breaks: Vec<u32>, wrap: u64, x: f32, w: f32, h: f32, left: bool, context: bool, cols: u64, mono: f32) {
     if li < 0 {
         fill(mut v, x, 0.0, w, h, t.empty_bg)
         return
@@ -115,7 +117,7 @@ fn side(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, hun
     fill(mut v, x, 0.0, w, h, bg)
     number(mut v, (if left { l.old_no } else { l.new_no }).to_u64(), x + 8.0, 1.0, 30.0, ink, mono)
     paint_text(mut v, sign, x + 46.0, 1.0, 14.0, 12.0, supd.metrics.CODE_FACE, ink)
-    code(mut v, t, f, l, x + 60.0, cols, emph, mono)
+    code(mut v, t, f, l, breaks, wrap, x + 60.0, cols, emph, mono)
 }
 
 fn status_color(t: supd.theme.Theme, status: str) -> ui.Color {
@@ -202,7 +204,7 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                     code_x = 82.0
                 }
                 paint_text(mut v, sign, code_x, 1.0, 16.0, 12.0, supd.metrics.CODE_FACE, ink)
-                code(mut v, t, a.diff.files[r.file], l, code_x + 16.0, a.diff.unified_cols(single), emph, a.diff.mono)
+                code(mut v, t, a.diff.files[r.file], l, a.diff.breaks, r.wa, code_x + 16.0, a.diff.unified_cols(single), emph, a.diff.mono)
             }
             .Split => {
                 let w = a.diff.side_w()
@@ -213,8 +215,8 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                     let y = a.diff.files[r.file].hunks[r.hunk].lines[r.b.to_u64()]
                     a.diff.files[r.file].text[x.start.to_u64()..x.end.to_u64()] == a.diff.files[r.file].text[y.start.to_u64()..y.end.to_u64()]
                 }
-                side(mut v, t, a.diff.files[r.file], r.hunk, r.a, 0.0, w, r.h, true, same, cols, a.diff.mono)
-                side(mut v, t, a.diff.files[r.file], r.hunk, r.b, w + 1.0, w, r.h, false, same, cols, a.diff.mono)
+                side(mut v, t, a.diff.files[r.file], r.hunk, r.a, a.diff.breaks, r.wa, 0.0, w, r.h, true, same, cols, a.diff.mono)
+                side(mut v, t, a.diff.files[r.file], r.hunk, r.b, a.diff.breaks, r.wb, w + 1.0, w, r.h, false, same, cols, a.diff.mono)
                 fill(mut v, w, 0.0, 1.0, r.h, t.divider)
             }
             .Thread => {

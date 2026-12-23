@@ -137,7 +137,7 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
     let ix = a.open_ix
     let d_author = owned_str(sup.model.login(a.details[ix].author))
     a.conv_page.clear()
-    a.conv_page.end(20.0)
+    a.conv_page.end(if preview { 20.0 } else { 22.0 })
     if preview { a.compact_row(sh, left, w) }
 
     // The description sits on the background with a divider under it.
@@ -423,7 +423,7 @@ fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost }
     let t = a.theme
     let ix = a.open_ix
     a.side_page.clear()
-    a.side_page.end(20.0)
+    a.side_page.end(22.0)
     let w: f32 = 280.0
     let y: f32 = 2.0
     a.side_page.label(x, y, w, 15.0, "REVIEWERS", 11.0, ui.FACE_SEMIBOLD, t.muted)
@@ -445,7 +445,7 @@ fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost }
     a.side_page.rect(x, y, w, 1.0, t.divider, 0.0)
     y += 15.0
     a.side_page.label(x, y, w, 15.0, "ASSIGNEES", 11.0, ui.FACE_SEMIBOLD, t.muted)
-    y += 22.0
+    y += 25.0
     if a.details[ix].assignees.nodes.is_empty() {
         a.side_page.label(x, y, w, 16.0, "No one assigned", 12.0, ui.FACE_REGULAR, t.faint)
         y += 22.0
@@ -459,7 +459,7 @@ fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost }
     a.side_page.rect(x, y, w, 1.0, t.divider, 0.0)
     y += 15.0
     a.side_page.label(x, y, w, 15.0, "LABELS", 11.0, ui.FACE_SEMIBOLD, t.muted)
-    y += 23.0
+    y += 24.0
     if a.details[ix].labels.nodes.is_empty() {
         a.side_page.label(x, y, w, 16.0, "None yet", 12.0, ui.FACE_REGULAR, t.faint)
         y += 22.0

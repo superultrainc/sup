@@ -157,7 +157,8 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
                     let most = std.f32.min(std.f32.min(560.0, w), asked.to_f32())
                     let k = std.f32.min(std.f32.min(most / found.w, 300.0 / found.h), 1.0)
                     p.image(found.id, x, at, found.w * k, found.h * k)
-                    at += found.h * k
+                    // gpui's image block ends a point higher than the sum of its parts.
+                    at += found.h * k - 1.0
                     continue
                 }
                 let label = "[image: $alt]"

@@ -31,7 +31,12 @@ pub fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
             }
             v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 let fill = if a.head.can_merge { supd.theme.mix(ui.Color.from_rgb(0x289948u32, 1.0), t.green, 0.30) } else { t.surface_alt }
-                let pill = v.style(ui.Style { bg: .Some(fill), border_w: 1.0, border: .Some(supd.theme.mix(fill, t.text_bright, 0.18)), radius: 9.0, squircle: true, pad: ui.Insets.zero() })
+                // The baseline's tinted capsule: a top-lit gradient over the fill, or the flat control fill.
+                let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+                let top = if a.head.can_merge { supd.theme.mix(fill, white, 0.16) } else { fill }
+                let bottom = if a.head.can_merge { supd.theme.mix(fill, ui.Color.from_rgb(0x000000u32, 1.0), 0.14) } else { fill }
+                let edge = if a.head.can_merge { ui.Color.over_srgb(bottom, supd.theme.mix(white, fill, 0.25), if t.is_dark { 0.34 } else { 0.28 }) } else { t.border }
+                let pill = v.style(ui.Style { gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true }), border_w: 1.0, border: .Some(edge), radius: 9.0, squircle: true, shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if t.is_dark { 0.22 } else { 0.10 }, pad: ui.Insets.zero() })
                 v.row("merge", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, style: pill, align: .Center }) { mut v =>
                     v.row("go", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
                         let st = ink(mut v, 12.0, ui.FACE_MEDIUM, if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text_bright })
@@ -53,7 +58,7 @@ pub fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
 
 fn title_block(a: supd.App, mut v: ui.View<supd.Msg>, side: f32) {
     let t = a.theme
-    v.col("title-block", ui.Box { w: .Fill, h: .Fixed { pt: 71.0 }, gap: 5.0, pad: ui.Insets { left: side, top: 14.0, right: side, bottom: 0.0 } }) { mut v =>
+    v.col("title-block", ui.Box { w: .Fill, h: .Fixed { pt: 71.0 }, gap: 5.0, pad: ui.Insets { left: side, top: 15.0, right: side, bottom: 0.0 } }) { mut v =>
         v.row("title-row", ui.Box { w: .Fill, h: .Fixed { pt: 23.0 }, gap: 8.0, align: .Center }) { mut v =>
             let st = ink(mut v, 18.0, ui.FACE_BOLD, t.text_bright)
             v.text("title", a.head.title, st)
@@ -88,7 +93,8 @@ fn tab(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, which: supd.
     let on = a.tab == which
     v.col(key, ui.Box { w: .Hug, h: .Fixed { pt: 33.0 } }) { mut v =>
         v.on_click(supd.Msg.SetTab { tab: which })
-        v.row("in", ui.Box { w: .Hug, h: .Fixed { pt: 31.0 }, gap: 6.0, align: .Center }) { mut v =>
+        // gpui rounds the label and the counter up to whole points; the extra point of gap stands for that.
+        v.row("in", ui.Box { w: .Hug, h: .Fixed { pt: 31.0 }, gap: 7.0, align: .Center }) { mut v =>
             let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(if on { t.text_bright } else { t.muted }), hover_color: .Some(t.text_bright), pad: ui.Insets.zero() })
             v.text("label", label, st)
             let tone: u8 = if i == 3 { a.head.checks_tone } else { 0 }
@@ -96,7 +102,7 @@ fn tab(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, which: supd.
             let fg = if tone == 1 { t.red_bright } else if tone == 2 { t.green_bright } else if on { t.text_secondary } else { t.muted }
             let pill = v.style(ui.Style { bg: .Some(bg), radius: 9.0, pad: ui.Insets.zero() })
             v.row("pill", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, style: pill, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                let st = ink(mut v, 11.0, ui.FACE_MEDIUM, fg)
+                let st = ink(mut v, 11.0, if tone == 0 { ui.FACE_MEDIUM } else { ui.FACE_SEMIBOLD }, fg)
                 v.text("n", a.head.counts[i], st)
             }
         }

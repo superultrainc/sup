@@ -282,6 +282,7 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
     let mut timers: BinaryHeap<Reverse<Timer>> = BinaryHeap::new();
     let mut seq = 0;
     let mut changed = true;
+    let mut zone_read = false;
     let result = loop {
         for cmd in std::mem::take(&mut app.cmds) {
             match cmd {
@@ -307,6 +308,10 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
             && let Err(e) = screen.draw(&kitty::take_pending(), app.view())
         {
             break Err(e);
+        }
+        // The first local time reads the zone file: after the first frame, not on a key.
+        if !std::mem::replace(&mut zone_read, true) {
+            std::hint::black_box(chrono::Local::now());
         }
         // Wait for something to happen, then take everything already waiting,
         // so a burst of replies or key repeats draws one frame.

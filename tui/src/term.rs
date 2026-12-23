@@ -2,9 +2,9 @@
 
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsRawFd;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -131,23 +131,156 @@ fn msg_from(ev: Event) -> Option<Msg> {
 }
 
 static KILLED: AtomicBool = AtomicBool::new(false);
+/// The write end of `watch_pipe`, for the signal handler.
+static WAKE: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn on_signal(_: libc::c_int) {
     KILLED.store(true, Ordering::Relaxed);
+    wake_watcher();
 }
 
-/// Whether stdin is still a live terminal.
-fn has_tty() -> bool {
-    // isatty stays true on macOS after a terminal closes, and with no controlling terminal no SIGHUP comes.
+/// Async-signal-safe: an atomic load and a `write`.
+fn wake_watcher() {
+    let fd = WAKE.load(Ordering::Relaxed);
+    if fd >= 0 {
+        // SAFETY: writes one byte from a live buffer to a pipe that is never closed.
+        unsafe { libc::write(fd, [0u8].as_ptr().cast(), 1) };
+    }
+}
+
+/// crossterm reads a terminal that hung up over and over: end of file is not the
+/// "would block" that ends its loop. So if ours is gone, this puts an empty pipe in
+/// its place, which is. Nothing is left to restore.
+fn mute_if_gone() {
+    static MUTED: Once = Once::new();
+    if !gone() {
+        return;
+    }
+    MUTED.call_once(|| {
+        let Ok((silent, writer)) = io::pipe() else {
+            return;
+        };
+        // SAFETY: both change descriptors that are open.
+        unsafe {
+            libc::fcntl(silent.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK);
+            libc::dup2(silent.as_raw_fd(), 0);
+        }
+        // With the writer gone it would read as the end of a file again.
+        std::mem::forget(writer);
+    });
+}
+
+/// Whether the terminal behind stdin has hung up. Asked afresh, macOS says so even
+/// where a `poll` that was already waiting doesn't.
+fn gone() -> bool {
     let mut fd = libc::pollfd {
         fd: 0,
         events: libc::POLLIN,
         revents: 0,
     };
-    // SAFETY: both calls only inspect the descriptor; `fd` outlives the poll.
-    let gone = unsafe { libc::poll(&mut fd, 1, 0) } > 0
-        && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0;
-    !gone && unsafe { libc::isatty(0) == 1 }
+    // SAFETY: one valid entry, and no wait.
+    let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+    ready > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+}
+
+/// Whether stdin is still a live terminal.
+fn has_tty() -> bool {
+    // isatty stays true on macOS after a terminal closes, and with no controlling terminal no SIGHUP comes.
+    // SAFETY: isatty only inspects the descriptor.
+    !gone() && unsafe { libc::isatty(0) == 1 }
+}
+
+/// A pipe that wakes the watcher thread; its read end, or -1 if there is none.
+fn watch_pipe() -> libc::c_int {
+    let mut fds = [-1; 2];
+    // SAFETY: `pipe` fills the two descriptors, and `fcntl` only flags them.
+    unsafe {
+        if libc::pipe(fds.as_mut_ptr()) != 0 {
+            return -1;
+        }
+        for fd in fds {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+    }
+    WAKE.store(fds[1], Ordering::Relaxed);
+    fds[0]
+}
+
+/// Sleeps until the terminal hangs up (`true`) or `pipe` has something to read.
+fn hung_up(tty: libc::c_int, pipe: libc::c_int, queue: Option<libc::c_int>) -> bool {
+    // macOS reports a hangup only when asked for it; Linux always does.
+    let watched = queue.map_or((tty, libc::POLLHUP), |q| (q, libc::POLLIN));
+    let mut fds = [watched, (pipe, libc::POLLIN)].map(|(fd, events)| libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    });
+    // Without a pipe there is nothing to wake it, so look now and then.
+    let timeout = if pipe < 0 { 100 } else { -1 };
+    // SAFETY: two valid entries; `poll` skips negative descriptors.
+    let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
+    if n > 0 && fds[1].revents != 0 {
+        let mut byte = [0u8];
+        // SAFETY: reads at most one byte into a one-byte buffer.
+        unsafe { libc::read(pipe, byte.as_mut_ptr().cast(), 1) };
+    }
+    if n <= 0 || fds[0].revents == 0 {
+        return false;
+    }
+    match queue {
+        Some(q) => queued_eof(q),
+        None => fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0,
+    }
+}
+
+/// A terminal that isn't our controlling one sends no `SIGHUP`, and once it has had
+/// input macOS stops telling `poll` that it hung up. A `kqueue` still hears it.
+#[cfg(target_os = "macos")]
+fn hangup_queue(tty: libc::c_int) -> Option<libc::c_int> {
+    // SAFETY: both only look up a session.
+    if tty < 0 || unsafe { libc::tcgetsid(tty) == libc::getsid(0) } {
+        return None;
+    }
+    let change = libc::kevent {
+        ident: tty as libc::uintptr_t,
+        filter: libc::EVFILT_READ,
+        flags: libc::EV_ADD | libc::EV_CLEAR,
+        fflags: 0,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    // SAFETY: one valid change and no room for events; the queue lives as long as we do.
+    unsafe {
+        let queue = libc::kqueue();
+        let added = libc::kevent(queue, &change, 1, std::ptr::null_mut(), 0, std::ptr::null());
+        (added == 0).then_some(queue)
+    }
+}
+
+/// Whether what woke the queue was the end of the terminal, not just input.
+#[cfg(target_os = "macos")]
+fn queued_eof(queue: libc::c_int) -> bool {
+    let now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: room for the one event asked for; all zeroes is a valid `kevent`.
+    unsafe {
+        let mut event: libc::kevent = std::mem::zeroed();
+        libc::kevent(queue, std::ptr::null(), 0, &mut event, 1, &now) == 1
+            && event.flags & libc::EV_EOF != 0
+    }
+}
+
+/// Elsewhere `poll` reports every hangup.
+#[cfg(not(target_os = "macos"))]
+fn hangup_queue(_tty: libc::c_int) -> Option<libc::c_int> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+fn queued_eof(_queue: libc::c_int) -> bool {
+    false
 }
 
 /// Reads input on its own thread until stopped, so nothing competes with a
@@ -159,32 +292,36 @@ pub struct Input {
 
 impl Input {
     pub fn start(tx: Sender<Msg>) -> Input {
+        // Before the handlers, so no signal goes unheard.
+        let pipe = watch_pipe();
         for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
             let handler: extern "C" fn(libc::c_int) = on_signal;
-            // SAFETY: the handler only stores to an atomic.
+            // SAFETY: the handler only stores to an atomic and writes to a pipe.
             unsafe { libc::signal(sig, handler as libc::sighandler_t) };
         }
         let stop = Arc::new(AtomicBool::new(false));
         // On its own thread: crossterm's read never returns once the terminal is gone.
         let (stopped, quit) = (stop.clone(), tx.clone());
-        let was_tty = has_tty();
+        let tty = if has_tty() { 0 } else { -1 };
         std::thread::spawn(move || {
+            let queue = hangup_queue(tty);
             while !stopped.load(Ordering::Relaxed) {
-                if KILLED.load(Ordering::Relaxed) || (was_tty && !has_tty()) {
+                if KILLED.load(Ordering::Relaxed) || hung_up(tty, pipe, queue) {
+                    // Now, so nothing spins while the UI closes or a last request runs.
+                    mute_if_gone();
                     let _ = quit.send(Msg::Quit);
                     return;
                 }
-                std::thread::sleep(Duration::from_millis(100));
             }
         });
         let stopped = stop.clone();
         let thread = std::thread::spawn(move || {
             while !stopped.load(Ordering::Relaxed) {
-                let msg = match crossterm::event::poll(Duration::from_millis(100)) {
-                    Ok(false) => continue,
-                    Ok(true) => crossterm::event::read().map(msg_from),
-                    Err(e) => Err(e),
-                };
+                // Blocks until a key or a resize; `stop` sends itself the latter.
+                let msg = crossterm::event::read().map(msg_from);
+                if stopped.load(Ordering::Relaxed) {
+                    return;
+                }
                 match msg {
                     Ok(Some(m)) => {
                         if tx.send(m).is_err() {
@@ -209,10 +346,16 @@ impl Input {
 
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        wake_watcher();
         if let Some(t) = self.thread.take() {
-            // It ends within one 100 ms poll, or never if the terminal is gone.
+            // A resize signal ends its read, unless the terminal is gone. Repeated
+            // in case the thread hadn't started listening yet.
             let give_up = Instant::now() + Duration::from_millis(500);
             while !t.is_finished() && Instant::now() < give_up {
+                // The terminal may be gone without the watcher having heard.
+                mute_if_gone();
+                // SAFETY: SIGWINCH is ignored unless something is listening.
+                unsafe { libc::raise(libc::SIGWINCH) };
                 std::thread::sleep(Duration::from_millis(2));
             }
         }

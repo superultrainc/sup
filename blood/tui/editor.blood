@@ -1,0 +1,171 @@
+/// Text editing with a cursor, for the comment and feedback dialogs.
+namespace sup.tui
+
+pub struct Editor {
+    pub text: str = ""
+    /// Cursor, as a byte offset.
+    pub pos: u64 = 0
+}
+
+pub fn Editor.of(text: str) -> Editor { Editor { text: text.clone(), pos: text.len() } }
+
+priv fn Editor.left(e: Editor, p: u64) -> u64 {
+    if p == 0 { 0 } else { e.text.floor_char_boundary(p - 1) }
+}
+
+priv fn Editor.right(e: Editor, p: u64) -> u64 {
+    if p >= e.text.len() { return p }
+    let q: u64 = p + 1
+    while q < e.text.len() && e.text.byte(q) >= 128 && e.text.byte(q) < 192 { q += 1 }
+    q
+}
+
+/// Replaces `[from, to)` with `s`.
+pub fn Editor.splice(mut e: Editor, from: u64, to: u64, s: str) {
+    let out: str = ""
+    out.push(e.text[0..from])
+    out.push(s)
+    out.push(e.text[to..e.text.len()])
+    e.text = out
+    e.pos = from + s.len()
+}
+
+priv fn Editor.line_start(e: Editor, p: u64) -> u64 {
+    let q: u64 = p
+    while q > 0 && e.text.byte(q - 1) != '\n' { q -= 1 }
+    q
+}
+
+priv fn Editor.line_end(e: Editor, p: u64) -> u64 {
+    let q: u64 = p
+    while q < e.text.len() && e.text.byte(q) != '\n' { q += 1 }
+    q
+}
+
+priv fn blank_byte(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' }
+
+priv fn Editor.word_left(e: Editor) -> u64 {
+    let p: u64 = e.pos
+    while p > 0 && blank_byte(e.text.byte(p - 1)) { p -= 1 }
+    while p > 0 && !blank_byte(e.text.byte(p - 1)) { p -= 1 }
+    p
+}
+
+priv fn Editor.word_right(e: Editor) -> u64 {
+    let p: u64 = e.pos
+    while p < e.text.len() && blank_byte(e.text.byte(p)) { p += 1 }
+    while p < e.text.len() && !blank_byte(e.text.byte(p)) { p += 1 }
+    p
+}
+
+priv fn Editor.chars_between(e: Editor, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..to {
+        if e.text.byte(i) < 128 || e.text.byte(i) >= 192 { n += 1 }
+    }
+    n
+}
+
+priv fn Editor.forward(e: Editor, from: u64, chars: u64, stop: u64) -> u64 {
+    let p: u64 = from
+    for _ in 0..chars {
+        if p >= stop { break }
+        p = e.right(p)
+    }
+    p
+}
+
+/// Moves a line up or down, keeping the column.
+priv fn Editor.move_line(mut e: Editor, down: bool) {
+    let start: u64 = e.line_start(e.pos)
+    let col: u64 = e.chars_between(start, e.pos)
+    if down {
+        let end: u64 = e.line_end(e.pos)
+        e.pos = if end == e.text.len() { end } else { e.forward(end + 1, col, e.line_end(end + 1)) }
+    } else if start == 0 {
+        e.pos = 0
+    } else {
+        e.pos = e.forward(e.line_start(start - 1), col, start - 1)
+    }
+}
+
+pub fn Editor.edit(mut e: Editor, k: Key) {
+    let name: view str = k.name
+    let p: u64 = e.pos
+    if name == "enter" || name == "ctrl+j" {
+        e.splice(p, p, "\n")
+    } else if (name == "backspace" || name == "ctrl+h") && p > 0 {
+        e.splice(e.left(p), p, "")
+    } else if (name == "delete" || name == "ctrl+d") && p < e.text.len() {
+        e.splice(p, e.right(p), "")
+        e.pos = p
+    } else if name == "alt+backspace" || name == "ctrl+w" {
+        e.splice(e.word_left(), p, "")
+    } else if name == "ctrl+u" {
+        e.splice(e.line_start(p), p, "")
+    } else if name == "left" || name == "ctrl+b" {
+        e.pos = e.left(p)
+    } else if name == "right" || name == "ctrl+f" {
+        e.pos = e.right(p)
+    } else if name == "alt+left" || name == "alt+b" {
+        e.pos = e.word_left()
+    } else if name == "alt+right" || name == "alt+f" {
+        e.pos = e.word_right()
+    } else if name == "home" || name == "ctrl+a" {
+        e.pos = e.line_start(p)
+    } else if name == "end" || name == "ctrl+e" {
+        e.pos = e.line_end(p)
+    } else if name == "up" {
+        e.move_line(false)
+    } else if name == "down" {
+        e.move_line(true)
+    } else if !k.text.is_empty() {
+        e.splice(p, p, k.text.replace("\t", "    "))
+    }
+}
+
+/// Lays the text out `w` wide into `out` with the cursor drawn as a block; returns the line
+/// the cursor is on.
+pub fn Editor.lines(e: Editor, mut out: Doc, w: u64, th: Theme) -> u64 {
+    let text: Style = fg(th.text)
+    let block: Style = Style { attr: REVERSE }
+    out.line()
+    let col: u64 = 0
+    let at: u64 = 0
+    let i: u64 = 0
+    let n: u64 = e.text.len()
+    while i < n {
+        let next: u64 = std.text.next_grapheme(e.text, i)
+        let g: view str = e.text[i..next]
+        let here: bool = e.pos >= i && e.pos < next
+        if g == "\n" {
+            if here {
+                at = out.len() - 1
+                out.put(" ", block)
+            }
+            out.line()
+            col = 0
+            i = next
+            continue
+        }
+        let gw: u64 = cluster_width(g)
+        if col + gw > w {
+            out.line()
+            col = 0
+        }
+        if here {
+            at = out.len() - 1
+            out.put(g, block)
+        } else {
+            out.put(g, text)
+        }
+        col += gw
+        i = next
+    }
+    if e.pos == n {
+        if col >= w { out.line() }
+        at = out.len() - 1
+        out.put(" ", block)
+    }
+    at
+}

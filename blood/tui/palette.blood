@@ -220,10 +220,10 @@ pub fn App.open_palette(mut app: App) {
 
 /// Whether a prompt owns typed keys, so ctrl+k stays with it.
 pub fn App.typing(app: App) -> bool {
-    app.filter_mode || (app.detail.open && app.detail.search.on && app.detail.search.typing)
+    app.filter_mode || app.confirm.what != CONFIRM_NONE || app.merge.open || app.comment.open || (app.detail.open && app.detail.search.on && app.detail.search.typing)
 }
 
-priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { std.sys.Clock } {
+priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { std.sys.Clock, std.sys.Process } {
     let kind: u64 = c.kind[i]
     if kind == CMD_KEY {
         if key_for(c.key[i]) is .Some(k) { app.handle_key(k) }
@@ -232,12 +232,19 @@ priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { std.sys.Clock
     } else if kind == CMD_REPO {
         app.filter.repo_filter_index = if c.arg[i] < 0 { .None } else { .Some(c.arg[i].to_u64()) }
         app.apply_filter()
+    } else if kind == CMD_COPY_TITLE {
+        app.copy_title()
+    } else if kind == CMD_APPROVE_WORKFLOWS {
+        if app.action_pr() is .Some(pr) {
+            app.status.clear()
+            app.confirm = Confirm { what: CONFIRM_WORKFLOWS, pr }
+        }
     } else {
         app.status = "Not available in this build yet"
     }
 }
 
-pub fn App.palette_key(mut app: App, k: Key) needs { std.sys.Clock } {
+pub fn App.palette_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process } {
     let commands: Commands = app.commands()
     let count: u64 = commands.len()
     let last: u64 = if count == 0 { 0 } else { count - 1 }
@@ -524,12 +531,25 @@ priv fn App.help_box(app: App) -> Doc {
 
 /// Draws whatever floats over the screen.
 pub fn App.draw_overlays(app: App, mut c: Canvas) {
-    if app.help {
+    if app.palette.open {
+        overlay(mut c, app.palette_box(), app.width, app.palette_top(), app.height)
+    } else if app.merge.open {
+        if app.demo_find(app.merge.pr) is .Some(j) {
+            app.center(mut c, merge_box_view(app.merge, app.demo_data.prs[j].detail, app.width, app.th))
+        }
+    } else if app.comment.open {
+        app.center(mut c, comment_box(app.comment, app.width, app.th))
+    } else if app.confirm.what != CONFIRM_NONE {
+        let held: u64 = if app.demo_find(app.confirm.pr) is .Some(j) { app.demo_data.prs[j].detail.runs_awaiting_approval().len() } else { 0 }
+        app.center(mut c, confirm_box(app.confirm, held, app.width, app.th))
+    } else if app.help {
         let b: Doc = app.help_box()
         let y: u64 = if app.height > b.len() { (app.height - b.len()) / 2 } else { 0 }
         overlay(mut c, b, app.width, y, app.height)
     }
-    if app.palette.open {
-        overlay(mut c, app.palette_box(), app.width, app.palette_top(), app.height)
-    }
+}
+
+priv fn App.center(app: App, mut c: Canvas, b: Doc) {
+    let y: u64 = if app.height > b.len() { (app.height - b.len()) / 2 } else { 0 }
+    overlay(mut c, b, app.width, y, app.height)
 }

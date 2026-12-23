@@ -58,3 +58,19 @@ pub fn App.open_demo(mut app: App) needs { std.sys.Clock } {
     app.loading = false
     app.last_refresh = app.now_ns
 }
+
+/// The organization's members and teams, for @-mentions.
+pub fn demo_people(mut ids: Vec<str>, mut names: Vec<str>) {
+    let people: [str; 12] = [
+        "aparker", "Alex Parker",
+        "tnguyen-eng", "Thanh Nguyen",
+        "dwalsh", "Declan Walsh",
+        "elena-k", "Elena Kovaleva",
+        "kestrel-labs/core-audio", "Core Audio",
+        "kestrel-labs/infra", "Infra",
+    ]
+    for i in 0u64..6 {
+        ids.push(people[i * 2].clone())
+        names.push(people[i * 2 + 1].clone())
+    }
+}

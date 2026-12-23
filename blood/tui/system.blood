@@ -1,0 +1,32 @@
+/// The clipboard and the browser.
+namespace sup.tui
+
+/// Opens a web page; anything that isn't an http link never reaches the opener, since PR text
+/// can name any URL. Returns the error to show, or "".
+pub fn open_url(url: str) -> str needs { std.sys.Process } {
+    if !url.starts_with("https://") && !url.starts_with("http://") { return "Error: not a web link" }
+    let cmd: std.sys.Command = std.sys.command("/usr/bin/open")
+    cmd.args.push("-g")
+    cmd.args.push(url.clone())
+    try {
+        let _ = std.sys.Process.run_status(cmd)?
+        ""
+    } catch {
+        std.sys.IoError { .. } => "Error: couldn't open the browser"
+    }
+}
+
+/// The text travels as an argument to a fixed script, never as part of it.
+pub fn copy_text(text: str) -> str needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command("/bin/sh")
+    cmd.args.push("-c")
+    cmd.args.push("printf %s \"$$1\" | /usr/bin/pbcopy")
+    cmd.args.push("sh")
+    cmd.args.push(text.clone())
+    try {
+        let _ = std.sys.Process.run_status(cmd)?
+        ""
+    } catch {
+        std.sys.IoError { .. } => "Error: couldn't copy"
+    }
+}

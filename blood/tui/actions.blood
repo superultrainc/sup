@@ -1,0 +1,238 @@
+/// Keys that act on a PR. Only `--demo` exists so far, so they change the sample data; nothing
+/// is ever sent to GitHub.
+namespace sup.tui
+
+/// The PR that actions target: the open one, else the row at the cursor.
+pub fn App.action_pr(app: App) -> Option<sup.model.PR> {
+    if app.detail.open { return .Some(app.detail.pr.clone()) }
+    let .Some(i) = app.current() else { return .None }
+    .Some(app.prs[i].clone())
+}
+
+pub fn App.demo_find(app: App, pr: sup.model.PR) -> Option<u64> {
+    for j in 0..app.demo_data.prs.len() {
+        if app.demo_data.prs[j].pr.same(pr) { return .Some(j) }
+    }
+    .None
+}
+
+pub fn App.action_key(mut app: App, k: Key) needs { std.sys.Process } {
+    let .Some(pr) = app.action_pr() else { return }
+    app.status.clear()
+    let name: view str = k.name
+    let n: i64 = pr.number
+    if name == "m" {
+        app.merge = MergeDialog { open: true, pr }
+    } else if name == "A" {
+        app.confirm = Confirm { what: CONFIRM_APPROVE, pr }
+    } else if name == "X" {
+        app.confirm = Confirm { what: CONFIRM_CLOSE, pr }
+    } else if name == "W" {
+        app.confirm = Confirm { what: if pr.is_draft { CONFIRM_READY } else { CONFIRM_DRAFT }, pr }
+    } else if name == "D" {
+        app.open_comment(true, move pr)
+    } else if name == "M" {
+        app.open_comment(false, move pr)
+    } else if name == "o" {
+        app.status = open_url(pr.url())
+    } else if name == "c" {
+        let e: str = copy_text(pr.url())
+        app.status = if e.is_empty() { "✓ Copied PR #$n link" } else { e }
+    }
+}
+
+pub fn App.copy_title(mut app: App) needs { std.sys.Process } {
+    let .Some(pr) = app.action_pr() else { return }
+    let n: i64 = pr.number
+    let e: str = copy_text(pr.title)
+    app.status = if e.is_empty() { "✓ Copied PR #$n title" } else { e }
+}
+
+priv fn draft_key(request_changes: bool, pr: sup.model.PR) -> str {
+    let kind: str = if request_changes { "request-changes" } else { "comment" }
+    let key: str = pr.key()
+    "$kind $key"
+}
+
+/// Who can be mentioned: the PR's participants first, then the organization.
+priv fn App.mention_people(app: App, pr: sup.model.PR, mut c: CommentDialog) {
+    let org_id: Vec<str> = []
+    let org_name: Vec<str> = []
+    demo_people(mut org_id, mut org_name)
+    let near: Vec<str> = []
+    near.push(pr.author_login().to_owned())
+    let loaded: bool = app.detail.open || app.preview.open || app.hovered
+    if loaded && app.demo_find(pr) is .Some(j) {
+        for x in app.demo_data.prs[j].detail.comments.nodes { near.push(sup.model.login(x.author).to_owned()) }
+        for x in app.demo_data.prs[j].detail.reviews.nodes { near.push(sup.model.login(x.author).to_owned()) }
+        for t in app.demo_data.prs[j].detail.review_threads.nodes {
+            for x in t.comments.nodes { near.push(sup.model.login(x.author).to_owned()) }
+        }
+        for r in app.demo_data.prs[j].detail.review_requests.nodes {
+            if r.requested_reviewer is .Some(u) {
+                if !u.login.is_empty() {
+                    near.push(u.login.clone())
+                } else if !u.slug.is_empty() {
+                    let owner: str = pr.repository.owner.login.clone()
+                    let slug: str = u.slug.clone()
+                    near.push("$owner/$slug")
+                }
+            }
+        }
+    }
+    for id in near {
+        let name: str = ""
+        for i in 0..org_id.len() {
+            if org_id[i] == id { name = org_name[i].clone() }
+        }
+        add_person(mut c, id, name, app.current_user)
+    }
+    for i in 0..org_id.len() { add_person(mut c, org_id[i], org_name[i], app.current_user) }
+}
+
+priv fn add_person(mut c: CommentDialog, id: str, name: str, me: str) {
+    if id.is_empty() || id == me { return }
+    for have in c.people_id {
+        if have == id { return }
+    }
+    c.people_id.push(id.clone())
+    c.people_name.push(name.clone())
+}
+
+pub fn App.open_comment(mut app: App, request_changes: bool, move pr: sup.model.PR) {
+    let key: str = draft_key(request_changes, pr)
+    let text: str = ""
+    for i in 0..app.draft_keys.len() {
+        if app.draft_keys[i] == key { text = app.draft_texts[i].clone() }
+    }
+    let c = CommentDialog { open: true, request_changes, ed: Editor.of(text) }
+    app.mention_people(pr, mut c)
+    c.pr = pr
+    c.complete()
+    app.comment = c
+}
+
+priv fn App.save_draft(mut app: App, key: str, text: str) {
+    for i in 0..app.draft_keys.len() {
+        if app.draft_keys[i] == key {
+            app.draft_texts[i] = text.clone()
+            return
+        }
+    }
+    app.draft_keys.push(key.clone())
+    app.draft_texts.push(text.clone())
+}
+
+pub fn App.comment_key(mut app: App, k: Key) needs { std.sys.Clock } {
+    let act: u64 = app.comment.key(k)
+    if app.comment.open { return }
+    let key: str = draft_key(app.comment.request_changes, app.comment.pr)
+    let text: str = if act == 0 { app.comment.ed.text.clone() } else { "" }
+    app.save_draft(key, text)
+    if act != 0 { app.apply(act, app.comment.pr.clone()) }
+}
+
+pub fn App.confirm_key(mut app: App, k: Key) needs { std.sys.Clock } {
+    let name: view str = k.name
+    if name == "n" || name == "N" || name == "esc" || name == "q" {
+        app.confirm.what = CONFIRM_NONE
+        return
+    }
+    if !(name == "y" || name == "Y" || name == "enter") { return }
+    let what: u64 = app.confirm.what
+    app.confirm.what = CONFIRM_NONE
+    let act: u64 = if what == CONFIRM_APPROVE { ACT_APPROVE }
+        else if what == CONFIRM_CLOSE { ACT_CLOSE }
+        else if what == CONFIRM_DRAFT { ACT_DRAFT }
+        else if what == CONFIRM_READY { ACT_READY }
+        else { ACT_WORKFLOWS }
+    app.apply(act, app.confirm.pr.clone())
+}
+
+pub fn App.merge_key(mut app: App, k: Key) needs { std.sys.Clock } {
+    let .Some(j) = app.demo_find(app.merge.pr) else {
+        app.merge.open = false
+        return
+    }
+    let act: u64 = app.merge.key(k, app.demo_data.prs[j].detail)
+    if act == 0 { return }
+    let method: str = method_label(app.merge.selected(app.demo_data.prs[j].detail)).lower()
+    app.apply(act, app.merge.pr.clone())
+    let n: i64 = app.merge.pr.number
+    app.status = if act == ACT_AUTO_MERGE { "✓ Auto-merge enabled for #$n ($method)" } else { "✓ Merged #$n ($method)" }
+}
+
+/// Makes the sample data look as GitHub would after `act`.
+priv fn App.apply(mut app: App, act: u64, pr: sup.model.PR) needs { std.sys.Clock } {
+    let .Some(j) = app.demo_find(pr) else { return }
+    let n: i64 = pr.number
+    let at: u64 = app.cursor
+    let selected: str = if app.current() is .Some(i) { app.prs[i].key() } else { "" }
+    let row: Option<u64> = .None
+    for i in 0..app.prs.len() {
+        if app.prs[i].same(pr) { row = .Some(i) }
+    }
+    let gone: bool = false
+    if act == ACT_APPROVE || act == ACT_REQUEST_CHANGES {
+        let state: str = if act == ACT_APPROVE { "APPROVED" } else { "CHANGES_REQUESTED" }
+        app.status = if act == ACT_APPROVE { "✓ Approved PR #$n" } else { "✓ Requested changes on PR #$n" }
+        app.demo_data.prs[j].detail.review_decision = .Some(state.clone())
+        app.demo_data.prs[j].detail.is_draft = false
+        app.demo_data.prs[j].detail.reviews.nodes.push(sup.model.Review {
+            author: .Some(sup.model.Actor { login: DEMO_USER.clone() }),
+            state: state.clone(),
+            submitted_at: .Some(std.sys.Clock.wall()),
+        })
+        if row is .Some(i) {
+            app.prs[i].review_decision = .Some(state.clone())
+            app.prs[i].is_draft = false
+            app.prs[i].review_requests = sup.model.ReviewRequests {}
+            let reviews: Vec<sup.model.RowReview> = []
+            reviews.push(sup.model.RowReview { author: .Some(sup.model.Actor { login: DEMO_USER.clone() }), state: state.clone() })
+            app.prs[i].reviews.nodes = reviews
+        }
+    } else if act == ACT_COMMENT {
+        app.status = "✓ Commented on PR #$n"
+    } else if act == ACT_DRAFT || act == ACT_READY {
+        let draft: bool = act == ACT_DRAFT
+        app.status = if draft { "✓ Converted #$n to draft" } else { "✓ Marked #$n ready for review" }
+        app.demo_data.prs[j].detail.is_draft = draft
+        if row is .Some(i) { app.prs[i].is_draft = draft }
+    } else if act == ACT_WORKFLOWS {
+        let held: u64 = app.demo_data.prs[j].detail.runs_awaiting_approval().len()
+        app.status = if held == 1 { "✓ Approved workflow on #$n" } else { "✓ Approved $held workflows on #$n" }
+        app.demo_data.prs[j].detail.queue_approved_runs()
+    } else if act == ACT_AUTO_MERGE {
+        app.demo_data.prs[j].detail.auto_merge_request = .Some(sup.model.AutoMerge { merge_method: "SQUASH" })
+        if row is .Some(i) { app.prs[i].auto_merge_request = .Some("{}") }
+    } else {
+        app.status = "✓ Closed #$n"
+        app.demo_data.prs[j].detail.state = if act == ACT_CLOSE { "CLOSED" } else { "MERGED" }
+        gone = true
+    }
+    if gone && row is .Some(i) {
+        try {
+            let _ = app.prs.remove(i)?
+        } catch {
+            std.NotFound { .. } => {}
+        }
+        app.filter.sync_repo_list(app.prs)
+    } else if row is .Some(i) {
+        if app.detail.open { app.detail.pr = app.prs[i].clone() }
+    }
+    sup.sort.sort_prs(mut app.prs, app.sort)
+    app.filter.apply_into(app.prs, mut app.order)
+    let count: u64 = app.order.len()
+    app.cursor = if count == 0 { 0 } else if at < count { at } else { count - 1 }
+    for k in 0..count {
+        if app.prs[app.order[k]].key() == selected { app.cursor = k }
+    }
+    app.measure()
+    // Both views hold copies of the PR.
+    app.preview.open = false
+    if app.detail.open {
+        app.detail.detail = app.demo_data.prs[j].detail.clone()
+        app.detail.rebuild(app.width, app.th)
+        app.detail.sync(app.height, app.th)
+    }
+}

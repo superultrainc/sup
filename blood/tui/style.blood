@@ -6,6 +6,7 @@ pub const FAINT: u32 = 2
 pub const ITALIC: u32 = 4
 pub const UNDERLINE: u32 = 8
 pub const STRIKE: u32 = 16
+pub const REVERSE: u32 = 32
 
 /// 0 is no color; a palette index or 24-bit RGB carries its kind in the top byte.
 pub const NONE: u32 = 0
@@ -145,6 +146,7 @@ pub fn push_sgr(mut out: std.bytes.Bytes, st: Style, profile: Profile) {
         if st.attr & FAINT != 0 { push_param(mut out, 2) }
         if st.attr & ITALIC != 0 { push_param(mut out, 3) }
         if st.attr & UNDERLINE != 0 { push_param(mut out, 4) }
+        if st.attr & REVERSE != 0 { push_param(mut out, 7) }
         if st.attr & STRIKE != 0 { push_param(mut out, 9) }
     }
     push_color(mut out, st.fg, false, profile)

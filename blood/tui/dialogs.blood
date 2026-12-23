@@ -1,0 +1,441 @@
+/// Confirmations, the merge dialog and the comment editor. In `--demo` their actions change
+/// the sample data; nothing here writes to GitHub.
+namespace sup.tui
+
+const MAX_LINES: u64 = 12
+const MAX_MATCHES: u64 = 5
+
+pub const CONFIRM_NONE: u64 = 0
+pub const CONFIRM_APPROVE: u64 = 1
+pub const CONFIRM_CLOSE: u64 = 2
+pub const CONFIRM_DRAFT: u64 = 3
+pub const CONFIRM_READY: u64 = 4
+pub const CONFIRM_WORKFLOWS: u64 = 5
+
+/// What a dialog decided for a PR, applied by the app.
+pub const ACT_APPROVE: u64 = 1
+pub const ACT_REQUEST_CHANGES: u64 = 2
+pub const ACT_COMMENT: u64 = 3
+pub const ACT_CLOSE: u64 = 4
+pub const ACT_DRAFT: u64 = 5
+pub const ACT_READY: u64 = 6
+pub const ACT_WORKFLOWS: u64 = 7
+pub const ACT_MERGE: u64 = 8
+pub const ACT_AUTO_MERGE: u64 = 9
+
+pub struct Confirm {
+    pub what: u64 = 0
+    pub pr: sup.model.PR = sup.model.PR {}
+}
+
+pub struct MergeDialog {
+    pub open: bool = false
+    pub pr: sup.model.PR = sup.model.PR {}
+    pub method: str = ""
+    pub delete_branch: bool = true
+    /// `.None` until the user decides; then auto-merge follows whether merging is blocked.
+    pub auto: Option<bool> = .None
+    pub admin: bool = false
+}
+
+pub struct CommentDialog {
+    pub open: bool = false
+    pub request_changes: bool = false
+    pub pr: sup.model.PR = sup.model.PR {}
+    pub ed: Editor = Editor {}
+    pub people_id: Vec<str> = []
+    pub people_name: Vec<str> = []
+    /// Indices into the people for the @-word at the cursor.
+    pub matches: Vec<u64> = []
+    pub pick: u64 = 0
+}
+
+/// " key " as a filled button followed by its label.
+priv fn button(mut d: Doc, key: str, color: u32, label: str, th: Theme) {
+    d.put(" $key ", sty(idx(16), color, true))
+    d.spaces(1)
+    d.put(label, fg(th.text))
+}
+
+/// A dialog's bottom row; the hint goes when there's no room for it.
+priv fn button_row(mut out: Doc, key: str, color: u32, label: str, cancel: str, hint: str, w: u64, th: Theme) {
+    button(mut out, key, color, label, th)
+    out.spaces(4)
+    out.chip("esc", th.text, th.chip_bg)
+    out.spaces(1)
+    out.put(cancel, fg(th.muted))
+    if !hint.is_empty() && out.cur() + 4 + width(hint) <= w {
+        out.spaces(4)
+        out.put(hint, fg(th.muted))
+    }
+}
+
+/// A dialog frame around content `w` cells wide.
+pub fn dialog(body: Doc, border: u32, w: u64) -> Doc {
+    rounded_box(body, border, 1, 3, w + 6)
+}
+
+priv fn line(mut d: Doc, s: str, st: Style) {
+    d.line()
+    d.put(s, st)
+}
+
+priv fn dialog_width(screen: u64, max: u64) -> u64 {
+    let w: u64 = if screen > 36 { screen - 6 } else { 30 }
+    if w > max { max } else { w }
+}
+
+pub fn confirm_box(c: Confirm, held: u64, screen: u64, th: Theme) -> Doc {
+    let n: i64 = c.pr.number
+    let color: u32 = th.add_bar
+    let title: str = "Approve PR #$n?"
+    let label: str = "Approve"
+    if c.what == CONFIRM_CLOSE {
+        color = th.del_bar
+        title = "Close PR #$n?"
+        label = "Close PR"
+    } else if c.what == CONFIRM_DRAFT {
+        color = th.thread_border
+        title = "Convert PR #$n to draft?"
+        label = "Convert to draft"
+    } else if c.what == CONFIRM_READY {
+        color = th.thread_border
+        title = "Mark PR #$n ready for review?"
+        label = "Mark ready"
+    } else if c.what == CONFIRM_WORKFLOWS {
+        let s: str = if held == 1 { "" } else { "s" }
+        title = "Approve $held workflow$s on PR #$n?"
+        label = "Approve and run"
+    }
+    let w: u64 = dialog_width(screen, 56)
+    let slug: str = c.pr.slug()
+    let author: str = c.pr.author_login().to_owned()
+    let body = Doc {}
+    line(mut body, title, bold(color))
+    body.line()
+    line(mut body, ellipsis(c.pr.title, w), bold(th.text))
+    line(mut body, ellipsis("$slug · $author", w), fg(th.muted))
+    body.line()
+    body.line()
+    button_row(mut body, "y", color, label, "Cancel", "", w, th)
+    dialog(body, color, w)
+}
+
+// --- merge ---
+
+pub fn method_label(id: str) -> str {
+    if id == "SQUASH" { "Squash and merge" } else if id == "MERGE" { "Create a merge commit" } else { "Rebase and merge" }
+}
+
+/// The repo's settings, narrowed by the base branch's rules, which GitHub enforces too.
+priv fn allowed_methods(d: sup.model.PrDetail) -> Vec<str> {
+    let linear: bool = false
+    if d.base_ref is .Some(base) {
+        if base.branch_protection_rule is .Some(r) && r.requires_linear_history { linear = true }
+        for r in base.rules.nodes {
+            if r.kind == "REQUIRED_LINEAR_HISTORY" { linear = true }
+        }
+    }
+    let out: Vec<str> = []
+    let ids: Vec<str> = []
+    if d.repository.squash_merge_allowed { ids.push("SQUASH") }
+    if d.repository.merge_commit_allowed { ids.push("MERGE") }
+    if d.repository.rebase_merge_allowed { ids.push("REBASE") }
+    for id in ids {
+        if linear && id == "MERGE" { continue }
+        let ok: bool = true
+        if d.base_ref is .Some(base) {
+            for r in base.rules.nodes {
+                if r.kind != "PULL_REQUEST" { continue }
+                if r.parameters is .Some(p) && !p.allowed_merge_methods.is_empty() {
+                    let found: bool = false
+                    for m in p.allowed_merge_methods {
+                        if m == id { found = true }
+                    }
+                    if !found { ok = false }
+                }
+            }
+        }
+        if ok { out.push(id.clone()) }
+    }
+    out
+}
+
+/// Explains GitHub's merge-button state: 0 ready, 1 caution, 2 no.
+priv fn merge_state(d: sup.model.PrDetail) -> (u64, str) {
+    let s: view str = d.merge_state_status
+    if s == "CLEAN" { (0, "This branch has no conflicts and all requirements are met") }
+    else if s == "HAS_HOOKS" { (0, "Ready to merge (pre-receive hooks will run)") }
+    else if s == "UNSTABLE" { (1, "Some checks are failing or pending, but merging is allowed") }
+    else if s == "BEHIND" { (1, "This branch is out of date with the base branch") }
+    else if s == "BLOCKED" { (2, "Merging is blocked: required reviews or checks aren't satisfied") }
+    else if s == "DIRTY" { (2, "This branch has conflicts that must be resolved") }
+    else if s == "DRAFT" { (2, "This pull request is still a draft") }
+    else { (1, "Checking whether this branch can be merged…") }
+}
+
+pub fn MergeDialog.auto_on(m: MergeDialog, d: sup.model.PrDetail) -> bool {
+    if m.auto is .Some(a) { return a }
+    d.merge_state_status == "BLOCKED" && !d.viewer_can_merge_as_admin && !m.admin
+}
+
+/// The picked method, else the viewer's default, else the first allowed; "" when none is.
+pub fn MergeDialog.selected(m: MergeDialog, d: sup.model.PrDetail) -> str {
+    let want: str = if m.method.is_empty() { d.repository.viewer_default_merge_method.clone() } else { m.method.clone() }
+    let methods: Vec<str> = allowed_methods(d)
+    for x in methods {
+        if x == want { return want }
+    }
+    if methods.is_empty() { "" } else { methods[0].clone() }
+}
+
+/// Why merging would be refused, or "" when it can go ahead.
+priv fn MergeDialog.blocked(m: MergeDialog, d: sup.model.PrDetail) -> str {
+    if d.state != "OPEN" {
+        let state: str = d.state.lower()
+        return "This pull request is $state"
+    }
+    if d.is_draft { return "Draft: press W to mark it ready for review first" }
+    if m.selected(d).is_empty() { return "This repository doesn't allow any merge method you can use" }
+    if d.merge_state_status == "DIRTY" { return "Resolve conflicts before merging" }
+    if d.merge_state_status == "BLOCKED" && !m.auto_on(d) && !m.admin {
+        return if d.viewer_can_merge_as_admin { "Blocked: enable auto-merge (a) or bypass as admin (!)" } else { "Blocked: enable auto-merge (a)" }
+    }
+    ""
+}
+
+/// Returns the action to run, or 0.
+pub fn MergeDialog.key(mut m: MergeDialog, k: Key, d: sup.model.PrDetail) -> u64 {
+    let name: view str = k.name
+    if name == "esc" || name == "q" || name == "n" {
+        m.open = false
+        return 0
+    }
+    let methods: Vec<str> = allowed_methods(d)
+    let chosen: str = m.selected(d)
+    let at: u64 = 0
+    for i in 0..methods.len() {
+        if methods[i] == chosen { at = i }
+    }
+    if (name == "up" || name == "k") && !methods.is_empty() {
+        m.method = methods[if at > 0 { at - 1 } else { 0 }].clone()
+    } else if (name == "down" || name == "j") && !methods.is_empty() {
+        m.method = methods[if at + 1 < methods.len() { at + 1 } else { at }].clone()
+    } else if name == "b" {
+        m.delete_branch = !m.delete_branch
+    } else if name == "a" {
+        let on: bool = !m.auto_on(d)
+        m.auto = .Some(on)
+        if on { m.admin = false }
+    } else if name == "!" && d.viewer_can_merge_as_admin {
+        m.admin = !m.admin
+        if m.admin { m.auto = .Some(false) }
+    } else if (name == "enter" || name == "y") && m.blocked(d).is_empty() {
+        m.open = false
+        return if m.auto_on(d) { ACT_AUTO_MERGE } else { ACT_MERGE }
+    }
+    0
+}
+
+priv fn check_box(mut d: Doc, on: bool, th: Theme) {
+    if on { d.put("[✓] ", fg(idx(78))) } else { d.put("[ ] ", fg(th.muted)) }
+}
+
+pub fn merge_box_view(m: MergeDialog, d: sup.model.PrDetail, screen: u64, th: Theme) -> Doc {
+    let w: u64 = dialog_width(screen, 64)
+    let text: Style = fg(th.text)
+    let muted: Style = fg(th.muted)
+    let (ready, why) = merge_state(d)
+    let color: u32 = if ready == 0 { th.add_bar } else if ready == 1 { th.thread_border } else { th.del_bar }
+    let icon: str = if ready == 0 { "✓" } else if ready == 1 { "●" } else { "✗" }
+    let n: i64 = m.pr.number
+    let slug: str = m.pr.slug()
+    let author: str = m.pr.author_login().to_owned()
+    let body = Doc {}
+    line(mut body, "Merge PR #$n?", bold(color))
+    body.line()
+    line(mut body, ellipsis(m.pr.title, w), bold(th.text))
+    line(mut body, ellipsis("$slug · $author", w), muted)
+    body.line()
+
+    line(mut body, icon, bold(color))
+    body.spaces(2)
+    body.put(ellipsis(why, w - 3), text)
+    if d.auto_merge_request is .Some(a) {
+        line(mut body, "✓", fg(th.add_bar))
+        body.spaces(2)
+        let method: str = a.merge_method.lower()
+        body.put("Auto-merge is already enabled ($method)", muted)
+    }
+    body.line()
+
+    let chosen: str = m.selected(d)
+    for method in allowed_methods(d) {
+        if method == chosen {
+            line(mut body, "● ", bold(th.add_bar))
+            body.put(method_label(method), bold(th.text))
+        } else {
+            line(mut body, "○ ", muted)
+            body.put(method_label(method), text)
+        }
+    }
+    body.line()
+
+    let auto: bool = m.auto_on(d)
+    if !d.is_cross_repo {
+        let room: u64 = if w > 38 { w - 30 } else { 8 }
+        body.line()
+        check_box(mut body, m.delete_branch, th)
+        body.put("Delete ", text)
+        body.chip(ellipsis(d.head_ref_name, room), th.branch_fg, th.branch_bg)
+        body.put(" after merge", text)
+        body.put("  b", muted)
+    }
+    body.line()
+    check_box(mut body, auto, th)
+    body.put("Enable auto-merge", text)
+    body.put("  a", muted)
+    if d.viewer_can_merge_as_admin && d.merge_state_status == "BLOCKED" {
+        body.line()
+        check_box(mut body, m.admin, th)
+        body.put("Bypass rules and merge as admin", text)
+        body.put("  !", muted)
+    }
+    body.line()
+    let blocked: str = m.blocked(d)
+    if blocked.is_empty() {
+        body.line()
+        button_row(mut body, "y", th.add_bar, if auto { "Enable auto-merge" } else { "Merge" }, "Cancel", "↑↓ method", w, th)
+    } else {
+        line(mut body, ellipsis(blocked, w), fg(idx(196)))
+    }
+    dialog(body, color, w)
+}
+
+// --- comment ---
+
+priv fn login_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '/' || c == '_'
+}
+
+/// Where the login being typed after an @ starts, if the cursor is in one.
+priv fn CommentDialog.mention_start(c: CommentDialog) -> Option<u64> {
+    let i: u64 = c.ed.pos
+    while i > 0 && login_byte(c.ed.text.byte(i - 1)) { i -= 1 }
+    if i == 0 || c.ed.text.byte(i - 1) != '@' { return .None }
+    // "a@b" is an email, not a mention.
+    if i >= 2 {
+        let p: u8 = c.ed.text.byte(i - 2)
+        if !(p == ' ' || p == '\n' || p == '\t' || p == '(' || p == '[' || p == '{' || p == '"' || p == '\'') { return .None }
+    }
+    .Some(i)
+}
+
+/// Login prefixes first, then matches anywhere in the login or name.
+pub fn CommentDialog.complete(mut c: CommentDialog) {
+    c.matches.clear()
+    c.pick = 0
+    let .Some(start) = c.mention_start() else { return }
+    let q: str = c.ed.text[start..c.ed.pos].lower()
+    for i in 0..c.people_id.len() {
+        if c.people_id[i].lower().starts_with(q) && c.matches.len() < MAX_MATCHES { c.matches.push(i) }
+    }
+    for i in 0..c.people_id.len() {
+        let id: str = c.people_id[i].lower()
+        if !id.starts_with(q) && (id.contains(q) || c.people_name[i].lower().contains(q)) && c.matches.len() < MAX_MATCHES { c.matches.push(i) }
+    }
+}
+
+priv fn CommentDialog.accept(mut c: CommentDialog) {
+    if c.mention_start() is .Some(start) && c.pick < c.matches.len() {
+        let id: str = c.people_id[c.matches[c.pick]].clone()
+        c.ed.splice(start, c.ed.pos, "$id ")
+    }
+    c.matches.clear()
+}
+
+/// Returns the action to run, or 0. The text stays in `ed` when the editor closes.
+pub fn CommentDialog.key(mut c: CommentDialog, k: Key) -> u64 {
+    let name: view str = k.name
+    if !c.matches.is_empty() {
+        if name == "tab" || name == "enter" {
+            c.accept()
+            return 0
+        }
+        if name == "up" || name == "ctrl+p" {
+            if c.pick > 0 { c.pick -= 1 }
+            return 0
+        }
+        if name == "down" || name == "ctrl+n" {
+            if c.pick + 1 < c.matches.len() { c.pick += 1 }
+            return 0
+        }
+        if name == "esc" {
+            c.matches.clear()
+            return 0
+        }
+    }
+    if name == "esc" {
+        c.open = false
+    } else if name == "ctrl+s" || name == "alt+enter" {
+        if sup.text.start_of_text(c.ed.text) == c.ed.text.len() { return 0 }
+        c.open = false
+        return if c.request_changes { ACT_REQUEST_CHANGES } else { ACT_COMMENT }
+    } else {
+        c.ed.edit(k)
+        c.complete()
+    }
+    0
+}
+
+pub fn comment_box(c: CommentDialog, screen: u64, th: Theme) -> Doc {
+    let w: u64 = dialog_width(screen, 72)
+    let color: u32 = if c.request_changes { th.del_bar } else { th.thread_border }
+    let label: str = if c.request_changes { "Request changes" } else { "Comment" }
+    let n: i64 = c.pr.number
+    let body = Doc {}
+    line(mut body, "$label on PR #$n", bold(color))
+    line(mut body, ellipsis(c.pr.title, w), fg(th.muted))
+    body.line()
+    let lines = Doc {}
+    let at: u64 = c.ed.lines(mut lines, w, th)
+    let top: u64 = if at + 1 > MAX_LINES { at + 1 - MAX_LINES } else { 0 }
+    let shown: u64 = 0
+    for i in top..lines.len() {
+        if shown >= MAX_LINES { break }
+        body.line()
+        body.join(lines, i)
+        if i == 0 && c.ed.text.is_empty() { body.put("Write a comment, @ to mention", fg(th.muted)) }
+        shown += 1
+    }
+    while shown < 4 {
+        body.line()
+        shown += 1
+    }
+    if !c.matches.is_empty() {
+        body.line()
+        for i in 0..c.matches.len() {
+            let id: str = c.people_id[c.matches[i]].clone()
+            let row = Doc {}
+            row.line()
+            if i == c.pick {
+                row.put("› ", bold(color))
+                row.put("@$id", bold(th.text))
+            } else {
+                row.put("  ", Style {})
+                row.put("@$id", fg(th.text))
+            }
+            let who: str = c.people_name[c.matches[i]].clone()
+            if !who.is_empty() {
+                row.spaces(2)
+                row.put(who, fg(th.muted))
+            }
+            body.line()
+            body.join_cut(row, 0, w)
+        }
+    }
+    body.line()
+    body.line()
+    button_row(mut body, "ctrl+s", color, label, "Close", if c.matches.is_empty() { "enter newline" } else { "tab/enter pick · ↑↓ choose" }, w, th)
+    dialog(body, color, w)
+}

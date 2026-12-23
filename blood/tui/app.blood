@@ -36,6 +36,14 @@ pub struct App {
     pub palette: Palette = Palette {}
     /// The cursor's PR beside the list.
     pub preview: DetailView = DetailView {}
+    pub confirm: Confirm = Confirm {}
+    pub merge: MergeDialog = MergeDialog {}
+    pub comment: CommentDialog = CommentDialog {}
+    /// The cursor has moved, so its PR's detail would have been prefetched by now.
+    pub hovered: bool = false
+    /// Unsent comments, by action and PR.
+    pub draft_keys: Vec<str> = []
+    pub draft_texts: Vec<str> = []
 }
 
 pub fn App.current_pr(app: App) -> Option<u64> {
@@ -153,6 +161,7 @@ pub fn App.apply_filter(mut app: App) {
 
 pub fn App.move_cursor(mut app: App, to: u64) {
     app.cursor = to
+    app.hovered = true
 }
 
 /// The index into `prs` that actions target: the row at the cursor.
@@ -160,11 +169,17 @@ pub fn App.current(app: App) -> Option<u64> {
     if app.cursor < app.order.len() { .Some(app.order[app.cursor]) } else { .None }
 }
 
-pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock } {
+pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process } {
     if k.name == "ctrl+c" {
         app.quitting = true
     } else if app.palette.open {
         app.palette_key(k)
+    } else if app.merge.open {
+        app.merge_key(k)
+    } else if app.comment.open {
+        app.comment_key(k)
+    } else if app.confirm.what != CONFIRM_NONE {
+        app.confirm_key(k)
     } else if k.name == "ctrl+k" && !app.typing() {
         app.open_palette()
     } else if app.help {
@@ -184,7 +199,9 @@ pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock } {
         app.help = true
         app.help_scroll = 0
     } else if app.detail.open {
-        if app.detail.handle_key(k, app.width, app.height, app.th) && !app.detail.open {
+        if !app.detail.handle_key(k, app.width, app.height, app.th) {
+            app.action_key(k)
+        } else if !app.detail.open {
             app.status.clear()
         }
         app.detail.sync(app.height, app.th)
@@ -236,7 +253,7 @@ pub fn push_line(mut s: str, text: str) {
     }
 }
 
-priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock } {
+priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process } {
     let name: view str = k.name
     // These keep the last action's result on screen.
     if name == "s" || name == "S" {
@@ -295,6 +312,16 @@ priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock } {
         app.filter_mode = true
         app.filter.filter_text.clear()
         app.apply_filter()
+    } else if name == "O" {
+        for i in app.order {
+            let e: str = open_url(app.prs[i].url())
+            if !e.is_empty() {
+                app.status = e
+                break
+            }
+        }
+    } else {
+        app.action_key(k)
     }
 }
 

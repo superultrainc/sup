@@ -1,11 +1,12 @@
-pkg/ui and its subpackages from Blood v0.0.19 (2d107f13), without test files. package.blood paths
-and sources are rewritten for `desktop/wire_vendor.sh`.
+# pkg/ui, patched
 
-- mac/shaders.metal.inc: rect and glass pixels far from every edge return a per-instance color before
-  any buffer read (GPU execution 1.55 -> 0.79 ms a frame on an M-series Mac, liquid glass; pixels
-  within 1/255). mac/shaders.metallib and shaders_metallib.inc rebuilt with build-metallib.sh.
-- mac/metal_mac.m: emoji are drawn in color. Single-line text runs skip color-font glyphs in the R8
-  pass and `emoji_icons` adds each cluster to the frame's icons (the BGRA atlas), rasterized at the
-  drawn size up to 40 px. Wrapped multi-line frames still draw them gray.
+Base: `pkg/ui` and its subpackages from Blood v0.0.19 (commit 2d107f13,
+https://github.com/anomalyco/blood.git), MIT, see `LICENSE`. The untouched copy is commit 18bfb8c:
+test files are left out, and `package.blood` paths and sources are rewritten so that
+`desktop/wire_vendor.sh` can build against it. Every change after it:
 
-- mac/metal_mac.m: SUP_BENCH_TEXT=<file> writes the text rows of the last frame (content check only).
+| Commit | File | Change and why |
+|---|---|---|
+| bcf411d | `mac/shaders.metal.inc` | Rect and glass pixels far from every edge return a per-instance color before any buffer read. GPU execution 1.55 -> 0.79 ms a frame with glass, pixels within 1/255. `shaders.metallib` and `shaders_metallib.inc` rebuilt with `build-metallib.sh`. |
+| 5ecad97 | `mac/metal_mac.m` | Color emoji: single-line runs skip color-font glyphs in the R8 pass and draw them from the BGRA icon atlas, up to 40 px. Wrapped multi-line runs still draw them gray. |
+| a8fa52b, d4a7634 | `mac/metal_mac.m` | `SUP_BENCH_TEXT=<file>` writes the last frame's text rows (bench content check; unset in every measured run). |

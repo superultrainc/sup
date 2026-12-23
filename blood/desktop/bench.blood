@@ -58,7 +58,7 @@ fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { std.tasks.Tasks, ui.Wind
 
 /// Runs until no frame has been presented for 300 ms.
 fn Bench.wait_idle(mut b: Bench, mut a: App) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
-    b.r.set_idle_wait_ms(20)
+    b.r.set_idle_wait_ms(10)
     defer { b.r.set_idle_wait_ms(1) }
     let start = Probe.now()
     let quiet = start
@@ -120,6 +120,9 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
     s.t_settled = s.t_submit
     s.frames = Probe.read(P_FRAMES)
     if settle {
+        // As coarse as the baseline's idle wait: frames are timed by the probe, not by this loop.
+        b.r.set_idle_wait_ms(10)
+        defer { b.r.set_idle_wait_ms(1) }
         let quiet = Probe.now()
         while Probe.now() - quiet < IDLE && Probe.now() - s.t_input < 10_000_000_000 {
             let t = Probe.now()
@@ -201,8 +204,12 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
         } else if verb == "wait" {
             let ms = std.num.parse_u64(rest) ?? 0
             let from = Probe.now()
-            b.r.set_idle_wait_ms(100)
-            while Probe.now() - from < ms * 1_000_000 { let _ = b.turn(mut a) }
+            // The shipped loop's idle sleep (run.blood), so an idle measurement sees the app, not the driver.
+            while Probe.now() - from < ms * 1_000_000 {
+                let left = ms - std.num.min((Probe.now() - from) / 1_000_000, ms)
+                b.r.set_idle_wait_ms(std.num.max(std.num.min(left, 500), 1))
+                let _ = b.turn(mut a)
+            }
             b.r.set_idle_wait_ms(1)
         } else if verb == "key" {
             steps.push(b.step(mut a, line, .None, rest, 0.0, true))

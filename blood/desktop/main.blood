@@ -130,6 +130,8 @@ fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: 
     let at: u64 = 0
     let ok = false
     let settle: u64 = 0
+    // `wait:<ms>` in the script holds it there, so timed dialog states can be captured.
+    let until: u64 = 0
     r.set_idle_wait_ms(5)
     loop {
         let more = r.next(mut a,
@@ -159,6 +161,13 @@ fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: 
         settle += 1
         if settle < 4 { continue }
         settle = 0
+        if at < script.len() && script[at].starts_with("wait:") {
+            if until == 0 { until = std.sys.Clock.now() + 1_000_000 * (std.num.parse_u64(script[at].replace("wait:", "")) ?? 0) }
+            if std.sys.Clock.now() < until { continue }
+            until = 0
+            at += 1
+            continue
+        }
         if at < script.len() {
             if real && script[at].contains("@") && !script[at].starts_with("scroll") {
                 post_mouse(script[at])

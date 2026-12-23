@@ -336,7 +336,7 @@ fn App.route_text(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "v" => a.open_detail(.Conversation),
         "d" => a.open_detail(.Files),
         "o" => a.open_current(),
-        "R" => a.net.want_refresh = true,
+        "R" => a.refresh(),
         "O" => a.open_all(),
         "c" => a.copy_current(),
         _ => ()
@@ -447,7 +447,7 @@ fn App.detail_text(mut a: App, text: str) {
     match text {
         "q" => a.close_detail(),
         "/" => a.open_tab_search(),
-        "R" => a.net.want_refresh = true,
+        "R" => a.refresh(),
         " " => a.scroll_tab(22, 460.0),
         "j" => a.scroll_tab(3, 72.0),
         "k" => a.scroll_tab(-3, -72.0),

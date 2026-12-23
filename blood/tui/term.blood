@@ -268,9 +268,11 @@ pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Env, terminal.Host
         canvas.encode(mut out, profile)
         if !out.is_empty() { alive = h.write(out.view_of()) }
         if !alive { break }
-        let deadline: u64 = input.wait_deadline(0)
+        let deadline: u64 = input.wait_deadline(app.next_tick(now_ns()))
         let n: i64 = h.read(deadline, mut buf)
         if n < 0 { break }
+        // A timeout: the next animation frame is due.
+        if n == 0 { app.tick() }
         let report: bool = h.last_read_was_report()
         if n > 0 { rx.push_bytes(buf[0..n.to_u64()]) }
         loop {
@@ -281,13 +283,8 @@ pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Env, terminal.Host
             }
             if ev is .None { break }
             if ev is .Resize { cols, rows, .. } {
-                app.width = cols.to_u64()
-                app.height = rows.to_u64()
-                canvas.resize(app.width, app.height)
-                if app.detail.open {
-                    app.detail.rebuild(app.width, app.th)
-                    app.detail.sync(app.height, app.th)
-                }
+                canvas.resize(cols.to_u64(), rows.to_u64())
+                app.resize(cols.to_u64(), rows.to_u64())
             } else {
                 apply_event(mut app, ev, rx.view_of())
             }

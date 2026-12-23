@@ -343,7 +343,7 @@ priv fn DetailView.tab_counts(v: DetailView) -> [u64; 4] {
     [talk, files, commits, v.detail.checks_len()]
 }
 
-priv fn tab_name(t: u64) -> str {
+pub fn tab_name(t: u64) -> str {
     if t == 0 { "Conversation" } else if t == 1 { "Files changed" } else if t == 2 { "Commits" } else { "Checks" }
 }
 
@@ -510,17 +510,17 @@ pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64
 
 // --- drawing ---
 
-pub fn DetailView.draw(v: DetailView, mut c: Canvas, screen: u64, height: u64, status: str, th: Theme) {
-    let w: u64 = if screen > 0 { screen - 1 } else { 0 }
+/// Header and body, without the footer, in the columns from `x0` to `screen`.
+pub fn DetailView.draw_rows(v: DetailView, mut c: Canvas, x0: u64, screen: u64, height: u64, th: Theme) {
     let top: u64 = v.header.len()
-    for i in 0..top { v.header.draw(i, mut c, 0, i, w) }
+    for i in 0..top { v.header.draw(i, mut c, x0, i, screen - 1) }
     let body: u64 = v.body_height(height)
     let t: u64 = v.tab
     let scroll: u64 = v.panes[t].scroll
     let side: u64 = if t == TAB_CONVERSATION { v.sidebar_width() } else { 0 }
     let tree: u64 = if t == TAB_FILES { v.tree_width() } else { 0 }
-    let left: u64 = if tree > 0 { tree + 1 } else { 0 }
-    let end: u64 = if side > 0 { v.main_width(t) } else { screen }
+    let left: u64 = x0 + (if tree > 0 { tree + 1 } else { 0 })
+    let end: u64 = if side > 0 { x0 + v.main_width(t) } else { screen }
     for i in 0..body {
         v.panes[t].doc.draw(scroll + i, mut c, left, top + i, end)
         if side > 0 { v.sidebar.draw(i, mut c, end + 1, top + i, screen) }
@@ -532,7 +532,13 @@ pub fn DetailView.draw(v: DetailView, mut c: Canvas, screen: u64, height: u64, s
             let _ = c.put(left, top + line - scroll, end, "▶", bold(th.accent))
         }
     }
-    let y: u64 = top + body
+}
+
+pub fn DetailView.draw(v: DetailView, mut c: Canvas, screen: u64, height: u64, status: str, th: Theme) {
+    let w: u64 = if screen > 0 { screen - 1 } else { 0 }
+    v.draw_rows(mut c, 0, screen, height, th)
+    let scroll: u64 = v.panes[v.tab].scroll
+    let y: u64 = v.header.len() + v.body_height(height)
     if v.search.on {
         let q: view str = v.search.query
         let n: u64 = v.search.matches.len()

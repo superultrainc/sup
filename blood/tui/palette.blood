@@ -1,0 +1,535 @@
+/// The help screen and the command palette, both built from one list of keys.
+namespace sup.tui
+
+const FRAMES: u64 = 6
+pub const FRAME_NS: u64 = 16_000_000
+
+const CMD_KEY: u64 = 0
+const CMD_SORT: u64 = 1
+const CMD_REPO: u64 = 2
+const CMD_APPROVE_WORKFLOWS: u64 = 3
+const CMD_COPY_TITLE: u64 = 4
+const CMD_CHECKOUT: u64 = 5
+const CMD_UPDATE: u64 = 6
+const CMD_FEEDBACK: u64 = 7
+const CMD_STAR: u64 = 8
+const CMD_SIGN_IN: u64 = 9
+
+/// "key description" rows under section titles, tab separated: the help screen and the
+/// palette both read them.
+const LIST_KEYS: str = "#Navigation
+j / ↓\tMove down
+k / ↑\tMove up
+g / G\tTop / bottom
+space\tToggle preview pane
+ctrl+d / u\tScroll preview
+#Filter
+/\tOpen filter (preview closed)
+s / S\tCycle status (fwd / back)
+p / P\tCycle repo (fwd / back)
+#repo\tFilter by repo
+@user\tFilter by reviewer
+!user\tFilter by author
+a\tMy PRs
+r\tMy reviews
+#Actions
+Enter\tOpen PR view
+m\tMerge PR
+d\tOpen the PR's diff
+A\tApprove
+D\tRequest changes
+M\tComment
+o\tOpen in browser
+O\tOpen all listed PRs in browser
+c\tCopy PR link
+W\tConvert to draft / mark ready
+X\tClose PR
+#Other
+R\tRefresh PR list
+?\tToggle this help
+ctrl+k\tCommand palette
+esc\tClear filter (or quit)
+q\tQuit"
+
+const DETAIL_KEYS: str = "#Navigation
+j / k\tScroll down / up
+ctrl+d / u\tHalf page down / up
+space / ctrl+b\tPage down / up
+g / G\tTop / bottom
+tab / S-tab\tNext / previous tab
+1-4\tJump to tab
+[ / ]\tPrevious / next file or item
+n / N\tNext / prev comment or match
+/\tSearch
+#Files tab
+d\tGo to the Files tab
+s\tCycle layout (auto / split / unified)
+w\tToggle line wrap
+x\tCollapse / expand file
+#Actions
+i\tView images full size
+m\tMerge PR
+r\tEdit reviewers
+A\tApprove
+D\tRequest changes
+M\tComment
+o\tOpen in browser
+c\tCopy PR link
+W\tConvert to draft / mark ready
+X\tClose PR
+R\tRefresh PR
+#Other
+?\tToggle this help
+ctrl+k\tCommand palette
+esc / q\tClear search, or back to list
+ctrl+c\tQuit"
+
+struct KeyList {
+    pub section: Vec<str> = []
+    /// Index into `section` of each entry.
+    pub at: Vec<u64> = []
+    pub key: Vec<str> = []
+    pub desc: Vec<str> = []
+}
+
+priv fn key_list(detail: bool) -> KeyList {
+    let out = KeyList {}
+    let text: str = if detail { DETAIL_KEYS.clone() } else { LIST_KEYS.clone() }
+    for line in text.split("\n") {
+        let tab: u64 = 0
+        while tab < line.len() && line.byte(tab) != '\t' { tab += 1 }
+        if tab == line.len() {
+            out.section.push(line[1..line.len()].clone())
+        } else {
+            out.at.push(out.section.len() - 1)
+            out.key.push(line[0..tab].clone())
+            out.desc.push(line[tab + 1..line.len()].clone())
+        }
+    }
+    out
+}
+
+/// The key press a help entry stands for; entries covering several keys have none.
+priv fn key_for(label: str) -> Option<Key> {
+    if label == "Enter" { return .Some(Key.named("enter")) }
+    if label == "esc" || label == "ctrl+c" { return .Some(Key.named(label)) }
+    if label == "space" { return .Some(Key.typed(" ")) }
+    if label.len() == 0 || std.text.next_grapheme(label, 0) != label.len() { return .None }
+    .Some(Key.typed(label))
+}
+
+struct Commands {
+    pub key: Vec<str> = []
+    pub desc: Vec<str> = []
+    pub section: Vec<str> = []
+    pub kind: Vec<u64> = []
+    pub arg: Vec<i64> = []
+}
+
+priv fn Commands.add(mut c: Commands, key: str, desc: str, section: str, kind: u64, arg: i64) {
+    c.key.push(key.clone())
+    c.desc.push(desc.clone())
+    c.section.push(section.clone())
+    c.kind.push(kind)
+    c.arg.push(arg)
+}
+
+priv fn Commands.len(c: Commands) -> u64 { c.kind.len() }
+
+pub struct Palette {
+    pub open: bool = false
+    pub query: str = ""
+    pub cursor: u64 = 0
+    /// Frames of the opening unfold shown so far.
+    pub frame: u64 = 0
+}
+
+priv fn matches(q: str, a: str, b: str) -> bool {
+    let both: str = "$a $b"
+    both.lower().contains(q)
+}
+
+priv fn App.commands(app: App) -> Commands {
+    let q: str = app.palette.query.lower()
+    let out = Commands {}
+    let detail: bool = app.detail.open
+    let keys: KeyList = key_list(detail)
+    // Actions first.
+    for pass in 0u64..2 {
+        for s in 0..keys.section.len() {
+            let actions: bool = keys.section[s] == "Actions"
+            if actions != (pass == 0) { continue }
+            for i in 0..keys.key.len() {
+                if keys.at[i] != s { continue }
+                if key_for(keys.key[i]).is_some() && matches(q, keys.desc[i], keys.section[s]) {
+                    out.add(keys.key[i], keys.desc[i], keys.section[s], CMD_KEY, 0)
+                }
+            }
+            // Only here: it's too disruptive for a single key.
+            if actions && app.current_pr().is_some() {
+                if detail && !app.detail.detail.runs_awaiting_approval().is_empty() && matches(q, "Approve workflows to run", "actions") {
+                    out.add("", "Approve workflows to run", "Actions", CMD_APPROVE_WORKFLOWS, 0)
+                }
+                if matches(q, "Copy PR title", "actions") { out.add("", "Copy PR title", "Actions", CMD_COPY_TITLE, 0) }
+                if matches(q, "Checkout PR", "actions") { out.add("", "Checkout PR", "Actions", CMD_CHECKOUT, 0) }
+            }
+        }
+    }
+    if detail {
+        for t in 0u64..4 {
+            let name: str = tab_name(t)
+            let desc: str = "Go to $name"
+            if matches(q, desc, "tabs") {
+                let n: u64 = t + 1
+                out.add("$n", desc, "Tabs", CMD_KEY, 0)
+            }
+        }
+    }
+    // Ahead of sorting, so typing "update" doesn't land on "Sort by updated".
+    if matches(q, "Check for updates…", "Sup") { out.add("", "Check for updates…", "Sup", CMD_UPDATE, 0) }
+    if matches(q, "Send feedback…", "Sup") { out.add("", "Send feedback…", "Sup", CMD_FEEDBACK, 0) }
+    if matches(q, "Star superultrainc/sup on GitHub ★", "Sup") { out.add("", "Star superultrainc/sup on GitHub ★", "Sup", CMD_STAR, 0) }
+    if app.signed_out && matches(q, "Sign in to GitHub…", "Account") { out.add("", "Sign in to GitHub…", "Account", CMD_SIGN_IN, 0) }
+    if detail { return out }
+    for i in 0..sup.sort.COLUMNS.len() {
+        let col: sup.sort.SortColumn = sup.sort.COLUMNS[i]
+        let name: str = col.name()
+        let desc: str = if col == app.sort.by { "Sort by $name (reverse)" } else { "Sort by $name" }
+        if matches(q, desc, "sort") { out.add("", desc, "Sort", CMD_SORT, i.to_i64()) }
+    }
+    // Typing lists repos first, so ctrl+k, a few letters, enter jumps to one.
+    let repos = Commands {}
+    for i in 0..app.filter.repos.len() {
+        if matches(q, app.filter.repos[i], "repos") { repos.add("", app.filter.repos[i], "Repos", CMD_REPO, i.to_i64()) }
+    }
+    if app.filter.repo_filter_index.is_some() && "all repos".contains(q) {
+        repos.add("", "All repos", "Repos", CMD_REPO, -1)
+    }
+    if q.is_empty() {
+        for i in 0..repos.len() { out.add("", repos.desc[i], "Repos", CMD_REPO, repos.arg[i]) }
+        return out
+    }
+    for i in 0..out.len() { repos.add(out.key[i], out.desc[i], out.section[i], out.kind[i], out.arg[i]) }
+    repos
+}
+
+pub fn App.open_palette(mut app: App) {
+    app.help = false
+    app.palette = Palette { open: true }
+}
+
+/// Whether a prompt owns typed keys, so ctrl+k stays with it.
+pub fn App.typing(app: App) -> bool {
+    app.filter_mode || (app.detail.open && app.detail.search.on && app.detail.search.typing)
+}
+
+priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { std.sys.Clock } {
+    let kind: u64 = c.kind[i]
+    if kind == CMD_KEY {
+        if key_for(c.key[i]) is .Some(k) { app.handle_key(k) }
+    } else if kind == CMD_SORT {
+        app.sort_by(c.arg[i].to_u64())
+    } else if kind == CMD_REPO {
+        app.filter.repo_filter_index = if c.arg[i] < 0 { .None } else { .Some(c.arg[i].to_u64()) }
+        app.apply_filter()
+    } else {
+        app.status = "Not available in this build yet"
+    }
+}
+
+pub fn App.palette_key(mut app: App, k: Key) needs { std.sys.Clock } {
+    let commands: Commands = app.commands()
+    let count: u64 = commands.len()
+    let last: u64 = if count == 0 { 0 } else { count - 1 }
+    let name: view str = k.name
+    if name == "esc" || name == "ctrl+k" {
+        app.palette.open = false
+    } else if name == "enter" {
+        let at: u64 = app.palette.cursor
+        app.palette.open = false
+        // As if its key had been pressed.
+        if at < count { app.run_command(commands, at) }
+    } else if name == "up" || name == "ctrl+p" {
+        if app.palette.cursor > 0 { app.palette.cursor -= 1 }
+    } else if name == "down" || name == "ctrl+n" || name == "ctrl+j" {
+        app.palette.cursor = if app.palette.cursor + 1 > last { last } else { app.palette.cursor + 1 }
+    } else if name == "ctrl+u" {
+        app.palette.query.clear()
+        app.palette.cursor = 0
+    } else if name == "backspace" || name == "ctrl+h" {
+        pop_char(mut app.palette.query)
+        app.palette.cursor = 0
+    } else if !k.text.is_empty() {
+        push_line(mut app.palette.query, k.text)
+        app.palette.cursor = 0
+    }
+}
+
+/// Near the top, so the box doesn't move as it unfolds.
+priv fn App.palette_top(app: App) -> u64 {
+    if app.height / 6 > 1 { app.height / 6 } else { 1 }
+}
+
+/// Puts the first match of `q` in `s`, ignoring case, in `hit`.
+priv fn put_match(mut d: Doc, s: str, q: str, base: Style, hit: Style) {
+    let low: str = s.lower()
+    if !q.is_empty() && low.len() == s.len() {
+        let l: [u8] = low
+        let n: [u8] = q
+        let i: u64 = 0
+        while i + n.len <= l.len {
+            if l[i..i + n.len].eq(n) {
+                d.put(s[0..i], base)
+                d.put(s[i..i + n.len], hit)
+                d.put(s[i + n.len..s.len()], base)
+                return
+            }
+            i += 1
+        }
+    }
+    d.put(s, base)
+}
+
+priv fn boxed_line(mut d: Doc, row: Doc, i: u64, inner: u64, bs: Style) {
+    d.line()
+    d.put("│", bs)
+    d.join_fit(row, i, inner)
+    d.put("│", bs)
+}
+
+priv fn ruled(mut d: Doc, left: str, right: str, inner: u64, bs: Style) {
+    d.line()
+    d.put(left, bs)
+    d.repeat("─", inner, bs)
+    d.put(right, bs)
+}
+
+priv fn App.palette_box(app: App) -> Doc {
+    let th: Theme = app.th
+    let q: str = app.palette.query.lower()
+    let width_: u64 = if app.width > 68 { 64 } else if app.width > 34 { app.width - 4 } else { 30 }
+    let inner: u64 = width_ - 2
+    let used: u64 = app.palette_top() + 6
+    let list_h: u64 = if app.height > used + 14 { 14 } else if app.height > used + 3 { app.height - used } else { 3 }
+    let bs: Style = fg(th.border)
+    let text: Style = fg(th.text)
+    let muted: Style = fg(th.muted)
+    let accent: Style = bold(th.accent)
+
+    let commands: Commands = app.commands()
+    let lines = Doc {}
+    let selected: u64 = 0
+    let section: str = ""
+    for i in 0..commands.len() {
+        if commands.section[i] != section {
+            section = commands.section[i].clone()
+            lines.line()
+            lines.spaces(2)
+            lines.put(section.upper(), bold(th.muted))
+        }
+        let cap = Doc {}
+        cap.line()
+        if !commands.key[i].is_empty() { cap.chip(commands.key[i], th.text, th.chip_bg) }
+        let room: u64 = inner - 4 - cap.width_at(0)
+        let desc: str = clip(commands.desc[i], room)
+        let gap: u64 = room - width(desc) + 1
+        lines.line()
+        if i == app.palette.cursor {
+            // Keep the section's title in view with its first command.
+            selected = lines.len() - 1
+            lines.put("▌ ", sty(th.branch_fg, th.branch_bg, false))
+            put_match(mut lines, desc, q, sty(th.text, th.branch_bg, true), sty(th.accent, th.branch_bg, true))
+            lines.repeat(" ", gap, sty(NONE, th.branch_bg, false))
+            lines.join(cap, 0)
+            lines.put(" ", sty(NONE, th.branch_bg, false))
+        } else {
+            lines.spaces(2)
+            put_match(mut lines, desc, q, text, accent)
+            lines.spaces(gap)
+            lines.join(cap, 0)
+            lines.spaces(1)
+        }
+    }
+    if commands.len() == 0 {
+        lines.clear()
+        lines.line()
+        lines.line()
+        lines.spaces(2)
+        let query: str = app.palette.query.clone()
+        lines.put("No commands match “$query”", muted)
+    }
+    let top: u64 = if selected + 1 > list_h { selected + 1 - list_h } else { 0 }
+
+    // Unfolds with an ease-out: most of the height lands in the first frames.
+    let left: u64 = FRAMES - app.palette.frame
+    let cube: u64 = FRAMES * FRAMES * FRAMES
+    let shown: u64 = (list_h * (cube - left * left * left) + cube - 1) / cube
+
+    let out = Doc {}
+    out.line()
+    out.put("╭─", bs)
+    out.put(" Commands ", accent)
+    out.repeat("─", inner - 11, bs)
+    out.put("╮", bs)
+    let row = Doc {}
+    row.line()
+    row.spaces(1)
+    row.put("❯", accent)
+    row.spaces(1)
+    if app.palette.query.is_empty() {
+        row.put("▏", accent)
+        row.put("Search commands…", muted)
+    } else {
+        row.put(app.palette.query, text)
+        row.put("▏", accent)
+    }
+    boxed_line(mut out, row, 0, inner, bs)
+    ruled(mut out, "├", "┤", inner, bs)
+    for i in 0..shown {
+        boxed_line(mut out, lines, top + i, inner, bs)
+    }
+    let count: u64 = commands.len()
+    let s: str = if count == 1 { "" } else { "s" }
+    let foot = Doc {}
+    foot.line()
+    foot.put(" $count command$s", muted)
+    let hints = Doc {}
+    hints.line()
+    hints.put("↑↓", text)
+    hints.put(" select  ", muted)
+    hints.put("↵", text)
+    hints.put(" run  ", muted)
+    hints.put("esc", text)
+    hints.put(" close ", muted)
+    let taken: u64 = foot.width_at(0) + hints.width_at(0)
+    foot.spaces(if inner > taken { inner - taken } else { 0 })
+    foot.join(hints, 0)
+    ruled(mut out, "├", "┤", inner, bs)
+    boxed_line(mut out, foot, 0, inner, bs)
+    ruled(mut out, "╰", "╯", inner, bs)
+    out
+}
+
+/// A rounded border around `body` with `pad_y` blank rows and `pad_x` blank columns.
+pub fn rounded_box(body: Doc, border: u32, pad_y: u64, pad_x: u64, inner: u64) -> Doc {
+    let bs: Style = fg(border)
+    let room: u64 = if inner > 2 * pad_x { inner - 2 * pad_x } else { 0 }
+    let out = Doc {}
+    let blank = Doc {}
+    ruled(mut out, "╭", "╮", inner, bs)
+    for _ in 0..pad_y { boxed_line(mut out, blank, 0, inner, bs) }
+    for i in 0..body.len() {
+        out.line()
+        out.put("│", bs)
+        out.spaces(pad_x)
+        out.join_fit(body, i, room)
+        out.spaces(pad_x)
+        out.put("│", bs)
+    }
+    for _ in 0..pad_y { boxed_line(mut out, blank, 0, inner, bs) }
+    ruled(mut out, "╰", "╯", inner, bs)
+    out
+}
+
+/// Draws a box centred over the screen, which dims to plain text.
+pub fn overlay(mut c: Canvas, box_: Doc, screen: u64, y: u64, height: u64) {
+    c.dim(idx(238))
+    let w: u64 = box_.widest()
+    let x: u64 = if screen > w { (screen - w) / 2 } else { 0 }
+    for i in 0..box_.len() {
+        if y + i >= height { break }
+        box_.draw(i, mut c, x, y + i, screen)
+    }
+}
+
+priv fn help_column(keys: KeyList, from: u64, to: u64) -> Doc {
+    let key_w: u64 = 0
+    for i in 0..keys.key.len() {
+        if keys.at[i] >= from && keys.at[i] < to && width(keys.key[i]) > key_w { key_w = width(keys.key[i]) }
+    }
+    key_w += 2
+    let out = Doc {}
+    for s in from..to {
+        if s > from { out.line() }
+        out.line()
+        out.put(keys.section[s], bold(idx(141)))
+        for i in 0..keys.key.len() {
+            if keys.at[i] != s { continue }
+            out.line()
+            out.put(keys.key[i], fg(idx(220)))
+            out.spaces(key_w - width(keys.key[i]))
+            out.put(keys.desc[i], fg(idx(252)))
+        }
+    }
+    out
+}
+
+/// The keys in two columns, or one when they don't fit side by side.
+priv fn App.help_body(app: App) -> Doc {
+    let keys: KeyList = key_list(app.detail.open)
+    let n: u64 = keys.section.len()
+    let left: Doc = help_column(keys, 0, 2)
+    let right: Doc = help_column(keys, 2, n)
+    let left_w: u64 = left.widest()
+    // Six more for the border and padding.
+    if left_w + 4 + right.widest() + 6 > app.width { return help_column(keys, 0, n) }
+    let out = Doc {}
+    let rows: u64 = if left.len() > right.len() { left.len() } else { right.len() }
+    for i in 0..rows {
+        out.line()
+        out.join_fit(left, i, left_w)
+        out.spaces(4)
+        if i < right.len() { out.join(right, i) }
+    }
+    out
+}
+
+/// Rows for keys: the screen less the border, title and footer.
+priv fn App.help_room(app: App) -> u64 {
+    if app.height > 7 { app.height - 6 } else { 1 }
+}
+
+/// Scrolls the help when it's taller than the screen.
+pub fn App.scroll_help(mut app: App, down: bool, by: u64) {
+    let body: u64 = app.help_body().len()
+    let room: u64 = app.help_room()
+    let max: u64 = if body > room { body - room } else { 0 }
+    let at: u64 = app.help_scroll
+    let to: u64 = if down { at + by } else if at > by { at - by } else { 0 }
+    app.help_scroll = if to > max { max } else { to }
+}
+
+priv fn App.help_box(app: App) -> Doc {
+    let body: Doc = app.help_body()
+    let width_: u64 = body.widest()
+    let fits: bool = body.len() + 8 <= app.height
+    let from: u64 = 0
+    let to: u64 = body.len()
+    if !fits {
+        let end: u64 = app.help_scroll + app.help_room()
+        if end < to { to = end }
+        from = if app.help_scroll < to { app.help_scroll } else { to }
+    }
+    let lines = Doc.of("Keybindings", bold(idx(205)))
+    lines.line()
+    for i in from..to {
+        lines.line()
+        lines.join(body, i)
+    }
+    lines.line()
+    lines.line()
+    lines.put(if fits { "? · esc · q to close" } else { "j / k to scroll · esc to close" }, fg(idx(240)))
+    rounded_box(lines, idx(141), if fits { 1 } else { 0 }, 2, width_ + 4)
+}
+
+/// Draws whatever floats over the screen.
+pub fn App.draw_overlays(app: App, mut c: Canvas) {
+    if app.help {
+        let b: Doc = app.help_box()
+        let y: u64 = if app.height > b.len() { (app.height - b.len()) / 2 } else { 0 }
+        overlay(mut c, b, app.width, y, app.height)
+    }
+    if app.palette.open {
+        overlay(mut c, app.palette_box(), app.width, app.palette_top(), app.height)
+    }
+}

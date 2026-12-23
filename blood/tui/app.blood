@@ -31,22 +31,108 @@ pub struct App {
     pub cols: Columns = Columns {}
     pub detail: DetailView = DetailView {}
     pub th: Theme = theme(false)
+    pub help: bool = false
+    pub help_scroll: u64 = 0
+    pub palette: Palette = Palette {}
+    /// The cursor's PR beside the list.
+    pub preview: DetailView = DetailView {}
+}
+
+pub fn App.current_pr(app: App) -> Option<u64> {
+    if app.detail.open {
+        for i in 0..app.prs.len() {
+            if app.prs[i].same(app.detail.pr) { return .Some(i) }
+        }
+        return .None
+    }
+    app.current()
+}
+
+/// Whether the list is split, with the cursor's PR on the right.
+pub fn App.preview_active(app: App) -> bool {
+    app.preview_on && !app.detail.open && app.width >= 100
+}
+
+pub fn App.preview_list_width(app: App) -> u64 {
+    let w: u64 = app.width * 2 / 5
+    if w < 40 { 40 } else if w > 70 { 70 } else { w }
+}
+
+priv fn App.demo_entry(app: App, i: u64) -> Option<u64> {
+    let key: str = app.prs[i].key()
+    for j in 0..app.demo_data.prs.len() {
+        if app.demo_data.prs[j].pr.key() == key { return .Some(j) }
+    }
+    .None
+}
+
+/// Points the preview at the cursor's PR, laid out for the current width.
+pub fn App.sync_preview(mut app: App) needs { std.sys.Clock } {
+    if !app.preview_active() {
+        // Kept while a PR is open over it, so closing that returns to the same spot.
+        if !app.preview_on { app.preview.open = false }
+        return
+    }
+    let .Some(i) = app.current() else {
+        app.preview.open = false
+        return
+    }
+    let room: u64 = app.width - app.preview_list_width() - 1
+    let w: u64 = if room > 40 { room } else { 40 }
+    if !(app.preview.open && app.preview.pr.same(app.prs[i])) {
+        let .Some(j) = app.demo_entry(i) else {
+            app.preview.open = false
+            return
+        }
+        app.preview = DetailView.new(app.prs[i].clone(), app.demo_data.prs[j].detail.clone(), app.demo_data.prs[j].patch)
+        app.preview.rebuild(w, app.th)
+    } else if app.preview.width != w {
+        app.preview.rebuild(w, app.th)
+    }
+    app.preview.clamp_scroll(app.height)
+}
+
+pub fn App.sort_by(mut app: App, i: u64) {
+    let keep: str = if app.current() is .Some(at) { app.prs[at].key() } else { "" }
+    app.sort.pick(sup.sort.COLUMNS[i])
+    sup.sort.sort_prs(mut app.prs, app.sort)
+    app.filter.apply_into(app.prs, mut app.order)
+    app.cursor = 0
+    for k in 0..app.order.len() {
+        if app.prs[app.order[k]].key() == keep { app.cursor = k }
+    }
+    app.measure()
+}
+
+/// When the next animation frame is due, or 0.
+pub fn App.next_tick(app: App, now: u64) -> u64 {
+    if app.palette.open && app.palette.frame < 6 { now + FRAME_NS } else { 0 }
+}
+
+pub fn App.tick(mut app: App) {
+    if app.palette.open && app.palette.frame < 6 { app.palette.frame += 1 }
+}
+
+/// Everything that follows from a changed size.
+pub fn App.resize(mut app: App, w: u64, h: u64) needs { std.sys.Clock } {
+    app.width = w
+    app.height = h
+    if app.detail.open {
+        app.detail.rebuild(w, app.th)
+        app.detail.sync(h, app.th)
+    }
+    app.sync_preview()
 }
 
 /// Opens the PR at the cursor.
 pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock } {
     let .Some(i) = app.current() else { return }
-    let key: str = app.prs[i].key()
-    for j in 0..app.demo_data.prs.len() {
-        if app.demo_data.prs[j].pr.key() == key {
-            let v: DetailView = DetailView.new(app.prs[i].clone(), app.demo_data.prs[j].detail.clone(), app.demo_data.prs[j].patch)
-            v.tab = tab
-            v.rebuild(app.width, app.th)
-            v.sync(app.height, app.th)
-            app.detail = v
-            return
-        }
-    }
+    let .Some(j) = app.demo_entry(i) else { return }
+    let v: DetailView = DetailView.new(app.prs[i].clone(), app.demo_data.prs[j].detail.clone(), app.demo_data.prs[j].patch)
+    v.tab = tab
+    v.rebuild(app.width, app.th)
+    v.sync(app.height, app.th)
+    app.detail = v
 }
 
 pub fn App.set_prs(mut app: App, move prs: Vec<sup.model.PR>) {
@@ -77,6 +163,26 @@ pub fn App.current(app: App) -> Option<u64> {
 pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock } {
     if k.name == "ctrl+c" {
         app.quitting = true
+    } else if app.palette.open {
+        app.palette_key(k)
+    } else if k.name == "ctrl+k" && !app.typing() {
+        app.open_palette()
+    } else if app.help {
+        let name: view str = k.name
+        if name == "?" || name == "esc" || name == "q" {
+            app.help = false
+        } else if name == "j" || name == "down" {
+            app.scroll_help(true, 1)
+        } else if name == "k" || name == "up" {
+            app.scroll_help(false, 1)
+        } else if name == "ctrl+d" || name == " " || name == "pgdown" {
+            app.scroll_help(true, 10)
+        } else if name == "ctrl+u" || name == "pgup" {
+            app.scroll_help(false, 10)
+        }
+    } else if app.detail.open && k.name == "?" && !app.detail.search.typing {
+        app.help = true
+        app.help_scroll = 0
     } else if app.detail.open {
         if app.detail.handle_key(k, app.width, app.height, app.th) && !app.detail.open {
             app.status.clear()
@@ -87,6 +193,7 @@ pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock } {
     } else {
         app.handle_list_key(k)
     }
+    app.sync_preview()
 }
 
 priv fn App.handle_filter_key(mut app: App, k: Key) {
@@ -173,7 +280,18 @@ priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock } {
         app.open_detail(TAB_CONVERSATION)
     } else if name == "d" {
         app.open_detail(TAB_FILES)
-    } else if name == "/" {
+    } else if name == "?" {
+        app.help = true
+        app.help_scroll = 0
+    } else if name == " " {
+        app.preview_on = !app.preview_on
+        if app.preview_on && app.width < 100 { app.status = "The preview needs 100 columns" }
+    } else if (name == "ctrl+d" || name == "ctrl+u") && app.preview_active() {
+        let half: u64 = app.preview.body_height(app.height) / 2
+        let at: u64 = app.preview.panes[0].scroll
+        app.preview.panes[0].scroll = if name == "ctrl+d" { at + half } else if at > half { at - half } else { 0 }
+    } else if name == "/" && !app.preview_active() {
+        // Typing a filter would swallow the preview's shortcuts.
         app.filter_mode = true
         app.filter.filter_text.clear()
         app.apply_filter()
@@ -185,7 +303,15 @@ pub fn App.view(app: App, mut c: Canvas) {
     c.clear()
     if app.detail.open {
         app.detail.draw(mut c, app.width, app.height, app.status, app.th)
+    } else if app.preview_active() {
+        let list_w: u64 = app.preview_list_width()
+        app.list_view(mut c, app.th, list_w, true)
+        for y in 0..app.height {
+            let _ = c.put(list_w, y, app.width, "│", fg(app.th.divider))
+        }
+        if app.preview.open { app.preview.draw_rows(mut c, list_w + 1, app.width, app.height, app.th) }
     } else {
         app.list_view(mut c, app.th, app.width, false)
     }
+    app.draw_overlays(mut c)
 }

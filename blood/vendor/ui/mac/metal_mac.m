@@ -1088,34 +1088,35 @@ static CTFontDescriptorRef family_desc(CFStringRef name, uint8_t w) {
 }
 
 // The first face in the font file at `path` (.ttf, .otf, .ttc), or NULL when it is not one.
-// SUP: "path#PostScriptName" picks that face instead. A font made from a file falls back to the
-// plain Apple fonts, not the wider UI ones, which is how gpui lays out its code font.
 static CTFontDescriptorRef file_desc(const uint8_t *path, uint64_t len) {
-    const uint8_t *hash = memchr(path, '#', (size_t)len);
-    CFStringRef want = NULL;
-    if (hash) {
-        want = CFStringCreateWithBytes(NULL, hash + 1, (CFIndex)(len - (uint64_t)(hash + 1 - path)), kCFStringEncodingUTF8, false);
-        if (!want) return NULL;
-        len = (uint64_t)(hash - path);
-    }
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, path, (CFIndex)len, false);
     CFArrayRef all = url ? CTFontManagerCreateFontDescriptorsFromURL(url) : NULL;
     if (url) CFRelease(url);
     CTFontDescriptorRef found = NULL;
-    CFIndex n = all ? CFArrayGetCount(all) : 0;
-    for (CFIndex i = 0; i < n && !found; i++) {
-        CTFontDescriptorRef d = (CTFontDescriptorRef)CFArrayGetValueAtIndex(all, i);
-        bool take = want == NULL;
-        if (want) {
-            CFStringRef name = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute);
-            take = name && CFEqual(name, want);
-            if (name) CFRelease(name);
-        }
-        if (take) found = (CTFontDescriptorRef)CFRetain(d);
-    }
+    if (all && CFArrayGetCount(all) > 0) found = (CTFontDescriptorRef)CFRetain(CFArrayGetValueAtIndex(all, 0));
     if (all) CFRelease(all);
-    if (want) CFRelease(want);
     return found;
+}
+
+// SUP: "plain:name" falls back to the plain Apple fonts, not the wider UI ones, which is how gpui
+// lays out its code font (it loads that one from a file, which is far slower to shape with).
+static CTFontDescriptorRef with_plain_fallbacks(CTFontDescriptorRef desc) {
+    CTFontRef plain = CTFontCreateWithName(CFSTR("Menlo"), 13.0, NULL);
+    CFArrayRef languages = CFLocaleCopyPreferredLanguages();
+    CFArrayRef list = plain && languages ? CTFontCopyDefaultCascadeListForLanguages(plain, languages) : NULL;
+    CTFontDescriptorRef out = NULL;
+    if (list) {
+        const void *key = kCTFontCascadeListAttribute, *value = list;
+        CFDictionaryRef attrs = CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        out = CTFontDescriptorCreateCopyWithAttributes(desc, attrs);
+        CFRelease(attrs);
+        CFRelease(list);
+    }
+    if (languages) CFRelease(languages);
+    if (plain) CFRelease(plain);
+    if (!out) return desc;
+    CFRelease(desc);
+    return out;
 }
 
 bool ui_metal_register_face(UiMetal *m, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
@@ -1127,11 +1128,14 @@ bool ui_metal_register_face(UiMetal *m, uint32_t face, const uint8_t *spec, uint
     if (is_path) {
         desc = file_desc(spec, spec_len);
     } else {
+        bool plain = spec_len > 6 && memcmp(spec, "plain:", 6) == 0;
+        if (plain) { spec += 6; spec_len -= 6; }
         CFStringRef name = CFStringCreateWithBytes(NULL, spec, (CFIndex)spec_len, kCFStringEncodingUTF8, false);
         if (name) {
             desc = family_desc(name, (uint8_t)(weight > 3 ? 3 : weight));
             CFRelease(name);
         }
+        if (desc && plain) desc = with_plain_fallbacks(desc);
     }
     replace_face(m, (uint8_t)face, desc);
     return desc != NULL;

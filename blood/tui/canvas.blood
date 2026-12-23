@@ -160,6 +160,19 @@ priv fn push_scalar(mut out: std.bytes.Bytes, u: u32) {
     }
 }
 
+priv fn Canvas.clustered_change(c: Canvas, row: u64) -> bool {
+    let changed: bool = false
+    let clustered: bool = false
+    for x in 0..c.w {
+        let cell: Cell = c.cells[row + x]
+        let was: Cell = c.shown[row + x]
+        if cell != was { changed = true }
+        // What it showed counts too: the terminal may have shifted the rest of that row.
+        if cell.ch & POOLED != 0 || was.ch & POOLED != 0 { clustered = true }
+    }
+    changed && clustered
+}
+
 /// Appends what turns the terminal's screen into `cells`, inside one synchronized update.
 /// Appends nothing when nothing changed.
 pub fn Canvas.encode(mut c: Canvas, mut out: std.bytes.Bytes, profile: Profile) {
@@ -177,10 +190,20 @@ pub fn Canvas.encode(mut c: Canvas, mut out: std.bytes.Bytes, profile: Profile) 
         let row: u64 = y * c.w
         // The column the terminal's cursor is known to be at; `c.w` when unknown.
         let cursor: u64 = c.w
+        // Terminals disagree on the width of multi-scalar clusters such as "⚠️", so a changed
+        // row that holds or held one is erased and written through in one run, as a full redraw would.
+        let through: bool = c.clustered_change(row)
+        if through {
+            out.push_str("\u{1b}[0m\u{1b}[")
+            out.push_u64(y + 1)
+            out.push_str(";1H\u{1b}[2K")
+            pen_known = false
+            cursor = 0
+        }
         for x in 0..c.w {
             let i: u64 = row + x
             let cell: Cell = c.cells[i]
-            if cell == c.shown[i] { continue }
+            if !through && cell == c.shown[i] { continue }
             c.shown[i] = cell
             // A changed second half is drawn by its first.
             let lead: u64 = if cell.ch == CONT && x > 0 { x - 1 } else { x }
@@ -203,8 +226,7 @@ pub fn Canvas.encode(mut c: Canvas, mut out: std.bytes.Bytes, profile: Profile) 
             if wide { c.shown[row + lead + 1] = c.cells[row + lead + 1] }
             if l.ch & POOLED != 0 {
                 out.push_str(c.pool[(l.ch & ~POOLED).to_u64()])
-                // Terminals disagree about long clusters, so reposition after one.
-                cursor = c.w
+                cursor = if through { lead + if wide { 2 } else { 1 } } else { c.w }
             } else {
                 push_scalar(mut out, l.ch)
                 cursor = lead + if wide { 2 } else { 1 }

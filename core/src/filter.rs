@@ -32,29 +32,26 @@ fn eq_ignore_case(a: &str, b_lower: &str) -> bool {
     }
 }
 
-/// Zero-allocation case-insensitive substring check (ASCII fast path, Unicode fallback).
+/// Case-insensitive substring check against an already lowercased needle.
 #[inline]
 fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
-    if needle_lower.is_empty() {
+    let nb = needle_lower.as_bytes();
+    let Some(&first) = nb.first() else {
         return true;
+    };
+    // Only `İ` and the Kelvin sign lowercase from non-ASCII to ASCII; without them, comparing
+    // bytes finds exactly what lowercasing the haystack would, and allocates nothing.
+    if !needle_lower.is_ascii()
+        || (!haystack.is_ascii() && haystack.contains(['\u{130}', '\u{212a}']))
+    {
+        return haystack.to_lowercase().contains(needle_lower);
     }
-    if haystack.is_ascii() && needle_lower.is_ascii() {
-        let hb = haystack.as_bytes();
-        let nb = needle_lower.as_bytes();
-        if nb.len() > hb.len() {
-            return false;
-        }
-        let first = nb[0];
-        let limit = hb.len() - nb.len();
-        for i in 0..=limit {
-            if hb[i].to_ascii_lowercase() == first && hb[i..i + nb.len()].eq_ignore_ascii_case(nb) {
-                return true;
-            }
-        }
-        false
-    } else {
-        haystack.to_lowercase().contains(needle_lower)
-    }
+    let hb = haystack.as_bytes();
+    let Some(starts) = hb.len().checked_sub(nb.len()) else {
+        return false;
+    };
+    memchr::memchr2_iter(first, first.to_ascii_uppercase(), &hb[..=starts])
+        .any(|i| hb[i..i + nb.len()].eq_ignore_ascii_case(nb))
 }
 
 fn pr_number_matches(number: i64, needle_lower: &str) -> bool {
@@ -334,14 +331,13 @@ impl FilterState {
 
 pub fn build_repo_list(prs: &[PR]) -> Vec<String> {
     let mut seen = HashSet::new();
-    let mut repos = Vec::new();
-    for pr in prs {
-        if !pr.repository.name.is_empty() && seen.insert(pr.repository.name.clone()) {
-            repos.push(pr.repository.name.clone());
-        }
-    }
-    repos.sort();
-    repos
+    let mut repos: Vec<&str> = prs
+        .iter()
+        .map(|pr| pr.repository.name.as_str())
+        .filter(|name| !name.is_empty() && seen.insert(*name))
+        .collect();
+    repos.sort_unstable();
+    repos.into_iter().map(str::to_string).collect()
 }
 
 #[cfg(test)]
@@ -401,6 +397,28 @@ mod tests {
 
     fn nums(prs: &[PR]) -> Vec<i64> {
         prs.iter().map(|p| p.number).collect()
+    }
+
+    #[test]
+    fn substring_search_matches_lowercasing() {
+        let hay = [
+            "",
+            "a",
+            "Fix Cache",
+            "Café FIX",
+            "İstanbul",
+            "\u{212a}elvin",
+            "🚀 Ship IT",
+        ];
+        let needles = [
+            "", "a", "fix", "cache", "é", "fé f", "i", "k", "it", "ship it", "zz",
+        ];
+        for h in hay {
+            for n in needles {
+                let want = h.to_lowercase().contains(n);
+                assert_eq!(contains_ignore_case(h, n), want, "{h:?} {n:?}");
+            }
+        }
     }
 
     #[test]

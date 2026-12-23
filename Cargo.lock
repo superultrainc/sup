@@ -5102,6 +5102,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "flate2",
+ "memchr",
  "regex-lite",
  "serde",
  "serde_json",

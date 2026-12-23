@@ -112,22 +112,34 @@ impl SortState {
     }
 }
 
-/// Case-insensitive A→Z with blanks last (zero-allocation ASCII fast path).
+/// Case-insensitive A→Z with blanks last, without allocating.
 pub fn cmp_text(a: &str, b: &str) -> Ordering {
     match (a.is_empty(), b.is_empty()) {
-        (true, false) => Ordering::Greater,
-        (false, true) => Ordering::Less,
-        _ if a.is_ascii() && b.is_ascii() => {
-            for (ab, bb) in a.bytes().zip(b.bytes()) {
-                let c = ab.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
-                if c != Ordering::Equal {
-                    return c;
-                }
-            }
-            a.len().cmp(&b.len())
-        }
-        _ => a.to_lowercase().cmp(&b.to_lowercase()),
+        (true, false) => return Ordering::Greater,
+        (false, true) => return Ordering::Less,
+        _ => {}
     }
+    for (i, (&x, &y)) in a.as_bytes().iter().zip(b.as_bytes()).enumerate() {
+        if !x.is_ascii() || !y.is_ascii() {
+            // Everything before `i` is ASCII, so `i` starts a char in both.
+            return cmp_unicode(a, b, i);
+        }
+        let c = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
+        if c != Ordering::Equal {
+            return c;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+fn cmp_unicode(a: &str, b: &str, from: usize) -> Ordering {
+    // `Σ` lowercases differently at the end of a word, which only `str::to_lowercase` knows.
+    if a.contains('Σ') || b.contains('Σ') {
+        return a.to_lowercase().cmp(&b.to_lowercase());
+    }
+    // UTF-8 byte order is code point order.
+    let lower = |s| str::chars(s).flat_map(char::to_lowercase);
+    lower(&a[from..]).cmp(lower(&b[from..]))
 }
 
 fn cmp_time_desc(a: &PR, b: &PR) -> Ordering {
@@ -135,28 +147,41 @@ fn cmp_time_desc(a: &PR, b: &PR) -> Ordering {
 }
 
 pub fn sort_prs(prs: &mut [PR], state: SortState) {
-    prs.sort_by(|a, b| {
-        if state.by == SortColumn::RecentlyUpdated && a.is_draft != b.is_draft {
-            return a.is_draft.cmp(&b.is_draft);
+    // A PR is a few hundred bytes: order indices, then move each row once.
+    let mut order: Vec<u32> = (0..prs.len() as u32).collect();
+    order.sort_by(|&a, &b| compare_rows(&prs[a as usize], &prs[b as usize], state));
+    for i in 0..order.len() {
+        // Rows before `i` are placed; follow the swaps to where this one went.
+        let mut from = order[i] as usize;
+        while from < i {
+            from = order[from] as usize;
         }
-        let mut r = state.by.compare(a, b);
-        if state.reverse {
-            r = r.reverse();
-        }
-        if r != Ordering::Equal {
-            return r;
-        }
-        let t = cmp_time_desc(a, b);
-        if t != Ordering::Equal {
-            return t;
-        }
-        a.repository
-            .owner
-            .login
-            .cmp(&b.repository.owner.login)
-            .then_with(|| a.repository.name.cmp(&b.repository.name))
-            .then_with(|| a.number.cmp(&b.number))
-    });
+        prs.swap(i, from);
+        order[i] = from as u32;
+    }
+}
+
+fn compare_rows(a: &PR, b: &PR, state: SortState) -> Ordering {
+    if state.by == SortColumn::RecentlyUpdated && a.is_draft != b.is_draft {
+        return a.is_draft.cmp(&b.is_draft);
+    }
+    let mut r = state.by.compare(a, b);
+    if state.reverse {
+        r = r.reverse();
+    }
+    if r != Ordering::Equal {
+        return r;
+    }
+    let t = cmp_time_desc(a, b);
+    if t != Ordering::Equal {
+        return t;
+    }
+    a.repository
+        .owner
+        .login
+        .cmp(&b.repository.owner.login)
+        .then_with(|| a.repository.name.cmp(&b.repository.name))
+        .then_with(|| a.number.cmp(&b.number))
 }
 
 #[cfg(test)]
@@ -233,6 +258,24 @@ mod tests {
             );
             let got: Vec<i64> = prs.iter().map(|p| p.number).collect();
             assert_eq!(got, want, "sort by {:?} (rev {})", col, rev);
+        }
+    }
+
+    #[test]
+    fn cmp_text_matches_lowercasing_both() {
+        let words = [
+            "", "a", "A", "ab", "aB", "é", "É", "éa", "Éb", "az", "a€", "İ", "i", "i̇x", "K", "k",
+            "ΟΔΟΣ", "οδος", "οδοσ", "Σ", "σa", "ß", "ẞ", "🚀", "A🚀", "a🚀b",
+        ];
+        for a in words {
+            for b in words {
+                let want = match (a.is_empty(), b.is_empty()) {
+                    (true, false) => Ordering::Greater,
+                    (false, true) => Ordering::Less,
+                    _ => a.to_lowercase().cmp(&b.to_lowercase()),
+                };
+                assert_eq!(cmp_text(a, b), want, "{a:?} {b:?}");
+            }
         }
     }
 

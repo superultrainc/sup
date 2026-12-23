@@ -1,0 +1,68 @@
+/// Embedded demo dataset (`testdata/demo.json` + `testdata/images/*.png`) for offline testing and screenshots.
+namespace sup.demo
+
+pub struct DemoEntry {
+    pub pr: sup.model.PR = sup.model.PR {}
+    pub detail: sup.model.PrDetail = sup.model.PrDetail {}
+    pub patch: str = ""
+}
+
+pub struct DemoData {
+    pub now: str = ""
+    pub prs: Vec<DemoEntry> = []
+}
+
+/// The demo JSON text, inflated from the binary.
+pub fn demo_json() -> Vec<u8> {
+    std.compress.deflate.inflate_raw(DEMO_JSON_DEFLATE, DEMO_JSON_LEN) catch {
+        _ => {
+            assert false
+            []
+        },
+    }
+}
+
+priv fn entry(mut p: std.json.Pull) -> DemoEntry fails { std.json.Bad } {
+    let v = DemoEntry {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"pr" {
+            v.pr = sup.wire.pr(mut p)?
+        } else if k == b"detail" {
+            v.detail = sup.wire.pr_detail(mut p)?
+        } else if k == b"patch" {
+            v.patch = sup.wire.str_value(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+pub fn decode_demo(data: [u8]) -> DemoData fails { std.json.Bad } {
+    let p = std.json.Pull.new(data)
+    let v = DemoData {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"now" {
+            v.now = sup.wire.str_value(mut p)?
+        } else if k == b"prs" {
+            p.enter_array()?
+            while p.next_elem_kind()?.is_some() { v.prs.push(entry(mut p)?) }
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+/// Decodes the whole dataset: inflate plus parse, so call it once and keep the result.
+pub fn load_demo() -> DemoData {
+    let json = demo_json()
+    decode_demo(json) catch {
+        std.json.Bad { .. } => {
+            assert false
+            DemoData {}
+        },
+    }
+}

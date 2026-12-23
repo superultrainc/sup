@@ -1,0 +1,506 @@
+/// GitHub data, shaped like the GraphQL replies and the cache files both apps share in ~/.cache/sup.
+/// Strings up to 23 bytes are inline, so most logins, states and names never allocate.
+namespace sup.model
+
+@derive(Eq)
+pub struct Actor {
+    pub login: str = ""
+}
+
+@derive(Eq)
+pub struct Owner {
+    pub login: str = ""
+}
+
+@derive(Eq)
+pub struct Repository {
+    pub name: str = ""
+    pub owner: Owner = Owner {}
+}
+
+@derive(Eq)
+pub struct RequestedReviewer {
+    pub login: str = ""
+    pub name: str = ""
+    pub slug: str = ""
+}
+
+@derive(Eq)
+pub struct ReviewRequest {
+    pub requested_reviewer: Option<RequestedReviewer> = .None
+}
+
+/// User login, else team name.
+pub fn ReviewRequest.name(r: ReviewRequest) -> view str {
+    if r.requested_reviewer is .Some(u) {
+        if !u.login.is_empty() { u.login } else { u.name }
+    } else {
+        ""
+    }
+}
+
+@derive(Eq)
+pub struct ReviewRequests {
+    pub total_count: i64 = 0
+    pub nodes: Vec<ReviewRequest> = []
+}
+
+@derive(Eq)
+pub struct RowReview {
+    pub author: Option<Actor> = .None
+    pub state: str = ""
+}
+
+@derive(Eq)
+pub struct Nodes<T> {
+    pub nodes: Vec<T> = []
+}
+
+/// One list row.
+@derive(Eq)
+pub struct PR {
+    pub number: i64 = 0
+    pub title: str = ""
+    pub head_ref_name: str = ""
+    pub head_ref_oid: str = ""
+    pub updated_at: Option<std.time.Timestamp> = .None
+    /// Discovered but its stats and review state haven't loaded yet.
+    pub partial: bool = false
+    pub is_draft: bool = false
+    pub additions: i64 = 0
+    pub deletions: i64 = 0
+    pub author: Option<Actor> = .None
+    pub repository: Repository = Repository {}
+    pub review_decision: Option<str> = .None
+    pub is_in_merge_queue: bool = false
+    /// Raw JSON of the reply's object; only its presence is read.
+    pub auto_merge_request: Option<str> = .None
+    pub review_requests: ReviewRequests = ReviewRequests {}
+    pub reviews: Nodes<RowReview> = Nodes {}
+}
+
+/// "owner/repo#number".
+pub fn PR.key(pr: PR) -> str {
+    "${pr.repository.owner.login}/${pr.repository.name}#${pr.number}"
+}
+
+/// "owner/repo".
+pub fn PR.slug(pr: PR) -> str {
+    "${pr.repository.owner.login}/${pr.repository.name}"
+}
+
+pub fn PR.url(pr: PR) -> str {
+    "https://github.com/${pr.repository.owner.login}/${pr.repository.name}/pull/${pr.number}"
+}
+
+pub fn PR.author_login(pr: PR) -> view str {
+    if pr.author is .Some(a) { a.login } else { "" }
+}
+
+pub fn PR.decision(pr: PR) -> view str {
+    if pr.review_decision is .Some(d) { d } else { "" }
+}
+
+pub fn PR.same(pr: PR, o: PR) -> bool {
+    pr.number == o.number && pr.repository.name == o.repository.name && pr.repository.owner.login == o.repository.owner.login
+}
+
+/// List status kinds; order matches Go's `badgeLabels` / `statusKind`.
+@derive(Copy, Eq)
+pub enum StatusKind {
+    Draft
+    Approved
+    Denied
+    Commented
+    Review
+    Open
+    Pending
+    Merging
+}
+
+pub fn StatusKind.label(k: StatusKind) -> str {
+    match k {
+        .Draft => "Draft",
+        .Approved => "Approved",
+        .Denied => "Denied",
+        .Commented => "Commented",
+        .Review => "Review",
+        .Open => "Open",
+        .Pending => "Loading",
+        .Merging => "Merging",
+    }
+}
+
+/// Rank puts PRs closest to merging first (matches Go's `statusRank`).
+pub fn StatusKind.sort_rank(k: StatusKind) -> u64 {
+    match k {
+        .Merging => 0,
+        .Approved => 1,
+        .Review => 2,
+        .Commented => 3,
+        .Denied => 4,
+        .Open => 5,
+        .Draft => 6,
+        .Pending => 7,
+    }
+}
+
+priv fn first_review_commented(pr: PR) -> bool {
+    pr.reviews.nodes.len() > 0 && pr.reviews.nodes[0].state == "COMMENTED"
+}
+
+pub fn status_kind(pr: PR) -> StatusKind {
+    if pr.partial { return .Pending }
+    if pr.is_in_merge_queue || pr.auto_merge_request.is_some() { return .Merging }
+    if pr.is_draft { return .Draft }
+    let d: view str = pr.decision()
+    if d == "APPROVED" { return .Approved }
+    if d == "CHANGES_REQUESTED" { return .Denied }
+    if d == "REVIEW_REQUIRED" {
+        return if first_review_commented(pr) { .Commented } else { .Review }
+    }
+    if pr.review_requests.nodes.is_empty() { .Open } else { .Review }
+}
+
+pub fn status_label_for_filter(pr: PR) -> str {
+    if pr.is_draft { return "draft" }
+    let d: view str = pr.decision()
+    if d == "APPROVED" { return "approved" }
+    if d == "CHANGES_REQUESTED" { return "denied" }
+    if d == "REVIEW_REQUIRED" {
+        return if first_review_commented(pr) { "commented" } else { "review" }
+    }
+    if pr.review_requests.nodes.is_empty() { "open" } else { "review" }
+}
+
+pub fn get_reviewer(pr: PR) -> view str {
+    if pr.review_requests.nodes.len() > 0 {
+        let name: view str = pr.review_requests.nodes[0].name()
+        if !name.is_empty() { return name }
+    }
+    if pr.reviews.nodes.len() > 0 && pr.reviews.nodes[0].author is .Some(a) && !a.login.is_empty() {
+        return a.login
+    }
+    ""
+}
+
+priv fn push_name(mut out: str, name: str) {
+    if name.is_empty() { return }
+    if !out.is_empty() { out.push(" ") }
+    out.push(name)
+}
+
+pub fn get_requested_reviewer_names(pr: PR) -> str {
+    let out: str = ""
+    for rr in pr.review_requests.nodes {
+        push_name(mut out, rr.name())
+    }
+    out
+}
+
+pub fn get_all_reviewer_names(pr: PR) -> str {
+    let out = get_requested_reviewer_names(pr)
+    for r in pr.reviews.nodes {
+        if r.author is .Some(a) {
+            push_name(mut out, a.login)
+        }
+    }
+    out
+}
+
+@derive(Eq)
+pub struct Comment {
+    pub author: Option<Actor> = .None
+    pub body: str = ""
+    pub body_html: str = ""
+    pub created_at: Option<std.time.Timestamp> = .None
+    pub diff_hunk: str = ""
+}
+
+@derive(Eq)
+pub struct Review {
+    pub author: Option<Actor> = .None
+    pub state: str = ""
+    pub body: str = ""
+    pub body_html: str = ""
+    pub submitted_at: Option<std.time.Timestamp> = .None
+}
+
+@derive(Eq)
+pub struct ReviewThread {
+    pub path: str = ""
+    pub line: Option<i64> = .None
+    pub start_line: Option<i64> = .None
+    pub original_line: Option<i64> = .None
+    pub diff_side: str = ""
+    pub is_resolved: bool = false
+    pub is_outdated: bool = false
+    pub comments: Nodes<Comment> = Nodes {}
+}
+
+@derive(Eq)
+pub struct WorkflowName {
+    pub name: str = ""
+}
+
+@derive(Eq)
+pub struct WorkflowRun {
+    /// REST run id.
+    pub database_id: i64 = 0
+    pub workflow: WorkflowName = WorkflowName {}
+}
+
+@derive(Eq)
+pub struct CheckSuite {
+    pub conclusion: Option<str> = .None
+    pub workflow_run: Option<WorkflowRun> = .None
+}
+
+@derive(Eq)
+pub struct CheckContext {
+    pub typename: str = ""
+    pub name: str = ""
+    pub conclusion: Option<str> = .None
+    pub status: Option<str> = .None
+    pub context: str = ""
+    pub state: str = ""
+    pub check_suite: Option<CheckSuite> = .None
+}
+
+/// "Workflow / job" for Actions runs, like GitHub's checks list.
+pub fn CheckContext.display_name(c: CheckContext) -> str {
+    if c.typename == "StatusContext" { return c.context.clone() }
+    if c.check_suite is .Some(s) && s.workflow_run is .Some(r) && !r.workflow.name.is_empty() {
+        return "${r.workflow.name} / ${c.name}"
+    }
+    c.name.clone()
+}
+
+pub fn CheckContext.result(c: CheckContext) -> str {
+    if c.typename == "StatusContext" { return c.state.clone() }
+    if c.conclusion is .Some(v) && !v.is_empty() { return v.clone() }
+    if c.status is .Some(s) { return s.clone() }
+    ""
+}
+
+@derive(Eq)
+pub struct CommitAuthor {
+    pub name: str = ""
+    pub user: Option<Actor> = .None
+}
+
+@derive(Eq)
+pub struct RollupState {
+    pub state: str = ""
+}
+
+@derive(Eq)
+pub struct CommitInfo {
+    pub abbreviated_oid: str = ""
+    pub message_headline: str = ""
+    pub committed_date: Option<std.time.Timestamp> = .None
+    pub author: CommitAuthor = CommitAuthor {}
+    pub status_check_rollup: Option<RollupState> = .None
+}
+
+@derive(Eq)
+pub struct PrCommit {
+    pub commit: CommitInfo = CommitInfo {}
+}
+
+pub fn PrCommit.author_name(c: PrCommit) -> view str {
+    if c.commit.author.user is .Some(u) && !u.login.is_empty() {
+        u.login
+    } else {
+        c.commit.author.name
+    }
+}
+
+@derive(Eq)
+pub struct Label {
+    pub name: str = ""
+    pub color: str = ""
+}
+
+@derive(Eq)
+pub struct PrFile {
+    pub path: str = ""
+    pub additions: i64 = 0
+    pub deletions: i64 = 0
+}
+
+@derive(Eq)
+pub struct Rollup {
+    pub state: str = ""
+    pub contexts: Nodes<CheckContext> = Nodes {}
+}
+
+@derive(Eq)
+pub struct HeadCommitInfo {
+    /// Runs held for approval have no check runs yet, so only their suites report them.
+    pub check_suites: Nodes<CheckSuite> = Nodes {}
+    pub status_check_rollup: Option<Rollup> = .None
+}
+
+@derive(Eq)
+pub struct HeadCommit {
+    pub commit: HeadCommitInfo = HeadCommitInfo {}
+}
+
+@derive(Eq)
+pub struct HeadCommits {
+    pub total_count: i64 = 0
+    pub nodes: Vec<HeadCommit> = []
+}
+
+@derive(Eq)
+pub struct RepoMergeSettings {
+    pub viewer_permission: str = ""
+    pub merge_commit_allowed: bool = false
+    pub squash_merge_allowed: bool = false
+    pub rebase_merge_allowed: bool = false
+    pub viewer_default_merge_method: str = ""
+}
+
+@derive(Eq)
+pub struct RuleParams {
+    pub allowed_merge_methods: Vec<str> = []
+}
+
+@derive(Eq)
+pub struct Rule {
+    /// JSON "type".
+    pub kind: str = ""
+    pub parameters: Option<RuleParams> = .None
+}
+
+@derive(Eq, Copy)
+pub struct ProtectionRule {
+    pub requires_linear_history: bool = false
+}
+
+@derive(Eq)
+pub struct BaseRef {
+    pub rules: Nodes<Rule> = Nodes {}
+    pub branch_protection_rule: Option<ProtectionRule> = .None
+}
+
+@derive(Eq)
+pub struct AutoMerge {
+    pub merge_method: str = ""
+}
+
+/// Everything the PR view shows.
+@derive(Eq)
+pub struct PrDetail {
+    pub title: str = ""
+    pub body: str = ""
+    pub body_html: str = ""
+    pub url: str = ""
+    pub state: str = ""
+    pub is_draft: bool = false
+    pub created_at: Option<std.time.Timestamp> = .None
+    pub author: Option<Actor> = .None
+    pub base_ref_name: str = ""
+    pub head_ref_name: str = ""
+    pub additions: i64 = 0
+    pub deletions: i64 = 0
+    pub changed_files: i64 = 0
+    pub review_decision: Option<str> = .None
+    pub mergeable: str = ""
+    pub head_ref_oid: str = ""
+    pub id: str = ""
+    /// JSON "isCrossRepository".
+    pub is_cross_repo: bool = false
+    pub updated_at: Option<std.time.Timestamp> = .None
+    pub merge_state_status: str = ""
+    pub viewer_can_merge_as_admin: bool = false
+    pub auto_merge_request: Option<AutoMerge> = .None
+    pub repository: RepoMergeSettings = RepoMergeSettings {}
+    pub base_ref: Option<BaseRef> = .None
+    pub labels: Nodes<Label> = Nodes {}
+    pub assignees: Nodes<Actor> = Nodes {}
+    pub all_commits: Nodes<PrCommit> = Nodes {}
+    pub review_requests: Nodes<ReviewRequest> = Nodes {}
+    pub files: Nodes<PrFile> = Nodes {}
+    pub commits: HeadCommits = HeadCommits {}
+    pub comments: Nodes<Comment> = Nodes {}
+    pub reviews: Nodes<Review> = Nodes {}
+    pub review_threads: Nodes<ReviewThread> = Nodes {}
+}
+
+/// The number of check runs and status contexts on the head commit. A view of
+/// an empty list cannot be returned, so checks are read by index.
+pub fn PrDetail.checks_len(d: PrDetail) -> u64 {
+    let n: u64 = d.commits.nodes.len()
+    if n > 0 && d.commits.nodes[n - 1].commit.status_check_rollup is .Some(r) {
+        r.contexts.nodes.len()
+    } else {
+        0
+    }
+}
+
+/// Check `i` of the head commit; traps past `checks_len`.
+pub fn PrDetail.check(d: PrDetail, i: u64) -> view CheckContext from { d } {
+    let n: u64 = d.commits.nodes.len()
+    match d.commits.nodes[n - 1].commit.status_check_rollup {
+        .Some(r) => r.contexts.nodes[i],
+        .None => {
+            assert false
+            d.commits.nodes[n - 1].commit.status_check_rollup.unwrap_or(Rollup {}).contexts.nodes[i]
+        },
+    }
+}
+
+/// Actions run ids on the head commit that the viewer can approve to run.
+pub fn PrDetail.runs_awaiting_approval(d: PrDetail) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let p: view str = d.repository.viewer_permission
+    let can_approve = p == "WRITE" || p == "MAINTAIN" || p == "ADMIN"
+    if d.state != "OPEN" || !can_approve { return out }
+    let n: u64 = d.commits.nodes.len()
+    if n == 0 { return out }
+    for s in d.commits.nodes[n - 1].commit.check_suites.nodes {
+        if s.conclusion is .Some(c) && c == "ACTION_REQUIRED" && s.workflow_run is .Some(r) && r.database_id > 0 {
+            out.push(r.database_id)
+        }
+    }
+    out
+}
+
+/// Shows just-approved runs as queued checks until the next fetch brings their real jobs.
+pub fn PrDetail.queue_approved_runs(mut d: PrDetail) {
+    let n: u64 = d.commits.nodes.len()
+    if n == 0 { return }
+    let added: Vec<CheckContext> = []
+    for s in mut d.commits.nodes[n - 1].commit.check_suites.nodes {
+        if s.conclusion is .Some(c) && c == "ACTION_REQUIRED" && s.workflow_run is .Some(run) {
+            added.push(CheckContext {
+                typename: "CheckRun",
+                name: run.workflow.name.clone(),
+                status: .Some("QUEUED"),
+            })
+            s.conclusion = .None
+        }
+    }
+    let taken: Option<Rollup> = std.mem.replace(mut d.commits.nodes[n - 1].commit.status_check_rollup, .None)
+    let roll: Rollup = match move taken {
+        .Some(r) => r,
+        .None => Rollup {},
+    }
+    for c in move added { roll.contexts.nodes.push(move c) }
+    d.commits.nodes[n - 1].commit.status_check_rollup = .Some(move roll)
+}
+
+pub fn PrDetail.rollup_state(d: PrDetail) -> str {
+    let n: u64 = d.commits.nodes.len()
+    if n > 0 && d.commits.nodes[n - 1].commit.status_check_rollup is .Some(r) {
+        r.state.clone()
+    } else {
+        ""
+    }
+}
+
+pub fn login(a: Option<Actor>) -> view str {
+    if a is .Some(x) { x.login } else { "ghost" }
+}

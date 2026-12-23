@@ -1,0 +1,4 @@
+.blood/
+*.o
+*.exe
+target/

@@ -1,0 +1,836 @@
+/// JSON to model, one pass over the bytes. `null` reads as the default, unknown
+/// keys are skipped, and a wrong type fails, like the serde derives it replaces.
+namespace sup.wire
+
+priv fn is_null(mut p: std.json.Pull) -> bool fails { std.json.Bad } {
+    if p.peek_kind()? is .Null {
+        p.read_null()?
+        true
+    } else {
+        false
+    }
+}
+
+pub fn str_value(mut p: std.json.Pull) -> str fails { std.json.Bad } {
+    if is_null(mut p)? { "" } else { p.read_str()? }
+}
+
+priv fn i64_value(mut p: std.json.Pull) -> i64 fails { std.json.Bad } {
+    if is_null(mut p)? { 0 } else { p.read_i64()? }
+}
+
+priv fn bool_value(mut p: std.json.Pull) -> bool fails { std.json.Bad } {
+    if is_null(mut p)? { false } else { p.read_bool()? }
+}
+
+priv fn opt_str(mut p: std.json.Pull) -> Option<str> fails { std.json.Bad } {
+    if is_null(mut p)? { .None } else { .Some(p.read_str()?) }
+}
+
+priv fn opt_i64(mut p: std.json.Pull) -> Option<i64> fails { std.json.Bad } {
+    if is_null(mut p)? { .None } else { .Some(p.read_i64()?) }
+}
+
+priv fn time_value(mut p: std.json.Pull) -> Option<std.time.Timestamp> fails { std.json.Bad } {
+    if is_null(mut p)? { return .None }
+    let at = p.offset()
+    let s = p.read_str()?
+    try {
+        .Some(std.time.parse_rfc3339(s)?)
+    } catch {
+        std.Malformed { .. } => fail std.json.Bad { at, field: .None, expected: "an RFC 3339 time", found: .Other },
+    }
+}
+
+/// Positions at an object's first key; false for `null`.
+pub fn open_object(mut p: std.json.Pull) -> bool fails { std.json.Bad } {
+    if is_null(mut p)? { return false }
+    p.enter_object()?
+    true
+}
+
+pub fn open_array(mut p: std.json.Pull) -> bool fails { std.json.Bad } {
+    if is_null(mut p)? { return false }
+    p.enter_array()?
+    true
+}
+
+pub fn strs(mut p: std.json.Pull) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    if !open_array(mut p)? { return out }
+    while p.next_elem_kind()?.is_some() {
+        out.push(p.read_str()?)
+    }
+    out
+}
+
+pub fn actor(mut p: std.json.Pull) -> sup.model.Actor fails { std.json.Bad } {
+    let v = sup.model.Actor {}
+    if !open_object(mut p)? { return v }
+    while p.next_field_key()? is .Some(k) {
+        if k == b"login" { v.login = str_value(mut p)? } else { p.skip_value()? }
+    }
+    v
+}
+
+priv fn opt_actor(mut p: std.json.Pull) -> Option<sup.model.Actor> fails { std.json.Bad } {
+    if p.peek_kind()? is .Null {
+        p.read_null()?
+        .None
+    } else {
+        .Some(actor(mut p)?)
+    }
+}
+
+priv fn owner(mut p: std.json.Pull) -> sup.model.Owner fails { std.json.Bad } {
+    let v = sup.model.Owner {}
+    if !open_object(mut p)? { return v }
+    while p.next_field_key()? is .Some(k) {
+        if k == b"login" { v.login = str_value(mut p)? } else { p.skip_value()? }
+    }
+    v
+}
+
+priv fn repository(mut p: std.json.Pull) -> sup.model.Repository fails { std.json.Bad } {
+    let v = sup.model.Repository {}
+    if !open_object(mut p)? { return v }
+    while p.next_field_key()? is .Some(k) {
+        if k == b"name" {
+            v.name = str_value(mut p)?
+        } else if k == b"owner" {
+            v.owner = owner(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn requested_reviewer(mut p: std.json.Pull) -> Option<sup.model.RequestedReviewer> fails { std.json.Bad } {
+    if !open_object(mut p)? { return .None }
+    let v = sup.model.RequestedReviewer {}
+    while p.next_field_key()? is .Some(k) {
+        if k == b"login" {
+            v.login = str_value(mut p)?
+        } else if k == b"name" {
+            v.name = str_value(mut p)?
+        } else if k == b"slug" {
+            v.slug = str_value(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    .Some(move v)
+}
+
+pub fn review_request(mut p: std.json.Pull) -> sup.model.ReviewRequest fails { std.json.Bad } {
+    let v = sup.model.ReviewRequest {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"requestedReviewer" { v.requested_reviewer = requested_reviewer(mut p)? } else { p.skip_value()? }
+    }
+    v
+}
+
+priv fn review_request_list(mut p: std.json.Pull) -> Vec<sup.model.ReviewRequest> fails { std.json.Bad } {
+    let out: Vec<sup.model.ReviewRequest> = []
+    if !open_array(mut p)? { return out }
+    while p.next_elem_kind()?.is_some() {
+        out.push(review_request(mut p)?)
+    }
+    out
+}
+
+pub fn review_requests(mut p: std.json.Pull) -> sup.model.ReviewRequests fails { std.json.Bad } {
+    let v = sup.model.ReviewRequests {}
+    if !open_object(mut p)? { return v }
+    while p.next_field_key()? is .Some(k) {
+        if k == b"totalCount" {
+            v.total_count = i64_value(mut p)?
+        } else if k == b"nodes" {
+            v.nodes = review_request_list(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn row_review(mut p: std.json.Pull) -> sup.model.RowReview fails { std.json.Bad } {
+    let v = sup.model.RowReview {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"author" {
+            v.author = opt_actor(mut p)?
+        } else if k == b"state" {
+            v.state = str_value(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+/// Enters `{"nodes": [` and returns false when there is no list to read.
+priv fn open_nodes(mut p: std.json.Pull) -> bool fails { std.json.Bad } {
+    if !open_object(mut p)? { return false }
+    while p.next_field_key()? is .Some(k) {
+        if k == b"nodes" {
+            if open_array(mut p)? { return true }
+        } else {
+            p.skip_value()?
+        }
+    }
+    false
+}
+
+/// Consumes the keys after `nodes` up to the closing brace.
+priv fn close_nodes(mut p: std.json.Pull) fails { std.json.Bad } {
+    while p.next_field_key()?.is_some() {
+        p.skip_value()?
+    }
+}
+
+priv fn row_reviews(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.RowReview> fails { std.json.Bad } {
+    let v: Vec<sup.model.RowReview> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(row_review(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+pub fn pr(mut p: std.json.Pull) -> sup.model.PR fails { std.json.Bad } {
+    let v = sup.model.PR {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        match k.len() {
+            5 => {
+                if k == b"title" { v.title = str_value(mut p)? } else { p.skip_value()? }
+            },
+            6 => {
+                if k == b"number" {
+                    v.number = i64_value(mut p)?
+                } else if k == b"author" {
+                    v.author = opt_actor(mut p)?
+                } else {
+                    p.skip_value()?
+                }
+            },
+            7 => {
+                if k == b"isDraft" {
+                    v.is_draft = bool_value(mut p)?
+                } else if k == b"partial" {
+                    v.partial = bool_value(mut p)?
+                } else if k == b"reviews" {
+                    v.reviews = row_reviews(mut p)?
+                } else {
+                    p.skip_value()?
+                }
+            },
+            9 => {
+                if k == b"updatedAt" {
+                    v.updated_at = time_value(mut p)?
+                } else if k == b"additions" {
+                    v.additions = i64_value(mut p)?
+                } else if k == b"deletions" {
+                    v.deletions = i64_value(mut p)?
+                } else {
+                    p.skip_value()?
+                }
+            },
+            10 => {
+                if k == b"headRefOid" {
+                    v.head_ref_oid = str_value(mut p)?
+                } else if k == b"repository" {
+                    v.repository = repository(mut p)?
+                } else {
+                    p.skip_value()?
+                }
+            },
+            11 => {
+                if k == b"headRefName" { v.head_ref_name = str_value(mut p)? } else { p.skip_value()? }
+            },
+            _ => {
+                if k == b"reviewDecision" {
+                    v.review_decision = opt_str(mut p)?
+                } else if k == b"isInMergeQueue" {
+                    v.is_in_merge_queue = bool_value(mut p)?
+                } else if k == b"autoMergeRequest" {
+                    if !(p.peek_kind()? is .Null) {
+                        v.auto_merge_request = .Some(std.text.from_utf8_lossy(p.read_raw()?))
+                    } else {
+                        p.read_null()?
+                    }
+                } else if k == b"reviewRequests" {
+                    v.review_requests = review_requests(mut p)?
+                } else {
+                    p.skip_value()?
+                }
+            },
+        }
+    }
+    v
+}
+
+priv fn comment(mut p: std.json.Pull) -> sup.model.Comment fails { std.json.Bad } {
+    let v = sup.model.Comment {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"author" {
+            v.author = opt_actor(mut p)?
+        } else if k == b"body" {
+            v.body = str_value(mut p)?
+        } else if k == b"bodyHTML" {
+            v.body_html = str_value(mut p)?
+        } else if k == b"createdAt" {
+            v.created_at = time_value(mut p)?
+        } else if k == b"diffHunk" {
+            v.diff_hunk = str_value(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn comments(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.Comment> fails { std.json.Bad } {
+    let v: Vec<sup.model.Comment> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(comment(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+priv fn review(mut p: std.json.Pull) -> sup.model.Review fails { std.json.Bad } {
+    let v = sup.model.Review {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"author" {
+            v.author = opt_actor(mut p)?
+        } else if k == b"state" {
+            v.state = str_value(mut p)?
+        } else if k == b"body" {
+            v.body = str_value(mut p)?
+        } else if k == b"bodyHTML" {
+            v.body_html = str_value(mut p)?
+        } else if k == b"submittedAt" {
+            v.submitted_at = time_value(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn reviews(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.Review> fails { std.json.Bad } {
+    let v: Vec<sup.model.Review> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(review(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+priv fn review_thread(mut p: std.json.Pull) -> sup.model.ReviewThread fails { std.json.Bad } {
+    let v = sup.model.ReviewThread {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"path" {
+            v.path = str_value(mut p)?
+        } else if k == b"line" {
+            v.line = opt_i64(mut p)?
+        } else if k == b"startLine" {
+            v.start_line = opt_i64(mut p)?
+        } else if k == b"originalLine" {
+            v.original_line = opt_i64(mut p)?
+        } else if k == b"diffSide" {
+            v.diff_side = str_value(mut p)?
+        } else if k == b"isResolved" {
+            v.is_resolved = bool_value(mut p)?
+        } else if k == b"isOutdated" {
+            v.is_outdated = bool_value(mut p)?
+        } else if k == b"comments" {
+            v.comments = comments(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn review_threads(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.ReviewThread> fails { std.json.Bad } {
+    let v: Vec<sup.model.ReviewThread> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(review_thread(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+priv fn workflow_name(mut p: std.json.Pull) -> sup.model.WorkflowName fails { std.json.Bad } {
+    let v = sup.model.WorkflowName {}
+    if !open_object(mut p)? { return v }
+    while p.next_field_key()? is .Some(k) {
+        if k == b"name" { v.name = str_value(mut p)? } else { p.skip_value()? }
+    }
+    v
+}
+
+priv fn workflow_run(mut p: std.json.Pull) -> Option<sup.model.WorkflowRun> fails { std.json.Bad } {
+    if !open_object(mut p)? { return .None }
+    let v = sup.model.WorkflowRun {}
+    while p.next_field_key()? is .Some(k) {
+        if k == b"databaseId" {
+            v.database_id = i64_value(mut p)?
+        } else if k == b"workflow" {
+            v.workflow = workflow_name(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    .Some(move v)
+}
+
+priv fn check_suite_fields(mut p: std.json.Pull) -> sup.model.CheckSuite fails { std.json.Bad } {
+    let v = sup.model.CheckSuite {}
+    while p.next_field_key()? is .Some(k) {
+        if k == b"conclusion" {
+            v.conclusion = opt_str(mut p)?
+        } else if k == b"workflowRun" {
+            v.workflow_run = workflow_run(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn check_suite(mut p: std.json.Pull) -> Option<sup.model.CheckSuite> fails { std.json.Bad } {
+    if !open_object(mut p)? { return .None }
+    .Some(check_suite_fields(mut p)?)
+}
+
+priv fn check_suites(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.CheckSuite> fails { std.json.Bad } {
+    let v: Vec<sup.model.CheckSuite> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() {
+            p.enter_object()?
+            v.push(check_suite_fields(mut p)?)
+        }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+priv fn check_context(mut p: std.json.Pull) -> sup.model.CheckContext fails { std.json.Bad } {
+    let v = sup.model.CheckContext {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"__typename" {
+            v.typename = str_value(mut p)?
+        } else if k == b"name" {
+            v.name = str_value(mut p)?
+        } else if k == b"conclusion" {
+            v.conclusion = opt_str(mut p)?
+        } else if k == b"status" {
+            v.status = opt_str(mut p)?
+        } else if k == b"context" {
+            v.context = str_value(mut p)?
+        } else if k == b"state" {
+            v.state = str_value(mut p)?
+        } else if k == b"checkSuite" {
+            v.check_suite = check_suite(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn check_contexts(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.CheckContext> fails { std.json.Bad } {
+    let v: Vec<sup.model.CheckContext> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(check_context(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+priv fn rollup(mut p: std.json.Pull) -> Option<sup.model.Rollup> fails { std.json.Bad } {
+    if !open_object(mut p)? { return .None }
+    let v = sup.model.Rollup {}
+    while p.next_field_key()? is .Some(k) {
+        if k == b"state" {
+            v.state = str_value(mut p)?
+        } else if k == b"contexts" {
+            v.contexts = check_contexts(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    .Some(move v)
+}
+
+priv fn head_commit(mut p: std.json.Pull) -> sup.model.HeadCommit fails { std.json.Bad } {
+    let v = sup.model.HeadCommitInfo {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k != b"commit" {
+            p.skip_value()?
+        } else if open_object(mut p)? {
+            while p.next_field_key()? is .Some(c) {
+                if c == b"checkSuites" {
+                    v.check_suites = check_suites(mut p)?
+                } else if c == b"statusCheckRollup" {
+                    v.status_check_rollup = rollup(mut p)?
+                } else {
+                    p.skip_value()?
+                }
+            }
+        }
+    }
+    sup.model.HeadCommit { commit: move v }
+}
+
+priv fn head_commit_list(mut p: std.json.Pull) -> Vec<sup.model.HeadCommit> fails { std.json.Bad } {
+    let out: Vec<sup.model.HeadCommit> = []
+    if !open_array(mut p)? { return out }
+    while p.next_elem_kind()?.is_some() { out.push(head_commit(mut p)?) }
+    out
+}
+
+priv fn head_commits(mut p: std.json.Pull) -> sup.model.HeadCommits fails { std.json.Bad } {
+    let v = sup.model.HeadCommits {}
+    if !open_object(mut p)? { return v }
+    while p.next_field_key()? is .Some(k) {
+        if k == b"totalCount" {
+            v.total_count = i64_value(mut p)?
+        } else if k == b"nodes" {
+            v.nodes = head_commit_list(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn commit_author(mut p: std.json.Pull) -> sup.model.CommitAuthor fails { std.json.Bad } {
+    let v = sup.model.CommitAuthor {}
+    if !open_object(mut p)? { return v }
+    while p.next_field_key()? is .Some(k) {
+        if k == b"name" {
+            v.name = str_value(mut p)?
+        } else if k == b"user" {
+            v.user = opt_actor(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn rollup_state(mut p: std.json.Pull) -> Option<sup.model.RollupState> fails { std.json.Bad } {
+    if !open_object(mut p)? { return .None }
+    let v = sup.model.RollupState {}
+    while p.next_field_key()? is .Some(k) {
+        if k == b"state" { v.state = str_value(mut p)? } else { p.skip_value()? }
+    }
+    .Some(move v)
+}
+
+priv fn commit_info(mut p: std.json.Pull) -> sup.model.CommitInfo fails { std.json.Bad } {
+    let v = sup.model.CommitInfo {}
+    if !open_object(mut p)? { return v }
+    while p.next_field_key()? is .Some(k) {
+        if k == b"abbreviatedOid" {
+            v.abbreviated_oid = str_value(mut p)?
+        } else if k == b"messageHeadline" {
+            v.message_headline = str_value(mut p)?
+        } else if k == b"committedDate" {
+            v.committed_date = time_value(mut p)?
+        } else if k == b"author" {
+            v.author = commit_author(mut p)?
+        } else if k == b"statusCheckRollup" {
+            v.status_check_rollup = rollup_state(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn pr_commit(mut p: std.json.Pull) -> sup.model.PrCommit fails { std.json.Bad } {
+    let v = sup.model.PrCommit {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"commit" { v.commit = commit_info(mut p)? } else { p.skip_value()? }
+    }
+    v
+}
+
+priv fn pr_commits(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.PrCommit> fails { std.json.Bad } {
+    let v: Vec<sup.model.PrCommit> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(pr_commit(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+priv fn label(mut p: std.json.Pull) -> sup.model.Label fails { std.json.Bad } {
+    let v = sup.model.Label {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"name" {
+            v.name = str_value(mut p)?
+        } else if k == b"color" {
+            v.color = str_value(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn labels(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.Label> fails { std.json.Bad } {
+    let v: Vec<sup.model.Label> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(label(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+priv fn actors(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.Actor> fails { std.json.Bad } {
+    let v: Vec<sup.model.Actor> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(actor(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+priv fn detail_requests(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.ReviewRequest> fails { std.json.Bad } {
+    let v: Vec<sup.model.ReviewRequest> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(review_request(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+priv fn file(mut p: std.json.Pull) -> sup.model.PrFile fails { std.json.Bad } {
+    let v = sup.model.PrFile {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"path" {
+            v.path = str_value(mut p)?
+        } else if k == b"additions" {
+            v.additions = i64_value(mut p)?
+        } else if k == b"deletions" {
+            v.deletions = i64_value(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn files(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.PrFile> fails { std.json.Bad } {
+    let v: Vec<sup.model.PrFile> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(file(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+pub fn merge_settings(mut p: std.json.Pull) -> sup.model.RepoMergeSettings fails { std.json.Bad } {
+    let v = sup.model.RepoMergeSettings {}
+    if !open_object(mut p)? { return v }
+    while p.next_field_key()? is .Some(k) {
+        if k == b"viewerPermission" {
+            v.viewer_permission = str_value(mut p)?
+        } else if k == b"mergeCommitAllowed" {
+            v.merge_commit_allowed = bool_value(mut p)?
+        } else if k == b"squashMergeAllowed" {
+            v.squash_merge_allowed = bool_value(mut p)?
+        } else if k == b"rebaseMergeAllowed" {
+            v.rebase_merge_allowed = bool_value(mut p)?
+        } else if k == b"viewerDefaultMergeMethod" {
+            v.viewer_default_merge_method = str_value(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn rule_params(mut p: std.json.Pull) -> Option<sup.model.RuleParams> fails { std.json.Bad } {
+    if !open_object(mut p)? { return .None }
+    let v = sup.model.RuleParams {}
+    while p.next_field_key()? is .Some(k) {
+        if k == b"allowedMergeMethods" { v.allowed_merge_methods = strs(mut p)? } else { p.skip_value()? }
+    }
+    .Some(move v)
+}
+
+priv fn rule(mut p: std.json.Pull) -> sup.model.Rule fails { std.json.Bad } {
+    let v = sup.model.Rule {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"type" {
+            v.kind = str_value(mut p)?
+        } else if k == b"parameters" {
+            v.parameters = rule_params(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn rules(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.Rule> fails { std.json.Bad } {
+    let v: Vec<sup.model.Rule> = []
+    if open_nodes(mut p)? {
+        while p.next_elem_kind()?.is_some() { v.push(rule(mut p)?) }
+        close_nodes(mut p)?
+    }
+    sup.model.Nodes { nodes: move v }
+}
+
+priv fn protection(mut p: std.json.Pull) -> Option<sup.model.ProtectionRule> fails { std.json.Bad } {
+    if !open_object(mut p)? { return .None }
+    let v = sup.model.ProtectionRule {}
+    while p.next_field_key()? is .Some(k) {
+        if k == b"requiresLinearHistory" { v.requires_linear_history = bool_value(mut p)? } else { p.skip_value()? }
+    }
+    .Some(v)
+}
+
+pub fn base_ref(mut p: std.json.Pull) -> Option<sup.model.BaseRef> fails { std.json.Bad } {
+    if !open_object(mut p)? { return .None }
+    let v = sup.model.BaseRef {}
+    while p.next_field_key()? is .Some(k) {
+        if k == b"rules" {
+            v.rules = rules(mut p)?
+        } else if k == b"branchProtectionRule" {
+            v.branch_protection_rule = protection(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    .Some(move v)
+}
+
+priv fn auto_merge(mut p: std.json.Pull) -> Option<sup.model.AutoMerge> fails { std.json.Bad } {
+    if !open_object(mut p)? { return .None }
+    let v = sup.model.AutoMerge {}
+    while p.next_field_key()? is .Some(k) {
+        if k == b"mergeMethod" { v.merge_method = str_value(mut p)? } else { p.skip_value()? }
+    }
+    .Some(move v)
+}
+
+pub fn pr_detail(mut p: std.json.Pull) -> sup.model.PrDetail fails { std.json.Bad } {
+    let v = sup.model.PrDetail {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"title" {
+            v.title = str_value(mut p)?
+        } else if k == b"body" {
+            v.body = str_value(mut p)?
+        } else if k == b"bodyHTML" {
+            v.body_html = str_value(mut p)?
+        } else if k == b"url" {
+            v.url = str_value(mut p)?
+        } else if k == b"state" {
+            v.state = str_value(mut p)?
+        } else if k == b"baseRefName" {
+            v.base_ref_name = str_value(mut p)?
+        } else if k == b"headRefName" {
+            v.head_ref_name = str_value(mut p)?
+        } else if k == b"headRefOid" {
+            v.head_ref_oid = str_value(mut p)?
+        } else if k == b"id" {
+            v.id = str_value(mut p)?
+        } else if k == b"mergeable" {
+            v.mergeable = str_value(mut p)?
+        } else if k == b"mergeStateStatus" {
+            v.merge_state_status = str_value(mut p)?
+        } else if k == b"reviewDecision" {
+            v.review_decision = opt_str(mut p)?
+        } else if k == b"isDraft" {
+            v.is_draft = bool_value(mut p)?
+        } else if k == b"createdAt" {
+            v.created_at = time_value(mut p)?
+        } else if k == b"updatedAt" {
+            v.updated_at = time_value(mut p)?
+        } else if k == b"author" {
+            v.author = opt_actor(mut p)?
+        } else if k == b"additions" {
+            v.additions = i64_value(mut p)?
+        } else if k == b"deletions" {
+            v.deletions = i64_value(mut p)?
+        } else if k == b"changedFiles" {
+            v.changed_files = i64_value(mut p)?
+        } else if k == b"isCrossRepository" {
+            v.is_cross_repo = bool_value(mut p)?
+        } else if k == b"viewerCanMergeAsAdmin" {
+            v.viewer_can_merge_as_admin = bool_value(mut p)?
+        } else if k == b"autoMergeRequest" {
+            v.auto_merge_request = auto_merge(mut p)?
+        } else if k == b"repository" {
+            v.repository = merge_settings(mut p)?
+        } else if k == b"baseRef" {
+            v.base_ref = base_ref(mut p)?
+        } else if k == b"labels" {
+            v.labels = labels(mut p)?
+        } else if k == b"assignees" {
+            v.assignees = actors(mut p)?
+        } else if k == b"allCommits" {
+            v.all_commits = pr_commits(mut p)?
+        } else if k == b"reviewRequests" {
+            v.review_requests = detail_requests(mut p)?
+        } else if k == b"files" {
+            v.files = files(mut p)?
+        } else if k == b"commits" {
+            v.commits = head_commits(mut p)?
+        } else if k == b"comments" {
+            v.comments = comments(mut p)?
+        } else if k == b"reviews" {
+            v.reviews = reviews(mut p)?
+        } else if k == b"reviewThreads" {
+            v.review_threads = review_threads(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+    v
+}
+
+priv fn finish(p: std.json.Pull) fails { std.json.Bad } {
+    if !p.at_end() {
+        fail std.json.Bad { at: p.offset(), field: .None, expected: "end of input", found: .Other }
+    }
+}
+
+/// The cached PR list: a JSON array of rows.
+pub fn decode_prs(data: [u8]) -> Vec<sup.model.PR> fails { std.json.Bad } {
+    let p = std.json.Pull.new(data)
+    let out: Vec<sup.model.PR> = []
+    if open_array(mut p)? {
+        while p.next_elem_kind()?.is_some() { out.push(pr(mut p)?) }
+    }
+    finish(p)?
+    out
+}
+
+pub fn decode_pr_detail(data: [u8]) -> sup.model.PrDetail fails { std.json.Bad } {
+    let p = std.json.Pull.new(data)
+    let out = pr_detail(mut p)?
+    finish(p)?
+    out
+}

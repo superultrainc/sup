@@ -1,0 +1,16 @@
+namespace sup.demo
+
+test "demo json deserializes" {
+    let data = load_demo()
+    assert data.prs.len() == 65
+    assert data.prs[0].pr.number == 1428
+    assert !data.prs[0].patch.is_empty()
+    let waiting: Vec<i64> = []
+    for e in data.prs {
+        if !e.detail.runs_awaiting_approval().is_empty() { waiting.push(e.pr.number) }
+    }
+    assert waiting.len() == 1 && waiting[0] == 1403
+    assert demo_image_bytes("memory") is .Some(_)
+    assert demo_image_bytes("stats") is .Some(_)
+    assert demo_image_bytes("nope").is_none()
+}

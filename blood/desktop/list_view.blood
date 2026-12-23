@@ -61,13 +61,10 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let w = v.width()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.zero() })
-    let (stage, rest) = a.stage(mut v)
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         v.stack("layers", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.col("screen", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                if stage != rest {
-                    sliding(a, mut v, w, stage)
-                } else if a.detail_open {
+                if a.detail_open {
                     supd.prview.draw(a, mut v)
                 } else {
                     top_bar(a, mut v, w)
@@ -225,62 +222,16 @@ fn sort_icon(mut v: ui.View<supd.Msg>, a: supd.App, active: bool) {
     }
 }
 
-/// A frame between two of list, preview and pull request: the pane grows from the right edge
-/// while the list gives way, then slides off left.
-fn sliding(a: supd.App, mut v: ui.View<supd.Msg>, w: f32, stage: f32) {
-    let p1 = std.f32.min(stage, 1.0)
-    let p2 = std.f32.max(stage - 1.0, 0.0)
+/// The list beside the preview pane, with an invisible drag strip over the boundary.
+fn split(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
     let pane = a.pane_width()
-    let detail = p2 > 0.001 || (!a.preview_on && a.from_detail) || (!a.preview_on && a.detail_open)
-    let right_w = pane * p1 + (w - pane) * p2
-    let left_w = std.f32.max(w - right_w, 0.0)
-    let list_w = if p2 <= 0.001 { left_w } else { w - pane }
-    let bar_t = if !detail { 0.0 } else if a.preview_on { p2 } else { std.f32.min(stage * 0.5, 1.0) }
-    if detail {
-        v.stack("bars", ui.Box { w: .Fill, h: .Fixed { pt: 50.0 } }) { mut v =>
-            let under = v.style(ui.Style { opacity: 1.0 - bar_t, pad: ui.Insets.zero() })
-            v.col("list-bar", ui.Box { w: .Fill, h: .Fill, style: under }) { mut v => top_bar(a, mut v, w) }
-            let over = v.style(ui.Style { opacity: bar_t, pad: ui.Insets.zero() })
-            v.col("pr-bar", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v => supd.prview.top_row(a, mut v) }
-        }
-    } else {
-        top_bar(a, mut v, w)
-    }
-    v.row("slide", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        let fading = v.style(ui.Style { opacity: std.f32.max(1.0 - p2 * 1.15, 0.0), clip_children: true, pad: ui.Insets.zero() })
-        v.col("left", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, style: fading }) { mut v =>
-            v.col("list", ui.Box { w: .Fixed { pt: list_w }, h: .Fill }) { mut v =>
-                let c = if pane * p1 > 1.0 { split_cols(a, w, list_w) } else { columns(list_w) }
-                header(a, mut v, c)
-                body(a, mut v, c)
-            }
-        }
-        let clip = v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() })
-        v.col("right", ui.Box { w: .Fixed { pt: right_w }, h: .Fill, style: clip }) { mut v =>
-            if detail {
-                v.col("pr", ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v => supd.prview.body(a, mut v) }
-            } else {
-                v.col("preview", ui.Box { w: .Fixed { pt: pane }, h: .Fill }) { mut v => preview(a, mut v) }
-            }
-        }
-    }
-    if stage < 1.5 { footer(a, mut v) } else { supd.prview.footer(a, mut v) }
-}
-
-fn split_cols(a: supd.App, w: f32, left: f32) -> Cols {
+    let left = w - pane
     let author = left >= 765.0
     let size = w >= 760.0
     let fixed = 48.0 + COL_STATUS + GAP + COL_REPO + GAP + COL_NUM + GAP
         + (if author { GAP + COL_AUTHOR } else { 0.0 })
         + (if size { GAP + COL_SIZE } else { 0.0 })
-    Cols { author, reviewer: false, branch: false, size, title_w: std.f32.max(left - fixed, 120.0) }
-}
-
-/// The list beside the preview pane, with an invisible drag strip over the boundary.
-fn split(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
-    let pane = a.pane_width()
-    let left = w - pane
-    let c = split_cols(a, w, left)
+    let c = Cols { author, reviewer: false, branch: false, size, title_w: std.f32.max(left - fixed, 120.0) }
     v.stack("split", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("panes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.col("left", ui.Box { w: .Fixed { pt: left }, h: .Fill }) { mut v =>

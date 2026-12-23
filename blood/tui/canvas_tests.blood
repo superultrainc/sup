@@ -57,3 +57,18 @@ test "box glyphs take one cell, and keep what joins them" {
     assert c.cells[0].ch & 0x8000_0000 != 0
     assert c.put(0, 0, 1, "──", Style {}) == 1
 }
+
+test "fill repairs the wide clusters it cuts, and encode skips unchanged rows" {
+    let c: Canvas = Canvas.new(8, 1)
+    let _ = c.put(0, 0, 8, "漢字漢", Style {})
+    c.fill(1, 0, 5, " ", Style {})
+    assert c.cells[0].ch == 32
+    assert c.cells[4].ch == 32
+    assert c.cells[5].ch == 32
+    c.repaint = false
+    let out = std.bytes.Bytes.with_capacity(256)
+    c.encode(mut out, Profile.Plain)
+    out.clear()
+    c.encode(mut out, Profile.Plain)
+    assert out.is_empty()
+}

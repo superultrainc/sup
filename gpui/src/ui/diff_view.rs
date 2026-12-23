@@ -116,6 +116,10 @@ pub struct DiffViewState {
     pub file_tree_scroll: UniformListScrollHandle,
     pub last_tree_file: Cell<usize>,
     pub last_split: bool,
+    /// The layout setting as last drawn, to tell a flip by width from a chosen one.
+    drawn_layout: DiffLayout,
+    /// Changes when the width flips the Auto layout: a new spring starts at its target.
+    thumb_epoch: usize,
 }
 
 impl DiffViewState {
@@ -136,6 +140,8 @@ impl DiffViewState {
             file_tree_scroll: UniformListScrollHandle::new(),
             last_tree_file: Cell::new(0),
             last_split: false,
+            drawn_layout: DiffLayout::Auto,
+            thumb_epoch: 0,
         }
     }
 
@@ -561,6 +567,12 @@ pub fn render_diff_tab(
         win_w
     };
     let want_split = view.diff.is_split(main_w);
+    let by_width =
+        view.diff.layout == DiffLayout::Auto && view.diff.drawn_layout == DiffLayout::Auto;
+    if by_width && !view.diff.rows.is_empty() && view.diff.last_split != want_split {
+        view.diff.thumb_epoch += 1;
+    }
+    view.diff.drawn_layout = view.diff.layout;
     if view.diff.rows.is_empty() || view.diff.last_split != want_split {
         view.diff.rebuild_rows(view.detail.as_deref(), want_split);
     }
@@ -584,7 +596,16 @@ pub fn render_diff_tab(
         .unwrap_or(&view.pr.head_ref_name)
         .to_string();
 
-    let toolbar = render_diff_toolbar(&base_ref, &head_ref, want_split, layout, wrap, cx);
+    let thumb_epoch = view.diff.thumb_epoch;
+    let toolbar = render_diff_toolbar(
+        &base_ref,
+        &head_ref,
+        want_split,
+        layout,
+        wrap,
+        thumb_epoch,
+        cx,
+    );
 
     let list_el = list(
         list_state,
@@ -657,6 +678,7 @@ fn render_diff_toolbar(
     is_split: bool,
     layout: DiffLayout,
     wrap: bool,
+    thumb_epoch: usize,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let t = current_theme();
@@ -691,7 +713,7 @@ fn render_diff_toolbar(
     let sliding_thumb = if animate {
         thumb_base
             .with_spring(
-                "diff-layout-pill-spring",
+                ("diff-layout-pill-spring", thumb_epoch),
                 SpringAnimation::new(SpringConfig::new(420.0, 34.0, 1.0))
                     .to(px(thumb_left))
                     .with_epsilon(0.25),

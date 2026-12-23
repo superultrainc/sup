@@ -207,7 +207,7 @@ pub fn update_pill(a: App, mut v: ui.View<Msg>) {
             v.on_click(Msg.Net { act: .ShowUpdate })
             let dot = v.style(ui.Style { bg: .Some(t.accent), radius: 3.0, pad: ui.Insets.zero() })
             v.row("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot }) { mut v => }
-            let st = supd.prview.ink(mut v, 11.5, ui.FACE_REGULAR, t.text_secondary)
+            let st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.text_secondary), hover_color: .Some(t.text_bright), inherit_hover: true, pad: ui.Insets.zero() })
             v.text("label", "Update ${a.net.update_version}", st)
         }
         v.row("skip", ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, align: .Center, justify: .Center }) { mut v =>

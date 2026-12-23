@@ -39,6 +39,8 @@ fn demo_app(theme: u64) -> App needs { std.sys.Clock, std.sys.Fs, std.sys.Env } 
     a.details = move details
     a.patches = move patches
     a.tz = local_offset(now)
+    // The baseline's way to show the update pill and dialog without a release to find.
+    if std.sys.Env.var("SUP_DEMO_UPDATE") is .Some(v) && v == "1" { a.net.update_version = "0.6.0" }
     a
 }
 

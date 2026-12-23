@@ -601,7 +601,7 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                 }
             }
             v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                if !a.net.update_version.is_empty() && !a.net.update_hidden { supd.update_pill(a, mut v) }
+                if !a.net.update_version.is_empty() && !a.net.update_hidden && a.modal != .Update { supd.update_pill(a, mut v) }
                 let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
                 v.row("feedback", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, style: soft, gap: 4.5, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
                     supd.icon.show(mut v, "icon", .Comment, 11.0, t.faint)

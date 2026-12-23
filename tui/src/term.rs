@@ -624,6 +624,7 @@ impl Screen {
             } else {
                 row
             };
+            let row = without_blank_tail(row);
             if self.shown[i] == row {
                 continue;
             }
@@ -635,6 +636,17 @@ impl Screen {
 }
 
 const RESET: &str = "\x1b[0m";
+
+/// `row` without trailing blanks that no style colours: erasing to the end of the line does the same.
+fn without_blank_tail(mut row: String) -> String {
+    let kept = row.strip_suffix(RESET).unwrap_or(&row);
+    let text = kept.trim_end_matches(' ');
+    // Fewer blanks than the erase takes are cheaper written.
+    if kept.len() - text.len() > 3 && !style_is_open(text) {
+        row.truncate(text.len());
+    }
+    row
+}
 
 /// Part of a row from one style reset to the next, so it depends on nothing before.
 #[derive(Clone, Copy, PartialEq)]
@@ -1026,5 +1038,19 @@ mod tests {
         assert!(!f.contains("Ha") && f.contains("\x1b[3;1Hd"));
         let f = s.frame(vec!["a\r\nb".into()]);
         assert!(f.contains("a  b") && !f.contains(['\r', '\n']));
+    }
+
+    #[test]
+    fn blank_tails_are_erased_unless_a_style_colours_them() {
+        let trimmed = |row: &str| without_blank_tail(row.to_string());
+        assert_eq!(trimmed("ab      "), "ab");
+        assert_eq!(
+            trimmed("\x1b[31mab\x1b[0m      \x1b[0m"),
+            "\x1b[31mab\x1b[0m"
+        );
+        assert_eq!(trimmed("        "), "");
+        for kept in ["ab   ", "\x1b[44mab      \x1b[0m", "\x1b[7m      "] {
+            assert_eq!(trimmed(kept), kept);
+        }
     }
 }

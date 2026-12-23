@@ -4,6 +4,7 @@ namespace supd.fonts
 @derive(abi.C)
 pub extern service Families {
     fn read(mut out: [u8]) -> u64 = "sup_fonts_families"
+    fn set_ui(name: [u8]) -> u64 = "sup_fonts_set_ui"
 }
 
 pub struct Font { pub id: str = "", pub name: str = "", pub family: str = "", pub recommended: bool = false }

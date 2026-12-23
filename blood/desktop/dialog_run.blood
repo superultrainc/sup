@@ -29,6 +29,26 @@ fn font_catalog() -> str needs { supd.fonts.Families } {
     std.text.from_utf8_lossy(buf[0..std.num.min(n, buf.len())])
 }
 
+/// Points the built-in faces at the chosen family and measures everything again.
+fn apply_ui_font(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, std.sys.Clock, supd.fonts.Families } {
+    let id: str = a.dlg.fonts.ui_id.clone()
+    let family: str = if id == "system" { "" } else if id == "sf-mono" { "SF Mono" } else { id }
+    let name: Vec<u8> = []
+    for i in 0..family.len() { name.push(family.byte(i)) }
+    if supd.fonts.Families.set_ui(name) == 0 { a.status = "Error: the interface font is not installed" }
+    let _ = r.with_window(.Main) { mut sh =>
+        // Setting a slot's features is the public way to drop its cached fonts.
+        for face in 0..4u64 { let _ = sh.font_features(face.to_u8(), "") }
+        if a.metrics.ready() {
+            a.metrics.adv.clear()
+            a.metrics.load(mut sh)
+        }
+    }
+    if a.detail_open { let tab = a.tab; a.open_detail(tab) }
+    a.preview_for = 0
+    r.invalidate(.Main)
+}
+
 /// True if it laid the open screen out again.
 pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
     let laid = false
@@ -77,6 +97,11 @@ pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs 
         if a.detail_open { let tab = a.tab; a.open_detail(tab) }
         a.preview_for = 0
         r.invalidate(.Main)
+        laid = true
+    }
+    if a.metrics.ready() && a.dlg.ui_drawn != a.dlg.fonts.ui_id {
+        a.dlg.ui_drawn = a.dlg.fonts.ui_id.clone()
+        apply_ui_font(mut r, mut a)
         laid = true
     }
     if a.dlg.fonts.save_wanted {

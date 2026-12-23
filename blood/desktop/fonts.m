@@ -1,6 +1,7 @@
 // Installed font families for the font picker, newline separated.
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
+#import <dlfcn.h>
 
 uint64_t sup_fonts_families(uint8_t *out, size_t cap) {
     @autoreleasepool {
@@ -18,5 +19,44 @@ uint64_t sup_fonts_families(uint8_t *out, size_t cap) {
         }
         CFRelease(names);
         return n;
+    }
+}
+
+// The interface font. pkg/ui draws its built-in faces from CTFontCreateUIFontForLanguage and lets
+// an app rebind only its own slots, so the app's definition of that call stands in for the system
+// one and hands back the chosen family. Weights are applied by the renderer on top.
+static CTFontDescriptorRef sup_ui_desc;
+static BOOL sup_ui_mono;
+
+typedef CTFontRef (*SupUIFont)(CTFontUIFontType, CGFloat, CFStringRef);
+
+CTFontRef CTFontCreateUIFontForLanguage(CTFontUIFontType type, CGFloat size, CFStringRef language) {
+    static SupUIFont real;
+    if (!real) real = (SupUIFont)dlsym(RTLD_NEXT, "CTFontCreateUIFontForLanguage");
+    if (type == kCTFontUIFontSystem) {
+        if (sup_ui_mono) return real(kCTFontUIFontUserFixedPitch, size, language);
+        if (sup_ui_desc) return CTFontCreateWithFontDescriptor(sup_ui_desc, size, NULL);
+    }
+    return real(type, size, language);
+}
+
+/// Takes a family name in any case; empty or unknown goes back to the system font.
+uint64_t sup_fonts_set_ui(const uint8_t *name, size_t len) {
+    @autoreleasepool {
+        NSString *want = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding];
+        CTFontDescriptorRef desc = NULL;
+        sup_ui_mono = want && [want caseInsensitiveCompare:@"SF Mono"] == NSOrderedSame;
+        if (want.length && !sup_ui_mono) {
+            CFArrayRef names = CTFontManagerCopyAvailableFontFamilyNames();
+            for (NSString *family in (__bridge NSArray *)names) {
+                if ([family caseInsensitiveCompare:want] != NSOrderedSame) continue;
+                desc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)@{ (__bridge id)kCTFontFamilyNameAttribute: family });
+                break;
+            }
+            if (names) CFRelease(names);
+        }
+        // The old descriptor is left alone: a frame may still be reading it.
+        sup_ui_desc = desc;
+        return desc != NULL || sup_ui_mono || !want.length;
     }
 }

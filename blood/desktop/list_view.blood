@@ -159,7 +159,7 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
         if !a.filter_mode { v.on_click(supd.Msg.FocusSearch) }
         if a.filter_mode {
             supd.icon.show(mut v, "icon", .Search, 12.5, t.text_secondary)
-            supd.field.show(mut v, t, a.filter_input, "Search PRs, #repo, @reviewer…", 12.5)
+            supd.field.draw(mut v, t, a.filter_input, "Search PRs, #repo, @reviewer…", 12.5, a.modal == .None)
             if a.filter_input.is_empty() {
                 let cap = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.keycap_line()), radius: 5.5, squircle: true, pad: ui.Insets.zero() })
                 v.row("esc", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 18.0 }, style: cap, align: .Center, justify: .Center }) { mut v =>

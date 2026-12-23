@@ -2,22 +2,27 @@
 namespace supd.field
 
 pub fn show(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: supd.edit.Field, placeholder: str, size: f32) {
+    draw(mut v, t, f, placeholder, size, true)
+}
+
+/// `focused` false leaves the caret out: a field behind a dialog keeps its text only.
+pub fn draw(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: supd.edit.Field, placeholder: str, size: f32, focused: bool) {
     v.row("field", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v =>
         let font = ui.Font.sized(size, ui.FACE_REGULAR)
         let ink = v.style(ui.Style { font, color: .Some(t.text_bright), pad: ui.Insets.zero() })
         let (a, b) = f.selection()
         if f.text.is_empty() {
-            caret(mut v, t)
+            if focused { caret(mut v, t) }
             let faint = v.style(ui.Style { font, color: .Some(t.faint), pad: ui.Insets.zero() })
             v.text("placeholder", placeholder, faint)
         } else {
             if a > 0 { v.text("pre", f.text[0..a], ink) }
             if a != b {
-                if f.cursor == a { caret(mut v, t) }
+                if focused && f.cursor == a { caret(mut v, t) }
                 let on = v.style(ui.Style { font, color: .Some(t.text_bright), bg: .Some(t.accent_bg), pad: ui.Insets.zero() })
                 v.text("sel", f.text[a..b], on)
             }
-            if a == b || f.cursor == b { caret(mut v, t) }
+            if focused && (a == b || f.cursor == b) { caret(mut v, t) }
             if b < f.text.len() { v.text("post", f.text[b..f.text.len()], ink) }
         }
     }

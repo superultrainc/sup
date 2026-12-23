@@ -243,7 +243,7 @@ fn App.layout_tree(mut a: App) {
             a.tree.label(x, 8.0, 14.0, 15.0, digits, 10.5, supd.metrics.CODE_FACE, t.muted)
             right = x - 15.0
         }
-        a.tree.label(38.0 - inset, 7.0, right - 38.0 + inset - 4.0, 17.0, name, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
+        a.tree.label(37.0 - inset, 7.0, right - 37.0 + inset - 4.0, 17.0, name, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
         a.tree.end(30.0)
     }
     a.tree.seal(a.pr_pane_h() - 40.0)

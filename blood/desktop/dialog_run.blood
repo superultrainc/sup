@@ -29,6 +29,17 @@ fn font_catalog() -> str needs { supd.fonts.Families } {
     std.text.from_utf8_lossy(buf[0..std.num.min(n, buf.len())])
 }
 
+const ICON_PX: u32 = 112
+
+/// The app icon at the dialog's 56 pt, graded like the Dock icon. Empty when it cannot be read.
+fn themed_icon(png: Vec<u8>, tones: supd.icon.Tones) -> Vec<u8> {
+    let small: Option<image.Image> = try { .Some(image.resample(image.decode(png, image.Caps.default())?, ICON_PX, ICON_PX, .Lanczos)?) } catch { _ => .None }
+    let .Some(img) = small else { return [] }
+    let out: Vec<u8> = img.pixels.clone()
+    supd.icon.grade(mut out, tones)
+    out
+}
+
 /// Setting a slot's features is the public way to drop its cached fonts. Light themes name a feature
 /// that is on anyway, so their glyphs are cached apart from the smoothed ones.
 fn remake_faces(mut sh: ui.Window, dark: bool) needs { ui.WindowHost } {
@@ -55,7 +66,7 @@ fn apply_ui_font(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHo
 }
 
 /// True if it laid the open screen out again.
-pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
+pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { supd.Mac, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
     let laid = false
     // Demo writes run here against the fake; live ones go to the workers from `pump`.
     if !a.net.live && !a.dlg.jobs.is_empty() {
@@ -103,6 +114,16 @@ pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs 
         a.preview_for = 0
         r.invalidate(.Main)
         laid = true
+    }
+    let spec: str = "${a.theme.spec}"
+    if a.modal == .Update && a.dlg.app_icon_for != spec {
+        a.dlg.app_icon_for = spec.clone()
+        let px = themed_icon(supd.icon_bytes(), supd.tones(a.theme))
+        if !px.is_empty() {
+            let _ = r.with_window(.Main) { mut sh => a.dlg.app_icon = sh.upload_image(px.view_of(), ICON_PX.to_u64(), ICON_PX.to_u64()) }
+            r.invalidate(.Main)
+            laid = true
+        }
     }
     if a.metrics.ready() && a.dlg.smooth_dark != a.theme.is_dark {
         a.dlg.smooth_dark = a.theme.is_dark

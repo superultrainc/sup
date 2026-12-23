@@ -95,6 +95,9 @@ pub struct Dialogs {
     pub reveal: str = "",
     // update
     pub update: supd.update_view.Phase = supd.update_view.Phase.Checking,
+    /// The themed app icon the update dialog shows, and the theme it was graded for.
+    pub app_icon: ui.ImageId = ui.ImageId.none(),
+    pub app_icon_for: str = "",
     // gallery
     pub shots: Vec<Shot> = [],
     pub shot: u64 = 0,

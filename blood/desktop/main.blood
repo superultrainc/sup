@@ -126,7 +126,7 @@ fn headless_scale() -> ui.BackingScale needs { std.sys.Env } {
 }
 
 /// Runs the real event loop on an offscreen window, replays `SUP_KEYS`, and writes the last frame.
-fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: Tab) -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families, Probe } {
+fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: Tab) -> u8 needs { supd.Mac, std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families, Probe } {
     let real = env("SUP_REAL") is .Some
     if real { let _ = Probe.install() }
     let r = if real { ui.app.Runner.open<Win, Msg>() } else { ui.app.Runner.open_headless<Win, Msg>(headless_scale()) }
@@ -230,7 +230,7 @@ fn load_preview_width() -> Option<f32> needs { std.sys.Fs, std.sys.Env } {
 }
 
 /// Work `update` asked for that needs the window: pasteboard and opening links.
-fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
+fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { supd.Mac, std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
     let laid = dialog_effects(mut r, mut a)
     supd.save_material(mut a)
     if a.preview_on && !a.detail_open {

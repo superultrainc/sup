@@ -90,9 +90,10 @@ pub fn App.open_update(mut a: App) {
 fn App.update_enter(mut a: App) {
     match a.dlg.update {
         .UpToDate => a.modal = .None,
-        .Available if a.net.live && a.net.can_install => {
+        // Demo mode only shows the progress state; nothing is downloaded.
+        .Available if !a.net.live || a.net.can_install => {
             a.dlg.update = .Installing
-            a.net.want_install = true
+            a.net.want_install = a.net.live
         }
         .Available | .Failed => {
             a.open_urls.push("https://github.com/superultrainc/sup/releases/latest")

@@ -600,36 +600,61 @@ fn fonts(a: supd.App, mut v: ui.View<supd.Msg>) {
 
 const DEMO_NOTES: [str; 3] = ["Native macOS self-updating with SHA-256 and Developer ID verification", "Lower idle power draw and faster diff syntax highlighting", "Smooth 120Hz split preview transitions"]
 
+/// Greedy word wrap, for text that needs the baseline's line height (pkg/ui styles have none).
+fn wrap(mut v: ui.View<supd.Msg>, s: str, width: f32, size: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let line: str = ""
+    for word in s.split(" ") {
+        let joined: str = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && v.measure_text(joined, ui.Font.sized(size, ui.FACE_REGULAR)) > width {
+            out.push(move line)
+            line = word.clone()
+        } else {
+            line = move joined
+        }
+    }
+    if !line.is_empty() { out.push(move line) }
+    out
+}
+
 fn update(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let version = supd.VERSION
     let st = card(mut v, t, 22.0)
     v.col("update-card", ui.Box { w: .Fixed { pt: 360.0 }, h: .Hug, style: st, gap: 14.0, align: .Center, pad: pad(24.0, 24.0, 24.0, 20.0) }) { mut v =>
-        let icon = v.style(ui.Style { bg: .Some(t.bg), border_w: 1.0, border: .Some(t.border), radius: 11.0, squircle: true, pad: ui.Insets.zero() })
-        v.row("icon", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, style: icon, align: .Center, justify: .Center }) { mut v =>
-            v.image("logo", ui.Size { w: 40.0, h: 18.5 }, a.logo)
-        }
+        v.image("icon", ui.Size { w: 56.0, h: 56.0 }, a.dlg.app_icon)
         let found = a.net.live && !a.net.update_version.is_empty()
         let newest: str = if found { a.net.update_version.clone() } else { "0.6.0" }
         let size: str = if found { a.net.update_size.clone() } else { "6.05 MB" }
         let title: str = match a.dlg.update { .Checking => "Checking for Updates…", .UpToDate => "Sup is Up to Date", .Available => "Sup $newest is available", .Installing => "Updating to Sup $newest", .Failed => "Couldn't Complete Update" }
         let sub: str = match a.dlg.update { .Checking => "Current version $version", .UpToDate => "Version $version is the latest macOS release", .Available => "You're on $version · $size", .Installing => "Downloading and verifying…", .Failed => a.net.update_error.clone() }
-        v.col("titles", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.col("titles", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
             let st = ink(mut v, 15.0, ui.FACE_SEMIBOLD, t.text_bright)
-            v.text("title", title, st)
+            v.row("title", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v => v.text("t", title, st) }
             let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
-            v.text("sub", sub, st)
+            v.row("sub", ui.Box { w: .Hug, h: .Fixed { pt: 19.0 }, align: .Center }) { mut v => v.text("t", sub, st) }
         }
         if a.dlg.update == .Available {
-            let box = v.style(ui.Style { bg: .Some(t.bg), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
-            v.col("notes", ui.Box { w: .Fill, h: .Hug, style: box, gap: 6.0, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
+            // The baseline's recessed well; its alphas are mixed here because pkg/ui blends in linear light.
+            let black = hex(0x000000u32)
+            let fill = supd.theme.mix(t.modal_surface, black, if t.is_dark { 0.24 } else { 0.045 })
+            let edge = supd.theme.mix(t.modal_surface, if t.is_dark { hex(0xffffffu32) } else { black }, if t.is_dark { 0.065 } else { 0.075 })
+            let box = v.style(ui.Style { bg: .Some(fill), border_w: 1.0, border: .Some(edge), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
+            v.col("notes", ui.Box { w: .Fill, h: .Hug, style: box, gap: 6.0, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
                 let count: u64 = if found { a.net.update_notes.len() } else { 3 }
                 for i in 0..count {
                     v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                        let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.accent)
-                        v.text("dot", "•", st)
-                        let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.text)
-                        v.text_box("note", if found { a.net.update_notes[i] } else { DEMO_NOTES[i] }, .Fill, .Hug, st)
+                        v.col("dot", ui.Box { w: .Fixed { pt: 4.0 }, h: .Hug, pad: pad(0.0, 6.5, 0.0, 0.0) }) { mut v =>
+                            let dot = v.style(ui.Style { bg: .Some(t.accent), radius: 2.0, pad: ui.Insets.zero() })
+                            v.row("d", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 4.0 }, style: dot }) { _ => }
+                        }
+                        let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.text_secondary)
+                        v.col("note", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                            let lines = wrap(mut v, if found { a.net.update_notes[i] } else { DEMO_NOTES[i] }, 272.0, 12.0)
+                            for k in 0..lines.len() {
+                                v.row_ix(k, ui.Box { w: .Fill, h: .Fixed { pt: 17.0 }, align: .Center }) { mut v => v.text("t", lines[k], st) }
+                            }
+                        }
                     }
                 }
             }
@@ -640,7 +665,7 @@ fn update(a: supd.App, mut v: ui.View<supd.Msg>) {
                 .UpToDate => pill(mut v, t, "done", "Done", .Fill, t.accent, false, hex(0xffffffu32), .Cancel),
                 .Available => {
                     button(mut v, t, "later", "Later", .Fixed { pt: 152.0 }, .Cancel)
-                    pill(mut v, t, "open", if found && a.net.can_install { "Install & Relaunch" } else { "Open Release" }, .Fixed { pt: 152.0 }, t.accent, false, hex(0xffffffu32), .Ok)
+                    pill(mut v, t, "open", if !a.net.live || (found && a.net.can_install) { "Install & Relaunch" } else { "Open Release" }, .Fixed { pt: 152.0 }, t.accent, false, hex(0xffffffu32), .Ok)
                 }
                 .Installing => button(mut v, t, "cancel", "Cancel", .Fill, .Cancel),
                 .Failed => {

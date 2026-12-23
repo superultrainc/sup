@@ -362,9 +362,9 @@ fn preview(a: supd.App, mut v: ui.View<supd.Msg>) {
             v.text_box("title", a.rows[r].title, .Fixed { pt: text_w }, .Fixed { pt: 20.0 }, st)
             v.on_click(supd.Msg.CopyTitle)
         }
-        v.row("actions", ui.Box { w: .Fixed { pt: 90.0 }, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
-            let pill = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border_strong), radius: 14.0, squircle: true, pad: ui.Insets.zero() })
-            v.row("open", ui.Box { w: .Fixed { pt: 56.0 }, h: .Fixed { pt: 28.0 }, style: pill, align: .Center, justify: .Center }) { mut v =>
+        v.row("actions", ui.Box { w: .Fixed { pt: 93.0 }, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
+            let pill = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border_strong), radius: 9.0, squircle: true, pad: ui.Insets.zero() })
+            v.row("open", ui.Box { w: .Fixed { pt: 59.0 }, h: .Fixed { pt: 28.0 }, style: pill, align: .Center, justify: .Center }) { mut v =>
                 v.on_click(supd.Msg.OpenSelected)
                 let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.text_bright)
                 v.text("t", "Open", st)

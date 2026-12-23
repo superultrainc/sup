@@ -13,6 +13,7 @@ pub struct Card {
     pub w: f32 = 0.0,
     pub h: f32 = 0.0,
     pub dims: str = "",
+    pub size: str = "",
 }
 
 pub struct Art {
@@ -89,6 +90,10 @@ fn paint_card(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, c: Card, key: str, 
                     v.row("foot", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                         text(mut v, "label", label, 11.0, ui.FACE_SEMIBOLD, fg)
                         text(mut v, "dims", c.dims, 11.0, supd.metrics.CODE_FACE, t.muted)
+                        if !c.size.is_empty() {
+                            text(mut v, "dot", "·", 11.0, ui.FACE_REGULAR, t.faint)
+                            text(mut v, "size", c.size, 11.0, supd.metrics.CODE_FACE, t.muted)
+                        }
                         v.row("expand", ui.Box { w: .Fill, h: .Hug, justify: .End, align: .Center, gap: 4.0 }) { mut v =>
                             supd.icon.show(mut v, "icon", .Expand, 10.5, t.muted)
                             text(mut v, "word", "Expand", 10.5, ui.FACE_REGULAR, t.muted)
@@ -132,7 +137,12 @@ pub fn of(a: supd.App) -> Vec<Art> {
     for f in a.diff.files {
         let (before, after) = sup.images.diff_file_image_urls(a.prs[a.open_ix], base, head, f, false)
         let two = !before.is_empty() && !after.is_empty()
-        out.push(Art { on: !before.is_empty() || !after.is_empty(), before: card(a.images, before, two), after: card(a.images, after, two) })
+        let z = a.net.sizes.lookup(f.path().to_owned()) ?? sup.github.FileByteSizes {}
+        let b = card(a.images, before, two)
+        let n = card(a.images, after, two)
+        if z.before is .Some(x) { b.size = sup.github.format_byte_size(x) }
+        if z.after is .Some(x) { n.size = sup.github.format_byte_size(x) }
+        out.push(Art { on: !before.is_empty() || !after.is_empty(), before: move b, after: move n })
     }
     out
 }

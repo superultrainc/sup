@@ -135,6 +135,8 @@ pub struct App {
     pub list_seen: f32 = 0.0,
     /// Click count of a title bar press the window has not acted on yet.
     pub window_drag: u32 = 0,
+    /// Set by keyboard movement; rows show no hover until the pointer moves again.
+    pub pointer_idle: bool = false,
     /// The file the tree last scrolled to.
     pub tree_file: u64 = 0,
     pub list_seen_rows: u64 = 0,

@@ -425,9 +425,11 @@ fn body(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols) {
             }
         }
     }
+    let idle = a.pointer_idle
     v.on_input { move e =>
         match e.kind {
             .Wheel { dy, precise, .. } => .Send(supd.Msg.Wheel { dy: supd.notch(dy, precise, 20.0) }),
+            .Move => if idle { .Send(supd.Msg.Dialog { ev: .PointerMoved }) } else { .Pass },
             _ => .Pass,
         }
     }
@@ -444,14 +446,14 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, i: u64) {
             let lift = if selected {
                 supd.glass.selected_row(mut v, t, 12.0)
             } else {
-                v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
+                v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: if a.pointer_idle { .None } else { .Some(t.surface_hover) }, radius: 12.0, squircle: true, pad: ui.Insets.zero() })
             }
             v.col("lift", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, style: lift }) { mut v => cells(a, mut v, c, r, selected, 16.0, 36.0) }
         }
         return
     }
     let bg = if selected { t.row_selected } else { t.bg }
-    let outer = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { t.row_selected } else { t.surface_hover }), pad: ui.Insets.zero() })
+    let outer = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { t.row_selected } else if a.pointer_idle { bg } else { t.surface_hover }), pad: ui.Insets.zero() })
     v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: supd.ROW_H }, style: outer }) { mut v =>
         v.on_click(supd.Msg.Click { row: i })
         cells(a, mut v, c, r, selected, 24.0, 37.0)

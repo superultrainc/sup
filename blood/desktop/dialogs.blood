@@ -47,6 +47,7 @@ pub enum Ev {
     ExtensionCopy { path: bool },
     ExtensionReveal,
     HelpClear,
+    PointerMoved,
     Noop,
 }
 
@@ -902,6 +903,7 @@ pub fn App.dialog_event(mut a: App, move ev: Ev, mut cmds: ui.Cmds<Msg>) {
             a.merge_menu = false
             let _ = a.action_text(if row == 0 { "M" } else if row == 1 { "W" } else { "X" })
         }
+        .PointerMoved => a.pointer_idle = false,
         .HelpClear => { a.modal_input.set_text(""); a.refresh_help() }
         .Gallery { step } => a.step_shot(step),
         .ExtensionCopy { path } => a.extension_copy(path),

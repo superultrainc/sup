@@ -254,6 +254,13 @@ fn App.layout_tree(mut a: App) {
             a.tree.label_right(right - adds - 4.0, 7.0, adds + 4.0, 15.0, a.file_adds[i], 10.5, supd.metrics.CODE_FACE, t.green)
             right -= adds + 4.0
         }
+        let (size, tone) = supd.diff_view.size_label(a, i, true)
+        if !size.is_empty() {
+            let color = match tone { 1 => t.green, 2 => t.red, 3 => t.faint, _ => t.muted }
+            let wide = std.text.char_count(size).to_f32() * adv
+            a.tree.label_right(right - wide - 4.0, 7.0, wide + 4.0, 15.0, size, 10.5, supd.metrics.CODE_FACE, color)
+            right -= wide + 4.0
+        }
         let count = a.file_threads[i].len()
         if count > 0 {
             let x = right - 14.0

@@ -18,6 +18,9 @@ pub struct Net {
     /// Keys of the PRs with a detail and patch fetch under way.
     pub asking: Set<str> = Set.new(),
     pub diff_error: str = "",
+    /// Blob sizes of the binary files of the PR named by `sizes_for`.
+    pub sizes: Map<str, sup.github.FileByteSizes> = Map.new(),
+    pub sizes_for: str = "",
     /// Requests the run loop picks up.
     pub want_refresh: bool = false,
     pub want_signin: bool = false,

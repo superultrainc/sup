@@ -141,6 +141,7 @@ pub fn App.select_row(mut a: App, row: u64) {
 }
 
 fn App.step(mut a: App, down: bool) {
+    a.pointer_idle = true
     let n = a.shown.len()
     if n == 0 { return }
     let from = a.left_row ?? a.cursor

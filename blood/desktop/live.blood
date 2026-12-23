@@ -427,6 +427,12 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
                 a.net.diff_error = move diff_err
             }
         }
+        .Sizes { key, sizes } => {
+            l.pending -= 1
+            if a.open_key() != key { return false }
+            a.net.sizes = move sizes
+            a.relayout_detail()
+        }
         .Rows { prs } => {
             l.pending -= 1
             let open = a.open_key()
@@ -648,6 +654,18 @@ pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bo
         }
     }
     if ix is .Some(i) && i < a.details.len() { ask_again(a, mut l, jobs, i) }
+    if a.detail_open && a.tab == .Files && a.open_ix < a.prs.len() && a.net.sizes_for != a.open_key() {
+        let files: Vec<sup.github.BinaryFile> = []
+        for f in a.diff.files {
+            if f.binary { files.push(sup.github.BinaryFile { key_path: f.path().to_owned(), old_path: f.old_path.clone(), new_path: f.new_path.clone(), status: f.status.clone() }) }
+        }
+        let (base, head) = sup.images.resolve_diff_refs(a.prs[a.open_ix], a.details[a.open_ix])
+        if !files.is_empty() && !head.is_empty() {
+            a.net.sizes_for = a.open_key()
+            a.net.sizes = Map.new()
+            l.put(jobs, .Sizes { pr: a.prs[a.open_ix].clone(), base: move base, head: move head, files: move files })
+        }
+    }
     if a.detail_open && a.tab == .Files && a.open_ix < a.prs.len() {
         for art in a.diff.art {
             for url in [art.before.url.clone(), art.after.url.clone()] {

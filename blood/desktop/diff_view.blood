@@ -160,6 +160,13 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                 let dels = std.text.char_count(a.file_dels[r.file]).to_f32() * adv
                 let adds = std.text.char_count(a.file_adds[r.file]).to_f32() * adv
                 let right = d_main - 16.0
+                let (size, tone) = size_label(a, r.file, false)
+                if !size.is_empty() {
+                    let color = match tone { 1 => t.green_bright, 2 => t.red_bright, 3 => t.faint, _ => t.muted }
+                    let wide = std.text.char_count(size).to_f32() * adv
+                    paint_right(mut v, size, right - wide - 4.0, 6.0, wide + 4.0, 12.0, supd.metrics.CODE_FACE, color)
+                    right -= wide + 8.0
+                }
                 if dels > 0.0 {
                     paint_right(mut v, a.file_dels[r.file], right - dels - 4.0, 6.0, dels + 4.0, 12.0, supd.metrics.CODE_FACE, t.red_bright)
                     right -= dels + 8.0
@@ -180,7 +187,7 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                 fill(mut v, 0.0, r.h - 1.0, d_main, 1.0, t.border)
                 let f = a.diff.files[r.file]
                 let image = r.file < a.diff.art.len() && a.diff.art[r.file].on
-                let msg = if f.binary && !(image && a.diff.collapsed[r.file]) { "Binary file not shown" }
+                let msg = if f.binary && !(image && a.diff.collapsed[r.file]) { binary_notice(a, r.file) }
                     else if f.binary { "Collapsed (image) — click header or press x to expand" }
                     else if f.hunks.is_empty() && !image { "No content changes" }
                     else {
@@ -355,4 +362,42 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
             }
         }
     }
+}
+
+/// A binary file's size label and its tone: 0 muted, 1 added, 2 removed, 3 unknown. `""` for text files.
+pub fn size_label(a: supd.App, at: u64, compact: bool) -> (str, u8) {
+    let f = a.diff.files[at]
+    if !f.binary { return ("", 0) }
+    let z = a.net.sizes.lookup(f.path().to_owned()) ?? sup.github.FileByteSizes {}
+    let added = f.status == "added"
+    let deleted = f.status == "deleted"
+    if added && z.after is .Some(n) {
+        let s = sup.github.format_byte_size(n)
+        return (if compact { s.clone() } else { "+$s" }, 1)
+    }
+    if deleted && z.before is .Some(n) { return ("−${sup.github.format_byte_size(n)}", 2) }
+    if !compact && z.before is .Some(b) && z.after is .Some(n) {
+        let delta = sup.github.format_byte_size(if n >= b { n - b } else { b - n })
+        let sign = if n >= b { "+" } else { "−" }
+        return ("${sup.github.format_byte_size(b)} → ${sup.github.format_byte_size(n)} ($sign$delta)", if n > b { 1 } else if n < b { 2 } else { 0 })
+    }
+    if z.after is .Some(n) { return (sup.github.format_byte_size(n), 0) }
+    if z.before is .Some(b) { return (sup.github.format_byte_size(b), 0) }
+    ("BIN", 3)
+}
+
+/// The note under a binary file's header.
+fn binary_notice(a: supd.App, at: u64) -> str {
+    let f = a.diff.files[at]
+    let z = a.net.sizes.lookup(f.path().to_owned()) ?? sup.github.FileByteSizes {}
+    if f.status == "added" && z.after is .Some(n) { return "Binary file · ${sup.github.format_byte_size(n)}" }
+    if f.status == "deleted" && z.before is .Some(n) { return "Binary file removed · ${sup.github.format_byte_size(n)}" }
+    if z.before is .Some(b) && z.after is .Some(n) {
+        let delta = sup.github.format_byte_size(if n >= b { n - b } else { b - n })
+        let sign = if n >= b { "+" } else { "−" }
+        return "Binary file changed · ${sup.github.format_byte_size(b)} → ${sup.github.format_byte_size(n)} ($sign$delta)"
+    }
+    if z.after is .Some(n) { return "Binary file · ${sup.github.format_byte_size(n)}" }
+    if z.before is .Some(b) { return "Binary file · ${sup.github.format_byte_size(b)}" }
+    "Binary file not shown"
 }

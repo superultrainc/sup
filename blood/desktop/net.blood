@@ -33,6 +33,8 @@ pub enum Job {
     SaveIconPref { on: bool },
     /// A GitHub write or other action a dialog asked for.
     Act { job: supd.Job },
+    /// Before and after sizes for the binary files of a diff.
+    Sizes { pr: sup.model.PR, base: str, head: str, files: Vec<sup.github.BinaryFile> },
 }
 
 pub enum Done {
@@ -42,6 +44,7 @@ pub enum Done {
     Detail { key: str, detail: sup.model.PrDetail },
     Patch { key: str, patch: str },
     Loaded { key: str, show: bool, err: str, diff_err: str },
+    Sizes { key: str, sizes: Map<str, sup.github.FileByteSizes> },
     Image { url: str, w: u64, h: u64, rgba: Vec<u8>, err: str },
     Device { session: u64, user_code: str, uri: str, code: str, interval: u64, expires: u64, err: str },
     /// 0 pending, 1 authorized, 2 slow down, 3 expired, 4 denied, 5 error.
@@ -101,6 +104,15 @@ fn send(done: std.sync.Channel<Done>, move d: Done) {
 fn run(move job: Job, done: std.sync.Channel<Done>) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     match move job {
         .Act { job } => send(done, .Acted { done: supd.run_job(job) }),
+        .Sizes { pr, base, head, files } => {
+            try {
+                let sizes = sup.github.fetch_binary_file_sizes(pr, base, head, files)?
+                send(done, Done.Sizes { key: pr.key(), sizes: move sizes })
+            } catch {
+                // The notes stay without sizes.
+                sup.github.Error { .. } => send(done, .Quiet),
+            }
+        }
         .Viewer { gen } => viewer(gen, done),
         .Discover { gen, queries } => discover(gen, queries, done),
         .Batch { gen, prs } => {

@@ -229,7 +229,7 @@ priv fn query_caps(mut h: terminal.Host) -> Caps needs { std.sys.Env, terminal.H
     caps
 }
 
-priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) {
+priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) needs { std.sys.Clock } {
     match ev {
         .Key { code, mods, kind, .. } => {
             if key_from(code, mods, kind) is .Some(k) { app.handle_key(k) }
@@ -240,7 +240,7 @@ priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) {
 }
 
 /// Opens the terminal and runs `app` until it quits.
-pub fn run(mut app: App) -> () needs { std.sys.Env, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Env, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
     let h = terminal.Host.open_options(terminal.HostOptions { kitty: false, probes: false })
     if !h.is_tty() {
         let _ = terminal.Host.close(move h)
@@ -251,7 +251,7 @@ pub fn run(mut app: App) -> () needs { std.sys.Env, terminal.HostSys, std.os.Lib
     let caps: Caps = query_caps(mut h)
     if caps.grapheme_mode { let _ = h.write(std.bytes.of_str("\u{1b}[?2027h").view_of()) }
     let profile: Profile = detect_profile(env("NO_COLOR"), env("GOOGLE_CLOUD_SHELL"), env("TERM"), env("COLORTERM"), env("TERM_PROGRAM"))
-    let th: Theme = theme(caps.light)
+    app.th = theme(caps.light)
     let size = h.size()
     app.width = size.ws_col.to_u64()
     app.height = size.ws_row.to_u64()
@@ -263,7 +263,7 @@ pub fn run(mut app: App) -> () needs { std.sys.Env, terminal.HostSys, std.os.Lib
     let alive: bool = true
     while alive && !app.quitting {
         app.now_ns = now_ns()
-        app.view(mut canvas, th)
+        app.view(mut canvas)
         out.clear()
         canvas.encode(mut out, profile)
         if !out.is_empty() { alive = h.write(out.view_of()) }
@@ -284,6 +284,7 @@ pub fn run(mut app: App) -> () needs { std.sys.Env, terminal.HostSys, std.os.Lib
                 app.width = cols.to_u64()
                 app.height = rows.to_u64()
                 canvas.resize(app.width, app.height)
+                if app.detail.open { app.detail.rebuild(app.width, app.th) }
             } else {
                 apply_event(mut app, ev, rx.view_of())
             }

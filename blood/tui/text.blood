@@ -72,3 +72,47 @@ pub fn drop_left(s: str, n: u64) -> str {
     }
     out
 }
+
+/// 12345 as "12,345".
+pub fn commas(n: i64) -> str {
+    let digits: str = "$n"
+    let out: str = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 && digits.byte(i - 1) != '-' { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+/// GitHub comment bodies without HTML comments or CR line endings.
+pub fn clean_body(body: str) -> str {
+    let out: str = ""
+    let b: [u8] = body
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < b.len {
+        if b[i] == '<' && i + 3 < b.len && b[i + 1] == '!' && b[i + 2] == '-' && b[i + 3] == '-' {
+            let j: u64 = i + 4
+            let close: u64 = 0
+            while j + 3 <= b.len {
+                if b[j] == '-' && b[j + 1] == '-' && b[j + 2] == '>' {
+                    close = j + 3
+                    break
+                }
+                j += 1
+            }
+            if close > 0 {
+                out.push(body[from..i])
+                from = close
+                i = close
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(body[from..b.len])
+    let lf: str = out.replace("\r\n", "\n")
+    let start: u64 = sup.text.start_of_text(lf)
+    let end: u64 = sup.text.end_of_text(lf)
+    if start >= end { "" } else { lf[start..end].clone() }
+}

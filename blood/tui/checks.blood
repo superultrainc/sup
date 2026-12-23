@@ -1,0 +1,183 @@
+/// The Checks and Commits tabs.
+namespace sup.tui
+
+pub const FAILED: u64 = 0
+pub const PENDING: u64 = 1
+pub const PASSED: u64 = 2
+
+pub fn check_state(result: str) -> u64 {
+    if result == "SUCCESS" || result == "NEUTRAL" || result == "SKIPPED" { return PASSED }
+    if result == "FAILURE" || result == "ERROR" || result == "TIMED_OUT" || result == "CANCELLED" || result == "ACTION_REQUIRED" || result == "STARTUP_FAILURE" { return FAILED }
+    PENDING
+}
+
+pub fn status_icon(mut d: Doc, result: str) {
+    let s: u64 = check_state(result)
+    if s == PASSED { d.put("✓", fg(idx(78))) }
+    else if s == FAILED { d.put("✗", fg(idx(196))) }
+    else { d.put("●", fg(idx(214))) }
+}
+
+priv fn check_label(result: str) -> str {
+    if result == "SUCCESS" { "Successful" }
+    else if result == "SKIPPED" { "Skipped" }
+    else if result == "NEUTRAL" { "Neutral" }
+    else if result == "FAILURE" || result == "ERROR" { "Failing" }
+    else if result == "CANCELLED" { "Cancelled" }
+    else if result == "TIMED_OUT" { "Timed out" }
+    else if result == "IN_PROGRESS" { "In progress" }
+    else if result == "QUEUED" || result == "PENDING" || result == "EXPECTED" || result == "WAITING" || result == "REQUESTED" { "Queued" }
+    else { result.lower() }
+}
+
+priv fn message(mut p: Pane, s: str, th: Theme) {
+    p.doc.line()
+    p.doc.line()
+    p.doc.spaces(2)
+    p.doc.put(s, fg(th.muted))
+}
+
+pub fn checks_tab(mut p: Pane, d: sup.model.PrDetail, width: u64, th: Theme) {
+    let n: u64 = d.checks_len()
+    let held: u64 = d.runs_awaiting_approval().len()
+    if n == 0 && held == 0 {
+        message(mut p, "No checks reported on the latest commit.", th)
+        return
+    }
+    let tally: [u64; 3] = [0, 0, 0]
+    let results: Vec<str> = []
+    for i in 0..n {
+        let r: str = d.check(i).result()
+        tally[check_state(r)] += 1
+        results.push(r)
+    }
+    tally[PENDING] += held
+    let title: str = "All checks have passed"
+    let color: u32 = th.add_bar
+    if tally[FAILED] > 0 {
+        title = "Some checks were not successful"
+        color = th.del_bar
+    } else if tally[PENDING] > 0 {
+        title = "Some checks haven't completed yet"
+        color = th.thread_border
+    }
+    let words: str = ""
+    for s in 0u64..3 {
+        if tally[s] == 0 { continue }
+        if !words.is_empty() { words.push(", ") }
+        let count: u64 = tally[s]
+        let word: str = if s == FAILED { "failing" } else if s == PENDING { "pending" } else { "successful" }
+        words.push("$count $word")
+    }
+    let left = Doc.of("● ", bold(color))
+    left.put(title, bold(th.text))
+    let right = Doc.of(words, fg(th.muted))
+    let body = Doc {}
+    let inner: u64 = width - 4
+    if held > 0 {
+        body.line()
+        body.put("●", fg(idx(214)))
+        body.spaces(2)
+        let s: str = if held == 1 { "" } else { "s" }
+        body.put("$held workflow$s awaiting approval", bold(th.text))
+        body.line()
+        body.spaces(3)
+        body.put(if held == 1 { "This workflow requires approval from a maintainer · ctrl+k to approve" } else { "These workflows require approval from a maintainer · ctrl+k to approve" }, fg(th.muted))
+    }
+    // Failures first, then running, then done, as GitHub orders them.
+    for state in 0u64..3 {
+        for i in 0..n {
+            if check_state(results[i]) != state { continue }
+            let name = Doc {}
+            name.line()
+            status_icon(mut name, results[i])
+            name.spaces(2)
+            name.put(d.check(i).display_name(), fg(th.text))
+            let tag = Doc.of(check_label(results[i]), fg(th.muted))
+            body.line()
+            body.right_align(name, tag, inner)
+        }
+    }
+    let card = Doc {}
+    card.card(left, right, body, width, th.border)
+    p.doc.line()
+    p.doc.extend(card, 1)
+    p.marks.push(0)
+}
+
+priv fn day_of(c: sup.model.PrCommit) -> str needs { std.sys.Clock } {
+    match c.commit.committed_date {
+        .Some(t) => date_text(t),
+        .None => "",
+    }
+}
+
+/// Commits grouped by day, like GitHub's Commits tab.
+pub fn commits_tab(mut p: Pane, d: sup.model.PrDetail, width: u64, th: Theme) needs { std.sys.Clock } {
+    let n: u64 = d.all_commits.nodes.len()
+    if n == 0 {
+        message(mut p, "No commits loaded. Press R to reload.", th)
+        return
+    }
+    let bs = fg(th.border)
+    let inner: u64 = width - 2
+    let room: u64 = if inner > 14 + 10 { inner - 14 } else { 10 }
+    let day: str = ""
+    for i in 0..n {
+        let c: sup.model.CommitInfo = d.all_commits.nodes[i].commit.clone()
+        let today: str = day_of(d.all_commits.nodes[i])
+        let first: bool = i == 0 || today != day
+        if first {
+            day = today.clone()
+            p.doc.line()
+            p.marks.push(p.doc.len())
+            p.doc.line()
+            p.doc.spaces(1)
+            p.doc.put("○  Commits on $today", fg(th.muted))
+            p.doc.line()
+            p.doc.spaces(1)
+            p.doc.put("╭", bs)
+            p.doc.repeat("─", inner, bs)
+            p.doc.put("╮", bs)
+        } else {
+            p.doc.line()
+            p.doc.spaces(1)
+            p.doc.put("├", bs)
+            p.doc.repeat("─", inner, bs)
+            p.doc.put("┤", bs)
+        }
+        let sha = Doc {}
+        sha.line()
+        sha.chip(c.abbreviated_oid, th.muted, th.chip_bg)
+        let headline = Doc.of(ellipsis(c.message_headline, room), bold(th.text))
+        let top = Doc {}
+        top.line()
+        top.right_align(headline, sha, inner - 2)
+        let meta = Doc.of(d.all_commits.nodes[i].author_name().clone(), fg(th.text))
+        let when: str = rel_time(c.committed_date)
+        meta.put(" committed $when", fg(th.muted))
+        if c.status_check_rollup is .Some(r) {
+            meta.spaces(2)
+            status_icon(mut meta, r.state)
+        }
+        boxed_row(mut p.doc, top, inner - 2, bs)
+        boxed_row(mut p.doc, meta, inner - 2, bs)
+        if i + 1 == n || day_of(d.all_commits.nodes[i + 1]) != day {
+            p.doc.line()
+            p.doc.spaces(1)
+            p.doc.put("╰", bs)
+            p.doc.repeat("─", inner, bs)
+            p.doc.put("╯", bs)
+        }
+    }
+}
+
+priv fn boxed_row(mut d: Doc, row: Doc, w: u64, border: Style) {
+    d.line()
+    d.spaces(1)
+    d.put("│", border)
+    d.spaces(1)
+    d.join_fit(row, 0, w)
+    d.spaces(1)
+    d.put("│", border)
+}

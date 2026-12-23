@@ -29,6 +29,23 @@ pub struct App {
     pub now_ns: u64 = 0
     /// Column widths, measured again after the list changes.
     pub cols: Columns = Columns {}
+    pub detail: DetailView = DetailView {}
+    pub th: Theme = theme(false)
+}
+
+/// Opens the PR at the cursor.
+pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock } {
+    let .Some(i) = app.current() else { return }
+    let key: str = app.prs[i].key()
+    for j in 0..app.demo_data.prs.len() {
+        if app.demo_data.prs[j].pr.key() == key {
+            let v: DetailView = DetailView.new(app.prs[i].clone(), app.demo_data.prs[j].detail.clone())
+            v.tab = tab
+            v.rebuild(app.width, app.th)
+            app.detail = v
+            return
+        }
+    }
 }
 
 pub fn App.set_prs(mut app: App, move prs: Vec<sup.model.PR>) {
@@ -56,9 +73,13 @@ pub fn App.current(app: App) -> Option<u64> {
     if app.cursor < app.order.len() { .Some(app.order[app.cursor]) } else { .None }
 }
 
-pub fn App.handle_key(mut app: App, k: Key) {
+pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock } {
     if k.name == "ctrl+c" {
         app.quitting = true
+    } else if app.detail.open {
+        if app.detail.handle_key(k, app.width, app.height, app.th) && !app.detail.open {
+            app.status.clear()
+        }
     } else if app.filter_mode {
         app.handle_filter_key(k)
     } else {
@@ -106,7 +127,7 @@ pub fn push_line(mut s: str, text: str) {
     }
 }
 
-priv fn App.handle_list_key(mut app: App, k: Key) {
+priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock } {
     let name: view str = k.name
     // These keep the last action's result on screen.
     if name == "s" || name == "S" {
@@ -146,6 +167,10 @@ priv fn App.handle_list_key(mut app: App, k: Key) {
     } else if name == "r" {
         app.filter.toggle_my_reviews(app.current_user)
         app.apply_filter()
+    } else if name == "enter" || name == "v" {
+        app.open_detail(TAB_CONVERSATION)
+    } else if name == "d" {
+        app.open_detail(TAB_FILES)
     } else if name == "/" {
         app.filter_mode = true
         app.filter.filter_text.clear()
@@ -154,7 +179,11 @@ priv fn App.handle_list_key(mut app: App, k: Key) {
 }
 
 /// Draws the whole screen.
-pub fn App.view(app: App, mut c: Canvas, th: Theme) {
+pub fn App.view(app: App, mut c: Canvas) {
     c.clear()
-    app.list_view(mut c, th, app.width, false)
+    if app.detail.open {
+        app.detail.draw(mut c, app.width, app.height, app.status, app.th)
+    } else {
+        app.list_view(mut c, app.th, app.width, false)
+    }
 }

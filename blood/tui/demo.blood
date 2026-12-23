@@ -4,10 +4,51 @@ namespace sup.tui
 pub const DEMO_USER: str = "mchen-dev"
 pub const DEMO_ORG: str = "kestrel-labs"
 
-pub fn App.open_demo(mut app: App) {
+priv fn shift(mut t: Option<std.time.Timestamp>, by: std.time.Duration) {
+    if t is .Some(at) {
+        let moved: std.time.Timestamp = try {
+            std.time.add(at, by)?
+        } catch {
+            std.Overflow { .. } => at
+        }
+        t = .Some(moved)
+    }
+}
+
+/// Moves every time in the sample data up to now.
+priv fn shift_times(mut data: sup.demo.DemoData) needs { std.sys.Clock } {
+    let then: std.time.Timestamp = try {
+        std.time.parse_rfc3339(data.now)?
+    } catch {
+        std.Malformed { .. } => return
+    }
+    let by: std.time.Duration = std.time.between(then, std.sys.Clock.wall())
+    for i in 0..data.prs.len() {
+        shift(mut data.prs[i].pr.updated_at, by)
+        shift(mut data.prs[i].detail.created_at, by)
+        shift(mut data.prs[i].detail.updated_at, by)
+        for j in 0..data.prs[i].detail.all_commits.nodes.len() {
+            shift(mut data.prs[i].detail.all_commits.nodes[j].commit.committed_date, by)
+        }
+        for j in 0..data.prs[i].detail.comments.nodes.len() {
+            shift(mut data.prs[i].detail.comments.nodes[j].created_at, by)
+        }
+        for j in 0..data.prs[i].detail.reviews.nodes.len() {
+            shift(mut data.prs[i].detail.reviews.nodes[j].submitted_at, by)
+        }
+        for j in 0..data.prs[i].detail.review_threads.nodes.len() {
+            for k in 0..data.prs[i].detail.review_threads.nodes[j].comments.nodes.len() {
+                shift(mut data.prs[i].detail.review_threads.nodes[j].comments.nodes[k].created_at, by)
+            }
+        }
+    }
+}
+
+pub fn App.open_demo(mut app: App) needs { std.sys.Clock } {
     app.demo = true
     app.current_user = DEMO_USER.clone()
     let data = sup.demo.load_demo()
+    shift_times(mut data)
     let prs: Vec<sup.model.PR> = []
     for e in data.prs {
         prs.push(e.pr.clone())

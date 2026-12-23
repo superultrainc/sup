@@ -1,0 +1,471 @@
+/// The PR view: header, tabs, scrolling panes, search and its keys. Panes are laid out on
+/// open, resize or a tab switch, never while drawing.
+namespace sup.tui
+
+pub const TAB_CONVERSATION: u64 = 0
+pub const TAB_FILES: u64 = 1
+pub const TAB_COMMITS: u64 = 2
+pub const TAB_CHECKS: u64 = 3
+
+const SIDEBAR_WIDTH: u64 = 34
+const TREE_WIDTH: u64 = 40
+const FOOTER_HEIGHT: u64 = 2
+/// Rows kept above a match so it isn't pinned to the top edge.
+const SEARCH_CONTEXT: u64 = 2
+
+pub struct Pane {
+    pub doc: Doc = Doc {}
+    /// Where [ and ] jump to.
+    pub marks: Vec<u64> = []
+    pub scroll: u64 = 0
+    pub dirty: bool = true
+}
+
+pub struct Search {
+    pub on: bool = false
+    pub typing: bool = false
+    pub query: str = ""
+    /// Scroll position when `/` was pressed, restored on cancel.
+    pub origin: u64 = 0
+    pub matches: Vec<u64> = []
+    /// Index into `matches`.
+    pub current: Option<u64> = .None
+}
+
+pub struct DetailView {
+    pub open: bool = false
+    pub pr: sup.model.PR = sup.model.PR {}
+    pub detail: sup.model.PrDetail = sup.model.PrDetail {}
+    pub tab: u64 = 0
+    pub panes: Vec<Pane> = []
+    pub header: Doc = Doc {}
+    /// The conversation's right column; it doesn't scroll.
+    pub sidebar: Doc = Doc {}
+    pub width: u64 = 0
+    pub search: Search = Search {}
+}
+
+pub fn DetailView.new(move pr: sup.model.PR, move detail: sup.model.PrDetail) -> DetailView {
+    let panes: Vec<Pane> = []
+    for _ in 0..4 { panes.push(Pane {}) }
+    DetailView { open: true, pr, detail, panes }
+}
+
+pub fn DetailView.sidebar_width(v: DetailView) -> u64 {
+    if v.width >= 120 { SIDEBAR_WIDTH } else { 0 }
+}
+
+/// Width of a tab's scrolling column, after any side column.
+pub fn DetailView.main_width(v: DetailView, tab: u64) -> u64 {
+    let side: u64 = if tab == TAB_CONVERSATION { v.sidebar_width() } else { 0 }
+    if side > 0 { v.width - side - 1 } else { v.width }
+}
+
+pub fn DetailView.body_height(v: DetailView, term_height: u64) -> u64 {
+    let used: u64 = v.header.len() + FOOTER_HEIGHT
+    if term_height >= used + 3 { term_height - used } else { 3 }
+}
+
+/// The scroll position that puts the last line at the bottom.
+pub fn DetailView.text_end(v: DetailView, term_height: u64) -> u64 {
+    let lines: u64 = v.panes[v.tab].doc.len()
+    let h: u64 = v.body_height(term_height)
+    if lines > h { lines - h } else { 0 }
+}
+
+pub fn DetailView.clamp_scroll(mut v: DetailView, term_height: u64) {
+    let max: u64 = v.text_end(term_height)
+    if v.panes[v.tab].scroll > max { v.panes[v.tab].scroll = max }
+}
+
+priv fn DetailView.scroll_by(mut v: DetailView, down: bool, by: u64, term_height: u64) {
+    let at: u64 = v.panes[v.tab].scroll
+    v.panes[v.tab].scroll = if down { at + by } else if at > by { at - by } else { 0 }
+    v.clamp_scroll(term_height)
+}
+
+priv fn DetailView.jump(mut v: DetailView, forward: bool) {
+    let at: u64 = v.panes[v.tab].scroll
+    let to: u64 = if forward { at } else { 0 }
+    for m in v.panes[v.tab].marks {
+        if forward && m > at {
+            to = m
+            break
+        }
+        if !forward && m < at { to = m }
+    }
+    v.panes[v.tab].scroll = to
+}
+
+/// Lays everything out for a new width.
+pub fn DetailView.rebuild(mut v: DetailView, width: u64, th: Theme) needs { std.sys.Clock } {
+    // Cards need room for their borders.
+    v.width = if width > 40 { width } else { 40 }
+    v.build_header(width, th)
+    for i in 0u64..4 { v.panes[i].dirty = true }
+    v.ensure(th)
+}
+
+/// Lays out the visible tab if it's stale.
+pub fn DetailView.ensure(mut v: DetailView, th: Theme) needs { std.sys.Clock } {
+    let t: u64 = v.tab
+    if !v.panes[t].dirty { return }
+    let scroll: u64 = v.panes[t].scroll
+    let p = Pane { scroll, dirty: false }
+    let w: u64 = v.main_width(t) - 2
+    if t == TAB_COMMITS {
+        commits_tab(mut p, v.detail, w, th)
+    } else if t == TAB_CHECKS {
+        checks_tab(mut p, v.detail, w, th)
+    }
+    v.panes[t] = p
+    v.refresh_search()
+}
+
+// --- search ---
+
+/// Finds matches again after a rebuild or tab change.
+priv fn DetailView.refresh_search(mut v: DetailView) {
+    if !v.search.on || v.search.query.is_empty() { return }
+    let q: str = v.search.query.lower()
+    v.search.matches.clear()
+    v.search.current = .None
+    for i in 0..v.panes[v.tab].doc.len() {
+        if v.panes[v.tab].doc.plain(i).lower().contains(q) { v.search.matches.push(i) }
+    }
+}
+
+/// The next or previous match, wrapping; the first step starts from the top of the screen.
+priv fn DetailView.step_match(mut v: DetailView, forward: bool, term_height: u64) {
+    let n: u64 = v.search.matches.len()
+    if n == 0 { return }
+    let from: u64 = v.panes[v.tab].scroll
+    let pick: u64 = 0
+    if v.search.current is .Some(i) {
+        pick = if forward { (i + 1) % n } else { (i + n - 1) % n }
+    } else if forward {
+        for i in 0..n {
+            if v.search.matches[i] >= from {
+                pick = i
+                break
+            }
+        }
+    } else {
+        pick = n - 1
+        for i in 0..n {
+            if v.search.matches[i] < from { pick = i }
+        }
+    }
+    v.search.current = .Some(pick)
+    let line: u64 = v.search.matches[pick]
+    v.panes[v.tab].scroll = if line > SEARCH_CONTEXT { line - SEARCH_CONTEXT } else { 0 }
+    v.clamp_scroll(term_height)
+}
+
+priv fn DetailView.search_key(mut v: DetailView, k: Key, term_height: u64) {
+    let origin: u64 = v.search.origin
+    if k.name == "esc" {
+        v.search = Search {}
+        v.panes[v.tab].scroll = origin
+        return
+    }
+    if k.name == "enter" {
+        v.search.typing = false
+        if v.search.query.is_empty() { v.search = Search {} }
+        return
+    }
+    if k.name == "ctrl+u" {
+        v.search.query.clear()
+    } else if k.name == "backspace" || k.name == "ctrl+h" {
+        pop_char(mut v.search.query)
+    } else if !k.text.is_empty() {
+        push_line(mut v.search.query, k.text)
+    } else {
+        return
+    }
+    v.search.matches.clear()
+    v.search.current = .None
+    // Follow the first match from where the search started.
+    v.panes[v.tab].scroll = origin
+    if !v.search.query.is_empty() {
+        v.refresh_search()
+        v.step_match(true, term_height)
+    }
+}
+
+// --- header ---
+
+/// Splits a title too long for one line (beside the number and repo) in two.
+priv fn title_lines(title: str, w: u64, side: u64) -> (str, str) {
+    if width(title) + side > w {
+        let words: Vec<str> = []
+        for part in title.split(" ") {
+            if !part.is_empty() { words.push(part.clone()) }
+        }
+        let i: u64 = words.len()
+        while i > 1 {
+            i -= 1
+            let head: str = words_between(words, 0, i)
+            if width(head) + 2 <= w {
+                return (head, words_between(words, i, words.len()))
+            }
+        }
+    }
+    (title.clone(), "")
+}
+
+priv fn words_between(words: Vec<str>, from: u64, to: u64) -> str {
+    let out: str = ""
+    for i in from..to {
+        if i > from { out.push(" ") }
+        out.push(words[i])
+    }
+    out
+}
+
+priv fn state_pill(mut d: Doc, detail: sup.model.PrDetail) {
+    let label: str = " Open "
+    let bg: u32 = rgb(0x238636)
+    if detail.state == "MERGED" {
+        label = " Merged "
+        bg = rgb(0x8957e5)
+    } else if detail.state == "CLOSED" {
+        label = " Closed "
+        bg = rgb(0xda3633)
+    } else if detail.is_draft {
+        label = " Draft "
+        bg = rgb(0x6e7681)
+    }
+    d.put(label, sty(rgb(0xffffff), bg, true))
+}
+
+/// GitHub's five-square additions/deletions bar.
+priv fn diff_boxes(mut d: Doc, adds: i64, dels: i64, th: Theme) {
+    let a: u64 = if adds > 0 { adds.to_u64() } else { 0 }
+    let b: u64 = if dels > 0 { dels.to_u64() } else { 0 }
+    let total: u64 = a + b
+    if total == 0 {
+        d.put("■■■■■", fg(th.muted))
+        return
+    }
+    let green: u64 = (a * 5 + total / 2) / total
+    d.repeat("■", green, fg(th.add_bar))
+    d.repeat("■", 5 - green, fg(th.del_bar))
+}
+
+priv fn DetailView.tab_counts(v: DetailView) -> [u64; 4] {
+    let talk: u64 = v.detail.comments.nodes.len() + v.detail.review_threads.nodes.len()
+    for r in v.detail.reviews.nodes {
+        if !clean_body(r.body).is_empty() { talk += 1 }
+    }
+    let files: u64 = if v.detail.changed_files > 0 { v.detail.changed_files.to_u64() } else { 0 }
+    let n: i64 = v.detail.commits.total_count
+    let commits: u64 = if n > 0 { n.to_u64() } else { 0 }
+    [talk, files, commits, v.detail.checks_len()]
+}
+
+priv fn tab_name(t: u64) -> str {
+    if t == 0 { "Conversation" } else if t == 1 { "Files changed" } else if t == 2 { "Commits" } else { "Checks" }
+}
+
+/// Title, state line, tabs and rule. Drawn to one cell short of the width.
+priv fn DetailView.build_header(mut v: DetailView, screen: u64, th: Theme) {
+    let w: u64 = if screen > 0 { screen - 1 } else { 0 }
+    let h = Doc {}
+    let title: str = v.detail.title.clone()
+    let number: i64 = v.pr.number
+    let num: str = "#$number"
+    let slug: str = v.pr.slug()
+    let slug_w: u64 = width(slug)
+    let fixed: u64 = num.len() + slug_w + 5
+    let room: u64 = if w > fixed + 10 { w - fixed } else { 10 }
+    let title_style = bold(idx(15))
+    let (first, rest) = title_lines(title, w, fixed)
+    let tail: str = first.clone()
+    if !rest.is_empty() {
+        h.line()
+        h.spaces(1)
+        h.put(first, title_style)
+        tail = rest.clone()
+    }
+    let left = Doc.of(" ", Style {})
+    left.put(ellipsis(tail, room), title_style)
+    left.spaces(1)
+    left.put(num, fg(th.muted))
+    h.line()
+    h.right_align(left, Doc.of(slug, fg(th.muted)), w)
+
+    let muted = fg(th.muted)
+    h.line()
+    h.spaces(1)
+    state_pill(mut h, v.detail)
+    h.spaces(2)
+    h.put(sup.model.login(v.detail.author).clone(), bold(th.text))
+    h.put(if v.detail.state == "MERGED" { " merged " } else { " wants to merge " }, muted)
+    let commits: i64 = v.detail.commits.total_count
+    let s: str = if commits == 1 { "" } else { "s" }
+    h.put("$commits commit$s", fg(th.text))
+    h.put(" into ", muted)
+    h.chip(v.detail.base_ref_name, th.branch_fg, th.branch_bg)
+    h.put(" from ", muted)
+    h.chip(v.detail.head_ref_name, th.branch_fg, th.branch_bg)
+
+    // The active tab is underlined in the rule below, like GitHub.
+    let divider = fg(th.divider)
+    let tabs = Doc.of(" ", Style {})
+    let rule = Doc.of(" ", Style {})
+    let counts: [u64; 4] = v.tab_counts()
+    for t in 0u64..4 {
+        if t != TAB_CONVERSATION {
+            tabs.spaces(3)
+            rule.put("───", divider)
+        }
+        let before: u64 = tabs.cur()
+        let name: str = tab_name(t)
+        tabs.put(name, if t == v.tab { bold(th.text) } else { muted })
+        tabs.spaces(1)
+        let count: u64 = counts[t]
+        tabs.chip("$count", th.text, th.chip_bg)
+        let seg: u64 = tabs.cur() - before
+        if t == v.tab { rule.repeat("━", seg, fg(th.accent)) } else { rule.repeat("─", seg, divider) }
+    }
+    let stats = Doc {}
+    stats.line()
+    let adds: str = commas(v.detail.additions)
+    let dels: str = commas(v.detail.deletions)
+    stats.put("+$adds", fg(idx(78)))
+    stats.spaces(1)
+    stats.put("−$dels", fg(idx(196)))
+    stats.spaces(1)
+    diff_boxes(mut stats, v.detail.additions, v.detail.deletions, th)
+    stats.spaces(1)
+    h.line()
+    h.right_align(tabs, stats, w)
+    h.line()
+    h.join(rule, 0)
+    let used: u64 = rule.width_at(0)
+    if w > used { h.repeat("─", w - used, divider) }
+    v.header = h
+}
+
+// --- keys ---
+
+priv fn DetailView.set_tab(mut v: DetailView, tab: u64, screen: u64, th: Theme) needs { std.sys.Clock } {
+    v.tab = tab
+    v.build_header(screen, th)
+    v.ensure(th)
+    v.refresh_search()
+}
+
+/// Handles a key; false when the key is not the view's own.
+pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64, th: Theme) -> bool needs { std.sys.Clock } {
+    if v.search.on && v.search.typing {
+        v.search_key(k, height)
+        return true
+    }
+    let name: view str = k.name
+    let page: u64 = v.body_height(height)
+    // An active search clears first; only then does esc leave the view.
+    if name == "esc" && v.search.on {
+        v.search = Search {}
+    } else if name == "esc" || name == "q" || name == "backspace" || name == "left" {
+        v.open = false
+    } else if name == "/" {
+        v.search = Search { on: true, typing: true, origin: v.panes[v.tab].scroll }
+    } else if name == "tab" {
+        v.set_tab((v.tab + 1) % 4, screen, th)
+    } else if name == "shift+tab" {
+        v.set_tab((v.tab + 3) % 4, screen, th)
+    } else if name == "1" {
+        v.set_tab(TAB_CONVERSATION, screen, th)
+    } else if name == "2" || name == "d" {
+        v.set_tab(TAB_FILES, screen, th)
+    } else if name == "3" {
+        v.set_tab(TAB_COMMITS, screen, th)
+    } else if name == "4" {
+        v.set_tab(TAB_CHECKS, screen, th)
+    } else if name == "j" || name == "down" {
+        v.scroll_by(true, 1, height)
+    } else if name == "k" || name == "up" {
+        v.scroll_by(false, 1, height)
+    } else if name == "ctrl+d" {
+        v.scroll_by(true, page / 2, height)
+    } else if name == "ctrl+u" {
+        v.scroll_by(false, page / 2, height)
+    } else if name == "ctrl+f" || name == " " || name == "pgdown" {
+        v.scroll_by(true, page, height)
+    } else if name == "ctrl+b" || name == "pgup" {
+        v.scroll_by(false, page, height)
+    } else if name == "g" || name == "home" {
+        v.panes[v.tab].scroll = 0
+    } else if name == "G" || name == "end" {
+        let lines: u64 = v.panes[v.tab].doc.len()
+        v.panes[v.tab].scroll = if lines > page { lines - page } else { 0 }
+    } else if name == "]" {
+        v.jump(true)
+    } else if name == "[" {
+        v.jump(false)
+    } else if (name == "n" || name == "N") && v.search.on {
+        v.step_match(name == "n", height)
+    } else {
+        return false
+    }
+    true
+}
+
+// --- drawing ---
+
+pub fn DetailView.draw(v: DetailView, mut c: Canvas, screen: u64, height: u64, status: str, th: Theme) {
+    let w: u64 = if screen > 0 { screen - 1 } else { 0 }
+    let top: u64 = v.header.len()
+    for i in 0..top { v.header.draw(i, mut c, 0, i, w) }
+    let body: u64 = v.body_height(height)
+    let t: u64 = v.tab
+    let scroll: u64 = v.panes[t].scroll
+    let side: u64 = if t == TAB_CONVERSATION { v.sidebar_width() } else { 0 }
+    let end: u64 = if side > 0 { v.main_width(t) } else { screen }
+    for i in 0..body {
+        v.panes[t].doc.draw(scroll + i, mut c, 0, top + i, end)
+        if side > 0 { v.sidebar.draw(i, mut c, end + 1, top + i, screen) }
+    }
+    if v.search.current is .Some(m) && m < v.search.matches.len() {
+        let line: u64 = v.search.matches[m]
+        if line >= scroll && line - scroll < body {
+            let _ = c.put(0, top + line - scroll, end, "▶", bold(th.accent))
+        }
+    }
+    let y: u64 = top + body
+    if v.search.on {
+        let q: view str = v.search.query
+        let n: u64 = v.search.matches.len()
+        let count: str = if n == 0 {
+            "no matches"
+        } else if v.search.current is .Some(i) {
+            let at: u64 = i + 1
+            "$at/$n"
+        } else {
+            "-/$n"
+        }
+        let cursor: str = if v.search.typing { "█" } else { "" }
+        let x: u64 = c.put(0, y, screen, " /$q$cursor", bold(idx(220)))
+        let tail: str = if v.search.typing { "  $count" } else { "  $count · n/N next · esc clear" }
+        let _ = c.put(x, y, screen, tail, fg(th.muted))
+    } else if !status.is_empty() {
+        let room: u64 = if screen > 4 { screen - 4 } else { 0 }
+        let _ = banner(mut c, 1, y, screen, clip(status, room))
+    }
+    let max: u64 = v.text_end(height)
+    let place: str = if max == 0 {
+        "all"
+    } else {
+        let pct: u64 = if scroll >= max { 100 } else { scroll * 100 / max }
+        "$pct%"
+    }
+    let help: str = if v.search.on && v.search.typing {
+        " type to search · enter keep · esc cancel"
+    } else {
+        " ctrl+k commands · / search · tab next tab · esc back · ? help"
+    }
+    let fw: u64 = if w > 20 { w } else { 20 }
+    let _ = c.put(0, y + 1, screen, clip("$help  $place", fw), fg(idx(241)))
+}

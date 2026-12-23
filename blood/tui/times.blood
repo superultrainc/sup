@@ -1,0 +1,28 @@
+/// Relative and local dates, worded as the baseline words them.
+namespace sup.tui
+
+/// "Dec 2, 2026" in the local zone.
+pub fn date_text(t: std.time.Timestamp) -> str needs { std.sys.Clock } {
+    let offset: i64 = try {
+        std.sys.Clock.zone_offset(t)?
+    } catch {
+        std.sys.IoError { .. } => 0
+    }
+    std.time.format_civil(std.time.at_offset(t, offset), "%b %e, %Y").replace("  ", " ")
+}
+
+pub fn rel_time(t: Option<std.time.Timestamp>) -> str needs { std.sys.Clock } {
+    let .Some(at) = t else { return "" }
+    let m: i64 = std.time.between(at, std.sys.Clock.wall()).ns / 60_000_000_000
+    if m < 1 { return "just now" }
+    if m < 60 { return "${m}m ago" }
+    if m < 1440 {
+        let h: i64 = m / 60
+        return "${h}h ago"
+    }
+    if m < 30 * 1440 {
+        let days: i64 = m / 1440
+        return "${days}d ago"
+    }
+    date_text(at)
+}

@@ -72,6 +72,20 @@ pub fn Canvas.put(mut c: Canvas, x: u64, y: u64, end: u64, s: str, st: Style) ->
     loop (i: u64 = 0, col: u64 = x) {
         if i >= n { break col }
         let lead: u8 = b[i]
+        // Printable ASCII goes in a run. Its last byte may join what follows, so that one is
+        // left to the steps below.
+        if lead >= 32 && lead < 127 && col < stop {
+            let plain: u64 = plain_prefix(b, i)
+            let run: u64 = if i + plain < n && b[i + plain] >= 128 { plain - 1 } else { plain }
+            if run > 1 {
+                let k: u64 = if run < stop - col { run } else { stop - col }
+                let at: u64 = row + col
+                if c.cells[at].ch == CONT && col > 0 { c.cells[at - 1].ch = 32 }
+                if col + k < c.w && c.cells[at + k].ch == CONT { c.cells[at + k].ch = 32 }
+                for j in 0..k { c.cells[at + j] = Cell { ch: b[i + j].to_u32(), fg: st.fg, bg: st.bg, attr: st.attr } }
+                continue(i + k, col + k)
+            }
+        }
         if lead < 128 && (i + 1 >= n || b[i + 1] < 128) {
             if lead < 32 || lead == 127 {
                 // Line breaks and tabs inside one line read as a space.

@@ -120,3 +120,34 @@ test "no erase into a coloured tail, or for the last few columns" {
     c.encode(mut out, Profile.Plain)
     assert erases(out.view_of()) == 0
 }
+
+test "a run of plain text matches writing it cell by cell, around wide clusters and at the edge" {
+    let lines: [str; 5] = ["abcdefghijklmnopqrstuvwxyz0123", "abcdefghijklmnop\u{301}rst", "ab漢cdefghijklmnopqr漢", "a\tbcdefghijklmnopqrstu\n", "abcdefghijklmnopq"]
+    for t in 0u64..5 {
+        for x in 0u64..4 {
+            for end in 1u64..24 {
+                let s: str = lines[t].clone()
+                let a: Canvas = Canvas.new(24, 1)
+                let b: Canvas = Canvas.new(24, 1)
+                for i in 0u64..12 {
+                    let _ = a.put(i * 2, 0, 24, "漢", Style {})
+                    let _ = b.put(i * 2, 0, 24, "漢", Style {})
+                }
+                let got: u64 = a.put(x, 0, end, s, Style {})
+                // One cluster a call, which never takes the run path.
+                let col: u64 = x
+                loop (i: u64 = 0) {
+                    if i >= s.len() { break }
+                    let next: u64 = std.text.next_grapheme(s, i)
+                    let one: str = s[i..next].clone()
+                    let to: u64 = b.put(col, 0, end, one, Style {})
+                    if to == col && cluster_width(one) > 0 { break }
+                    col = to
+                    continue(next)
+                }
+                assert got == col
+                for i in 0..24 { assert a.cells[i] == b.cells[i] }
+            }
+        }
+    }
+}

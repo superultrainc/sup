@@ -11,18 +11,24 @@ pub fn cluster_width(g: str) -> u64 {
     if w > 2 { 2 } else { w }
 }
 
+/// How many printable ASCII bytes start at `from`, sixteen at a time while they last.
+pub fn plain_prefix(b: [u8], from: u64) -> u64 {
+    let n: u64 = b.len
+    let i: u64 = from
+    while i + 16 <= n {
+        let x = std.simd.u8x16.load(b, i)
+        let odd: u32 = ((x < std.simd.u8x16.splat(32)) | (x > std.simd.u8x16.splat(126))).bitmask()
+        if odd != 0 { return i + odd.trailing_zeros().to_u64() - from }
+        i += 16
+    }
+    while i < n && b[i] >= 32 && b[i] < 127 { i += 1 }
+    i - from
+}
+
 pub fn width(s: str) -> u64 {
     let b: [u8] = s
     let n: u64 = b.len
-    let plain = 0u64
-    loop (i: u64 = 0) {
-        if i >= n { break }
-        let c: u8 = b[i]
-        if c < 32 || c >= 127 { break }
-        plain += 1
-        continue(i + 1)
-    }
-    if plain == n { return n }
+    if plain_prefix(b, 0) == n { return n }
     loop (i: u64 = 0, w: u64 = 0) {
         if i >= n { break w }
         let next: u64 = std.text.next_grapheme(s, i)

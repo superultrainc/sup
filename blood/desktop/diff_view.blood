@@ -91,7 +91,7 @@ fn colors(t: supd.theme.Theme, k: sup.diff.DiffLineKind) -> (ui.Color, ui.Color,
     match k {
         .Add => (t.add_bg, t.add_emph, t.add_num, "+"),
         .Del => (t.del_bg, t.del_emph, t.del_num, "−"),
-        .Context => (t.bg, ui.Color.clear(), t.faint, " "),
+        .Context => (t.canvas(), ui.Color.clear(), t.faint, " "),
     }
 }
 
@@ -273,7 +273,7 @@ fn segment(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, on: bool
 
 fn tree(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
-    let bg = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.zero() })
+    let bg = v.style(ui.Style { bg: .Some(if t.glass { ui.Color.clear() } else { t.surface }), pad: ui.Insets.zero() })
     v.row("tree", ui.Box { w: .Fixed { pt: supd.diff.TREE_W }, h: .Fill, style: bg }) { mut v =>
         supd.page.draw(a.tree, mut v, "tree-page", a.theme, false)
         let line = v.style(ui.Style { bg: .Some(t.border) })

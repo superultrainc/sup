@@ -229,6 +229,7 @@ fn load_preview_width() -> Option<f32> needs { std.sys.Fs, std.sys.Env } {
 /// Work `update` asked for that needs the window: pasteboard and opening links.
 fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
     let laid = dialog_effects(mut r, mut a)
+    supd.save_material(mut a)
     if a.preview_on && !a.detail_open {
         let changed = false
         let _ = r.with_window(.Main) { mut sh => changed = a.layout_preview(mut sh) }
@@ -307,6 +308,9 @@ pub fn main() -> u8 {
         let a = if demo { demo_app(theme) } else { App.new([], "", "", theme, std.sys.Clock.wall()) }
         a.preview_w = load_preview_width()
         supd.load_prefs(mut a)
+        a.material = supd.load_material()
+        a.material_saved = a.material
+        a.apply_material()
         if env("SUP_BENCH") is .Some(script) {
             return run_bench(mut a, script, env("SUP_BENCH_OUT") ?? "bench.json", t_main)
         }

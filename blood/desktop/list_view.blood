@@ -60,7 +60,7 @@ pub fn status_color(t: supd.theme.Theme, k: sup.model.StatusKind) -> ui.Color {
 pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let w = v.width()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.zero() })
+    let root = v.style(ui.Style { bg: .Some(t.window_bg()), pad: ui.Insets.zero() })
     let (stage, rest) = a.stage(mut v)
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         v.stack("layers", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -74,9 +74,11 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
                     if a.preview_on {
                         split(a, mut v, w)
                     } else {
-                        let c = columns(w)
-                        if a.net.error.is_empty() { header(a, mut v, c) }
-                        if a.list_blocked() { supd.state_screen(a, mut v) } else { body(a, mut v, c) }
+                        let c = columns(w - a.inset() * 2.0)
+                        v.col("list-screen", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(a.inset(), 0.0) }) { mut v =>
+                            if a.net.error.is_empty() { header(a, mut v, c) }
+                            if a.list_blocked() { supd.state_screen(a, mut v) } else { card(a, mut v, c) }
+                        }
                     }
                     footer(a, mut v)
                 }
@@ -114,13 +116,14 @@ fn top_bar(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
         v.row("logo-row", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, pad: ui.Insets { left: 0.0, top: 1.5, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.image("logo", ui.Size { w: supd.logo.W, h: supd.logo.H }, a.logo)
         }
-        v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 88.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
-            let seg = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 9.0, squircle: true, pad: ui.Insets.all(2.0) })
+        v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 88.0, top: 0.0, right: if t.glass { 12.0 } else { 24.0 }, bottom: 0.0 } }) { mut v =>
+            let seg = v.style(ui.Style { bg: .Some(t.chrome_surface()), border_w: 1.0, border: .Some(t.seam()), radius: 9.0, squircle: true, pad: ui.Insets.all(2.0) })
             v.row("scope", ui.Box { w: .Fixed { pt: 212.0 }, h: .Fixed { pt: 28.0 }, style: seg }) { mut v =>
                 v.stack("segments", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     let at: f32 = match a.scope() { .All => 0.0, .Mine => 70.0, .Reviews => 140.0 }
                     let x = v.spring("scope-thumb", at, supd.PILL_SPRING)
-                    let thumb = v.style(ui.Style { bg: .Some(t.surface_alt), radius: 8.0, squircle: true, border_w: 1.0, border: .Some(ui.Color.over_srgb(t.surface_alt, t.text, 0.14)), pad: ui.Insets.zero() })
+                    let edge = if t.glass { supd.theme.tint(t.text, t.bg, 0.14) } else { ui.Color.over_srgb(t.surface_alt, t.text, 0.14) }
+                    let thumb = v.style(ui.Style { bg: .Some(t.pill_active_bg()), radius: 8.0, squircle: true, border_w: 1.0, border: .Some(edge), shadow_blur: if t.glass { 3.0 } else { 0.0 }, shadow_dy: 1.5, shadow_alpha: if !t.glass { 0.0 } else if t.is_dark { 0.22 } else { 0.08 }, pad: ui.Insets.zero() })
                     v.row("thumb-track", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: if a.still { at } else { x }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                         v.rect("thumb", ui.Box { w: .Fixed { pt: 68.0 }, h: .Fixed { pt: 24.0 }, style: thumb })
                     }
@@ -137,12 +140,13 @@ fn top_bar(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
             }
         }
     }
-    hline(mut v, "top-line", t.border)
+    hline(mut v, "top-line", t.seam())
 }
 
 fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
-    let pill = v.style(ui.Style { bg: .Some(t.surface), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(if a.filter_mode { t.accent } else { t.border }), radius: 9.0, squircle: true, pad: ui.Insets { left: 11.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+    let fill = if t.glass && a.filter_mode { t.control_bg() } else { t.chrome_surface() }
+    let pill = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(if a.filter_mode { t.accent } else { t.seam() }), radius: 9.0, squircle: true, pad: ui.Insets { left: 11.0, top: 0.0, right: 6.0, bottom: 0.0 } })
     let typed = std.text.char_count(a.filter_input.text).to_f32() * 7.6 + 98.0
     let most = std.f32.min(std.f32.max(v.width() * 0.5 - 76.0, 240.0), 520.0)
     let chips = !a.filter_mode && !a.chips.is_empty()
@@ -154,7 +158,7 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
             supd.icon.show(mut v, "icon", .Search, 12.5, t.text_secondary)
             supd.field.show(mut v, t, a.filter_input, "Search PRs, #repo, @reviewer…", 12.5)
             if a.filter_input.is_empty() {
-                let cap = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(cap_border(t)), radius: 5.5, squircle: true, pad: ui.Insets.zero() })
+                let cap = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.keycap_line()), radius: 5.5, squircle: true, pad: ui.Insets.zero() })
                 v.row("esc", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 18.0 }, style: cap, align: .Center, justify: .Center }) { mut v =>
                     let st = ink(mut v, 10.0, ui.FACE_MEDIUM, t.muted)
                     v.text("k", "Esc", st)
@@ -182,7 +186,7 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
                 let st = ink(mut v, 12.5, ui.FACE_REGULAR, t.muted)
                 v.text("label", "Search", st)
             }
-            let cap = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(cap_border(t)), radius: 4.0, squircle: true, pad: ui.Insets.zero() })
+            let cap = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.keycap_line()), radius: 4.0, squircle: true, pad: ui.Insets.zero() })
             v.row("key", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: cap, align: .Center, justify: .Center }) { mut v =>
                 supd.icon.show(mut v, "slash", .SlashKey, 10.5, t.muted)
             }
@@ -203,11 +207,6 @@ fn filter_chip(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
         let main = ink(mut v, 11.5, ui.FACE_MEDIUM, color)
         v.text("t", a.chips[i].text, main)
     }
-}
-
-fn cap_border(t: supd.theme.Theme) -> ui.Color {
-    let base = if t.is_dark { 0xffffffu32 } else { 0x000000u32 }
-    ui.Color.over_srgb(t.surface, ui.Color.from_rgb(base, 1.0), if t.is_dark { 0.11 } else { 0.10 })
 }
 
 fn header_button(mut v: ui.View<supd.Msg>, a: supd.App, key: str, label: str, col: sup.sort.SortColumn, w: f32, align_right: bool) {
@@ -261,7 +260,7 @@ fn sliding(a: supd.App, mut v: ui.View<supd.Msg>, w: f32, stage: f32) {
             v.col("list", ui.Box { w: .Fixed { pt: list_w }, h: .Fill }) { mut v =>
                 let c = if pane * p1 > 1.0 { split_cols(a, w, list_w) } else { columns(list_w) }
                 header(a, mut v, c)
-                body(a, mut v, c)
+                card(a, mut v, c)
             }
         }
         let clip = v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() })
@@ -288,23 +287,39 @@ fn split_cols(a: supd.App, w: f32, left: f32) -> Cols {
 /// The list beside the preview pane, with an invisible drag strip over the boundary.
 fn split(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
     let pane = a.pane_width()
-    let left = w - pane
-    let c = split_cols(a, w, left)
+    let left = w - pane - a.inset()
+    let c = split_cols(a, w, left - a.inset())
     v.stack("split", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("panes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.col("left", ui.Box { w: .Fixed { pt: left }, h: .Fill }) { mut v =>
-                header(a, mut v, c)
-                body(a, mut v, c)
-            }
-            let edge = v.style(ui.Style { bg: .Some(a.theme.border) })
-            v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: edge })
-            v.col("pane", ui.Box { w: .Fixed { pt: pane - 1.0 }, h: .Fill }) { mut v =>
-                preview(a, mut v)
+            if a.theme.glass {
+                v.col("left", ui.Box { w: .Fixed { pt: left }, h: .Fill, pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    header(a, mut v, c)
+                    card(a, mut v, c)
+                }
+                v.col("pane", ui.Box { w: .Fixed { pt: pane + 20.0 }, h: .Fill, pad: ui.Insets { left: 10.0, top: 28.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+                    let groove = supd.glass.groove(mut v, a.theme)
+                    let glass = supd.glass.card(mut v, a.theme)
+                    v.col("preview-card", ui.Box { w: .Fill, h: .Fill, style: groove, pad: ui.Insets.all(1.0) }) { mut v =>
+                        v.col("glass", ui.Box { w: .Fill, h: .Fill, style: glass, pad: ui.Insets.all(1.0) }) { mut v => preview(a, mut v) }
+                    }
+                }
+            } else {
+                v.col("left", ui.Box { w: .Fixed { pt: left }, h: .Fill }) { mut v =>
+                    header(a, mut v, c)
+                    body(a, mut v, c)
+                }
+                let edge = v.style(ui.Style { bg: .Some(a.theme.border) })
+                v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: edge })
+                v.col("pane", ui.Box { w: .Fixed { pt: pane - 1.0 }, h: .Fill }) { mut v =>
+                    preview(a, mut v)
+                }
             }
         }
-        v.row("strip", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: left - 4.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.col("divider", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fill }) { mut v =>
-                spacer(mut v, "s", 9.0)
+        let grip: f32 = if a.theme.glass { 14.0 } else { 9.0 }
+        let at = if a.theme.glass { left - 2.0 } else { left - 4.0 }
+        v.row("strip", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: at, top: if a.theme.glass { 28.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("divider", ui.Box { w: .Fixed { pt: grip }, h: .Fill }) { mut v =>
+                spacer(mut v, "s", grip)
             }
             v.on_input { move e =>
                 let x = e.rect.x + e.x
@@ -363,7 +378,7 @@ fn preview(a: supd.App, mut v: ui.View<supd.Msg>) {
 }
 
 fn header(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols) {
-    v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: 33.0 }, gap: GAP, align: .Center, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
+    v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: if a.theme.glass { 28.0 } else { 33.0 } }, gap: GAP, align: .Center, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
         header_button(mut v, a, "status", "STATUS", .Status, COL_STATUS, false)
         header_button(mut v, a, "repo", "REPO", .Repo, COL_REPO, false)
         header_button(mut v, a, "number", "#", .Number, COL_NUM, true)
@@ -373,7 +388,19 @@ fn header(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols) {
         if c.branch { header_button(mut v, a, "branch", "BRANCH", .Branch, COL_BRANCH, false) }
         if c.size { header_button(mut v, a, "size", "+/−", .Size, COL_SIZE, true) }
     }
-    hline(mut v, "header-line", a.theme.border)
+    if !a.theme.glass { hline(mut v, "header-line", a.theme.border) }
+}
+
+/// The rows, in their floating card on glass.
+fn card(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols) {
+    if !a.theme.glass { body(a, mut v, c); return }
+    v.col("card-wrap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let groove = supd.glass.groove(mut v, a.theme)
+        let glass = supd.glass.card(mut v, a.theme)
+        v.col("list-card", ui.Box { w: .Fill, h: .Fill, style: groove, pad: ui.Insets.all(1.0) }) { mut v =>
+            v.col("glass", ui.Box { w: .Fill, h: .Fill, style: glass, pad: ui.Insets.xy(1.0, 5.0) }) { mut v => body(a, mut v, c) }
+        }
+    }
 }
 
 fn body(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols) {
@@ -397,11 +424,31 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, i: u64) {
     let t = a.theme
     let selected = i == a.cursor
     let r = a.shown[i]
+    if t.glass {
+        let none = v.style(ui.Style { pad: ui.Insets.zero() })
+        v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, style: none, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+            v.on_click(supd.Msg.Click { row: i })
+            let lift = if selected {
+                supd.glass.selected_row(mut v, t, 12.0)
+            } else {
+                v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
+            }
+            v.col("lift", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, style: lift }) { mut v => cells(a, mut v, c, r, selected, 16.0, 36.0) }
+        }
+        return
+    }
     let bg = if selected { t.row_selected } else { t.bg }
     let outer = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { t.row_selected } else { t.surface_hover }), pad: ui.Insets.zero() })
     v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: supd.ROW_H }, style: outer }) { mut v =>
         v.on_click(supd.Msg.Click { row: i })
-        v.row("cells", ui.Box { w: .Fill, h: .Fixed { pt: 37.0 }, gap: GAP, align: .Center, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
+        cells(a, mut v, c, r, selected, 24.0, 37.0)
+        hline(mut v, "line", t.divider)
+    }
+}
+
+fn cells(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, r: u64, selected: bool, side: f32, h: f32) {
+    let t = a.theme
+        v.row("cells", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: GAP, align: .Center, pad: ui.Insets { left: side, top: 0.0, right: side, bottom: 0.0 } }) { mut v =>
             let title_color = if selected { t.text_bright } else if a.rows[r].is_draft { t.muted } else { t.text }
             let dim = if selected { t.text_secondary } else { t.muted }
             let st = ink(mut v, 12.5, ui.FACE_MEDIUM, status_color(t, a.rows[r].kind))
@@ -426,8 +473,6 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, i: u64) {
             }
             if c.size { stats(a, mut v, r, selected) }
         }
-        hline(mut v, "line", t.divider)
-    }
 }
 
 fn stats(a: supd.App, mut v: ui.View<supd.Msg>, r: u64, selected: bool) {
@@ -453,7 +498,7 @@ fn hint(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, cap: str, c
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, gap: 5.0, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
         let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)
         v.text("label", label, st)
-        let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(cap_border(t)), radius: 3.5, squircle: true, pad: ui.Insets.zero() })
+        let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.keycap_line()), radius: 3.5, squircle: true, pad: ui.Insets.zero() })
         v.row("cap", ui.Box { w: .Fixed { pt: cap_w }, h: .Fixed { pt: 17.0 }, style: kc, align: .Center, justify: .Center }) { mut v =>
             let st = ink(mut v, 10.0, ui.FACE_MEDIUM, t.muted)
             v.text("k", cap, st)
@@ -468,14 +513,14 @@ fn dot(mut v: ui.View<supd.Msg>, a: supd.App, key: str, color: ui.Color) {
 
 fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
-    let bg = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.zero() })
+    let bg = v.style(ui.Style { bg: .Some(t.footer_bg()), pad: ui.Insets.zero() })
     v.col("footer", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, style: bg }) { mut v =>
-        hline(mut v, "line", t.border)
-        v.row("in", ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        hline(mut v, "line", t.seam())
+        v.row("in", ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 24.0, top: 0.0, right: if t.glass { 16.0 } else { 24.0 }, bottom: 0.0 } }) { mut v =>
             v.row("left", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 // The baseline draws this group at 74% opacity.
-                let count = ui.Color.mix_srgb(t.surface, t.muted, 0.74)
-                let quiet = ui.Color.mix_srgb(t.surface, t.faint, 0.74)
+                let count = if t.glass { supd.theme.tint(t.muted, t.bg, 0.74) } else { ui.Color.mix_srgb(t.surface, t.muted, 0.74) }
+                let quiet = if t.glass { supd.theme.tint(t.faint, t.bg, 0.74) } else { ui.Color.mix_srgb(t.surface, t.faint, 0.74) }
                 let st = ink(mut v, 11.5, ui.FACE_REGULAR, count)
                 v.text("count", a.count_label, st)
                 dot(mut v, a, "d1", quiet)

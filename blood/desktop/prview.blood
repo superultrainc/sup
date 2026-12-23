@@ -131,10 +131,10 @@ fn keycap(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, cap: str)
 
 pub fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
-    let bg = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.zero() })
+    let bg = v.style(ui.Style { bg: .Some(t.footer_bg()), pad: ui.Insets.zero() })
     v.col("footer", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, style: bg }) { mut v =>
-        supd.ui_list.hline(mut v, "line", t.border)
-        v.row("in", ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        supd.ui_list.hline(mut v, "line", t.seam())
+        v.row("in", ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(if t.glass { 16.0 } else { 24.0 }, 0.0) }) { mut v =>
             v.row("left", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 if !a.status.is_empty() {
                     let st = ink(mut v, 12.0, ui.FACE_MEDIUM, supd.status_ink(a))
@@ -196,13 +196,23 @@ pub fn conversation(a: supd.App, mut v: ui.View<supd.Msg>) {
 
 pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     top_row(a, mut v)
-    body(a, mut v)
+    if a.theme.glass {
+        v.col("pr-card", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(supd.glass.INSET, 0.0) }) { mut v =>
+            let groove = supd.glass.groove(mut v, a.theme)
+            let glass = supd.glass.card(mut v, a.theme)
+            v.col("card", ui.Box { w: .Fill, h: .Fill, style: groove, pad: ui.Insets.all(1.0) }) { mut v =>
+                v.col("glass", ui.Box { w: .Fill, h: .Fill, style: glass, pad: ui.Insets.all(1.0) }) { mut v => body(a, mut v) }
+            }
+        }
+    } else {
+        body(a, mut v)
+    }
     footer(a, mut v)
 }
 
 /// Everything between the title bar and the footer.
 pub fn body(a: supd.App, mut v: ui.View<supd.Msg>) {
-    let side = (a.win_w - a.content_w()) / 2.0 + 24.0
+    let side = (a.view_w() - a.content_w()) / 2.0 + 24.0
     title_block(a, mut v, side)
     tabs(a, mut v, side)
     v.col("pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>

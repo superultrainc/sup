@@ -1,0 +1,47 @@
+/// Floating glass panes and the lifted selected row.
+namespace supd.glass
+
+pub const RADIUS: f32 = 20.0
+/// Gap from the window's sides to a pane, and between two panes.
+pub const INSET: f32 = 10.0
+
+/// A pane is two nested boxes, each padded 1pt: `groove` (dark outer line and drop shadow)
+/// around `card` (the lit glass).
+pub fn groove(mut v: ui.View<supd.Msg>, t: supd.theme.Theme) -> ui.StyleId {
+    let black = ui.Color.from_rgb(0x000000u32, 1.0)
+    v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), border_w: 1.0, border: .Some(ui.Color.with_alpha(black, if t.is_dark { 0.62 } else { 0.08 })),
+        radius: RADIUS + 1.0, squircle: true,
+        shadow_blur: 5.0, shadow_dy: if t.is_dark { 2.0 } else { 1.5 }, shadow_alpha: if t.is_dark { 0.24 } else { 0.06 },
+        pad: ui.Insets.zero(),
+    })
+}
+
+pub fn card(mut v: ui.View<supd.Msg>, t: supd.theme.Theme) -> ui.StyleId {
+    // The toolkit lights the top of a glass rim fully and its sides less, as the baseline does.
+    let rim = ui.Color.with_alpha(ui.Color.from_rgb(0xffffffu32, 1.0), if t.is_dark { 0.045 } else { 0.96 })
+    v.style(ui.Style {
+        bg: .Some(t.pane_bg()), border_w: 1.0, border: .Some(rim), radius: RADIUS, squircle: true,
+        glass: .Surface,
+        glass_rim: .Some(ui.GlassRim { width: 1.0, glow_spread: 10.0, glow: if t.is_dark { 0.012 } else { 0.5 }, prism: 0.0, sheen: 0.0, corner: 0.0, wash: 0.0 }),
+        pad: ui.Insets.zero(),
+    })
+}
+
+/// The selected row's lifted card.
+pub fn selected_row(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, radius: f32) -> ui.StyleId {
+    let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let (top, bottom) = if t.is_dark {
+        let base = supd.theme.mix(t.pill, t.text, 0.22)
+        (supd.theme.tint(base, t.bg, 0.36), supd.theme.tint(base, t.bg, 0.22))
+    } else {
+        (ui.Color.with_alpha(supd.theme.mix(t.bg, white, 0.80), 1.0), ui.Color.with_alpha(supd.theme.mix(t.bg, ui.Color.from_rgb(0xf8f9fbu32, 1.0), 0.65), 0.92))
+    }
+    let edge = supd.theme.tint(t.text, t.bg, if t.is_dark { 0.08 } else { 0.06 })
+    v.style(ui.Style {
+        bg: .Some(top), gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true, rim_alpha: if t.is_dark { 0.022 } else { 0.0 } }),
+        border_w: 1.0, border: .Some(edge), radius, squircle: true,
+        shadow_blur: 5.0, shadow_dy: if t.is_dark { 2.0 } else { 1.5 }, shadow_alpha: if t.is_dark { 0.26 } else { 0.08 },
+        pad: ui.Insets.zero(),
+    })
+}

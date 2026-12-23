@@ -73,10 +73,10 @@ fn App.load_images(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
 
 pub fn App.layout_conversation(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
     let outer = a.content_w()
-    let left = (a.win_w - outer) / 2.0 + 24.0
+    let left = (a.view_w() - outer) / 2.0 + 24.0
     let sidebar = a.win_w >= 1020.0
     let w = std.f32.min(outer - 48.0 - (if sidebar { 312.0 } else { 0.0 }), 920.0)
-    a.layout_timeline(mut sh, left, w, sidebar, false, pane_height(a.win_h))
+    a.layout_timeline(mut sh, left, w, sidebar, false, a.pr_pane_h())
 }
 
 /// Lays out the selected PR's conversation for the preview pane, once per PR and pane width.
@@ -92,7 +92,7 @@ pub fn App.layout_preview(mut a: App, mut sh: ui.Window) -> bool needs { ui.Wind
     a.preview_laid = pane
     a.open_ix = ix
     a.side_page.clear()
-    a.layout_timeline(mut sh, 24.0, pane - 49.0, false, true, std.f32.max(a.win_h - 119.0 - 32.0, 0.0))
+    a.layout_timeline(mut sh, 24.0, pane - if a.theme.glass { 53.0 } else { 49.0 }, false, true, std.f32.max(a.win_h - 119.0 - 32.0, 0.0))
     true
 }
 

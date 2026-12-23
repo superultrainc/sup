@@ -3,7 +3,7 @@ namespace supd.theme
 
 @derive(Copy)
 pub struct Theme {
-    pub spec: u64, pub is_dark: bool, pub glass: bool,
+    pub spec: u64, pub is_dark: bool, pub glass: bool, pub mat: u64 = 3,
     pub bg: ui.Color, pub fg_ink: ui.Color, pub surface: ui.Color, pub surface_alt: ui.Color, pub surface_hover: ui.Color,
     pub row_selected: ui.Color, pub border: ui.Color, pub border_strong: ui.Color, pub divider: ui.Color,
     pub text_bright: ui.Color, pub text: ui.Color, pub text_secondary: ui.Color, pub muted: ui.Color, pub faint: ui.Color,

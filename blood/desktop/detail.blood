@@ -78,7 +78,7 @@ pub fn rel_time(t: Option<std.time.Timestamp>, now: std.time.Timestamp, offset: 
     date_text(at, offset)
 }
 
-pub fn App.content_w(a: App) -> f32 { std.f32.min(a.win_w, PR_MAX_W) }
+pub fn App.content_w(a: App) -> f32 { std.f32.min(a.view_w(), PR_MAX_W) }
 
 /// Height under the header and tab bar, above the footer.
 pub fn pane_height(win_h: f32) -> f32 { std.f32.max(win_h - 155.0 - 32.0, 0.0) }
@@ -188,9 +188,9 @@ fn App.load_head(mut a: App) {
 
 /// Lays the diff out again after a width, layout or collapse change.
 pub fn App.relayout_detail(mut a: App) {
-    let view = pane_height(a.win_h) - 40.0
+    let view = a.pr_pane_h() - 40.0
     a.diff.art = supd.imgdiff.of(a)
-    a.diff.layout(a.win_w, view)
+    a.diff.layout(a.view_w(), view)
     if !a.diff.threads.is_empty() && a.diff.cards_w != a.diff.main_w { a.threads_dirty = true }
     a.layout_tree()
 }
@@ -214,7 +214,9 @@ fn App.layout_tree(mut a: App) {
         dir = parent
         let name = if slash > 0 { owned(path[slash + 1..path.len()]) } else { owned(path) }
         let on = i == current
-        if on { a.tree.rect(0.0, 0.0, w, 30.0, t.row_selected, 0.0) }
+        if on {
+            if t.glass { a.tree.frame(8.0, 0.0, w - 15.0, 30.0, t.row_selected, t.border, 8.0) } else { a.tree.rect(0.0, 0.0, w, 30.0, t.row_selected, 0.0) }
+        }
         let status: view str = a.diff.files[i].status
         let letter_color = if status == "added" { t.green_bright } else if status == "deleted" { t.red_bright } else if status == "renamed" { t.purple } else { t.amber }
         a.tree.label(24.0, 8.0, 10.0, 15.0, supd.diff_view.status_letter(a.diff.files[i].status), 10.5, supd.metrics.CODE_FACE, letter_color)
@@ -231,7 +233,7 @@ fn App.layout_tree(mut a: App) {
         a.tree.label(38.0, 7.0, w - 38.0 - 70.0, 17.0, name, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
         a.tree.end(30.0)
     }
-    a.tree.seal(pane_height(a.win_h) - 40.0)
+    a.tree.seal(a.pr_pane_h() - 40.0)
 }
 
 pub fn App.layout_pages(mut a: App) {
@@ -243,7 +245,7 @@ pub fn App.layout_pages(mut a: App) {
 /// The left edge and width of the 920pt card column inside the centered 1280pt rail.
 fn App.rail(a: App) -> (f32, f32) {
     let outer = a.content_w()
-    let left = (a.win_w - outer) / 2.0 + 24.0
+    let left = (a.view_w() - outer) / 2.0 + 24.0
     (left, std.f32.min(outer - 48.0, 920.0))
 }
 
@@ -292,7 +294,7 @@ fn App.layout_commits(mut a: App) {
         a.commits_page.end(height + 20.0)
         i = j
     }
-    a.commits_page.seal(pane_height(a.win_h))
+    a.commits_page.seal(a.pr_pane_h())
 }
 
 fn commit_day(d: sup.model.PrDetail, i: u64, tz: i64) -> str {
@@ -309,7 +311,7 @@ fn App.layout_checks(mut a: App) {
     if n == 0 {
         a.checks_page.label(x, 100.0, 400.0, 20.0, "No checks reported on the latest commit.", 14.0, ui.FACE_REGULAR, t.muted)
         a.checks_page.end(140.0)
-        a.checks_page.seal(pane_height(a.win_h))
+        a.checks_page.seal(a.pr_pane_h())
         return
     }
     let (passed, failed, pending) = count_checks(a.details[ix])
@@ -351,5 +353,5 @@ fn App.layout_checks(mut a: App) {
         }
     }
     a.checks_page.end(height + 20.0)
-    a.checks_page.seal(pane_height(a.win_h))
+    a.checks_page.seal(a.pr_pane_h())
 }

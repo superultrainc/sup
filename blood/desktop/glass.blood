@@ -1,0 +1,159 @@
+/// Window materials: a port of the baseline's calibrated colors (theme.rs) and its floating
+/// glass panes. `mat` indexes `supd.MATERIALS`; `OPAQUE` leaves every color as the theme has it.
+namespace supd.theme
+
+pub const LIQUID: u64 = 0
+pub const CLEAR: u64 = 1
+pub const FROSTED: u64 = 2
+pub const OPAQUE: u64 = 3
+
+/// Saved ids, in `supd.MATERIALS` order.
+pub const MATERIAL_IDS: [str; 4] = ["liquid-glass", "liquid-glass-clear", "frosted-glass", "opaque"]
+
+pub fn find_material(q: str) -> Option<u64> {
+    let id = std.text.lower(sup.text.trim(q))
+    match id {
+        "glass" => .Some(LIQUID), "clear-glass" | "clear" => .Some(CLEAR), "subtle-glass" | "frosted" => .Some(FROSTED),
+        _ => {
+            for i in 0..4u64 { if MATERIAL_IDS[i] == id { return .Some(i) } }
+            .None
+        }
+    }
+}
+
+fn hex(v: u32) -> ui.Color { ui.Color.from_rgb(v, 1.0) }
+fn alpha(c: ui.Color, a: f32) -> ui.Color { ui.Color.with_alpha(c, a) }
+fn luma(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+/// pkg/ui blends in linear light and the baseline in sRGB: the alpha that makes `fg` over
+/// `under` look as it does there.
+pub fn tint(fg: ui.Color, under: ui.Color, a: f32) -> ui.Color {
+    let span = luma(fg) - luma(under)
+    if span > -0.02 && span < 0.02 { return alpha(fg, a) }
+    let t = (luma(mix(under, fg, a)) - luma(under)) / span
+    alpha(fg, std.f32.min(std.f32.max(t, 0.0), 1.0))
+}
+
+/// The theme with `spec`'s colors calibrated for material `mat`.
+pub fn Theme.material(ix: u64, mat: u64) -> Theme {
+    let t = Theme.from_index(ix)
+    if mat >= OPAQUE { return t }
+    t.mat = mat
+    t.glass = true
+    let white = hex(0xffffffu32)
+    let black = hex(0x000000u32)
+    if t.is_dark {
+        let ink = t.text
+        let hi = mix(ink, t.pill, 0.30)
+        let under = t.bg
+        t.modal_surface = mix(t.bg, t.pill, 0.16)
+        t.modal_surface_alt = tint(ink, under, 0.04)
+        t.surface = tint(hi, under, 0.045)
+        t.surface_alt = tint(hi, under, 0.16)
+        t.surface_hover = tint(hi, under, 0.07)
+        t.row_selected = tint(mix(t.pill, ink, 0.25), under, 0.30)
+        t.border = tint(ink, under, 0.12)
+        t.border_strong = tint(ink, under, 0.20)
+        t.divider = tint(ink, under, 0.085)
+        t.chip_bg = tint(hi, under, 0.11)
+        t.badge_bg = tint(hi, under, 0.11)
+        t.keycap_bg = tint(white, under, 0.055)
+        t.accent_bg = tint(t.accent, under, 0.20)
+        t.amber_bg = tint(t.amber, under, 0.17)
+        t.purple_bg = tint(t.purple, under, 0.17)
+        t.branch_bg = tint(t.blue, under, 0.17)
+        t.add_bg = tint(t.green, under, 0.12)
+        t.add_emph = tint(t.green, under, 0.27)
+        t.del_bg = tint(t.red, under, 0.11)
+        t.del_emph = tint(t.red, under, 0.26)
+        t.hunk_bg = tint(t.blue, under, 0.11)
+        t.sep_bg = tint(ink, under, 0.05)
+        t.empty_bg = alpha(black, 0.22)
+        t.thread_bg = alpha(mix(t.bg, t.pill, 0.22), 0.72)
+    } else {
+        let under = mix(t.bg, white, 0.25)
+        t.modal_surface = mix(t.bg, white, 0.55)
+        t.modal_surface_alt = tint(t.text, under, 0.03)
+        t.surface = tint(t.text, under, 0.03)
+        t.surface_alt = alpha(mix(t.bg, white, 0.65), 0.92)
+        t.surface_hover = tint(t.text, under, 0.045)
+        t.row_selected = alpha(mix(t.bg, white, 0.72), 0.98)
+        t.border = tint(t.text, under, 0.09)
+        t.border_strong = tint(t.text, under, 0.16)
+        t.divider = tint(t.text, under, 0.06)
+        t.chip_bg = tint(t.text, under, 0.06)
+        t.badge_bg = tint(t.text, under, 0.06)
+        t.keycap_bg = alpha(white, 0.62)
+        t.accent_bg = tint(t.accent, under, 0.13)
+        t.amber_bg = tint(t.amber, under, 0.13)
+        t.purple_bg = tint(t.purple, under, 0.13)
+        t.branch_bg = tint(t.blue, under, 0.12)
+        t.add_bg = tint(t.green, under, 0.10)
+        t.add_emph = tint(t.green, under, 0.22)
+        t.del_bg = tint(t.red, under, 0.09)
+        t.del_emph = tint(t.red, under, 0.21)
+        t.hunk_bg = tint(t.blue, under, 0.09)
+        t.sep_bg = tint(t.text, under, 0.045)
+        t.empty_bg = tint(t.text, under, 0.03)
+        t.thread_bg = alpha(mix(t.bg, white, 0.60), 0.80)
+    }
+    t
+}
+
+/// The outer shell: a translucent theme wash over the window's blur.
+pub fn Theme.window_bg(t: Theme) -> ui.Color {
+    if !t.glass { return t.bg }
+    if t.is_dark {
+        let a: f32 = if t.mat == CLEAR { 0.62 } else if t.mat == FROSTED { 0.82 } else { 0.78 }
+        alpha(mix(t.bg, t.pill, 0.30), a)
+    } else {
+        let a: f32 = if t.mat == CLEAR { 0.42 } else if t.mat == FROSTED { 0.66 } else { 0.56 }
+        alpha(mix(t.bg, hex(0xe8ecf1u32), 0.35), a)
+    }
+}
+
+/// A floating content pane.
+pub fn Theme.pane_bg(t: Theme) -> ui.Color {
+    if !t.glass { return t.bg }
+    let base = if t.is_dark { mix(t.bg, t.pill, 0.08) } else { mix(t.bg, hex(0xffffffu32), 0.25) }
+    let a: f32 = if t.mat == CLEAR { if t.is_dark { 0.76 } else { 0.78 } } else if t.mat == FROSTED { 0.92 } else { 0.90 }
+    alpha(base, a)
+}
+
+/// What sits where the opaque app paints the window color: nothing, on glass.
+pub fn Theme.canvas(t: Theme) -> ui.Color { if t.glass { ui.Color.clear() } else { t.bg } }
+
+pub fn Theme.footer_bg(t: Theme) -> ui.Color { if t.glass { ui.Color.clear() } else { t.surface } }
+
+/// Separators the glass layout drops: the panes' edges do their work.
+pub fn Theme.seam(t: Theme) -> ui.Color { if t.glass { ui.Color.clear() } else { t.border } }
+
+pub fn Theme.keycap_line(t: Theme) -> ui.Color {
+    let base = if t.is_dark { hex(0xffffffu32) } else { hex(0x000000u32) }
+    let a: f32 = if t.is_dark { 0.11 } else { 0.10 }
+    if t.glass { tint(base, t.bg, a) } else { ui.Color.over_srgb(t.surface, base, a) }
+}
+
+/// The recessed well of segmented pickers and the search pill.
+pub fn Theme.chrome_surface(t: Theme) -> ui.Color {
+    if !t.glass { return t.surface }
+    if t.is_dark { tint(mix(t.text, t.pill, 0.35), t.bg, 0.08) } else { tint(t.text, t.bg, 0.055) }
+}
+
+/// The raised segment inside such a well.
+pub fn Theme.pill_active_bg(t: Theme) -> ui.Color {
+    if !t.glass { return t.surface_alt }
+    if t.is_dark { tint(mix(t.pill, t.text, 0.28), t.bg, 0.42) } else { alpha(mix(t.bg, hex(0xffffffu32), 0.75), 0.96) }
+}
+
+/// Raised utility buttons ("Open", a neutral merge button).
+pub fn Theme.control_bg(t: Theme) -> ui.Color {
+    if !t.glass { return t.surface_alt }
+    if t.is_dark { tint(mix(t.pill, t.text, 0.22), t.bg, 0.30) } else { alpha(mix(t.bg, hex(0xffffffu32), 0.65), 0.88) }
+}
+
+/// The dim behind a dialog is lighter over glass; alphas raised for linear blending.
+pub fn Theme.backdrop(t: Theme) -> ui.Color {
+    if !t.glass { return supd.modal_view.backdrop_color(t.is_dark) }
+    if t.is_dark { ui.Color.srgb(5, 5, 8, 0.50) } else { ui.Color.srgb(15, 18, 26, 0.34) }
+}

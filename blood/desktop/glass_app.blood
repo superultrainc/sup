@@ -1,0 +1,71 @@
+/// The glass layout's sizes, the saved material, and switching between them.
+namespace supd
+
+pub fn App.inset(a: App) -> f32 { if a.theme.glass { supd.glass.INSET } else { 0.0 } }
+
+/// Width inside the pull request's pane, which floats 10pt in with a 2pt edge.
+pub fn App.view_w(a: App) -> f32 { if a.theme.glass { a.win_w - 24.0 } else { a.win_w } }
+
+/// Height under the pull request's header and tabs, above the footer.
+pub fn App.pr_pane_h(a: App) -> f32 {
+    let h = pane_height(a.win_h)
+    if a.theme.glass { std.f32.max(h - 4.0, 0.0) } else { h }
+}
+
+pub fn App.row_h(a: App) -> f32 { if a.theme.glass { 40.0 } else { ROW_H } }
+
+/// Height of the list viewport: the window minus the bars, and on glass the card's edges.
+pub fn App.list_h(a: App) -> f32 {
+    if !a.theme.glass { return list_height(a.win_h) }
+    std.f32.max(a.win_h - 50.0 - 28.0 - 32.0 - 8.0, 0.0)
+}
+
+pub fn App.new_list(a: App) -> ui.VList {
+    let n = a.shown.len()
+    let row = a.row_h()
+    let hs: Vec<i64> = Vec.with_capacity<i64>(n)
+    let heads: Vec<bool> = Vec.with_capacity<bool>(n)
+    for _ in 0..n {
+        hs.push(ui.engine.units(row))
+        heads.push(false)
+    }
+    ui.VList.from(n + 1, 0, hs, heads, a.list_h(), row)
+}
+
+/// The preview pane's width for a dragged width, inside the window's margins on glass.
+pub fn App.clamp_pane(a: App, dragged: Option<f32>) -> f32 {
+    if !a.theme.glass { return preview_width(a.win_w, dragged) }
+    let inner = std.f32.max(a.win_w - 20.0, 460.0)
+    let default = std.f32.min(std.f32.min(std.f32.max(a.win_w * 0.42, 420.0), 620.0), inner)
+    let most = std.f32.max(inner - 10.0 - 640.0, default)
+    if dragged is .Some(w) { std.f32.min(std.f32.max(w, 360.0), most) } else { default }
+}
+
+/// Recolors and re-lays the app when the material or theme no longer matches.
+pub fn App.apply_material(mut a: App) {
+    if a.theme.mat == a.material { return }
+    a.theme = supd.theme.Theme.material(a.theme.spec, a.material)
+    a.theme_dirty = true
+    let at = a.list.offset()
+    a.list = a.new_list()
+    let _ = a.list.scroll_to(at)
+}
+
+/// SUP_MATERIAL, else opaque for screenshots, else the saved choice, else Liquid Glass.
+pub fn load_material() -> u64 needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("SUP_MATERIAL") is .Some(v) {
+        if supd.theme.find_material(v) is .Some(m) { return m }
+    }
+    if std.sys.Env.var("SUP_SCREENSHOT") is .Some(_) { return supd.theme.OPAQUE }
+    let unreadable: str = ""
+    let saved = supd.prefs.read("material", mut unreadable)
+    supd.theme.find_material(saved) ?? supd.theme.LIQUID
+}
+
+/// Saves a choice made in the palette; SUP_MATERIAL runs leave the file alone.
+pub fn save_material(mut a: App) needs { std.sys.Env, std.sys.Fs } {
+    if a.material == a.material_saved { return }
+    a.material_saved = a.material
+    if std.sys.Env.var("SUP_MATERIAL") is .Some(_) { return }
+    if !supd.prefs.write("material", supd.theme.MATERIAL_IDS[a.material]) { a.status = "Error: could not save the material" }
+}

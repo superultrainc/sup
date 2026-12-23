@@ -136,7 +136,8 @@ pub struct App {
     pub theme_dirty: bool = false,
     pub help_rows: Vec<HelpRow> = [],
     pub help_list: ui.VList,
-    pub material: u64 = 0,
+    pub material: u64 = 3,
+    pub material_saved: u64 = 3,
     /// Messages handled, which tells the bench driver its input arrived.
     pub updates: u64 = 0,
     /// Active filters shown in the search pill when it is not being typed in.
@@ -234,14 +235,14 @@ pub fn App.refilter(mut a: App, keep_cursor: bool) {
     let by = a.sort.by.name()
     a.sync_chips()
     a.sort_label = if a.sort.reverse { "Sorted by $by ↑" } else { "Sorted by $by" }
-    a.list = make_list(n, list_height(a.win_h))
+    a.list = a.new_list()
 }
 
 pub fn App.resize(mut a: App, w: f32, h: f32) {
     a.win_w = w
     a.win_h = h
     let at = a.list.offset()
-    a.list = make_list(a.shown.len(), list_height(h))
+    a.list = a.new_list()
     let _ = a.list.scroll_to(at)
     if a.detail_open {
         a.relayout_detail()
@@ -258,13 +259,13 @@ pub fn preview_width(win_w: f32, dragged: Option<f32>) -> f32 {
     if dragged is .Some(w) { std.f32.min(std.f32.max(w, 360.0), most) } else { default }
 }
 
-pub fn App.pane_width(a: App) -> f32 { preview_width(a.win_w, a.preview_w) }
+pub fn App.pane_width(a: App) -> f32 { a.clamp_pane(a.preview_w) }
 
 /// Scrolls just enough to show the cursor row.
 pub fn App.reveal(mut a: App) {
-    let top = ui.engine.units(ROW_H) * a.cursor.to_i64()
-    let bottom = top + ui.engine.units(ROW_H)
-    let view = ui.engine.units(list_height(a.win_h))
+    let top = ui.engine.units(a.row_h()) * a.cursor.to_i64()
+    let bottom = top + ui.engine.units(a.row_h())
+    let view = ui.engine.units(a.list_h())
     let off = a.list.offset()
     if top < off {
         let _ = a.list.scroll_to(top)

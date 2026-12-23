@@ -11,6 +11,7 @@ pub extern service Mac {
     fn test_url(url: [u8]) -> u64 = "sup_mac_test_url"
     fn swap(a: [u8], b: [u8]) -> u64 = "sup_mac_swap"
     fn bundle(mut out: [u8]) -> u64 = "sup_mac_bundle"
+    fn material(glass: u64, dark: u64) -> u64 = "sup_mac_material"
 }
 
 /// The next queued menu command or link, empty when there is none.

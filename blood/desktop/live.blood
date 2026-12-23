@@ -48,6 +48,7 @@ pub struct Live {
     pub release: supd.updater.Release,
     /// Theme and choice the Dock icon was last painted for.
     pub icon_key: str = "",
+    pub glass_key: str = "",
 }
 
 pub fn Live.new(demo: bool) -> Live { Live { demo, asked: Map.new(), asked_images: Set.new(), release: supd.updater.Release {} } }

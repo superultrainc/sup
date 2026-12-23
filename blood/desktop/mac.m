@@ -221,3 +221,50 @@ uint64_t sup_mac_test_url(const uint8_t *url, size_t len) {
         return 1;
     }
 }
+
+// The toolkit's window: the one holding its Metal view.
+static NSWindow *main_window(void) {
+    for (NSWindow *w in NSApp.windows) {
+        for (NSView *v in w.contentView.subviews) {
+            if ([NSStringFromClass(v.class) containsString:@"UiMetalView"]) return w;
+        }
+    }
+    return nil;
+}
+
+// Glass puts a behind-window blur under the app's translucent frame, in place of the toolkit's
+// opaque backing (which the toolkit leaves alone while we never ask it for its own glass).
+uint64_t sup_mac_material(uint64_t glass, uint64_t dark) {
+    NSWindow *w = main_window();
+    if (!w) return 0;
+    NSView *root = w.contentView;
+    NSVisualEffectView *blur = nil;
+    for (NSView *v in root.subviews) {
+        if ([v.identifier isEqualToString:@"sup-blur"]) blur = (NSVisualEffectView *)v;
+        else if (![v isKindOfClass:NSVisualEffectView.class] && v.layer.opaque
+                 && ![NSStringFromClass(v.class) containsString:@"UiMetalView"]) {
+            v.identifier = @"sup-backing";
+        }
+    }
+    for (NSView *v in root.subviews) {
+        if ([v.identifier isEqualToString:@"sup-backing"]) v.hidden = glass != 0;
+    }
+    w.opaque = glass == 0;
+    w.backgroundColor = glass ? NSColor.clearColor : NSColor.windowBackgroundColor;
+    if (!glass) {
+        [blur removeFromSuperview];
+        return 1;
+    }
+    if (!blur) {
+        blur = [[NSVisualEffectView alloc] initWithFrame:root.bounds];
+        blur.identifier = @"sup-blur";
+        blur.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        blur.material = NSVisualEffectMaterialSidebar;
+        blur.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        blur.state = NSVisualEffectStateFollowsWindowActiveState;
+        [root addSubview:blur positioned:NSWindowBelow relativeTo:nil];
+    }
+    blur.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameVibrantDark : NSAppearanceNameVibrantLight];
+    [w invalidateShadow];
+    return 1;
+}

@@ -104,6 +104,10 @@ fn system(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut l: Live, jobs: std.syn
             l.put(jobs, .PlainIcon { png: move png })
         }
     }
+    let glass = "${a.theme.glass}/${a.theme.is_dark}"
+    if l.glass_key != glass {
+        if Mac.material(if a.theme.glass { 1 } else { 0 }, if a.theme.is_dark { 1 } else { 0 }) == 1 { l.glass_key = glass.clone() }
+    }
     for i in 0..a.open_urls.len() {
         let marked = supd.link.with_bypass(a.open_urls[i])
         a.open_urls[i] = move marked

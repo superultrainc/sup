@@ -15,10 +15,10 @@ fn env_size(name: str, fallback: f32) -> f32 needs { std.sys.Env } {
 /// The embedded demo, or the file SUP_BENCH_DATA names.
 fn load_data() -> sup.demo.DemoData needs { std.sys.Fs, std.sys.Env } {
     if env("SUP_BENCH_DATA") is .Some(path) {
-        let text = std.sys.Fs.read_text(path) catch { _ => return sup.demo.load_demo() }
+        let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => return sup.demo.load_demo(), std.Malformed => return sup.demo.load_demo() }
         let bytes: Vec<u8> = []
         for i in 0..text.len() { bytes.push(text.byte(i)) }
-        return sup.demo.decode_demo(bytes) catch { _ => sup.demo.load_demo() }
+        return sup.demo.decode_demo(bytes) catch { std.json.Bad => sup.demo.load_demo() }
     }
     sup.demo.load_demo()
 }
@@ -195,16 +195,17 @@ fn save_preview_width(w: Option<f32>) needs { std.sys.Fs, std.sys.Env } {
         let text = "$n"
         let bytes: Vec<u8> = []
         for i in 0..text.len() { bytes.push(text.byte(i)) }
-        std.sys.Fs.create_dir(dir) catch { _ => {} }
-        std.sys.Fs.write(path, bytes) catch { _ => {} }
+        // A width that cannot be saved is only forgotten.
+        let _ = try { std.sys.Fs.create_dir(dir)?; true } catch { std.sys.IoError { .. } => false }
+        let _ = try { std.sys.Fs.write(path, bytes)?; true } catch { std.sys.IoError { .. } => false }
     } else {
-        std.sys.Fs.remove(path) catch { _ => {} }
+        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
     }
 }
 
 fn load_preview_width() -> Option<f32> needs { std.sys.Fs, std.sys.Env } {
     let dir = cache_dir()
-    let text = std.sys.Fs.read_text("$dir/preview-width") catch { _ => return .None }
+    let text = std.sys.Fs.read_text("$dir/preview-width") catch { std.sys.IoError { .. } => return .None, std.Malformed => return .None }
     let n = std.num.parse_u64(sup.text.trim(text)) ?? return .None
     .Some(n.to_f32())
 }
@@ -256,7 +257,7 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { ui.Window
     for url in urls {
         let cmd = std.sys.command("/usr/bin/open")
         std.sys.arg(mut cmd, url.clone())
-        let _ = std.sys.Process.run(cmd) catch { _ => continue }
+        let _ = try { std.sys.Process.run(cmd)?; true } catch { std.sys.IoError { .. } => false, std.sys.Nonzero { .. } => false }
     }
     let _ = r.with_window(.Main) { mut sh =>
         if copy is .Some(c) { let _ = sh.clipboard_write(c) }

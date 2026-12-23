@@ -184,7 +184,6 @@ pub fn conversation(a: supd.App, mut v: ui.View<supd.Msg>) {
 }
 
 pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
-    let t = a.theme
     let side = (a.win_w - a.content_w()) / 2.0 + 24.0
     top_row(a, mut v)
     title_block(a, mut v, side)

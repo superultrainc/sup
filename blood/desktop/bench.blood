@@ -171,7 +171,7 @@ fn report(steps: [Step], t_main: u64, submit: u64, gpu: u64) -> str {
 }
 
 pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, Probe } {
-    let text = std.sys.Fs.read_text(script) catch { _ => return 2 }
+    let text = std.sys.Fs.read_text(script) catch { std.sys.IoError { .. } => return 2, std.Malformed => return 2 }
     let _ = Probe.install()
     let _ = Probe.arm()
     let b = Bench { r: ui.app.Runner.open<Win, Msg>() }
@@ -238,6 +238,6 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { u
     let json = report(steps, t_main, first, first_gpu)
     let bytes: Vec<u8> = []
     for i in 0..json.len() { bytes.push(json.byte(i)) }
-    std.sys.Fs.write(out, bytes) catch { _ => return 3 }
+    std.sys.Fs.write(out, bytes) catch { std.sys.IoError { .. } => return 3 }
     0
 }

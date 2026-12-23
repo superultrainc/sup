@@ -17,7 +17,8 @@ pub fn load(mut all: Vec<Loaded>, mut sh: ui.Window, body: str) needs { ui.Windo
         let name: str = ""
         name.push(url[5..url.len()])
         let .Some(bytes) = sup.demo.demo_image_bytes(name) else { continue }
-        let img: image.Image = try { image.decode(bytes, image.Caps.default())? } catch { _ => continue }
+        let decoded: Option<image.Image> = try { .Some(image.decode(bytes, image.Caps.default())?) } catch { _ => .None }
+        let .Some(img) = decoded else { continue }
         let id = sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
         all.push(Loaded { url: url.clone(), id, w: img.w.to_u64().to_f32(), h: img.h.to_u64().to_f32() })
     }

@@ -102,7 +102,7 @@ fn Field.push_undo(mut f: Field, kind: Kind) {
 }
 
 pub fn Field.undo(mut f: Field) -> bool {
-    let prev: Snap = f.undo.pop() catch { _ => return false }
+    let prev: Snap = f.undo.pop() catch { std.NotFound => return false }
     let now = f.snapshot()
     f.redo.push(move now)
     f.restore(move prev)
@@ -110,7 +110,7 @@ pub fn Field.undo(mut f: Field) -> bool {
 }
 
 pub fn Field.redo(mut f: Field) -> bool {
-    let next: Snap = f.redo.pop() catch { _ => return false }
+    let next: Snap = f.redo.pop() catch { std.NotFound => return false }
     let now = f.snapshot()
     f.undo.push(move now)
     f.restore(move next)

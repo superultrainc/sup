@@ -62,18 +62,23 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     let w = v.width()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.zero() })
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
-        if a.detail_open {
-            supd.prview.draw(a, mut v)
-        } else {
-            top_bar(a, mut v, w)
-            if a.preview_on {
-                split(a, mut v, w)
-            } else {
-                let c = columns(w)
-                header(a, mut v, c)
-                body(a, mut v, c)
+        v.stack("layers", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("screen", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if a.detail_open {
+                    supd.prview.draw(a, mut v)
+                } else {
+                    top_bar(a, mut v, w)
+                    if a.preview_on {
+                        split(a, mut v, w)
+                    } else {
+                        let c = columns(w)
+                        header(a, mut v, c)
+                        body(a, mut v, c)
+                    }
+                    footer(a, mut v)
+                }
             }
-            footer(a, mut v)
+            supd.modal_view.draw(a, mut v)
         }
     }
     // One focused handler for the whole window, so keys go through `route_key` like the baseline.
@@ -405,6 +410,7 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                 }
                 dot(mut v, a, "d", t.border_strong)
                 hint(a, mut v, "commands", "Commands", "⌘K", 24.0)
+                v.on_click(supd.Msg.OpenPalette)
                 hint(a, mut v, "preview", "Preview", "Space", 38.0)
                 v.on_click(supd.Msg.TogglePreview)
                 hint(a, mut v, "shortcuts", "Shortcuts", "?", 17.0)

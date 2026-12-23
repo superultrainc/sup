@@ -1,0 +1,259 @@
+/// Modal cards over a dimmed backdrop, at the baseline's metrics.
+namespace supd.modal_view
+
+fn ink(mut v: ui.View<supd.Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    supd.prview.ink(mut v, size, face, color)
+}
+
+pub fn backdrop_color(is_dark: bool) -> ui.Color {
+    if is_dark { ui.Color.srgb(5, 5, 8, 0.56) } else { ui.Color.srgb(15, 18, 26, 0.26) }
+}
+
+fn card_style(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(t.modal_surface), border_w: 1.0, border: .Some(t.border_strong), radius, squircle: true, pad: ui.Insets.zero() })
+}
+
+fn keycap(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, s: str, h: f32, size: f32) {
+    let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.border), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: h }, style: kc, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        let st = ink(mut v, size, ui.FACE_MEDIUM, t.muted)
+        v.text("k", s, st)
+    }
+}
+
+fn row_style(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, on: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if on { t.row_selected } else { ui.Color.clear() }),
+        hover_bg: .Some(if on { t.row_selected } else { t.surface_hover }),
+        border_w: 1.0, border: .Some(if on { t.border_strong } else { ui.Color.clear() }),
+        radius: 12.0, squircle: true, pad: ui.Insets.zero(),
+    })
+}
+
+pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
+    if a.modal == .None { return }
+    let t = a.theme
+    let dim = v.style(ui.Style { bg: .Some(backdrop_color(t.is_dark)), pad: ui.Insets.zero() })
+    let top: f32 = match a.modal { .Palette => 88.0, .Themes => 84.0, _ => std.f32.max((a.win_h - 580.0) / 2.0, 0.0) }
+    v.col("backdrop", ui.Box { w: .Fill, h: .Fill, style: dim, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        match a.modal {
+            .Palette => palette(a, mut v),
+            .Themes => themes(a, mut v),
+            .Help => help(a, mut v),
+            .None => {}
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { .. } => .Send(supd.Msg.CloseModal),
+            .Wheel { dy, .. } => .Send(supd.Msg.ModalWheel { dy }),
+            _ => .Pass,
+        }
+    }
+}
+
+/// Keeps clicks on the card from reaching the backdrop.
+fn swallow(mut v: ui.View<supd.Msg>) {
+    v.on_input { move e =>
+        match e.kind {
+            .Down { .. } => .Take,
+            .Wheel { dy, .. } => .Send(supd.Msg.ModalWheel { dy }),
+            _ => .Pass,
+        }
+    }
+}
+
+fn palette(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let list_h = supd.palette_list_h(a.win_h)
+    let card = card_style(mut v, t, 22.0)
+    v.col("card", ui.Box { w: .Fixed { pt: 580.0 }, h: .Hug, style: card, pad: ui.Insets.all(1.0) }) { mut v =>
+        v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 45.0 }, gap: 8.0, align: .Center, pad: ui.Insets { left: 19.0, top: 4.0, right: 15.0, bottom: 0.0 } }) { mut v =>
+            v.row("input", ui.Box { w: .Fixed { pt: 448.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
+                supd.field.show(mut v, t, a.modal_input, "Search commands, repositories, or sort…", 14.0)
+            }
+            v.row("count", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.faint)
+                let n = a.items.len()
+                v.text("n", "$n commands", st)
+            }
+        }
+        v.col("list", ui.Box { w: .Fill, h: .Fixed { pt: list_h }, pad: ui.Insets { left: 10.0, top: 4.0, right: 10.0, bottom: 4.0 } }) { mut v =>
+            if a.items.is_empty() {
+                v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: 68.0 }, align: .Center, justify: .Center }) { mut v =>
+                    let st = ink(mut v, 14.0, ui.FACE_REGULAR, t.muted)
+                    let q = a.modal_input.text
+                    v.text("t", "No commands match \"$q\"", st)
+                }
+            } else {
+                let at = a.modal_list.shown()
+                v.list("items", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
+                    for i in at.first..at.end { palette_row(a, mut v, i) }
+                }
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 15.0, top: 0.0, right: 15.0, bottom: 4.0 } }) { mut v =>
+            v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 16.0, align: .Center }) { mut v =>
+                hint(mut v, t, "select", "Select", "↑↓")
+                hint(mut v, t, "run", "Run", "↩")
+            }
+            hint(mut v, t, "close", "Close", "Esc")
+        }
+    }
+    swallow(mut v)
+}
+
+fn hint(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, label: str, cap: str) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        let st = ink(mut v, 11.0, ui.FACE_REGULAR, t.faint)
+        v.text("label", label, st)
+        keycap(mut v, t, "cap", cap, 17.0, 10.0)
+    }
+}
+
+fn palette_row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
+    let t = a.theme
+    let head = a.items[i].head
+    let h = if head { supd.PALETTE_HEAD_H + supd.PALETTE_ROW_H } else { supd.PALETTE_ROW_H }
+    let on = i == a.modal_cursor
+    v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
+        if head {
+            v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: supd.PALETTE_HEAD_H }, align: .End, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+                let st = ink(mut v, 10.5, ui.FACE_SEMIBOLD, t.faint)
+                v.text("s", a.sections_upper[i], st)
+            }
+        }
+        let st = row_style(mut v, t, on)
+        v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: supd.PALETTE_ROW_H }, style: st, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            let ink_st = ink(mut v, 13.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.text_secondary })
+            v.text("label", a.items[i].label, ink_st)
+            if a.items[i].act == (supd.Act.Material { ix: a.material }) {
+                let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.accent)
+                v.text("active", "Active", st)
+            } else if !a.items[i].shortcut.is_empty() {
+                keycap(mut v, t, "cap", a.items[i].shortcut, 19.0, 10.5)
+            }
+        }
+        v.on_click(supd.Msg.RunItem { item: i })
+    }
+}
+
+fn swatch(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, ix: u64, on: bool) {
+    let s = supd.theme.THEMES[ix]
+    let box = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(s.bg, 1.0)), border_w: 1.0, border: .Some(if on { ui.Color.from_rgb(s.accent, 1.0) } else { t.border }), radius: 6.0, squircle: true, pad: ui.Insets.zero() })
+    v.row("swatch", ui.Box { w: .Fixed { pt: 74.0 }, h: .Fixed { pt: 15.0 }, style: box, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
+        let dots: [u32; 6] = [s.accent, s.red, s.green, s.yellow, s.blue, s.cyan]
+        for k in 0..6u64 {
+            let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(dots[k], 1.0)), radius: 3.5 })
+            v.col_ix(k, ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: st }) { mut v =>
+                v.spacer("s", .Fixed { pt: 7.0 }, .Fixed { pt: 7.0 })
+            }
+        }
+    }
+}
+
+fn themes(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let card = card_style(mut v, t, 22.0)
+    let n = a.theme_hits.len()
+    let cur = if n == 0 { 0 } else if a.modal_cursor < n { a.modal_cursor } else { n - 1 }
+    let first: u64 = if cur >= 14 { cur + 1 - 14 } else { 0 }
+    let end = std.num.min(first + 14, n)
+    v.col("card", ui.Box { w: .Fixed { pt: 460.0 }, h: .Hug, style: card, pad: ui.Insets.all(2.0) }) { mut v =>
+        v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center, pad: ui.Insets { left: 19.0, top: 6.0, right: 15.0, bottom: 0.0 } }) { mut v =>
+            v.row("input", ui.Box { w: .Fixed { pt: 350.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
+                if a.modal_search {
+                    supd.field.show(mut v, t, a.modal_input, "Filter themes (dark, light, name)…", 14.0)
+                } else if !a.modal_input.is_empty() {
+                    let st = ink(mut v, 14.0, ui.FACE_REGULAR, t.text_bright)
+                    v.text("q", a.modal_input.text, st)
+                } else {
+                    let st = ink(mut v, 14.0, ui.FACE_REGULAR, t.faint)
+                    v.text("p", "Press / to filter themes…", st)
+                }
+            }
+            v.row("count", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+                if !a.modal_search { keycap(mut v, t, "slash", "/", 18.0, 10.5) }
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.faint)
+                v.text("n", "$n/34", st)
+            }
+        }
+        v.col("rows", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+            for i in first..end {
+                let ix = a.theme_hits[i]
+                let dark = supd.theme.THEMES[ix].is_dark
+                if i == first || supd.theme.THEMES[a.theme_hits[i - 1]].is_dark != dark {
+                    v.row_ix(1000 + i, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .End, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 5.0 } }) { mut v =>
+                        let st = ink(mut v, 10.0, ui.FACE_SEMIBOLD, t.faint)
+                        v.text("h", if dark { "DARK MODE (21)" } else { "LIGHT MODE (13)" }, st)
+                    }
+                }
+                let on = i == cur
+                let st = row_style(mut v, t, on)
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, style: st, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    let name = ink(mut v, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.text_secondary })
+                    v.text("name", supd.theme.THEME_NAMES[ix], name)
+                    swatch(mut v, t, ix, on)
+                }
+                v.on_click(supd.Msg.PickTheme { theme: ix })
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 15.0, top: 0.0, right: 15.0, bottom: 2.0 } }) { mut v =>
+            let st = ink(mut v, 11.0, ui.FACE_REGULAR, t.faint)
+            v.text("keys", if a.modal_search { "↑/↓ preview · ↩ apply · Esc done searching" } else { "j/k · ↑/↓ preview · / search · ↩ apply · Esc revert" }, st)
+            let st = ink(mut v, 11.0, ui.FACE_REGULAR, t.muted)
+            v.text("name", supd.theme.THEME_NAMES[t.spec], st)
+        }
+    }
+    swallow(mut v)
+}
+
+const SECTIONS: [str; 4] = ["Navigation", "Actions", "Filter & Sort", "App & Appearance"]
+
+fn help(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let card = card_style(mut v, t, 24.0)
+    v.col("card", ui.Box { w: .Fixed { pt: 520.0 }, h: .Fixed { pt: 580.0 }, style: card, pad: ui.Insets.all(16.0), gap: 12.0 }) { mut v =>
+        v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            let st = ink(mut v, 15.0, ui.FACE_SEMIBOLD, t.text_bright)
+            v.text("t", "Shortcuts", st)
+            v.row("close", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center }) { mut v =>
+                supd.icon.show(mut v, "x", .XMark, 10.5, t.muted)
+            }
+            v.on_click(supd.Msg.CloseModal)
+        }
+        let pill = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 17.0, squircle: true, pad: ui.Insets.zero() })
+        v.row("filter", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, style: pill, align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            supd.icon.show(mut v, "icon", .Search, 13.0, t.muted)
+            supd.field.show(mut v, t, a.modal_input, "Filter shortcuts…", 13.0)
+        }
+        let at = a.help_list.shown()
+        v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.list("items", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
+                for i in at.first..at.end {
+                    if a.help_rows[i].label.is_empty() {
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .End, pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+                            let st = ink(mut v, 12.5, ui.FACE_MEDIUM, t.muted)
+                            v.text("s", SECTIONS[a.help_rows[i].section], st)
+                        }
+                    } else {
+                        let fill = v.style(ui.Style { bg: .Some(t.surface_alt), pad: ui.Insets.zero() })
+                        v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 43.0 }, style: fill }) { mut v =>
+                            v.row("r", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 16.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                                let st = ink(mut v, 13.0, ui.FACE_REGULAR, t.text_bright)
+                                v.text("l", a.help_rows[i].label, st)
+                                let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.border), radius: 8.0, squircle: true, pad: ui.Insets.zero() })
+                                v.row("cap", ui.Box { w: .Fixed { pt: 88.0 }, h: .Fixed { pt: 26.0 }, style: kc, align: .Center, justify: .Center }) { mut v =>
+                                    let st = ink(mut v, 11.5, ui.FACE_MEDIUM, t.muted)
+                                    v.text("k", a.help_rows[i].keys, st)
+                                }
+                            }
+                            supd.ui_list.hline(mut v, "line", t.divider)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    swallow(mut v)
+}

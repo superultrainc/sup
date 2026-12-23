@@ -1,0 +1,349 @@
+/// Command palette, theme picker and shortcuts sheet: state, keys and their actions.
+namespace supd
+
+@derive(Copy, Eq)
+pub enum Modal { None, Palette, Themes, Help }
+
+@derive(Copy, Eq)
+pub enum Act {
+    OpenPr, OpenDiff, Checkout, Merge, Approve, RequestChanges, Comment, Draft, Close, Browser, OpenAll, CopyLink,
+    Preview, Mine, Reviews, CycleStatus, CycleRepo, ClearFilters,
+    Tab { tab: Tab }, CycleLayout, Wrap, Reviewers, Gallery,
+    ThemePicker, CodeFont, UiFont, MatchIcon, Material { ix: u64 }, Theme { ix: u64 },
+    Update, Extension, Feedback, Star, Refresh, Help, Quit,
+    Sort { by: sup.sort.SortColumn }, JumpRepo { ix: u64 }, AllRepos,
+}
+
+pub struct Item {
+    pub section: str,
+    pub label: str,
+    pub shortcut: str,
+    pub act: Act,
+    /// Set on a section's first row, which also carries the heading.
+    pub head: bool = false,
+}
+
+pub const MATERIALS: [str; 4] = ["Liquid Glass", "Liquid Glass · Clear", "Frosted Glass", "Opaque"]
+
+fn item(section: str, label: str, shortcut: str, act: Act) -> Item {
+    let s: str = ""
+    s.push(section)
+    let l: str = ""
+    l.push(label)
+    let k: str = ""
+    k.push(shortcut)
+    Item { section: s, label: l, shortcut: k, act }
+}
+
+/// The baseline's `build_palette_items`, in its order.
+fn App.build_items(a: App, query: str) -> Vec<Item> {
+    let q = std.text.lower(sup.text.trim(query))
+    let in_detail = a.detail_open
+    let has_pr = in_detail || a.cursor < a.shown.len()
+    let actions: Vec<Item> = []
+    if has_pr {
+        let pr_ix = if in_detail { a.open_ix } else { a.shown[a.cursor] }
+        if !in_detail {
+            actions.push(item("Actions", "Open pull request", "↩", .OpenPr))
+            actions.push(item("Actions", "Open diff (Files changed)", "D", .OpenDiff))
+        }
+        actions.push(item("Actions", "Checkout PR locally", "", .Checkout))
+        actions.push(item("Actions", "Merge pull request", "M", .Merge))
+        actions.push(item("Actions", "Approve pull request", "⇧A", .Approve))
+        actions.push(item("Actions", "Request changes", "⇧D", .RequestChanges))
+        actions.push(item("Actions", "Comment on pull request", "⇧M", .Comment))
+        if in_detail {
+            actions.push(item("Actions", "Edit reviewers", "R", .Reviewers))
+            actions.push(item("Actions", "View images full size", "I", .Gallery))
+        }
+        actions.push(item("Actions", if a.prs[pr_ix].is_draft { "Mark ready for review" } else { "Convert to draft" }, "⇧W", .Draft))
+        actions.push(item("Actions", "Close pull request", "⇧X", .Close))
+        actions.push(item("Actions", "Open in browser", "O", .Browser))
+        actions.push(item("Actions", "Copy PR link", "C", .CopyLink))
+    }
+    if in_detail {
+        actions.push(item("View", "Switch to Conversation tab", "1", .Tab { tab: Tab.Conversation }))
+        actions.push(item("View", "Switch to Files changed tab", "2", .Tab { tab: Tab.Files }))
+        actions.push(item("View", "Switch to Commits tab", "3", .Tab { tab: Tab.Commits }))
+        actions.push(item("View", "Switch to Checks tab", "4", .Tab { tab: Tab.Checks }))
+        actions.push(item("View", "Cycle diff layout (auto / split / unified)", "s", .CycleLayout))
+        actions.push(item("View", "Toggle line wrap", "w", .Wrap))
+    } else {
+        actions.push(item("Actions", "Open all filtered PRs in browser", "⇧O", .OpenAll))
+        actions.push(item("Filter", "Toggle preview pane", "Space", .Preview))
+        actions.push(item("Filter", "My pull requests", "a", .Mine))
+        actions.push(item("Filter", "My review requests", "r", .Reviews))
+        actions.push(item("Filter", "Cycle status filter", "s", .CycleStatus))
+        actions.push(item("Filter", "Cycle repository filter", "p", .CycleRepo))
+        if a.filter.is_active() { actions.push(item("Filter", "Clear all filters", "Esc", .ClearFilters)) }
+    }
+    let theme_name = supd.theme.THEME_NAMES[a.theme.spec]
+    actions.push(item("Appearance", "Switch theme… ($theme_name)", "t", .ThemePicker))
+    actions.push(item("Appearance", "Change code font… (SF Mono)", "", .CodeFont))
+    actions.push(item("Appearance", "Change interface font… (System Default)", "", .UiFont))
+    actions.push(item("Appearance", "Match app icon to theme", "", .MatchIcon))
+    for i in 0..4u64 {
+        let name = MATERIALS[i]
+        actions.push(item("Appearance", "Material: $name", "", .Material { ix: i }))
+    }
+    if !q.is_empty() {
+        for i in 0..supd.theme.THEME_COUNT {
+            let name = supd.theme.THEME_NAMES[i]
+            actions.push(item(if supd.theme.THEMES[i].is_dark { "Themes · Dark" } else { "Themes · Light" }, "Theme: $name", "", .Theme { ix: i }))
+        }
+    }
+    actions.push(item("Sup", "Check for Updates…", "", .Update))
+    actions.push(item("Sup", "Install browser extension (open GitHub PR links in Sup)…", "", .Extension))
+    actions.push(item("Sup", "Send feedback (create issue in superultrainc/sup)…", "", .Feedback))
+    actions.push(item("Sup", "Star superultrainc/sup on GitHub ★", "", .Star))
+    actions.push(item("General", "Refresh", "R", .Refresh))
+    actions.push(item("General", "Keyboard shortcuts", "?", .Help))
+    actions.push(item("General", "Quit sup", "⌘Q", .Quit))
+
+    let repos: Vec<Item> = []
+    let sorts: Vec<Item> = []
+    if !in_detail {
+        for i in 0..a.filter.repos.len() { repos.push(item("Repositories", a.filter.repos[i], "", .JumpRepo { ix: i })) }
+        if a.filter.repo_filter_index.is_some() { repos.push(item("Repositories", "All repositories", "", .AllRepos)) }
+        for i in 0..9u64 {
+            let col = sup.sort.COLUMNS[i]
+            let name = col.name()
+            let rev = if a.sort.by == col { " (reverse)" } else { "" }
+            sorts.push(item("Sort", "Sort by $name$rev", "", .Sort { by: col }))
+        }
+    }
+
+    let out: Vec<Item> = []
+    if q.is_empty() {
+        keep(mut out, move actions, q)
+        keep(mut out, move sorts, q)
+        keep(mut out, move repos, q)
+    } else {
+        keep(mut out, move repos, q)
+        keep(mut out, move actions, q)
+        keep(mut out, move sorts, q)
+    }
+    let last: str = ""
+    for i in 0..out.len() {
+        if out[i].section != last {
+            out[i].head = true
+            last = out[i].section.clone()
+        }
+    }
+    out
+}
+
+fn keep(mut out: Vec<Item>, move from: Vec<Item>, q: str) {
+    for it in move from {
+        let hay = std.text.lower("${it.label} ${it.section}")
+        if q.is_empty() || hay.contains(q) { out.push(it.clone()) }
+    }
+}
+
+pub const PALETTE_ROW_H: f32 = 34.0
+pub const PALETTE_HEAD_H: f32 = 26.0
+
+pub fn palette_list_h(win_h: f32) -> f32 { std.f32.max(std.f32.min(424.0, win_h - 204.0), 120.0) }
+
+fn App.build_palette_list(mut a: App) {
+    let n = a.items.len()
+    let hs: Vec<i64> = Vec.with_capacity<i64>(n)
+    let heads: Vec<bool> = Vec.with_capacity<bool>(n)
+    for i in 0..n {
+        let h = if a.items[i].head { PALETTE_HEAD_H + PALETTE_ROW_H } else { PALETTE_ROW_H }
+        hs.push(ui.engine.units(h))
+        heads.push(false)
+    }
+    a.modal_list = ui.VList.from(n + 1, 0, hs, heads, palette_list_h(a.win_h) - 8.0, PALETTE_ROW_H)
+}
+
+pub fn App.refresh_palette(mut a: App) {
+    a.items = a.build_items(a.modal_input.text)
+    a.sections_upper = []
+    for it in a.items { a.sections_upper.push(std.text.upper(it.section)) }
+    a.modal_cursor = 0
+    a.build_palette_list()
+}
+
+pub fn App.open_palette(mut a: App) {
+    a.modal = .Palette
+    a.modal_input.set_text("")
+    a.refresh_palette()
+}
+
+fn App.palette_select(mut a: App, i: u64) {
+    if a.items.is_empty() { return }
+    a.modal_cursor = if i >= a.items.len() { a.items.len() - 1 } else { i }
+    let top: i64 = 0
+    for k in 0..a.modal_cursor {
+        top += ui.engine.units(if a.items[k].head { PALETTE_HEAD_H + PALETTE_ROW_H } else { PALETTE_ROW_H })
+    }
+    let bottom = top + ui.engine.units(if a.items[a.modal_cursor].head { PALETTE_HEAD_H + PALETTE_ROW_H } else { PALETTE_ROW_H })
+    let view = ui.engine.units(palette_list_h(a.win_h) - 8.0)
+    let off = a.modal_list.offset()
+    if top < off {
+        let _ = a.modal_list.scroll_to(top)
+    } else if bottom > off + view {
+        let _ = a.modal_list.scroll_to(bottom - view)
+    }
+}
+
+pub fn App.run_item(mut a: App, i: u64, mut cmds: ui.Cmds<Msg>) {
+    a.modal = .None
+    if i >= a.items.len() { return }
+    let act = a.items[i].act
+    a.run_act(act, mut cmds)
+}
+
+fn App.run_act(mut a: App, act: Act, mut cmds: ui.Cmds<Msg>) {
+    match act {
+        .OpenPr => a.open_detail(.Conversation),
+        .OpenDiff => a.open_detail(.Files),
+        .Browser => a.open_current(),
+        .CopyLink => a.copy_current(),
+        .OpenAll => a.open_all(),
+        .Preview => a.toggle_preview(),
+        .Mine => a.toggle_mine(),
+        .Reviews => a.toggle_reviews(),
+        .CycleStatus => { a.filter.cycle_status(1); a.refilter(false) }
+        .CycleRepo => { a.filter.cycle_repo(1); a.refilter(false) }
+        .ClearFilters => a.clear_all_filters(),
+        .Tab { tab } => a.tab = tab,
+        .CycleLayout => a.cycle_layout(),
+        .Wrap => { a.diff.wrap = !a.diff.wrap; a.relayout_detail() }
+        .ThemePicker => a.open_themes(),
+        .Theme { ix } => a.set_theme(ix),
+        .Material { ix } => a.material = ix,
+        .Help => a.open_help(),
+        .Quit => cmds.quit(),
+        .Sort { by } => { a.sort.pick(by); a.refilter(false); let _ = a.list.scroll_to(0) }
+        .JumpRepo { ix } => { a.filter.repo_filter_index = .Some(ix); a.refilter(false) }
+        .AllRepos => { a.filter.repo_filter_index = .None; a.refilter(false) }
+        _ => a.status = "Not available in this build yet",
+    }
+}
+
+pub fn App.set_theme(mut a: App, ix: u64) {
+    a.theme = supd.theme.Theme.from_index(ix)
+    a.theme_dirty = true
+}
+
+/// Themes matching the filter, by name, id or "dark"/"light".
+pub fn App.refresh_themes(mut a: App) {
+    let q = std.text.lower(sup.text.trim(a.modal_input.text))
+    a.theme_hits.clear()
+    for i in 0..supd.theme.THEME_COUNT {
+        let hay = std.text.lower("${supd.theme.THEME_NAMES[i]} ${supd.theme.THEME_IDS[i]} ${if supd.theme.THEMES[i].is_dark { "dark" } else { "light" }}")
+        if q.is_empty() || hay.contains(q) { a.theme_hits.push(i) }
+    }
+}
+
+pub fn App.open_themes(mut a: App) {
+    a.modal = .Themes
+    a.modal_search = false
+    a.modal_input.set_text("")
+    a.theme_before = a.theme.spec
+    a.refresh_themes()
+    a.modal_cursor = a.theme.spec
+}
+
+fn App.preview_theme(mut a: App, i: u64) {
+    if a.theme_hits.is_empty() { return }
+    a.modal_cursor = if i >= a.theme_hits.len() { a.theme_hits.len() - 1 } else { i }
+    let ix = a.theme_hits[a.modal_cursor]
+    if ix != a.theme.spec { a.set_theme(ix) }
+}
+
+pub fn App.close_modal(mut a: App) {
+    if a.modal == .Themes && a.theme.spec != a.theme_before { a.set_theme(a.theme_before) }
+    a.modal = .None
+}
+
+fn App.edit_modal(mut a: App, name: str, mods: ui.Mods) -> bool {
+    if mods.cmd && name == "v" {
+        a.paste_wanted = true
+        return false
+    }
+    let m = supd.edit.Mods { cmd: mods.cmd, alt: mods.opt, ctrl: mods.ctrl, shift: mods.shift }
+    let outcome = a.modal_input.handle_key(name, m, "")
+    if std.mem.replace(mut a.modal_input.copied, .None) is .Some(c) { a.copy_out = .Some(c.clone()) }
+    outcome == .Changed
+}
+
+/// Keys while a modal is up; nothing falls through to the screen behind it.
+pub fn App.modal_key(mut a: App, name: str, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+    let ctrl_down = mods.ctrl && (name == "n" || name == "j")
+    let ctrl_up = mods.ctrl && (name == "p" || name == "k")
+    match a.modal {
+        .Palette => {
+            if name == "escape" || ((mods.cmd || mods.ctrl) && name == "k") {
+                a.modal = .None
+            } else if name == "enter" {
+                a.run_item(a.modal_cursor, mut cmds)
+            } else if (name == "up" && !mods.cmd) || (mods.ctrl && name == "p") {
+                a.palette_select(if a.modal_cursor > 0 { a.modal_cursor - 1 } else { 0 })
+            } else if (name == "down" && !mods.cmd) || ctrl_down {
+                a.palette_select(a.modal_cursor + 1)
+            } else if a.edit_modal(name, mods) {
+                a.refresh_palette()
+            }
+        }
+        .Themes => {
+            if name == "escape" {
+                if a.modal_search {
+                    a.modal_search = false
+                } else if !a.modal_input.is_empty() {
+                    a.modal_input.set_text("")
+                    a.refresh_themes()
+                    a.modal_cursor = a.theme.spec
+                } else {
+                    a.close_modal()
+                }
+            } else if name == "enter" {
+                a.modal = .None
+            } else if (name == "up" && !mods.cmd) || ctrl_up {
+                a.preview_theme(if a.modal_cursor > 0 { a.modal_cursor - 1 } else { 0 })
+            } else if (name == "down" && !mods.cmd) || ctrl_down {
+                a.preview_theme(a.modal_cursor + 1)
+            } else if a.modal_search && a.edit_modal(name, mods) {
+                a.refresh_themes()
+                a.preview_theme(0)
+            }
+        }
+        .Help => {
+            if name == "escape" {
+                a.close_modal()
+            } else if a.edit_modal(name, mods) {
+                a.refresh_help()
+            }
+        }
+        .None => {}
+    }
+}
+
+pub fn App.modal_text(mut a: App, text: str) {
+    match a.modal {
+        .Palette => { if a.modal_input.type_str(text) { a.refresh_palette() } }
+        .Themes => {
+            if a.modal_search {
+                if a.modal_input.type_str(text) {
+                    a.refresh_themes()
+                    a.preview_theme(0)
+                }
+            } else if text == "j" {
+                a.preview_theme(a.modal_cursor + 1)
+            } else if text == "k" {
+                a.preview_theme(if a.modal_cursor > 0 { a.modal_cursor - 1 } else { 0 })
+            } else if text == "g" {
+                a.preview_theme(0)
+            } else if text == "G" {
+                a.preview_theme(a.theme_hits.len())
+            } else if text == "/" {
+                a.modal_search = true
+                a.modal_input.to_end()
+            }
+        }
+        .Help => { if a.modal_input.type_str(text) { a.refresh_help() } }
+        .None => {}
+    }
+}

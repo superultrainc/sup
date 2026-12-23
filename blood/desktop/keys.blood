@@ -42,6 +42,18 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetTab { tab } => { a.tab = tab; cmds.focus(root_id()) }
         .Layout { split } => { a.diff.split_pref = .Some(split); a.relayout_detail(); cmds.focus(root_id()) }
         .ToggleWrap => { a.diff.wrap = !a.diff.wrap; a.relayout_detail(); cmds.focus(root_id()) }
+        .CloseModal => { a.close_modal(); cmds.focus(root_id()) }
+        .ModalWheel { dy } => {
+            if a.modal == .Palette { let _ = a.modal_list.scroll_by(dy) }
+            if a.modal == .Help { let _ = a.help_list.scroll_by(dy) }
+        }
+        .RunItem { item } => { a.run_item(item, mut cmds); cmds.focus(root_id()) }
+        .PickTheme { theme } => {
+            a.set_theme(theme)
+            a.modal = .None
+            cmds.focus(root_id())
+        }
+        .OpenPalette => { a.open_palette(); cmds.focus(root_id()) }
         .ToggleFile { file } => {
             a.diff.collapsed[file] = !a.diff.collapsed[file]
             a.relayout_detail()
@@ -170,12 +182,32 @@ fn App.edit_filter(mut a: App, name: str, mods: ui.Mods) {
 }
 
 pub fn App.paste(mut a: App, text: str) {
+    if a.modal != .None {
+        if a.modal_input.insert_str(text) {
+            if a.modal == .Palette { a.refresh_palette() }
+            if a.modal == .Themes { a.refresh_themes() }
+            if a.modal == .Help { a.refresh_help() }
+        }
+        return
+    }
     if a.filter_mode && a.filter_input.insert_str(text) { a.sync_filter() }
 }
 
 fn App.route_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
     let name = key_name(key)
     let typing = a.filter_mode
+    if a.modal != .None {
+        a.modal_key(name, mods, mut cmds)
+        return
+    }
+    if (mods.cmd || mods.ctrl) && name == "k" && !typing {
+        a.open_palette()
+        return
+    }
+    if mods.cmd && name == "," {
+        a.open_themes()
+        return
+    }
     if mods.ctrl && name == "c" && !typing {
         cmds.quit()
         return
@@ -238,6 +270,18 @@ fn App.route_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
 
 /// Printable text: typed into the open field, otherwise a single-letter command.
 fn App.route_text(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
+    if a.modal != .None {
+        a.modal_text(text)
+        return
+    }
+    if !a.filter_mode && text == "t" {
+        a.open_themes()
+        return
+    }
+    if !a.filter_mode && text == "?" {
+        a.open_help()
+        return
+    }
     if a.detail_open {
         a.detail_text(text)
         return
@@ -264,37 +308,38 @@ fn App.route_text(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "g" => a.select_row(0),
         "G" => { if !a.shown.is_empty() { a.select_row(a.shown.len() - 1) } }
         "/" => a.focus_search(),
-        "?" => a.help_mode = !a.help_mode,
         "a" => a.toggle_mine(),
         "r" => a.toggle_reviews(),
         "v" => a.open_detail(.Conversation),
         "d" => a.open_detail(.Files),
-        "o" => {
-            let url = a.current_url()
-            if !url.is_empty() {
-                a.open_urls.push(move url)
-                let n = a.current_number()
-                a.status = "Opened PR #$n in browser"
-            }
-        }
-        "O" => {
-            for i in 0..a.shown.len() {
-                let url = a.prs[a.shown[i]].url()
-                a.open_urls.push(move url)
-            }
-            let n = a.shown.len()
-            a.status = "Opened $n PRs in browser"
-        }
-        "c" => {
-            let url = a.current_url()
-            if !url.is_empty() {
-                a.copy_out = .Some(move url)
-                let n = a.current_number()
-                a.status = "Copied PR #$n link"
-            }
-        }
+        "o" => a.open_current(),
+        "O" => a.open_all(),
+        "c" => a.copy_current(),
         _ => ()
     }
+}
+
+fn App.open_current(mut a: App) {
+    let ix = if a.detail_open { a.open_ix } else if a.cursor < a.shown.len() { a.shown[a.cursor] } else { return }
+    a.open_urls.push(a.prs[ix].url())
+    let n = a.prs[ix].number
+    a.status = "Opened PR #$n in browser"
+}
+
+fn App.open_all(mut a: App) {
+    for i in 0..a.shown.len() {
+        let url = a.prs[a.shown[i]].url()
+        a.open_urls.push(move url)
+    }
+    let n = a.shown.len()
+    a.status = "Opened $n PRs in browser"
+}
+
+fn App.copy_current(mut a: App) {
+    let ix = if a.detail_open { a.open_ix } else if a.cursor < a.shown.len() { a.shown[a.cursor] } else { return }
+    a.copy_out = .Some(a.prs[ix].url())
+    let n = a.prs[ix].number
+    a.status = "Copied PR #$n link"
 }
 
 fn App.wheel(mut a: App, dy: f32) {
@@ -368,6 +413,12 @@ fn App.detail_key(mut a: App, name: str, mods: ui.Mods) {
     }
 }
 
+fn App.cycle_layout(mut a: App) {
+    if a.tab != .Files { return }
+    a.diff.split_pref = .Some(!a.diff.split)
+    a.relayout_detail()
+}
+
 fn App.detail_text(mut a: App, text: str) {
     match text {
         "q" => a.close_detail(),
@@ -378,12 +429,7 @@ fn App.detail_text(mut a: App, text: str) {
         "G" => a.scroll_end(true),
         "]" => { if a.tab == .Files { a.diff.jump_file(true); a.layout_tree() } }
         "[" => { if a.tab == .Files { a.diff.jump_file(false); a.layout_tree() } }
-        "s" => {
-            if a.tab == .Files {
-                a.diff.split_pref = .Some(!a.diff.split)
-                a.relayout_detail()
-            }
-        }
+        "s" => a.cycle_layout(),
         "w" => { if a.tab == .Files { a.diff.wrap = !a.diff.wrap; a.relayout_detail() } }
         "x" => {
             if a.tab == .Files && !a.diff.files.is_empty() {

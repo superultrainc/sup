@@ -171,6 +171,15 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, st
         let _ = r.with_window(.Main) { mut sh => changed = a.layout_preview(mut sh) }
         if changed { r.invalidate(.Main) }
     }
+    if a.theme_dirty {
+        a.theme_dirty = false
+        let _ = r.with_window(.Main) { mut sh => upload_logo(mut a, mut sh) }
+        // Diffs carry theme colors: re-highlight and lay the open screen out again.
+        let tab = a.tab
+        if a.detail_open { a.open_detail(tab) }
+        a.preview_for = 0
+        r.invalidate(.Main)
+    }
     if a.resize_cursor is .Some(on) {
         a.resize_cursor = .None
         let _ = r.with_window(.Main) { mut sh => let _ = sh.set_cursor(if on { ui.PointerCursor.ResizeEW } else { ui.PointerCursor.Default }) }

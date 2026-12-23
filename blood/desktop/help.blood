@@ -1,0 +1,64 @@
+/// The shortcut sheet's rows, filtered by every word of the query.
+namespace supd
+
+pub struct HelpRow { pub section: u64, pub label: str, pub keys: str }
+
+const HELP_SECTIONS: [str; 4] = ["navigation", "actions", "filter & sort", "app & appearance"]
+
+fn App.help_add(mut a: App, mut seen: u64, words: [str], section: u64, label: str, keys: str, extra: str) {
+    let hay = std.text.lower("${HELP_SECTIONS[section]} $label $keys $extra")
+    for w in words { if !hay.contains(w) { return } }
+    if seen != section + 1 {
+        a.help_rows.push(HelpRow { section, label: "", keys: "" })
+        seen = section + 1
+    }
+    a.help_rows.push(HelpRow { section, label: label.clone(), keys: keys.clone() })
+}
+
+pub fn App.refresh_help(mut a: App) {
+    let q = std.text.lower(a.modal_input.text)
+    let words: Vec<str> = []
+    for w in q.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    a.help_rows.clear()
+    let s: u64 = 0
+    let w = words.view_of()
+    a.help_add(mut s, w, 0, "Move Down", "j / ↓", "down next arrow")
+    a.help_add(mut s, w, 0, "Move Up", "k / ↑", "up prev arrow")
+    a.help_add(mut s, w, 0, "Jump to Top", "g", "first top")
+    a.help_add(mut s, w, 0, "Jump to Bottom", "G", "last end bottom")
+    a.help_add(mut s, w, 0, "Open Pull Request", "↩ / v", "enter open view detail")
+    a.help_add(mut s, w, 0, "Open Diff", "d", "files changed patch")
+    a.help_add(mut s, w, 0, "Toggle Split Preview", "Space", "preview pane drawer")
+    a.help_add(mut s, w, 1, "Command Palette", "⌘K", "cmd+k commands palette")
+    a.help_add(mut s, w, 1, "Merge Pull Request", "m", "squash rebase merge")
+    a.help_add(mut s, w, 1, "Approve Pull Request", "a", "approve lgtm review")
+    a.help_add(mut s, w, 1, "Comment on Pull Request", "c", "comment review")
+    a.help_add(mut s, w, 1, "Open in Browser", "o", "github web url")
+    a.help_add(mut s, w, 1, "Open All in Browser", "O", "github web all")
+    a.help_add(mut s, w, 1, "Copy Pull Request Link", "y / c", "clipboard copy url")
+    a.help_add(mut s, w, 1, "Refresh List", "R / ⌘R", "cmd+r reload sync")
+    a.help_add(mut s, w, 2, "Search Pull Requests", "/", "filter search find #repo @reviewer")
+    a.help_add(mut s, w, 2, "Cycle Status Filter", "s / S", "status approved draft review")
+    a.help_add(mut s, w, 2, "Cycle Repository Filter", "p / P", "repo project")
+    a.help_add(mut s, w, 2, "My Pull Requests", "a", "mine author")
+    a.help_add(mut s, w, 2, "Review Requests", "r", "reviews assigned")
+    a.help_add(mut s, w, 2, "Clear Filters / Back", "Esc", "escape reset clear")
+    a.help_add(mut s, w, 3, "Switch Theme", "t", "theme dark light color")
+    a.help_add(mut s, w, 3, "Shortcuts", "?", "help keys keyboard")
+    a.help_add(mut s, w, 3, "Hide Sup", "⌘H", "cmd+h hide")
+    a.help_add(mut s, w, 3, "Hide Others", "⌥⌘H", "alt+cmd+h hide others")
+    a.help_add(mut s, w, 3, "Quit Sup", "⌘Q", "cmd+q quit exit")
+    let hs: Vec<i64> = []
+    let heads: Vec<bool> = []
+    for r in a.help_rows {
+        hs.push(ui.engine.units(if r.label.is_empty() { 36.0 } else { 43.0 }))
+        heads.push(false)
+    }
+    a.help_list = ui.VList.from(a.help_rows.len() + 1, 0, hs, heads, 580.0 - 32.0 - 82.0, 43.0)
+}
+
+pub fn App.open_help(mut a: App) {
+    a.modal = .Help
+    a.modal_input.set_text("")
+    a.refresh_help()
+}

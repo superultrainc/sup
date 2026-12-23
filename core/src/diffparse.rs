@@ -169,6 +169,17 @@ pub fn expand_tabs(s: &str) -> String {
     out
 }
 
+/// True for C0 (tab aside), DEL and C1, which some terminals obey even as UTF-8 (`C2 80`-`C2 9F`).
+fn has_control(line: &str) -> bool {
+    let mut prev = 0;
+    line.bytes().any(|b| {
+        let hit =
+            (b < 0x20 && b != b'\t') || b == 0x7f || (prev == 0xc2 && (0x80..=0x9f).contains(&b));
+        prev = b;
+        hit
+    })
+}
+
 /// Parses `git diff` unified output. File headers are only recognized before a file's first hunk.
 /// Streams line-by-line without copying the entire patch buffer (avoiding 30-50 MB peaks on large PRs).
 pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
@@ -183,11 +194,9 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
     for raw_piece in patch.split('\n') {
         let trimmed_cr = raw_piece.strip_suffix('\r').unwrap_or(raw_piece);
         let cleaned_owned;
-        let raw_line: &str = if trimmed_cr
-            .bytes()
-            .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
-        {
-            cleaned_owned = strip_controls(trimmed_cr);
+        let raw_line: &str = if has_control(trimmed_cr) {
+            // A carriage return inside a line would overwrite the start of its row.
+            cleaned_owned = strip_controls(trimmed_cr).replace('\r', "");
             &cleaned_owned
         } else {
             trimmed_cr
@@ -692,5 +701,19 @@ mod tests {
 
         let (as2, bs2) = word_diff("return a + b", "log.Fatal(err)");
         assert!(as2.is_empty() && bs2.is_empty());
+    }
+
+    #[test]
+    fn control_characters_never_reach_a_line() {
+        let patch = "diff --git a/x\u{9b}2J b/x\u{9b}2J\n--- a/x\n+++ b/x\u{9b}2J\n@@ -1,1 +1,4 @@ fn\u{9d}\n-old\n+a\u{9b}2Jb\n+real\rfake\n+\tcafé ¢ £\u{a0}日本\r\n+e\x1b[31m\x7f\n";
+        let files = parse_unified_diff(patch);
+        let h = &files[0].hunks[0];
+        let text: Vec<&str> = h.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(files[0].new_path, "x2J");
+        assert!(!h.header.contains('\u{9d}'));
+        let tab = &text[3];
+        assert_eq!(text[..3], ["old", "a2Jb", "realfake"]);
+        assert!(tab.ends_with("café ¢ £\u{a0}日本"), "{tab:?}");
+        assert_eq!(text[4], "e[31m");
     }
 }

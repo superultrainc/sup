@@ -6,6 +6,7 @@ pub mod diffparse;
 pub mod filter;
 pub mod github;
 pub mod highlight;
+pub mod htmlscan;
 pub mod images;
 pub mod model;
 pub mod openarg;

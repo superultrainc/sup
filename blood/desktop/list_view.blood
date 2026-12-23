@@ -459,7 +459,10 @@ fn cells(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, r: u64, selected: bool,
             let st = right(mut v, 12.5, ui.FACE_TABULAR_MONO, if selected { t.text_secondary } else { t.faint })
             cell(mut v, "num", a.rows[r].number, COL_NUM, st)
             let st = ink(mut v, 13.5, ui.FACE_MEDIUM, title_color)
-            cell(mut v, "title", a.rows[r].title, c.title_w, st)
+            // A slot two points taller than its text lifts it to gpui's baseline for this size.
+            v.col("title-slot", ui.Box { w: .Fixed { pt: c.title_w }, h: .Fixed { pt: 22.0 } }) { mut v =>
+                v.text_box("title", a.rows[r].title, .Fixed { pt: c.title_w }, .Fixed { pt: 20.0 }, st)
+            }
             if c.author {
                 let st = ink(mut v, 12.5, ui.FACE_REGULAR, dim)
                 cell(mut v, "author", a.rows[r].author, COL_AUTHOR, st)

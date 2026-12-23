@@ -1,5 +1,6 @@
 //! Root GPUI application state, input dispatch, async GitHub refresh, PR view, and modal routing.
 
+mod diff_line;
 pub mod diff_view;
 pub mod images_on_screen;
 pub mod lazy;

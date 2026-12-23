@@ -10,8 +10,8 @@ use std::sync::Arc;
 use gpui::{
     AnimationExt, AnyElement, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
     IntoElement, ListAlignment, ListOffset, ListState, ObjectFit, ParentElement, Rgba,
-    ScrollStrategy, SpringAnimation, SpringConfig, Styled, StyledText, UniformListScrollHandle,
-    Window, div, img, list, prelude::*, px, uniform_list,
+    ScrollStrategy, SpringAnimation, SpringConfig, Styled, UniformListScrollHandle, Window, div,
+    img, list, prelude::*, px, uniform_list,
 };
 
 use crate::assets::{check_icon, comment_icon, expand_icon, spinner_icon};
@@ -23,6 +23,7 @@ use crate::images::{
 use crate::model::{PrDetail, ReviewThread, login};
 use crate::theme::{TRANSPARENT, current_theme, hex, with_alpha};
 use crate::ui::SupApp;
+use crate::ui::diff_line::{DiffLineEl, Half, Side};
 use crate::ui::pr_view::rel_time;
 use crate::ui::squircle::squircle_surface;
 
@@ -1377,7 +1378,7 @@ fn render_diff_row(
             let f = &files[*file_idx];
             let single_side = f.status == "added" || f.status == "deleted";
             let line = &f.hunks[*hunk_idx].lines[*line_idx];
-            render_unified_line(line, single_side, wrap)
+            unified_line(line, single_side, wrap)
         }
         DiffRow::SplitLine {
             file_idx,
@@ -1388,7 +1389,7 @@ fn render_diff_row(
             let h = &files[*file_idx].hunks[*hunk_idx];
             let left = left_idx.map(|i| &h.lines[i]);
             let right = right_idx.map(|i| &h.lines[i]);
-            render_split_line(left, right, wrap)
+            split_line(left, right, wrap)
         }
         DiffRow::ReviewThreadCard {
             thread,
@@ -1407,7 +1408,14 @@ fn line_colors(kind: DiffLineKind) -> (Rgba, Option<Rgba>, Option<Rgba>, Rgba, &
     }
 }
 
-fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> AnyElement {
+/// A line's text and the runs of it styled by syntax and by the word diff.
+fn line_highlights(
+    line: &DiffLine,
+    emph_bg: Option<Rgba>,
+) -> (
+    gpui::SharedString,
+    Vec<(std::ops::Range<usize>, HighlightStyle)>,
+) {
     let text: gpui::SharedString = if line.text.is_empty() {
         gpui::SharedString::new_static(" ")
     } else {
@@ -1511,127 +1519,60 @@ fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> Any
         out
     };
 
-    let styled = if highlights.is_empty() {
-        StyledText::new(text)
+    (text, highlights)
+}
+
+fn fmt_lineno(n: u32) -> gpui::SharedString {
+    if n == 0 {
+        gpui::SharedString::default()
     } else {
-        StyledText::new(text).with_highlights(highlights)
-    };
-
-    let mut el = div()
-        .flex_1()
-        .min_w_0()
-        .text_size(px(13.0))
-        .line_height(px(21.0))
-        .font_family(crate::fonts::code_font_family())
-        .text_color(current_theme().text);
-
-    if !wrap {
-        el = el.overflow_hidden().whitespace_nowrap().text_ellipsis();
+        n.to_string().into()
     }
-
-    el.child(styled).into_any_element()
 }
 
-fn fmt_lineno(n: u32) -> String {
-    if n == 0 { String::new() } else { n.to_string() }
-}
-
-fn render_unified_line(line: &DiffLine, single_side: bool, wrap: bool) -> AnyElement {
+fn unified_line(line: &DiffLine, single_side: bool, wrap: bool) -> AnyElement {
     let (bg, emph_bg, _bar, num_fg, sign) = line_colors(line.kind);
-    let mut row = div()
-        .relative()
-        .w_full()
-        .min_h(px(21.0))
-        .bg(bg)
-        .flex()
-        .flex_row()
-        .items_start();
-
-    if single_side {
+    let (text, highlights) = line_highlights(line, emph_bg);
+    let none = || (gpui::SharedString::default(), 0.0, 0.0, 0.0);
+    let (numbers, sign_x) = if single_side {
         let no = if line.new_no > 0 {
             line.new_no
         } else {
             line.old_no
         };
-        row = row.child(
-            div()
-                .w(px(46.0))
-                .pl_2()
-                .pr_2()
-                .flex_none()
-                .flex()
-                .justify_end()
-                .text_size(px(11.0))
-                .line_height(px(19.0))
-                .font_family(crate::fonts::code_font_family())
-                .text_color(num_fg)
-                .child(fmt_lineno(no)),
-        );
+        ([(fmt_lineno(no), 0.0, 46.0, 8.0), none()], 46.0)
     } else {
-        row = row
-            .child(
-                div()
-                    .w(px(42.0))
-                    .pl_2()
-                    .pr_1p5()
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .text_size(px(11.0))
-                    .line_height(px(19.0))
-                    .font_family(crate::fonts::code_font_family())
-                    .text_color(num_fg)
-                    .child(fmt_lineno(line.old_no)),
-            )
-            .child(
-                div()
-                    .w(px(40.0))
-                    .pr_2()
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .text_size(px(11.0))
-                    .line_height(px(19.0))
-                    .font_family(crate::fonts::code_font_family())
-                    .text_color(num_fg)
-                    .child(fmt_lineno(line.new_no)),
-            );
-    }
-
-    row.child(
-        div()
-            .w(px(16.0))
-            .flex_none()
-            .text_size(px(12.0))
-            .line_height(px(19.0))
-            .font_family(crate::fonts::code_font_family())
-            .text_color(num_fg)
-            .child(sign),
-    )
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .pr_3()
-            .child(render_code_styled(line, emph_bg, wrap)),
+        (
+            [
+                (fmt_lineno(line.old_no), 0.0, 42.0, 6.0),
+                (fmt_lineno(line.new_no), 42.0, 40.0, 8.0),
+            ],
+            82.0,
+        )
+    };
+    let side = Side {
+        bg,
+        num_fg,
+        sign,
+        numbers,
+        sign_x,
+        code_x: sign_x + 16.0,
+        pad_right: 12.0,
+        text,
+        highlights,
+    };
+    DiffLineEl::new(
+        vec![Half::Line(side)],
+        current_theme().divider,
+        wrap,
+        crate::fonts::code_font_family(),
     )
     .into_any_element()
 }
 
-fn render_split_side(
-    line: Option<&DiffLine>,
-    is_left: bool,
-    force_context: bool,
-    wrap: bool,
-) -> AnyElement {
+fn split_half(line: Option<&DiffLine>, is_left: bool, force_context: bool) -> Half {
     let Some(l) = line else {
-        return div()
-            .flex_1()
-            .flex_basis(px(0.0))
-            .min_w_0()
-            .min_h(px(21.0))
-            .bg(current_theme().empty_bg)
-            .into_any_element();
+        return Half::Empty(current_theme().empty_bg);
     };
     let kind = if force_context {
         DiffLineKind::Context
@@ -1640,67 +1581,40 @@ fn render_split_side(
     };
     let (bg, emph_bg, _bar, num_fg, sign) = line_colors(kind);
     let no = if is_left { l.old_no } else { l.new_no };
-
-    div()
-        .relative()
-        .flex_1()
-        .flex_basis(px(0.0))
-        .min_w_0()
-        .min_h(px(21.0))
-        .bg(bg)
-        .flex()
-        .flex_row()
-        .items_start()
-        .child(
-            div()
-                .w(px(46.0))
-                .pl_2()
-                .pr_2()
-                .flex_none()
-                .flex()
-                .justify_end()
-                .text_size(px(11.0))
-                .line_height(px(19.0))
-                .font_family(crate::fonts::code_font_family())
-                .text_color(num_fg)
-                .child(fmt_lineno(no)),
-        )
-        .child(
-            div()
-                .w(px(14.0))
-                .flex_none()
-                .text_size(px(12.0))
-                .line_height(px(19.0))
-                .font_family(crate::fonts::code_font_family())
-                .text_color(num_fg)
-                .child(sign),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .pr_2()
-                .child(render_code_styled(l, emph_bg, wrap)),
-        )
-        .into_any_element()
+    let (text, highlights) = line_highlights(l, emph_bg);
+    Half::Line(Side {
+        bg,
+        num_fg,
+        sign,
+        numbers: [
+            (fmt_lineno(no), 0.0, 46.0, 8.0),
+            (gpui::SharedString::default(), 0.0, 0.0, 0.0),
+        ],
+        sign_x: 46.0,
+        code_x: 60.0,
+        pad_right: 8.0,
+        text,
+        highlights,
+    })
 }
 
-fn render_split_line(left: Option<&DiffLine>, right: Option<&DiffLine>, wrap: bool) -> AnyElement {
+fn split_line(left: Option<&DiffLine>, right: Option<&DiffLine>, wrap: bool) -> AnyElement {
     // If paired Del & Add lines are identical text (common in hunk rewrites), display cleanly as context
     let identical = matches!(
         (left, right),
         (Some(l), Some(r))
             if l.kind == DiffLineKind::Del && r.kind == DiffLineKind::Add && l.text == r.text
     );
-    div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_stretch()
-        .child(render_split_side(left, true, identical, wrap))
-        .child(div().w(px(1.0)).flex_none().bg(current_theme().divider))
-        .child(render_split_side(right, false, identical, wrap))
-        .into_any_element()
+    DiffLineEl::new(
+        vec![
+            split_half(left, true, identical),
+            split_half(right, false, identical),
+        ],
+        current_theme().divider,
+        wrap,
+        crate::fonts::code_font_family(),
+    )
+    .into_any_element()
 }
 
 fn render_inline_diff_thread(

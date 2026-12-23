@@ -124,7 +124,7 @@ test "a header rebuilt after a write keeps the parsed diff's counts" {
 test "file tree names are cut by single-character advances" {
     let m = supd.metrics.Metrics {}
     assert m.clip(supd.metrics.TREE, "abcdef", 42.0) == "abcdef"
-    assert m.clip(supd.metrics.TREE, "abcdefghij", 40.0) == "abcd…"
+    assert m.clip(supd.metrics.TREE, "abcdefghij", 40.0) == "abc…"
 }
 
 test "a path wraps after its slashes, not before a space" {
@@ -143,5 +143,22 @@ test "picking from the merge dropdown keeps the method for that PR" {
         a.load_head()
         a.open_merge()
         assert !a.merge_menu && a.modal == .Merge && a.head.merge_label == "Rebase and merge"
+    }
+}
+
+test "one notch of a wheel moves as far as the baseline's line" {
+    assert supd.notch(-40.0, false, 20.0) == -20.0 && supd.notch(-40.0, false, 26.0) == -26.0
+    assert supd.notch(-40.0, true, 20.0) == -40.0
+}
+
+test "one long wheel event stops at what the main list has measured" {
+    provide { std.sys.Clock.Test } {
+        let a = kept_app()
+        let _ = a.list.scroll_to(0)
+        a.wheel_list(100000.0)
+        let first = ui.engine.points(a.list.offset())
+        assert first > 0.0 && first <= 241.0 + a.row_h()
+        a.wheel_list(100000.0)
+        assert ui.engine.points(a.list.offset()) > first
     }
 }

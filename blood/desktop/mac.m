@@ -360,3 +360,19 @@ uint64_t sup_mac_old_os(void) {
     if (@available(macOS 14.0, *)) return 0;
     return 1;
 }
+
+// A press on the empty title bar, which the baseline's own top bar handles the same way.
+uint64_t sup_mac_window_drag(uint32_t clicks) {
+    NSWindow *w = NSApp.keyWindow ?: NSApp.mainWindow;
+    if (!w) return 0;
+    if (clicks >= 2) {
+        NSString *what = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+        if ([what isEqualToString:@"Minimize"]) [w performMiniaturize:nil];
+        else if (![what isEqualToString:@"None"]) [w performZoom:nil];
+        return 2;
+    }
+    NSEvent *e = NSApp.currentEvent;
+    if (e.type != NSEventTypeLeftMouseDown && e.type != NSEventTypeLeftMouseDragged) return 0;
+    [w performWindowDragWithEvent:e];
+    return 1;
+}

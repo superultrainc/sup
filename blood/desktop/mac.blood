@@ -16,6 +16,7 @@ pub extern service Mac {
     fn logo_mask(mut out: [u8]) -> u64 = "sup_mac_logo_mask"
     fn dump_to(path: [u8]) -> u64 = "sup_mac_dump_to"
     fn same_page(last: [u8], now: [u8]) -> u64 = "sup_mac_same_page"
+    fn window_drag(clicks: u32) -> u64 = "sup_mac_window_drag"
 }
 
 /// The next queued menu command or link, empty when there is none.

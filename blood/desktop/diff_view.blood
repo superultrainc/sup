@@ -239,7 +239,7 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                 if m >= a.thread_page.items.len() { return }
                 supd.page.paint_item(a.thread_page, mut v, a.thread_page.items[m], 0.0)
                 supd.page.place_wides(a.thread_page, mut v, m, true)
-                supd.page.place_images(a.thread_page, mut v, m, t)
+                supd.page.place_images(a.thread_page, mut v, m, t, true)
                 let mark = a.diff.threads[m]
                 let label: view str = if r.hunk == 0 { mark.at_line } else if r.hunk == 1 { mark.off_line } else { mark.outdated }
                 let y: f32 = if mark.resolved { 11.0 } else { 13.0 }
@@ -332,7 +332,7 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
         }
         v.on_input { move e =>
             match e.kind {
-                .Wheel { dy, .. } => .Send(supd.Msg.Wheel { dy }),
+                .Wheel { dy, precise, .. } => .Send(supd.Msg.Wheel { dy: supd.notch(dy, precise, 20.0) }),
                 _ => .Pass,
             }
         }

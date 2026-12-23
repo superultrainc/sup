@@ -288,6 +288,10 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { supd.Mac,
         r.invalidate(.Main)
         laid = true
     }
+    if a.window_drag > 0 {
+        let _ = supd.Mac.window_drag(a.window_drag)
+        a.window_drag = 0
+    }
     if a.copy_out is .None && !a.paste_wanted && a.open_urls.is_empty() { return laid }
     let copy = a.copy_out.take()
     let paste = a.paste_wanted

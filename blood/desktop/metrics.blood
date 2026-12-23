@@ -16,6 +16,8 @@ pub const BODY_MONO: u64 = 2
 pub const SMALL: u64 = 3
 /// File tree names.
 pub const TREE: u64 = 4
+/// PR list titles.
+pub const TITLE: u64 = 5
 
 pub struct Metrics {
     /// Advances for U+0020..U+007E, one block of 95 per style.
@@ -23,13 +25,14 @@ pub struct Metrics {
     /// The renderer's monospace advance per point of size.
     pub mono: f32 = 0.6182,
     pub dots: f32 = 12.0,
+    pub title_dots: f32 = 13.5,
     /// The code font chosen in the picker.
     pub family: str = "",
 }
 
 fn style(k: u64) -> (f32, u8) {
     match k {
-        0 => (14.0, ui.FACE_REGULAR), 1 => (14.0, ui.FACE_SEMIBOLD), 2 => (13.0, CODE_FACE), 3 => (12.0, ui.FACE_REGULAR), _ => (12.0, ui.FACE_MEDIUM),
+        0 => (14.0, ui.FACE_REGULAR), 1 => (14.0, ui.FACE_SEMIBOLD), 2 => (13.0, CODE_FACE), 3 => (12.0, ui.FACE_REGULAR), 4 => (12.0, ui.FACE_MEDIUM), _ => (13.5, ui.FACE_MEDIUM),
     }
 }
 
@@ -54,7 +57,8 @@ pub fn Metrics.load(mut m: Metrics, mut sh: ui.Window) needs { ui.WindowHost } {
     if w > 0.0 { m.mono = w / 1300.0 }
 
     m.dots = sh.measure_text("…", 12.0, ui.FACE_MEDIUM, "")
-    for k in 0..5u64 {
+    m.title_dots = sh.measure_text("…", 13.5, ui.FACE_MEDIUM, "")
+    for k in 0..6u64 {
         let (size, face) = style(k)
         for c in 32u32..127u32 {
             let one = std.text.from_scalar(c)
@@ -86,18 +90,28 @@ pub fn Metrics.width(m: Metrics, k: u64, s: str) -> f32 {
     w
 }
 
-/// Cuts `s` the way gpui ellipsizes: by the summed advance of single characters, not the shaped width.
+/// Cuts `s` as gpui's line wrapper does: single-character advances, the whole points of the width
+/// deciding the overflow, and no space or punctuation left before the ellipsis.
 pub fn Metrics.clip(m: Metrics, k: u64, s: str, max: f32) -> str {
-    if m.width(k, s) <= max { return "$s" }
-    let room = max - m.dots
     let at: u64 = 0
+    let cut: u64 = 0
+    let dots = if k == TITLE { m.title_dots } else { m.dots }
     let w: f32 = 0.0
     while at < s.len() {
         let d = std.text.decode_char(s, at)
+        if w + dots < max { cut = at }
         w += m.width(k, s[at..at + d.len])
-        if w > room { break }
+        if std.f32.floor(w) > max {
+            while cut > 0 && blank(s.byte(cut - 1)) { cut -= 1 }
+            let head = s[0..cut]
+            return "${head}…"
+        }
         at += d.len
     }
-    let head = s[0..at]
-    "${head}…"
+    "$s"
+}
+
+/// ASCII space or punctuation.
+fn blank(b: u8) -> bool {
+    b < 48u8 || (b > 57u8 && b < 65u8) || (b > 90u8 && b < 97u8) || (b > 122u8 && b < 128u8)
 }

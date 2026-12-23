@@ -57,7 +57,7 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     v.on_input { move e =>
         match e.kind {
             .Down { .. } => .Send(supd.Msg.CloseModal),
-            .Wheel { dy, .. } => .Send(supd.Msg.ModalWheel { dy }),
+            .Wheel { dy, precise, .. } => .Send(supd.Msg.ModalWheel { dy: supd.notch(dy, precise, 26.0) }),
             _ => .Pass,
         }
     }
@@ -68,7 +68,7 @@ fn swallow(mut v: ui.View<supd.Msg>) {
     v.on_input { move e =>
         match e.kind {
             .Down { .. } => .Take,
-            .Wheel { dy, .. } => .Send(supd.Msg.ModalWheel { dy }),
+            .Wheel { dy, precise, .. } => .Send(supd.Msg.ModalWheel { dy: supd.notch(dy, precise, 26.0) }),
             _ => .Pass,
         }
     }

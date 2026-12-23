@@ -143,6 +143,12 @@ fn top_bar(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
         }
     }
     hline(mut v, "top-line", t.seam())
+    v.on_input { move e =>
+        match e.kind {
+            .Down { clicks, .. } => .Send(supd.Msg.Dialog { ev: .WindowDrag { clicks } }),
+            _ => .Pass,
+        }
+    }
 }
 
 fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
@@ -361,7 +367,7 @@ fn preview(a: supd.App, mut v: ui.View<supd.Msg>) {
                 let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
                 v.text("sub", a.rows[r].subtitle, st)
             }
-            let st = ink(mut v, 14.5, ui.FACE_SEMIBOLD, t.text_bright)
+            let st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD), color: .Some(t.text_bright), hover_color: .Some(t.accent), pad: ui.Insets.zero() })
             v.text_box("title", a.rows[r].title, .Fixed { pt: text_w }, .Fixed { pt: 20.0 }, st)
             v.on_click(supd.Msg.CopyTitle)
         }
@@ -372,7 +378,8 @@ fn preview(a: supd.App, mut v: ui.View<supd.Msg>) {
                 let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.text_bright)
                 v.text("t", "Open", st)
             }
-            v.row("close", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
+            let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 9.0, squircle: true, pad: ui.Insets.zero() })
+            v.row("close", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, style: soft, align: .Center, justify: .Center }) { mut v =>
                 v.on_click(supd.Msg.TogglePreview)
                 supd.icon.show(mut v, "x", .XMark, 13.0, t.muted)
             }
@@ -418,7 +425,7 @@ fn body(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols) {
     }
     v.on_input { move e =>
         match e.kind {
-            .Wheel { dy, .. } => .Send(supd.Msg.Wheel { dy }),
+            .Wheel { dy, precise, .. } => .Send(supd.Msg.Wheel { dy: supd.notch(dy, precise, 20.0) }),
             _ => .Pass,
         }
     }
@@ -471,7 +478,9 @@ fn cells(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, r: u64, selected: bool,
             let st = ink(mut v, 13.5, ui.FACE_MEDIUM, title_color)
             // A slot two points taller than its text lifts it to gpui's baseline for this size.
             v.col("title-slot", ui.Box { w: .Fixed { pt: c.title_w }, h: .Fixed { pt: 22.0 } }) { mut v =>
-                v.text_box("title", a.rows[r].title, .Fixed { pt: c.title_w }, .Fixed { pt: 20.0 }, st)
+                // Cut here, by the baseline's rule; the box keeps a little room so it is not cut again.
+                let title = if a.metrics.ready() { a.metrics.clip(supd.metrics.TITLE, a.rows[r].title, c.title_w) } else { "${a.rows[r].title}" }
+                v.text_box("title", title, .Fixed { pt: c.title_w + 4.0 }, .Fixed { pt: 20.0 }, st)
             }
             if c.author {
                 let st = ink(mut v, 12.5, ui.FACE_REGULAR, dim)
@@ -509,7 +518,8 @@ fn stats(a: supd.App, mut v: ui.View<supd.Msg>, r: u64, selected: bool) {
 
 fn hint(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, cap: str, cap_w: f32) {
     let t = a.theme
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, gap: 5.0, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+    let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, style: soft, gap: 5.0, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
         let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)
         // gpui rounds every text box up to whole points.
         let lw = (v.measure_text(label, ui.Font.sized(11.5, ui.FACE_REGULAR)) + 0.999).to_u64().to_f32()
@@ -556,11 +566,13 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
             }
             v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
                 if !a.net.update_version.is_empty() && !a.net.update_hidden { supd.update_pill(a, mut v) }
-                v.row("feedback", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, gap: 4.5, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
+                v.row("feedback", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, style: soft, gap: 4.5, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
                     supd.icon.show(mut v, "icon", .Comment, 11.0, t.faint)
                     let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)
                     v.text("label", "Feedback", st)
                 }
+                supd.dialog_view.click(mut v, .Footer { help: false })
                 dot(mut v, a, "d", t.border_strong)
                 v.row("commands-hit", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                     v.on_click(supd.Msg.OpenPalette)
@@ -570,7 +582,10 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                     v.on_click(supd.Msg.TogglePreview)
                     hint(a, mut v, "preview", "Preview", "Space", 38.0)
                 }
-                hint(a, mut v, "shortcuts", "Shortcuts", "?", 17.0)
+                v.row("shortcuts-hit", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    hint(a, mut v, "shortcuts", "Shortcuts", "?", 17.0)
+                }
+                supd.dialog_view.click(mut v, .Footer { help: true })
             }
         }
     }

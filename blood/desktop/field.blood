@@ -26,6 +26,8 @@ pub fn draw(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: supd.edit.Field, p
             if b < f.text.len() { v.text("post", f.text[b..f.text.len()], ink) }
         }
     }
+    v.on_input { _ => .Pass }
+    v.cursor(2u8)
 }
 
 fn caret(mut v: ui.View<supd.Msg>, t: supd.theme.Theme) {

@@ -27,6 +27,11 @@ pub struct Placed { pub item: u64, pub id: ui.ImageId, pub x: f32, pub y: f32, p
 @derive(Copy)
 pub struct Spot { pub item: u64, pub x: f32, pub y: f32, pub w: f32 }
 
+/// A clickable or hoverable rect over item `item`: 0 commit row (hover only), 1 commit sha,
+/// 2 file tree row.
+@derive(Copy)
+pub struct Hot { pub item: u64, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub kind: u8, pub ix: u64, pub radius: f32 = 0.0 }
+
 /// A part of an item wider than its frame: clipped to `x, y, w, h` and scrolled sideways.
 @derive(Copy)
 pub struct Wide { pub item: u64, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub span: f32, pub first: u64, pub n: u64, pub image: u64, pub images: u64 }
@@ -37,6 +42,7 @@ pub struct Page {
     pub slid: Vec<f32> = [],
     /// Where the open PR's "Approve workflows" button goes.
     pub approve: Option<Spot> = .None,
+    pub hots: Vec<Hot> = [],
     pub images: Vec<Placed> = [],
     /// The source of each of `images`, so an evicted one in view can be asked for again.
     pub urls: Vec<str> = [],
@@ -51,6 +57,7 @@ pub fn Page.empty() -> Page { Page { list: ui.VList.from(1, 0, [], [], 0.0, 0.0)
 
 pub fn Page.clear(mut p: Page) {
     p.approve = .None
+    p.hots.clear()
     p.wides.clear()
     p.images.clear()
     p.urls.clear()
@@ -58,6 +65,11 @@ pub fn Page.clear(mut p: Page) {
     p.items.clear()
     p.text = ""
     p.mark = 0
+}
+
+/// Makes a rect of the item being built hot.
+pub fn Page.hot(mut p: Page, x: f32, y: f32, w: f32, h: f32, kind: u8, ix: u64, radius: f32) {
+    p.hots.push(Hot { item: p.items.len(), x, y, w, h, kind, ix, radius })
 }
 
 pub fn Page.rect(mut p: Page, x: f32, y: f32, w: f32, h: f32, color: ui.Color, radius: f32) {
@@ -193,20 +205,38 @@ pub fn draw(p: Page, mut v: ui.View<supd.Msg>, key: str, t: supd.theme.Theme, bu
                 v.stack_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: it.h } }) { mut v =>
                     paint_item(p, mut v, it, 0.0)
                     place_approve(p, mut v, i, t, busy)
+                    place_hots(p, mut v, i, t)
                 }
             }
         }
     }
     v.on_input { move e =>
         match e.kind {
-            .Wheel { dy, .. } => .Send(supd.Msg.Wheel { dy }),
+            .Wheel { dy, precise, .. } => .Send(supd.Msg.Wheel { dy: supd.notch(dy, precise, 26.0) }),
             _ => .Pass,
         }
     }
 }
 
+/// The hover tint and click target of each hot rect in the item; call inside a stack.
+fn place_hots(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.Theme) {
+    for k in 0..p.hots.len() {
+        let s = p.hots[k]
+        if s.item != item { continue }
+        v.col_at("hot", k, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: s.x, top: s.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            // A tint over the painted text, standing in for the baseline's hover fill under it.
+            let tint = ui.Color { a: 0.05, ..t.text }
+            let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(tint), radius: s.radius, pad: ui.Insets.zero() })
+            v.row("area", ui.Box { w: .Fixed { pt: s.w }, h: .Fixed { pt: s.h }, style: st }) { _ => {} }
+            v.on_input { _ => .Pass }
+            if s.kind == 1 { supd.dialog_view.click(mut v, .CopySha { ix: s.ix }) }
+            if s.kind == 2 { supd.dialog_view.click(mut v, .JumpFile { file: s.ix }) }
+        }
+    }
+}
+
 /// The item's images over its painted ops, each with the baseline's Expand badge; call inside a stack.
-pub fn place_images(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.Theme) {
+pub fn place_images(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.Theme, thread: bool) {
     for k in 0..p.images.len() {
         let im = p.images[k]
         if im.item != item || im.gone || image_hidden(p, k) { continue }
@@ -217,6 +247,7 @@ pub fn place_images(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.
                     expand_badge(mut v, t)
                 }
             }
+            supd.dialog_view.click(mut v, .OpenShot { ix: k, thread })
         }
     }
 }

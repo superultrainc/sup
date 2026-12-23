@@ -131,6 +131,13 @@ pub struct App {
     pub modal: Modal = Modal.None,
     /// The header's merge method dropdown.
     pub merge_menu: bool = false,
+    /// How far a wheel has been able to scroll the main list.
+    pub list_seen: f32 = 0.0,
+    /// Click count of a title bar press the window has not acted on yet.
+    pub window_drag: u32 = 0,
+    /// The file the tree last scrolled to.
+    pub tree_file: u64 = 0,
+    pub list_seen_rows: u64 = 0,
     pub modal_input: supd.edit.Field = supd.edit.Field {},
     pub modal_cursor: u64 = 0,
     /// The theme picker's filter box has focus.

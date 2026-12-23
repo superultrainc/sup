@@ -18,7 +18,8 @@ pub fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
         }
         v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 94.0, top: 0.0, right: if t.glass { 12.0 } else { 24.0 }, bottom: 0.0 } }) { mut v =>
             v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.0 } }) { mut v =>
-                v.row("back", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
+                let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 9.0, squircle: true, pad: ui.Insets.zero() })
+                v.row("back", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, style: soft, align: .Center, justify: .Center }) { mut v =>
                     v.on_click(supd.Msg.Back)
                     supd.icon.show(mut v, "icon", .ArrowLeft, 14.5, t.muted)
                 }
@@ -50,11 +51,18 @@ pub fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
                         }
                     }
                 }
-                v.row("github", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v =>
+                let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 9.0, squircle: true, pad: ui.Insets.zero() })
+                v.row("github", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, style: soft, align: .Center, justify: .Center }) { mut v =>
                     v.on_click(supd.Msg.OpenBrowser)
                     v.image("gh", ui.Size { w: 19.0, h: 19.0 }, a.github_mark)
                 }
             }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { clicks, .. } => .Send(supd.Msg.Dialog { ev: .WindowDrag { clicks } }),
+            _ => .Pass,
         }
     }
 }
@@ -77,8 +85,9 @@ fn title_block(a: supd.App, mut v: ui.View<supd.Msg>, side: f32) {
     let t = a.theme
     v.col("title-block", ui.Box { w: .Fill, h: .Fixed { pt: 71.0 }, gap: 6.0, pad: ui.Insets { left: side, top: 14.0, right: side, bottom: 0.0 } }) { mut v =>
         v.row("title-row", ui.Box { w: .Fill, h: .Fixed { pt: 23.0 }, gap: 9.0, align: .Center }) { mut v =>
-            let st = ink(mut v, 18.0, ui.FACE_BOLD, t.text_bright)
-            v.text("title", a.head.title, st)
+            let st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_BOLD), color: .Some(t.text_bright), hover_color: .Some(t.accent), pad: ui.Insets.zero(), inherit_hover: true })
+            v.row("title-hit", ui.Box { w: .Hug, h: .Hug }) { mut v => v.text("title", a.head.title, st) }
+            supd.dialog_view.click(mut v, .CopyHeading)
             let st = ink(mut v, 21.0, ui.FACE_MEDIUM, t.text_secondary)
             v.text("num", a.head.number, st)
         }
@@ -209,7 +218,7 @@ pub fn conversation(a: supd.App, mut v: ui.View<supd.Msg>) {
                     if i == 1 && a.detail_open && a.side_page.items.len() > 1 { supd.page.paint_item(a.side_page, mut v, a.side_page.items[1], 0.0) }
                     // Wide tables declare children, so they come after every mark of the item.
                     supd.page.place_wides(a.conv_page, mut v, i, false)
-                    supd.page.place_images(a.conv_page, mut v, i, a.theme)
+                    supd.page.place_images(a.conv_page, mut v, i, a.theme, false)
                     supd.page.place_approve(a.conv_page, mut v, i, a.theme, a.dlg.approving)
                 }
             }
@@ -219,7 +228,10 @@ pub fn conversation(a: supd.App, mut v: ui.View<supd.Msg>) {
     let preview = !a.detail_open
     v.on_input { move e =>
         match e.kind {
-            .Wheel { dy, .. } => .Send(if preview { supd.Msg.PreviewWheel { dy } } else { supd.Msg.Wheel { dy } }),
+            .Wheel { dy, precise, .. } => {
+                let dy = supd.notch(dy, precise, 26.0)
+                .Send(if preview { supd.Msg.PreviewWheel { dy } } else { supd.Msg.Wheel { dy } })
+            }
             _ => .Pass,
         }
     }

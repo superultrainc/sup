@@ -177,6 +177,7 @@ fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, do
         }
         if ready { system(mut r, mut a, mut l, jobs) }
         let _ = effects(mut r, mut a)
+        r.sync_cursors()
         if !ready && r.is_open(.Main) {
             let _ = r.with_window(.Main) { mut sh =>
                 upload_logo(mut a, mut sh)

@@ -221,6 +221,7 @@ fn App.layout_tree(mut a: App) {
     a.tree.end(35.0)
     let dir: str = ""
     let current = a.diff.current_file()
+    let row_item: u64 = 0
     for i in 0..a.diff.files.len() {
         let path: view str = a.diff.files[i].path()
         let slash: u64 = path.rfind("/") ?? 0
@@ -232,6 +233,7 @@ fn App.layout_tree(mut a: App) {
         dir = parent
         let name = if slash > 0 { owned(path[slash + 1..path.len()]) } else { owned(path) }
         let on = i == current
+        if on { row_item = a.tree.items.len() }
         if on {
             if t.glass { a.tree.frame(8.0, 0.0, w - 15.0, 30.0, t.row_selected, t.border, 8.0) } else { a.tree.rect(0.0, 0.0, w, 30.0, t.row_selected, 0.0) }
         }
@@ -263,10 +265,21 @@ fn App.layout_tree(mut a: App) {
         }
         let room = right - 37.0 + inset - 4.0
         let name = a.metrics.clip(supd.metrics.TREE, name, room)
+        a.tree.hot(inset, 0.0, w - inset * 2.0, 30.0, 2, i, if t.glass { 8.0 } else { 0.0 })
         a.tree.label(37.0 - inset, 6.0, room + 2.0, 17.0, name, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
         a.tree.end(30.0)
     }
-    a.tree.seal(a.pr_pane_h() - 40.0)
+    let view = a.pr_pane_h() - 40.0
+    a.tree.seal(view)
+    if current != a.tree_file {
+        a.tree_file = current
+        let above: f32 = 0.0
+        let k: u64 = 0
+        while k < row_item { above += a.tree.items[k].h; k += 1 }
+        let at = ui.engine.points(a.tree.list.offset())
+        let to = if above < at { above } else if above + 30.0 > at + view { above + 30.0 - view } else { at }
+        let _ = a.tree.list.scroll_to(ui.engine.units(to))
+    }
 }
 
 pub fn App.layout_pages(mut a: App) {
@@ -305,6 +318,8 @@ fn App.layout_commits(mut a: App) {
         for k in i..j {
             let y = (k - i).to_f32() * 70.0
             if k > i { a.commits_page.rect(x + 16.0, y, w - 32.0, 1.0, t.divider, 0.0) }
+            a.commits_page.hot(x + 1.0, y + 1.0, w - 2.0, 68.0, 0, k, 0.0)
+            a.commits_page.hot(x + w - 85.0, y + 22.0, 70.0, 24.0, 1, k, 8.0)
             let headline = a.details[ix].all_commits.nodes[k].commit.message_headline.clone()
             a.commits_page.label(x + 16.0, y + 13.0, w - 130.0, 20.0, headline, 13.5, ui.FACE_MEDIUM, t.text_bright)
             let author: str = ""

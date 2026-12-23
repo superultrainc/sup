@@ -7,6 +7,7 @@ fn ink(mut v: ui.View<supd.Msg>, size: f32, face: u8, color: ui.Color) -> ui.Sty
 
 /// Makes the node just closed clickable as a whole. `on_click` would only take its last child.
 pub fn click(mut v: ui.View<supd.Msg>, ev: supd.Ev) {
+    v.cursor(1u8)
     v.on_input { move e =>
         match e.kind {
             .Down { .. } => .Send(supd.Msg.Dialog { ev }),

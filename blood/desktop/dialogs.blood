@@ -34,6 +34,14 @@ pub enum Ev {
     MergePick { ix: u64 },
     MergeAct { row: u64 },
     CloseMergeMenu,
+    /// Footer entries, the header title, commit shas, inline images and file tree rows.
+    Footer { help: bool },
+    CopyHeading,
+    CopySha { ix: u64 },
+    OpenShot { ix: u64, thread: bool },
+    JumpFile { file: u64 },
+    /// A press on an empty part of the top bar: drag the window, or zoom it on a second click.
+    WindowDrag { clicks: u32 },
     ApproveRuns,
     Gallery { step: i64 },
     ExtensionCopy { path: bool },
@@ -866,6 +874,23 @@ pub fn App.dialog_event(mut a: App, move ev: Ev, mut cmds: ui.Cmds<Msg>) {
         .OpenMerge => a.open_merge(),
         .MergeMenu => a.merge_menu = !a.merge_menu,
         .CloseMergeMenu => a.merge_menu = false,
+        .Footer { help } => { if help { a.open_help() } else { a.run_action(.Feedback) } }
+        .CopyHeading => {
+            a.copy_out = .Some(a.prs[a.open_ix].title.clone())
+            a.status = "Copied title"
+        }
+        .CopySha { ix } => {
+            let oid = a.details[a.open_ix].all_commits.nodes[ix].commit.abbreviated_oid.clone()
+            a.status = "Copied $oid"
+            a.copy_out = .Some(move oid)
+        }
+        .OpenShot { ix, thread } => {
+            let url = if thread { a.thread_page.urls[ix].clone() } else { a.conv_page.urls[ix].clone() }
+            a.open_gallery()
+            for k in 0..a.dlg.shots.len() { if a.dlg.shots[k].url == url { a.dlg.shot = k } }
+        }
+        .JumpFile { file } => { a.diff.jump_to_file(file); a.layout_tree() }
+        .WindowDrag { clicks } => a.window_drag = clicks,
         .MergePick { ix } => {
             a.dlg.preferred = owned(METHOD_IDS[ix])
             a.load_head()

@@ -3,6 +3,25 @@ namespace supd
 
 fn root_id() -> ui.Id { ui.key("root") }
 
+/// A wheel step in points: the host gives 40 per line of a notched wheel, the baseline `line`.
+pub fn notch(dy: f32, precise: bool, line: f32) -> f32 { if precise { dy } else { dy * (line / 40.0) } }
+
+/// The main list's overdraw; like the diff, one long wheel event stops at what has been measured.
+const LIST_OVERDRAW: f32 = 240.0
+
+fn App.wheel_list(mut a: App, dy: f32) {
+    let rows = a.shown.len()
+    let h = a.row_h()
+    let off = ui.engine.points(a.list.offset())
+    let want = if BASELINE_SCROLL_LIMIT { off + a.list_h() + LIST_OVERDRAW } else { std.f32.MAX }
+    let reach = std.f32.min(rows.to_f32() * h, ((want / h).to_u64() + 1).to_f32() * h)
+    let reach = if a.list_seen_rows == rows { std.f32.max(reach, a.list_seen) } else { reach }
+    a.list_seen = reach
+    a.list_seen_rows = rows
+    let most = reach - a.list_h() - off
+    let _ = a.list.scroll_by(if dy > 0.0 { std.f32.min(dy, std.f32.max(most, 0.0)) } else { dy })
+}
+
 fn page_rows(a: App) -> u64 { (a.list_h() / a.row_h()).to_u64() }
 
 pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -379,7 +398,7 @@ const BASELINE_OVERDRAW: f32 = 360.0
 
 fn App.wheel(mut a: App, dy: f32) {
     if !a.detail_open {
-        let _ = a.list.scroll_by(dy)
+        a.wheel_list(dy)
         return
     }
     match a.tab {

@@ -15,6 +15,7 @@ use crossterm::terminal;
 
 use crate::ansi;
 use crate::app::Msg;
+use crate::fatal;
 
 /// A key press, named like "ctrl+k", "shift+tab", "enter" or the typed character.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,7 +141,7 @@ extern "C" fn on_signal(_: libc::c_int) {
 }
 
 /// Async-signal-safe: an atomic load and a `write`.
-fn wake_watcher() {
+pub fn wake_watcher() {
     let fd = WAKE.load(Ordering::Relaxed);
     if fd >= 0 {
         // SAFETY: writes one byte from a live buffer to a pipe that is never closed.
@@ -306,6 +307,9 @@ impl Input {
         std::thread::spawn(move || {
             let queue = hangup_queue(tty);
             while !stopped.load(Ordering::Relaxed) {
+                if fatal::RESUMED.swap(false, Ordering::AcqRel) {
+                    let _ = quit.send(Msg::Resumed);
+                }
                 if KILLED.load(Ordering::Relaxed) || hung_up(tty, pipe, queue) {
                     // Now, so nothing spins while the UI closes or a last request runs.
                     mute_if_gone();
@@ -501,10 +505,12 @@ fn read_reply(query: &str, timeout: Duration) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-const ENTER: &str = "\x1b[?1049h\x1b[2J\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h";
-const LEAVE: &str = "\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[0m\x1b[?25h\x1b[?1049l";
+pub const ENTER: &str = "\x1b[?1049h\x1b[2J\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h";
+pub const LEAVE: &str = "\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[0m\x1b[?25h\x1b[?1049l";
 
-static GRAPHEMES: AtomicBool = AtomicBool::new(false);
+pub const GRAPHEMES_ON: &str = "\x1b[?2027h";
+pub const GRAPHEMES_OFF: &str = "\x1b[?2027l";
+pub static GRAPHEMES: AtomicBool = AtomicBool::new(false);
 
 /// Puts the terminal back; also runs from the panic hook, so it must be safe to call twice.
 fn restore() {
@@ -514,10 +520,11 @@ fn restore() {
     }
     let _ = out.write_all(LEAVE.as_bytes());
     if GRAPHEMES.swap(false, Ordering::Relaxed) {
-        let _ = out.write_all(b"\x1b[?2027l");
+        let _ = out.write_all(GRAPHEMES_OFF.as_bytes());
     }
     let _ = out.flush();
     let _ = terminal::disable_raw_mode();
+    fatal::disarm();
 }
 
 /// The alternate screen; remembers what's on it so only changed lines are sent.
@@ -535,6 +542,7 @@ impl Drop for Screen {
 
 impl Screen {
     pub fn open(caps: &Caps) -> io::Result<Screen> {
+        fatal::arm();
         terminal::enable_raw_mode()?;
         let default_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
@@ -555,7 +563,7 @@ impl Screen {
         out.write_all(ENTER.as_bytes())?;
         if caps.grapheme_mode {
             GRAPHEMES.store(true, Ordering::Relaxed);
-            out.write_all(b"\x1b[?2027h")?;
+            out.write_all(GRAPHEMES_ON.as_bytes())?;
         }
         out.flush()?;
         let (w, h) = terminal::size()?;

@@ -9,6 +9,7 @@ mod demo;
 mod detail;
 mod diffview;
 mod editor;
+mod fatal;
 mod feedback;
 mod gallery;
 mod images;
@@ -315,7 +316,13 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
             Err(RecvTimeoutError::Disconnected) => break Ok(()),
         };
         let burst_ends = Instant::now() + Duration::from_millis(12);
-        while let Some(msg) = next {
+        while let Some(mut msg) = next {
+            // The terminal was someone else's meanwhile: send everything again.
+            if let Msg::Resumed = msg {
+                kitty::forget();
+                let (w, h) = screen.size();
+                msg = Msg::Resize(w, h);
+            }
             if let Msg::Resize(w, h) = msg {
                 screen.resize(w, h);
             }

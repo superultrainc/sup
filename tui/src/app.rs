@@ -95,6 +95,8 @@ pub enum Msg {
     Mouse(Mouse),
     Resize(usize, usize),
     Focus,
+    /// Continued after being stopped.
+    Resumed,
     Quit,
     StartRefresh,
     Discovered(u64, Res<Vec<PrStub>>),
@@ -543,6 +545,8 @@ impl App {
                 }
             }
             Msg::Quit => self.quitting = true,
+            // Turned into a resize before it gets here.
+            Msg::Resumed => {}
             Msg::Focus => {
                 let stale = self
                     .last_refresh

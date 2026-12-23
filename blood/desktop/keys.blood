@@ -54,6 +54,16 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             a.modal = .None
             cmds.focus(root_id())
         }
+        .ClearChips => {
+            a.filter_input.set_text("")
+            a.filter.filter_text = ""
+            a.filter.repo_filter_index = .None
+            a.filter.status_filter_index = .None
+            if a.scope() == .All { a.filter.author_filter = "" }
+            a.filter_mode = false
+            a.refilter(false)
+            cmds.focus(root_id())
+        }
         .OpenPalette => { a.open_palette(); cmds.focus(root_id()) }
         .ToggleFile { file } => {
             a.diff.collapsed[file] = !a.diff.collapsed[file]

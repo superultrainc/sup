@@ -131,7 +131,8 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
     let pill = v.style(ui.Style { bg: .Some(t.surface), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(if a.filter_mode { t.accent } else { t.border }), radius: 9.0, squircle: true, pad: ui.Insets { left: 11.0, top: 0.0, right: 6.0, bottom: 0.0 } })
     let typed = std.text.char_count(a.filter_input.text).to_f32() * 7.6 + 98.0
     let most = std.f32.min(std.f32.max(v.width() * 0.5 - 76.0, 240.0), 520.0)
-    let width = if a.filter_mode { std.f32.min(std.f32.max(typed, 276.0), most) } else { 228.0 }
+    let chips = !a.filter_mode && !a.chips.is_empty()
+    let width = if a.filter_mode { std.f32.min(std.f32.max(typed, 276.0), most) } else if chips { a.chips_w } else { 228.0 }
     v.row("search", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 30.0 }, style: pill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
         if a.filter_mode {
             supd.icon.show(mut v, "icon", .Search, 12.5, t.text_secondary)
@@ -148,6 +149,17 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
                 }
                 v.on_click(supd.Msg.ClearSearch)
             }
+        } else if chips {
+            v.row("chips", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                supd.icon.show(mut v, "icon", .Search, 12.5, t.muted)
+                v.row("list", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    for i in 0..a.chips.len() { filter_chip(a, mut v, i) }
+                }
+            }
+            v.row("clear", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
+                supd.icon.show(mut v, "x", .XMark, 10.0, t.muted)
+            }
+            v.on_click(supd.Msg.ClearChips)
         } else {
             v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
                 supd.icon.show(mut v, "icon", .Search, 12.5, t.faint)
@@ -161,6 +173,21 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
         }
     }
     if !a.filter_mode { v.on_click(supd.Msg.FocusSearch) }
+}
+
+fn filter_chip(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
+    let t = a.theme
+    let color = if a.chips[i].status is .Some(k) { status_color(t, k) } else { t.text_bright }
+    let fill = if a.chips[i].status is .Some(_) { supd.theme.mix(t.surface, color, if t.is_dark { 0.16 } else { 0.13 }) } else { t.surface_alt }
+    let st = v.style(ui.Style { bg: .Some(fill), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
+    v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, style: st, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        if !a.chips[i].prefix.is_empty() {
+            let dim = ink(mut v, 11.5, ui.FACE_MEDIUM, t.faint)
+            v.text("p", a.chips[i].prefix, dim)
+        }
+        let main = ink(mut v, 11.5, ui.FACE_MEDIUM, color)
+        v.text("t", a.chips[i].text, main)
+    }
 }
 
 fn cap_border(t: supd.theme.Theme) -> ui.Color {

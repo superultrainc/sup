@@ -30,6 +30,7 @@ pub enum Msg {
     RunItem { item: u64 },
     PickTheme { theme: u64 },
     OpenPalette,
+    ClearChips,
     DividerDown { x: f32, clicks: u32 },
     DividerMove { x: f32 },
     DividerUp,
@@ -37,6 +38,45 @@ pub enum Msg {
     PreviewWheel { dy: f32 },
     OpenSelected,
     CopyTitle,
+}
+
+pub struct Chip { pub prefix: str, pub text: str, pub status: Option<sup.model.StatusKind> = .None }
+
+fn chip(label: str) -> Chip {
+    // "#repo (2/5)" loses its position counter.
+    let end: u64 = if label.ends_with(")") { label.rfind(" (") ?? label.len() } else { label.len() }
+    let main = label[0..end]
+    let low = std.text.lower(main)
+    let status: Option<sup.model.StatusKind> = if low == "approved" { .Some(.Approved) } else if low == "denied" { .Some(.Denied) }
+        else if low == "review" { .Some(.Review) } else if low == "commented" { .Some(.Commented) }
+        else if low == "open" { .Some(.Open) } else if low == "draft" { .Some(.Draft) } else { .None }
+    let prefix: str = ""
+    let text: str = ""
+    if status is .Some(k) {
+        text.push(k.label())
+    } else if main.starts_with("#") || main.starts_with("@") || main.starts_with("!") {
+        prefix.push(main[0..1])
+        text.push(main[1..main.len()])
+    } else {
+        text.push(main)
+    }
+    Chip { prefix, text, status }
+}
+
+fn App.sync_chips(mut a: App) {
+    a.chips.clear()
+    let scope = a.scope()
+    let token = if scope == .Mine { "!${a.me}" } else if scope == .Reviews { "@${a.me}" } else { "" }
+    let w: f32 = 0.0
+    for label in a.filter.active_labels() {
+        if label == token { continue }
+        let c = chip(label)
+        let n = std.text.char_count(c.text) + std.text.char_count(c.prefix)
+        w += 18.0 + n.to_f32() * 7.1 + (if a.chips.is_empty() { 0.0 } else { 5.0 })
+        a.chips.push(c.clone())
+    }
+    let most = std.f32.min(std.f32.max(a.win_w * 0.5 - 76.0, 240.0), 520.0)
+    a.chips_w = std.f32.min(std.f32.max(w + 68.0, 228.0), most)
 }
 
 pub const ROW_H: f32 = 38.0
@@ -90,6 +130,9 @@ pub struct App {
     pub material: u64 = 0,
     /// Messages handled, which tells the bench driver its input arrived.
     pub updates: u64 = 0,
+    /// Active filters shown in the search pill when it is not being typed in.
+    pub chips: Vec<Chip> = [],
+    pub chips_w: f32 = 228.0,
     /// Transient footer line ("Opened PR #1428 in browser").
     pub status: str = "",
     /// Effects for the run loop, which owns the window: pasteboard and URL opening.
@@ -166,6 +209,7 @@ pub fn App.refilter(mut a: App, keep_cursor: bool) {
     let total = a.prs.len()
     a.count_label = if n != total { "$n / $total PRs" } else if total == 1 { "1 PR" } else { "$total PRs" }
     let by = a.sort.by.name()
+    a.sync_chips()
     a.sort_label = if a.sort.reverse { "Sorted by $by ↑" } else { "Sorted by $by" }
     a.list = make_list(n, list_height(a.win_h))
 }

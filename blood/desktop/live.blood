@@ -23,6 +23,8 @@ pub struct Live {
     pub gen: u64 = 0,
     /// Jobs sent whose last answer has not arrived.
     pub pending: u64 = 0,
+    /// Writes sent to a worker and not yet answered.
+    pub writes_out: u64 = 0,
     pub need: Vec<sup.model.PR> = [],
     pub discover_failed: bool = false,
     pub warm: Vec<sup.model.PR> = [],
@@ -294,7 +296,7 @@ fn got_picture(mut a: App, mut l: Live, mut sh: ui.Window, url: str, w: u64, h: 
 pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut sh: ui.Window, move d: supd.net.Done) -> bool needs { ui.WindowHost, std.sys.Clock, Mac } {
     match move d {
         .Quiet => { l.pending -= 1; return false }
-        .Acted { done } => { l.pending -= 1; a.dlg.finished.push(done) }
+        .Acted { done } => { l.pending -= 1; l.writes_out -= 1; a.dlg.finished.push(done) }
         .Viewer { gen, login, orgs, err } => {
             l.pending -= 1
             if gen != l.gen { return false }
@@ -495,7 +497,10 @@ pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bo
     }
     if a.net.live && !a.dlg.jobs.is_empty() {
         let queued = std.mem.replace(mut a.dlg.jobs, [])
-        for job in move queued { l.put(jobs, .Act { job: move job }) }
+        for job in move queued {
+            l.writes_out += 1
+            l.put(jobs, .Act { job: move job })
+        }
     }
     if a.net.want_refresh {
         a.net.want_refresh = false

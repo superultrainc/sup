@@ -46,6 +46,8 @@ pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, s
             code = if shot.is_empty() { window_loop(mut a, mut l, jobs, done) } else { shot_loop(mut a, mut l, jobs, done, shot) }
             // Unstarted reads are dropped; writes already asked for are still sent.
             let owed = supd.take_owed(mut a, jobs)
+            // Like the baseline, quitting abandons reads in flight. Only a write is waited for.
+            if owed.is_empty() && l.writes_out == 0 && a.dlg.finished.is_empty() { std.sys.Process.exit(code) }
             std.sync.Channel.close(jobs)
             let _ = std.tasks.Task.join(move w0)
             let _ = std.tasks.Task.join(move w1)

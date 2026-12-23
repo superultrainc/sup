@@ -369,6 +369,11 @@ fn App.copy_current(mut a: App) {
     a.status = "Copied PR #$n link"
 }
 
+/// Copy the baseline's scroll limit (notes/baseline-bugs.md): gpui's list knows no row further than
+/// its overdraw below the view, so one long wheel event stops there. `false` scrolls the whole way.
+pub const BASELINE_SCROLL_LIMIT: bool = true
+const BASELINE_OVERDRAW: f32 = 360.0
+
 fn App.wheel(mut a: App, dy: f32) {
     if !a.detail_open {
         let _ = a.list.scroll_by(dy)
@@ -377,7 +382,6 @@ fn App.wheel(mut a: App, dy: f32) {
     match a.tab {
         .Files => {
             let file = a.diff.current_file()
-            // One event moves no farther than the rows the baseline's list has measured.
             a.diff_seen = a.diff_reach()
             a.diff_seen_rows = a.diff.rows.len()
             let most = a.diff_seen - a.diff_view_h() - ui.engine.points(a.diff.list.offset())
@@ -393,11 +397,10 @@ fn App.wheel(mut a: App, dy: f32) {
 
 fn App.diff_view_h(a: App) -> f32 { a.pr_pane_h() - 40.0 }
 
-/// Height of the diff down to the end of the row 360pt below the view, or as far as scrolling has
-/// been before: the baseline (gpui's list, with that overdraw) knows no row past it, so a longer
-/// scroll stops there.
+/// Height of the diff a scroll can reach now: the end of the row one overdraw below the view, or as
+/// far as scrolling has been before; the whole diff with the baseline's limit off.
 pub fn App.diff_reach(a: App) -> f32 {
-    let want = ui.engine.points(a.diff.list.offset()) + a.diff_view_h() + 360.0
+    let want = if BASELINE_SCROLL_LIMIT { ui.engine.points(a.diff.list.offset()) + a.diff_view_h() + BASELINE_OVERDRAW } else { std.f32.MAX }
     let y: f32 = 0.0
     for i in 0..a.diff.rows.len() {
         y += a.diff.rows[i].h

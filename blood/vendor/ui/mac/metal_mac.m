@@ -5893,7 +5893,7 @@ static void sup_dump_text(UiMetal *m, const TextRun *runs, uint32_t run_count, c
                     CFRange r = CTLineGetStringRange(ln);
                     float top = y + (float)li * (float)line_h;
                     if (SUP_SHOWN(top + line_h * 0.5, x))
-                        sup_dump_line(f, x, top, CTLineGetTypographicBounds(ln, NULL, NULL, NULL), [str substringWithRange:NSMakeRange(r.location, r.length)]);
+                        sup_dump_line(f, x, top + (float)line_h * 0.5f - 10.0f, CTLineGetTypographicBounds(ln, NULL, NULL, NULL), [str substringWithRange:NSMakeRange(r.location, r.length)]);
                 }
                 CFRelease(frame); CGPathRelease(box); CFRelease(fs);
             } else if (str && attrs && SUP_SHOWN(y + tr->rect[3] * 0.5f, x)) {
@@ -5920,11 +5920,11 @@ static void sup_dump_text(UiMetal *m, const TextRun *runs, uint32_t run_count, c
                     }
                     CFRelease(tok);
                 }
-                // Where the line box lands in the run's rect, as it is drawn.
-                float ox = 0.0f, by = 0.0f, asc = (float)CTFontGetAscent(font);
-                single_line_origin(tr, (tr->align & UI_RUN_TRIM_CAP) != 0u, tr->align & 0x03u, w, asc,
+                // y from the rect's middle, so runs of different sizes on one row stay on one row.
+                float ox = 0.0f, by = 0.0f;
+                single_line_origin(tr, (tr->align & UI_RUN_TRIM_CAP) != 0u, tr->align & 0x03u, w, (float)CTFontGetAscent(font),
                                    (float)CTFontGetDescent(font), (float)CTFontGetCapHeight(font), &ox, &by);
-                sup_dump_line(f, ox + tr->shift[0], by - asc + tr->shift[1], w, shown);
+                sup_dump_line(f, ox + tr->shift[0], y + tr->rect[3] * 0.5f - 10.0f, w, shown);
                 CFRelease(line);
             }
             #undef SUP_SHOWN

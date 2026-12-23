@@ -301,7 +301,8 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
     while Probe.read(P_GPU) == 0 && Probe.now() - gpu_from < STEP_TIMEOUT { let _ = b.turn(mut a) }
     let first_gpu = Probe.read(P_GPU)
     b.r.set_idle_wait_ms(10)
-    let _ = b.r.with_window(.Main) { mut sh => let _ = sh.post_event(ui.engine.EV_MOVE, 0u32, 680i32 * 16, 500i32 * 16) }
+    // The pointer stays outside the window until a scroll needs a place to land (contract v1.14).
+    let aimed = false
     let steps: Vec<Step> = []
     let bursts: Vec<str> = []
     for raw in text.split("\n") {
@@ -324,7 +325,13 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
                 let _ = b.turn(mut a)
             }
             b.r.set_idle_wait_ms(10)
-        } else if verb == "hold" || verb == "wheel" {
+        }
+        if (verb == "scroll" || verb == "wheel") && !aimed {
+            aimed = true
+            let _ = b.r.with_window(.Main) { mut sh => let _ = sh.post_event(ui.engine.EV_MOVE, 0u32, 680i32 * 16, 500i32 * 16) }
+            let _ = b.turn(mut a)
+        }
+        if verb == "hold" || verb == "wheel" {
             let one = b.burst(mut a, line)
             if !one.is_empty() { bursts.push(move one) }
         } else if verb == "key" {

@@ -3,7 +3,7 @@ namespace supd
 
 fn root_id() -> ui.Id { ui.key("root") }
 
-fn page_rows(a: App) -> u64 { (a.list_h() / a.row_h()).to_u64() }
+fn page_rows(a: App) -> u64 { (list_height(a.win_h) / ROW_H).to_u64() }
 
 pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     a.updates += 1
@@ -91,7 +91,7 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             a.resize_cursor = .Some(true)
             if a.preview_grab is .Some(grab) {
                 // Keep what is on screen, so a drag past a limit doesn't come back in a bigger window.
-                a.preview_w = .Some(a.clamp_pane(.Some(grab - x)))
+                a.preview_w = .Some(preview_width(a.win_w, .Some(grab - x)))
                 a.preview_unsaved = true
             }
         }
@@ -110,7 +110,6 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(root_id())
         }
     }
-    a.apply_material()
 }
 
 pub fn App.select_row(mut a: App, row: u64) {

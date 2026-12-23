@@ -8,6 +8,8 @@ import fcntl, os, pty, select, shutil, signal, struct, sys, tempfile, termios, t
 
 DOWN, UP, LEFT, RIGHT, ENTER, ESC, TAB = "\x1b[B", "\x1b[A", "\x1b[D", "\x1b[C", "\r", "\x1b", "\t"
 
+CLICK, WD, WU = "\x1b[<0;%d;%dM", "\x1b[<65;%d;%dM", "\x1b[<64;%d;%dM"
+
 # Each step is (label, bytes). A snapshot is taken after every step.
 SCENARIOS = {
     "list": [("start", ""), ("down", "j"), ("down3", "jjj"), ("end", "G"), ("top", "g"), ("up", "k")],
@@ -32,7 +34,18 @@ SCENARIOS = {
     "detailactions": [("open", ENTER), ("approve", "A"), ("ay", "y"), ("merge", "m"), ("my", "y"), ("back", ESC)],
     "picker": [("open", ENTER), ("rev", "r"), ("down", DOWN), ("toggle", " "), ("typed", "a"), ("sp", " "), ("bs", "\x7f"), ("esc", ESC),
                ("rev2", "r"), ("enter", ENTER), ("rev3", "r"), ("t3", " "), ("d3", DOWN), ("t4", " "), ("e3", ENTER), ("back", ESC)],
-    "mouse": [("wd", "\x1b[<65;6;9M"), ("wd2", "\x1b[<65;6;9M"), ("wu", "\x1b[<64;6;9M"), ("click", "\x1b[<0;6;8M"), ("click2", "\x1b[<0;6;8M"), ("dw", "\x1b[<65;11;13M"), ("dw2", "\x1b[<65;11;13M"), ("tab", "\x1b[<0;23;3M"), ("tab3", "\x1b[<0;37;4M"), ("back", ESC), ("on", " "), ("pw", "\x1b[<65;91;11M"), ("pclick", "\x1b[<0;91;11M"), ("back2", ESC), ("help", "\x1b[<0;2;2M")],
+    # Rows and columns are the 130x44 layout's; at other sizes they still hit the same on both.
+    "mouse": [("wd", WD % (6, 9)), ("wd2", WD % (6, 9)), ("wd3", WD % (100, 30)), ("wu", WU % (6, 9)), ("row", CLICK % (6, 8)), ("row2", CLICK % (20, 12)),
+              ("rowx", CLICK % (100, 16)), ("head", CLICK % (30, 3)), ("foot", CLICK % (30, 44)), ("release", "\x1b[<0;6;10m"), ("right", "\x1b[<2;6;10M"),
+              ("drag", "\x1b[<32;6;14M"), ("again", CLICK % (20, 12)), ("twice", CLICK % (20, 12)), ("back", ESC),
+              ("pre", " "), ("pwheel", WD % (90, 20)), ("pwheel2", WD % (90, 20)), ("pup", WU % (90, 20)), ("lwheel", WD % (10, 20)),
+              ("lrow", CLICK % (10, 9)), ("ptab2", CLICK % (72, 4)), ("ptab4", CLICK % (110, 4)), ("ptab1", CLICK % (58, 4)), ("plink", CLICK % (80, 12)), ("preoff", " "),
+              ("open", ENTER), ("cwheel", WD % (40, 20)), ("cwheel2", WD % (40, 20)), ("cup", WU % (40, 20)), ("link", CLICK % (30, 9)), ("side", CLICK % (110, 7)),
+              ("files", CLICK % (25, 3)), ("dwheel", WD % (80, 25)), ("dwheel2", WD % (80, 25)), ("dwheel3", WD % (80, 25)), ("dup", WU % (80, 25)),
+              ("tree", CLICK % (10, 8)), ("tree2", CLICK % (10, 9)), ("split", "s"), ("swheel", WD % (90, 25)), ("tree3", CLICK % (8, 7)),
+              ("commits", CLICK % (44, 3)), ("kwheel", WD % (40, 20)), ("checks", CLICK % (57, 3)), ("conv", CLICK % (5, 3)), ("gap", CLICK % (17, 3)),
+              ("modal", "A"), ("mwheel", WD % (60, 20)), ("mclick", CLICK % (25, 3)), ("mesc", ESC), ("back2", ESC),
+              ("help", "?"), ("hwheel", WD % (60, 20)), ("hwheel2", WU % (60, 20)), ("hclick", CLICK % (2, 2))],
     "feedback": [("pal", "\x0b"), ("q", "feedback"), ("open", ENTER), ("empty", "\x13"), ("typed", "it works"), ("tab", "\t"), ("d1", "first line"), ("nl", "\r"), ("d2", "second"),
                  ("shtab", "\x1b[Z"), ("shtab2", "\x1b[Z"), ("right", "\x1b[C"), ("left", "\x1b[D\x1b[D"), ("esc", ESC), ("pal2", "\x0b"), ("q2", "feedback"), ("reopen", ENTER), ("send", "\x13")],
     "update": [("pal", "\x0b"), ("q", "updates"), ("open", ENTER), ("install", ENTER), ("pal2", "\x0b"), ("q2", "updates"), ("open2", ENTER), ("skip", "s"),
@@ -55,6 +68,7 @@ class Screen:
         self.buf = b""
         self.replies = b""
         self.apc = 0
+        self.modes = set()
 
     def blank(self):
         return (" ", ("d", self.pen[1] if hasattr(self, "pen") else "d", ""))
@@ -157,6 +171,9 @@ class Screen:
                 self.x, self.wrap = self.w - 1, True
 
     def csi(self, p, f):
+        if p.startswith("?") and f in "hl":
+            for m in p[1:].split(";"):
+                self.modes.add(m) if f == "h" else self.modes.discard(m)
         if p.startswith("?") or p.startswith(">") or p.startswith("<") or p.startswith("="):
             if f == "p" and p == "?2027$":
                 self.replies += b"\x1b[?2027;0$y"
@@ -289,6 +306,8 @@ def run(binary, w, h, steps, env_extra=None, args=("--demo",), kitty=False):
                 pump(0.4)
             elif keys:
                 before = total
+                if keys.startswith("\x1b[<") and not ("1006" in s.modes and s.modes & {"1000", "1002", "1003"}):
+                    keys = ""
                 try:
                     os.write(fd, keys.encode())
                 except OSError:

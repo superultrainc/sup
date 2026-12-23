@@ -137,8 +137,8 @@ priv fn label(app: App, header: str) -> str {
 /// One column: cut to its width less the gap. Returns the next column's start.
 priv fn column(mut c: Canvas, x: u64, y: u64, end: u64, text: str, w: u64, st: Style) -> u64 {
     if w == 0 { return x }
-    let stop: u64 = less(x + w - GAP, end)
-    let at: u64 = c.put_cut(x, y, stop, text, st)
+    // Cut at the column, not the screen: past the right edge the row is clipped, with no ellipsis.
+    let at: u64 = c.put_cut(x, y, if end < c.w { less(x + w - GAP, end) } else { x + w - GAP }, text, st)
     // The padding carries the text's style, as the baseline's padded cells do.
     c.fill(at, y, less(x + w, end), " ", st)
     x + w

@@ -231,6 +231,14 @@ pub fn Images.free(mut s: Images, shown: Vec<str>) {
     }
 }
 
+/// The terminal no longer holds any picture: send each again when it's next laid out.
+pub fn Images.forget_placed(mut s: Images) {
+    if s.graphics.placed.is_empty() { return }
+    s.graphics.placed.clear()
+    s.graphics.bytes = 0
+    s.changed = true
+}
+
 // --- loading, on a worker ---
 
 /// How wide GitHub draws an image: its width attribute, else its own, never wider than the column.

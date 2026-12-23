@@ -608,6 +608,27 @@ def hostile_write_errors():
             s.close()
 
 
+# The Rust build, which the terminal behaviour is compared with.
+BASELINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../bin/rust/sup")
+
+
+def tool(*args):
+    done = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), args[0]), *args[1:]],
+                          capture_output=True, text=True, timeout=280)
+    assert done.returncode == 0, "\n".join(l for l in done.stdout.splitlines() if " OK " not in l)
+
+
+@case
+def terminal_modes():
+    tool("modes.py", BASELINE, BIN)
+
+
+@case
+def mouse():
+    for size in ("130x44", "200x50"):
+        tool("cellshot.py", "diff", BASELINE, BIN, "--scenario", "mouse", "--size", size, "-v")
+
+
 def main():
     failed = 0
     for name, fn in CASES.items():

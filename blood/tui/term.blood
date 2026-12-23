@@ -277,6 +277,12 @@ priv fn install_step(mut app: App, control: InstallState) {
     if app.upd.state == UPD_INSTALLING { app.upd.held = state_get(control) }
 }
 
+/// Turns a terminal mode on and registers what undoes it, so a signal or a trap does too.
+/// `ExitCleanup.step` refuses while the host holds raw mode, hence the lower call.
+priv fn mode_step(on: [u8], off: [u8]) needs { std.os.Libc, std.os.ExitCleanup } {
+    let _ = std.os.term_exit_step_for(1, 1, on, off)
+}
+
 /// Opens the terminal and runs `app` until it quits.
 pub fn run(mut app: App) -> () needs { std.sys.ProcSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, sup.github.Http, std.tasks.Tasks, std.sys.Stdio, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     let h = terminal.Host.open_options(terminal.HostOptions { mouse: false, kitty: false, probes: false })
@@ -286,10 +292,10 @@ pub fn run(mut app: App) -> () needs { std.sys.ProcSys, std.sys.Clock, std.sys.E
     }
     // Press, release and drag only: hover reports would wake the app for nothing. Registered
     // with the exit cleanup, so a signal or a trap undoes them too.
-    let _ = std.os.ExitCleanup.step(b"\x1b[?1002h", b"\x1b[?1002l")
-    let _ = std.os.ExitCleanup.step(b"\x1b[?1006h", b"\x1b[?1006l")
+    mode_step(b"\x1b[?1002h", b"\x1b[?1002l")
+    mode_step(b"\x1b[?1006h", b"\x1b[?1006l")
     let caps: Caps = query_caps(mut h)
-    if caps.grapheme_mode { let _ = std.os.ExitCleanup.step(b"\x1b[?2027h", b"\x1b[?2027l") }
+    if caps.grapheme_mode { mode_step(b"\x1b[?2027h", b"\x1b[?2027l") }
     let profile: Profile = detect_profile(env("NO_COLOR"), env("GOOGLE_CLOUD_SHELL"), env("TERM"), env("COLORTERM"), env("TERM_PROGRAM"))
     app.th = theme(caps.light)
     let size = h.size()
@@ -312,7 +318,7 @@ pub fn run(mut app: App) -> () needs { std.sys.ProcSys, std.sys.Clock, std.sys.E
     app.pics.cell_w = caps.cell_w.to_u64()
     app.pics.cell_h = caps.cell_h.to_u64()
     // Registered with the exit cleanup, so a signal frees the terminal's images too.
-    if caps.kitty { let _ = std.os.ExitCleanup.step(b"", b"\x1b_Ga=d,d=A,q=2\x1b\\") }
+    if caps.kitty { mode_step(b"\x1b[0m", b"\x1b_Ga=d,d=A,q=2\x1b\\") }
     app.now_ns = now_ns()
     app.open_pending()
     if app.live.on { app.start_live() }
@@ -404,6 +410,11 @@ priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out:
         app.now_ns = now_ns()
         // A timeout: a timer or the next animation frame is due.
         if ready == 0 { app.tick() }
+        // Stopping freed the terminal's images and left the alternate screen.
+        if ready & terminal.WAIT_RESUMED != 0 {
+            canvas.repaint = true
+            app.pics.forget_placed()
+        }
         if ready & terminal.WAIT_RESIZE != 0 {
             let now_size = h.size()
             let cols: u64 = now_size.ws_col.to_u64()

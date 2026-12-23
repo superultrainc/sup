@@ -118,6 +118,7 @@ pub fn App.open_detail(mut a: App, tab: Tab) {
     a.relayout_detail()
     a.commits_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
     a.checks_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
+    a.conv_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
     a.layout_pages()
 }
 
@@ -207,6 +208,7 @@ fn App.layout_tree(mut a: App) {
 }
 
 pub fn App.layout_pages(mut a: App) {
+    a.conv_dirty = true
     a.layout_commits()
     a.layout_checks()
 }

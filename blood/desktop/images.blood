@@ -1,0 +1,23 @@
+/// Markdown images. Only `demo:` URLs resolve so far; remote fetching is not written yet.
+namespace supd.images
+
+pub struct Loaded { pub url: str, pub id: ui.ImageId, pub w: f32, pub h: f32 }
+
+pub fn find(all: Vec<Loaded>, url: str) -> Loaded {
+    for x in all {
+        if x.url == url { return Loaded { url: "", id: x.id, w: x.w, h: x.h } }
+    }
+    Loaded { url: "", id: ui.ImageId.none(), w: 0.0, h: 0.0 }
+}
+
+pub fn load(mut all: Vec<Loaded>, mut sh: ui.Window, body: str) needs { ui.WindowHost } {
+    for b in supd.md.parse(body) {
+        if b.kind != .Image || !b.extra.starts_with("demo:") || find(all, b.extra).w > 0.0 { continue }
+        let name: str = ""
+        name.push(b.extra[5..b.extra.len()])
+        let .Some(bytes) = sup.demo.demo_image_bytes(name) else { continue }
+        let img: image.Image = try { image.decode(bytes, image.Caps.default())? } catch { _ => continue }
+        let id = sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+        all.push(Loaded { url: b.extra.clone(), id, w: img.w.to_u64().to_f32(), h: img.h.to_u64().to_f32() })
+    }
+}

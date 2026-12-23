@@ -1,0 +1,405 @@
+/// The Conversation tab's page: one item per timeline card, so long threads stay virtual.
+namespace supd
+
+fn owned_str(s: str) -> str {
+    let out: str = ""
+    out.push(s)
+    out
+}
+
+@derive(Copy)
+struct Entry { secs: i64, kind: u8, ix: u64 }
+
+fn secs(t: Option<std.time.Timestamp>) -> i64 {
+    if t is .Some(at) { std.time.between(std.time.Timestamp { ns: 0 }, at).ns / 1_000_000_000 } else { 0 }
+}
+
+/// Latest review verdict per reviewer, in first-review order; a later comment keeps the verdict.
+fn latest_reviews(d: sup.model.PrDetail) -> (Vec<str>, Vec<str>) {
+    let names: Vec<str> = []
+    let states: Vec<str> = []
+    let author = owned_str(sup.model.login(d.author))
+    for r in d.reviews.nodes {
+        let who = owned_str(sup.model.login(r.author))
+        if who.is_empty() || who == author || r.state == "PENDING" { continue }
+        let found = false
+        for i in 0..names.len() {
+            if names[i] == who {
+                found = true
+                if r.state != "COMMENTED" || states[i] == "COMMENTED" { states[i] = r.state.clone() }
+            }
+        }
+        if !found {
+            names.push(who.clone())
+            states.push(r.state.clone())
+        }
+    }
+    (names, states)
+}
+
+fn App.card_head(mut a: App, sh: ui.Window, x: f32, y: f32, author: str, verb: str, size: f32) needs { ui.WindowHost } {
+    let t = a.theme
+    let aw = sh.measure_text(author, size, ui.FACE_SEMIBOLD, "")
+    a.conv_page.label(x, y, aw + 6.0, 18.0, author, size, ui.FACE_SEMIBOLD, t.text_bright)
+    a.conv_page.label(x + aw + 8.0, y + 1.0, 8.0, 17.0, "·", 12.0, ui.FACE_REGULAR, t.faint)
+    a.conv_page.label(x + aw + 20.0, y + 1.0, 400.0, 17.0, verb, 12.0, ui.FACE_REGULAR, t.muted)
+}
+
+fn App.connector(mut a: App, x: f32) {
+    a.conv_page.rect(x + 16.0, 0.0, 1.0, 12.0, a.theme.border, 0.0)
+    a.conv_page.end(12.0)
+}
+
+/// A comment card on the surface color; returns nothing, closes one item.
+fn App.comment_card(mut a: App, sh: ui.Window, x: f32, w: f32, author: str, when: str, body: str, is_author: bool) needs { ui.WindowHost } {
+    let t = a.theme
+    let slot = a.conv_page.ops.len()
+    a.conv_page.frame(x, 0.0, w, 0.0, t.surface, t.divider, 12.0)
+    a.card_head(sh, x + 16.0, 12.0, author, when, 13.0)
+    if is_author { a.conv_page.label_right(x + w - 90.0, 13.0, 74.0, 15.0, "Author", 11.0, ui.FACE_MEDIUM, t.faint) }
+    let h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, x + 16.0, 36.0, w - 32.0)
+    let total = 36.0 + h + 12.0
+    a.conv_page.ops[slot].h = total
+    a.conv_page.end(total)
+}
+
+/// Decodes and uploads the demo images this conversation shows.
+fn App.load_images(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
+    let ix = a.open_ix
+    supd.images.load(mut a.images, mut sh, a.details[ix].body)
+    for i in 0..a.details[ix].comments.nodes.len() { supd.images.load(mut a.images, mut sh, a.details[ix].comments.nodes[i].body) }
+}
+
+pub fn App.layout_conversation(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
+    a.load_images(mut sh)
+    let t = a.theme
+    let ix = a.open_ix
+    let outer = a.content_w()
+    let left = (a.win_w - outer) / 2.0 + 24.0
+    let sidebar = a.win_w >= 1020.0
+    let w = std.f32.min(outer - 48.0 - (if sidebar { 312.0 } else { 0.0 }), 920.0)
+    let d_author = owned_str(sup.model.login(a.details[ix].author))
+    a.conv_page.clear()
+    a.conv_page.end(20.0)
+
+    // The description sits on the background with a divider under it.
+    let opened = "opened ${rel_time(a.details[ix].created_at, a.now, a.tz)}"
+    a.card_head(sh, left, 0.0, d_author, opened, 13.0)
+    a.conv_page.label_right(left + w - 74.0, 1.0, 74.0, 15.0, "Author", 11.0, ui.FACE_MEDIUM, t.faint)
+    let body = a.details[ix].body.clone()
+    let h: f32 = 0.0
+    if body.is_empty() {
+        a.conv_page.label(left, 30.0, w, 20.0, "No description provided.", 14.0, ui.FACE_REGULAR, t.faint)
+        h = 20.0
+    } else {
+        h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, left, 30.0, w)
+    }
+    a.conv_page.rect(left, 30.0 + h + 19.0, w, 1.0, t.divider, 0.0)
+    a.conv_page.end(30.0 + h + 20.0)
+
+    // Chronological timeline: comments, reviews, threads and commit groups.
+    let entries: Vec<Entry> = []
+    for i in 0..a.details[ix].comments.nodes.len() {
+        entries.push(Entry { secs: secs(a.details[ix].comments.nodes[i].created_at), kind: 0, ix: i })
+    }
+    for i in 0..a.details[ix].reviews.nodes.len() {
+        let state: view str = a.details[ix].reviews.nodes[i].state
+        if state == "PENDING" || (state == "COMMENTED" && a.details[ix].reviews.nodes[i].body.is_empty()) { continue }
+        entries.push(Entry { secs: secs(a.details[ix].reviews.nodes[i].submitted_at), kind: 1, ix: i })
+    }
+    for i in 0..a.details[ix].review_threads.nodes.len() {
+        if a.details[ix].review_threads.nodes[i].comments.nodes.is_empty() { continue }
+        entries.push(Entry { secs: secs(a.details[ix].review_threads.nodes[i].comments.nodes[0].created_at), kind: 2, ix: i })
+    }
+    for i in 0..a.details[ix].all_commits.nodes.len() {
+        entries.push(Entry { secs: secs(a.details[ix].all_commits.nodes[i].commit.committed_date), kind: 3, ix: i })
+    }
+    // Stable insertion sort: timelines are short and mostly ordered already.
+    for i in 1..entries.len() {
+        let e = entries[i]
+        let j = i
+        while j > 0 && entries[j - 1].secs > e.secs {
+            entries[j] = entries[j - 1]
+            j -= 1
+        }
+        entries[j] = e
+    }
+
+    let i: u64 = 0
+    while i < entries.len() {
+        a.connector(left)
+        let e = entries[i]
+        if e.kind == 0 {
+            let who = owned_str(sup.model.login(a.details[ix].comments.nodes[e.ix].author))
+            let when = "commented ${rel_time(a.details[ix].comments.nodes[e.ix].created_at, a.now, a.tz)}"
+            let body = a.details[ix].comments.nodes[e.ix].body.clone()
+            let same = who == d_author
+            a.comment_card(sh, left, w, who, when, body, same)
+            i += 1
+        } else if e.kind == 1 {
+            let state = a.details[ix].reviews.nodes[e.ix].state.clone()
+            let verb = if state == "APPROVED" { "approved these changes" } else if state == "CHANGES_REQUESTED" { "requested changes" } else if state == "DISMISSED" { "had a review dismissed" } else { "reviewed" }
+            let tone = if state == "APPROVED" { t.green_bright } else if state == "CHANGES_REQUESTED" { t.red_bright } else if state == "DISMISSED" { t.muted } else { t.cyan }
+            let who = owned_str(sup.model.login(a.details[ix].reviews.nodes[e.ix].author))
+            let ago = rel_time(a.details[ix].reviews.nodes[e.ix].submitted_at, a.now, a.tz)
+            let body = a.details[ix].reviews.nodes[e.ix].body.clone()
+            if body.is_empty() {
+                a.conv_page.rect(left + 16.0, 11.0, 8.0, 8.0, tone, 4.0)
+                a.card_head(sh, left + 34.0, 6.0, who, "$verb · $ago", 13.0)
+                a.conv_page.end(30.0)
+            } else {
+                let slot = a.conv_page.ops.len()
+                a.conv_page.frame(left, 0.0, w, 0.0, t.surface, t.border, 0.0)
+                a.conv_page.rect(left + 1.0, 1.0, w - 2.0, 38.0, t.surface_alt, 0.0)
+                a.conv_page.rect(left, 39.0, w, 1.0, t.border, 0.0)
+                a.conv_page.rect(left + 20.0, 16.0, 7.0, 7.0, tone, 3.5)
+                a.card_head(sh, left + 35.0, 11.0, who, "$verb $ago", 13.0)
+                let h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, left + 20.0, 52.0, w - 36.0)
+                let total = 52.0 + h + 12.0
+                a.conv_page.ops[slot].h = total
+                a.conv_page.rect(left, 0.0, 3.0, total, tone, 0.0)
+                a.conv_page.end(total)
+            }
+            i += 1
+        } else if e.kind == 2 {
+            a.thread_card(sh, left, w, e.ix)
+            i += 1
+        } else {
+            let j = i
+            while j < entries.len() && entries[j].kind == 3 { j += 1 }
+            let n = j - i
+            let who: str = ""
+            who.push(a.details[ix].all_commits.nodes[e.ix].author_name())
+            let ago = rel_time(a.details[ix].all_commits.nodes[e.ix].commit.committed_date, a.now, a.tz)
+            let noun = if n == 1 { "commit" } else { "commits" }
+            let aw = sh.measure_text(who, 12.0, ui.FACE_SEMIBOLD, "")
+            a.conv_page.frame(left + 12.5, 7.0, 8.0, 8.0, t.bg, t.muted, 4.0)
+            a.conv_page.label(left + 30.5, 3.0, aw + 6.0, 16.0, who, 12.0, ui.FACE_SEMIBOLD, t.text)
+            a.conv_page.label(left + 38.5 + aw, 3.0, 300.0, 16.0, "added $n $noun · $ago", 12.0, ui.FACE_REGULAR, t.muted)
+            let y: f32 = 26.0
+            let shown = std.num.min(n, 5)
+            for k in 0..shown {
+                let c = entries[i + k].ix
+                let oid = a.details[ix].all_commits.nodes[c].commit.abbreviated_oid.clone()
+                let headline = a.details[ix].all_commits.nodes[c].commit.message_headline.clone()
+                a.conv_page.rect(left + 30.5, y, 61.0, 19.0, t.chip_bg, 0.0)
+                a.conv_page.label(left + 36.5, y + 2.0, 56.0, 15.0, oid, 11.0, supd.metrics.CODE_FACE, t.muted)
+                a.conv_page.label(left + 101.5, y + 2.0, w - 120.0, 16.0, headline, 12.0, ui.FACE_REGULAR, t.text_secondary)
+                y += 23.0
+            }
+            if n > 5 {
+                let more = n - 5
+                a.conv_page.label(left + 30.5, y, 300.0, 16.0, "… $more more in Commits", 12.0, ui.FACE_REGULAR, t.faint)
+                y += 23.0
+            }
+            a.conv_page.rect(left + 16.0, 18.0, 1.0, y - 14.0, t.border, 0.0)
+            a.conv_page.end(y)
+            i = j
+        }
+    }
+    a.connector(left)
+    a.merge_box(left, w)
+    a.conv_page.end(32.0)
+    if sidebar { a.layout_sidebar(sh, left + w + 32.0) }
+    a.conv_page.seal(pane_height(a.win_h))
+}
+
+fn App.thread_card(mut a: App, sh: ui.Window, x: f32, w: f32, k: u64) needs { ui.WindowHost } {
+    let t = a.theme
+    let ix = a.open_ix
+    let path = a.details[ix].review_threads.nodes[k].path.clone()
+    let line: i64 = a.details[ix].review_threads.nodes[k].line ?? (a.details[ix].review_threads.nodes[k].original_line ?? 0)
+    let loc = if line > 0 { "$path:$line" } else { path.clone() }
+    let n = a.details[ix].review_threads.nodes[k].comments.nodes.len()
+    if a.details[ix].review_threads.nodes[k].is_resolved {
+        a.conv_page.frame(x, 0.0, w, 34.0, t.surface, t.divider, 0.0)
+        a.conv_page.rect(x + 16.0, 14.0, 7.0, 7.0, t.green, 3.5)
+        a.conv_page.label(x + 31.0, 9.0, 160.0, 16.0, "Resolved conversation on", 12.0, ui.FACE_REGULAR, t.muted)
+        a.conv_page.label(x + 188.0, 9.0, w - 300.0, 16.0, loc, 12.0, supd.metrics.CODE_FACE, t.cyan)
+        let noun = if n == 1 { "comment" } else { "comments" }
+        a.conv_page.label_right(x + w - 116.0, 9.0, 100.0, 16.0, "$n $noun", 12.0, ui.FACE_REGULAR, t.faint)
+        a.conv_page.end(34.0)
+        return
+    }
+    let slot = a.conv_page.ops.len()
+    a.conv_page.frame(x, 0.0, w, 0.0, t.surface, t.divider, 12.0)
+    a.conv_page.label(x + 16.0, 8.0, w - 140.0, 16.0, loc, 12.0, supd.metrics.CODE_FACE, t.text_secondary)
+    if a.details[ix].review_threads.nodes[k].is_outdated {
+        a.conv_page.label_right(x + w - 100.0, 8.0, 84.0, 16.0, "Outdated", 11.0, ui.FACE_MEDIUM, t.amber)
+    }
+    a.conv_page.rect(x, 32.0, w, 1.0, t.divider, 0.0)
+    let y: f32 = 44.0
+    for c in 0..n {
+        let who = owned_str(sup.model.login(a.details[ix].review_threads.nodes[k].comments.nodes[c].author))
+        let ago = rel_time(a.details[ix].review_threads.nodes[k].comments.nodes[c].created_at, a.now, a.tz)
+        let body = a.details[ix].review_threads.nodes[k].comments.nodes[c].body.clone()
+        a.card_head(sh, x + 16.0, y, who, ago, 13.0)
+        y += 24.0
+        y += supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, x + 16.0, y, w - 32.0) + 12.0
+    }
+    a.conv_page.ops[slot].h = y
+    a.conv_page.end(y)
+}
+
+fn App.merge_box(mut a: App, x: f32, w: f32) {
+    let t = a.theme
+    let ix = a.open_ix
+    // (tone, title, detail): tone 1 good, 0 caution, -1 bad, 2 merged
+    let rows: Vec<(i8, str, str)> = []
+    let state: view str = a.details[ix].state
+    if state == "MERGED" {
+        rows.push((2, "Pull request successfully merged and closed", ""))
+    } else if state == "CLOSED" {
+        rows.push((-1, "Closed with unmerged commits", ""))
+    } else {
+        if a.details[ix].is_draft { rows.push((0, "This pull request is still a draft", "Mark it ready to notify reviewers and allow merging")) }
+        let (names, states) = latest_reviews(a.details[ix])
+        let approvers: str = ""
+        let na: u64 = 0
+        let blockers: str = ""
+        let nb: u64 = 0
+        for i in 0..names.len() {
+            if states[i] == "APPROVED" {
+                if na > 0 { approvers.push(", ") }
+                approvers.push(names[i])
+                na += 1
+            } else if states[i] == "CHANGES_REQUESTED" {
+                if nb > 0 { blockers.push(", ") }
+                blockers.push(names[i])
+                nb += 1
+            }
+        }
+        let dec: str = ""
+        if a.details[ix].review_decision is .Some(v) { dec.push(v) }
+        if dec == "CHANGES_REQUESTED" || nb > 0 {
+            let noun = if nb == 1 { "review" } else { "reviews" }
+            rows.push((-1, "Changes requested", "$nb $noun requesting changes by $blockers"))
+        } else if dec == "APPROVED" || (dec.is_empty() && na > 0) {
+            let noun = if na == 1 { "approving review" } else { "approving reviews" }
+            rows.push((1, "Changes approved", "$na $noun by $approvers"))
+        } else if dec == "REVIEW_REQUIRED" {
+            rows.push((0, "Review required", "At least 1 approving review is required to merge"))
+        } else {
+            rows.push((0, "No reviews yet", ""))
+        }
+        if a.details[ix].checks_len() > 0 {
+            let (passed, failed, pending) = count_checks(a.details[ix])
+            if failed > 0 {
+                rows.push((-1, "Some checks were not successful", "$failed failing, $passed successful, $pending pending"))
+            } else if pending > 0 {
+                rows.push((0, "Some checks haven't completed yet", "$pending pending, $passed successful"))
+            } else {
+                let noun = if passed == 1 { "successful check" } else { "successful checks" }
+                rows.push((1, "All checks have passed", "$passed $noun"))
+            }
+        }
+        let merge: view str = a.details[ix].mergeable
+        if merge == "MERGEABLE" {
+            rows.push((1, "This branch has no conflicts with the base branch", ""))
+        } else if merge == "CONFLICTING" {
+            rows.push((-1, "This branch has conflicts that must be resolved", ""))
+        } else {
+            rows.push((0, "Checking for ability to merge…", ""))
+        }
+    }
+    let worst: i8 = 1
+    for r in rows {
+        if r.0 < 0 { worst = -1 } else if r.0 == 0 && worst > 0 { worst = 0 } else if r.0 == 2 && worst > 0 { worst = 2 }
+    }
+    let overall = if worst < 0 { t.red } else if worst == 0 { t.amber } else if worst == 2 { t.purple } else { t.green }
+    let height: f32 = 0.0
+    for r in rows { height += if r.2.is_empty() { 44.0 } else { 62.0 } }
+    a.conv_page.frame(x, 0.0, w, height, t.surface, t.border_strong, 0.0)
+    a.conv_page.rect(x, 0.0, 3.0, height, overall, 0.0)
+    let y: f32 = 0.0
+    for i in 0..rows.len() {
+        let tone = rows[i].0
+        let dot = if tone == 2 { t.purple } else if tone > 0 { t.green_bright } else if tone < 0 { t.red_bright } else { t.amber }
+        if i > 0 { a.conv_page.rect(x + 3.0, y, w - 3.0, 1.0, t.divider, 0.0) }
+        a.conv_page.rect(x + 20.0, y + 18.0, 8.0, 8.0, dot, 4.0)
+        a.conv_page.label(x + 40.0, y + 13.0, w - 56.0, 18.0, rows[i].1, 13.0, ui.FACE_SEMIBOLD, t.text_bright)
+        if rows[i].2.is_empty() {
+            y += 44.0
+        } else {
+            a.conv_page.label(x + 40.0, y + 33.0, w - 56.0, 16.0, rows[i].2, 12.0, ui.FACE_REGULAR, t.muted)
+            y += 62.0
+        }
+    }
+    a.conv_page.end(height)
+}
+
+fn label_tint(hex: str, t: supd.theme.Theme) -> (ui.Color, ui.Color) {
+    let v: u32 = 0
+    let n: u64 = 0
+    for c in hex.chars() {
+        let d: u32 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { 16 }
+        if d > 15 { continue }
+        v = v * 16 + d
+        n += 1
+        if n == 6 { break }
+    }
+    let col = if n == 6 { ui.Color.from_rgb(v, 1.0) } else { t.muted }
+    (supd.theme.mix(t.bg, col, 0.16), supd.theme.mix(col, t.text_bright, if t.is_dark { 0.25 } else { 0.1 }))
+}
+
+/// The sidebar scrolls with the first screenful, so its ops live in the leading item.
+fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost } {
+    let t = a.theme
+    let ix = a.open_ix
+    a.side_page.clear()
+    a.side_page.end(20.0)
+    let w: f32 = 280.0
+    let y: f32 = 2.0
+    a.side_page.label(x, y, w, 15.0, "REVIEWERS", 11.0, ui.FACE_SEMIBOLD, t.muted)
+    y += 23.0
+    let (names, states) = latest_reviews(a.details[ix])
+    for i in 0..names.len() {
+        let color = if states[i] == "APPROVED" { t.green_bright } else if states[i] == "CHANGES_REQUESTED" { t.red_bright } else { t.muted }
+        let label = if states[i] == "APPROVED" { "Approved" } else if states[i] == "CHANGES_REQUESTED" { "Denied" } else { "Commented" }
+        let face = if states[i] == "COMMENTED" { ui.FACE_REGULAR } else { ui.FACE_SEMIBOLD }
+        a.side_page.label(x, y + 3.0, 180.0, 18.0, names[i], 13.0, ui.FACE_MEDIUM, t.text_bright)
+        a.side_page.label_right(x + w - 100.0, y + 3.0, 100.0, 18.0, label, 12.5, face, color)
+        y += 32.0
+    }
+    if names.is_empty() {
+        a.side_page.label(x, y, w, 16.0, "No reviewers", 12.0, ui.FACE_REGULAR, t.faint)
+        y += 24.0
+    }
+    y += 4.0
+    a.side_page.rect(x, y, w, 1.0, t.divider, 0.0)
+    y += 15.0
+    a.side_page.label(x, y, w, 15.0, "ASSIGNEES", 11.0, ui.FACE_SEMIBOLD, t.muted)
+    y += 22.0
+    if a.details[ix].assignees.nodes.is_empty() {
+        a.side_page.label(x, y, w, 16.0, "No one assigned", 12.0, ui.FACE_REGULAR, t.faint)
+        y += 22.0
+    }
+    for i in 0..a.details[ix].assignees.nodes.len() {
+        let login = a.details[ix].assignees.nodes[i].login.clone()
+        a.side_page.label(x, y, w, 17.0, login, 12.5, ui.FACE_REGULAR, t.text)
+        y += 22.0
+    }
+    y += 8.0
+    a.side_page.rect(x, y, w, 1.0, t.divider, 0.0)
+    y += 15.0
+    a.side_page.label(x, y, w, 15.0, "LABELS", 11.0, ui.FACE_SEMIBOLD, t.muted)
+    y += 23.0
+    if a.details[ix].labels.nodes.is_empty() {
+        a.side_page.label(x, y, w, 16.0, "None yet", 12.0, ui.FACE_REGULAR, t.faint)
+        y += 22.0
+    }
+    let lx: f32 = 0.0
+    for i in 0..a.details[ix].labels.nodes.len() {
+        let name = a.details[ix].labels.nodes[i].name.clone()
+        let (bg, fg) = label_tint(a.details[ix].labels.nodes[i].color, t)
+        let lw = sh.measure_text(name, 11.0, ui.FACE_MEDIUM, "") + 16.0
+        if lx > 0.0 && lx + lw > w {
+            lx = 0.0
+            y += 28.0
+        }
+        a.side_page.rect(x + lx, y, lw, 22.0, bg, 0.0)
+        a.side_page.label(x + lx + 8.0, y + 4.0, lw, 15.0, name, 11.0, ui.FACE_MEDIUM, fg)
+        lx += lw + 6.0
+    }
+    a.side_page.end(y + 30.0)
+}

@@ -70,6 +70,11 @@ pub struct App {
     pub file_dels: Vec<str> = [],
     pub commits_page: supd.page.Page,
     pub checks_page: supd.page.Page,
+    pub conv_page: supd.page.Page,
+    pub side_page: supd.page.Page,
+    /// The conversation needs the window to measure text, so the run loop lays it out.
+    pub conv_dirty: bool = false,
+    pub images: Vec<supd.images.Loaded> = [],
     pub metrics: supd.metrics.Metrics = supd.metrics.Metrics {},
     /// The clock relative times are worded against, and the local UTC offset in seconds.
     pub now: std.time.Timestamp,
@@ -102,6 +107,7 @@ pub fn App.new(move prs: Vec<sup.model.PR>, me: str, orgs_label: str, theme: u64
         list: make_list(0, list_height(860.0)),
         diff: supd.diff.View.empty(), tree: supd.page.Page.empty(),
         commits_page: supd.page.Page.empty(), checks_page: supd.page.Page.empty(),
+        conv_page: supd.page.Page.empty(), side_page: supd.page.Page.empty(),
         now,
     }
     a.refilter(false)

@@ -2,7 +2,7 @@
 namespace supd.icon
 
 @derive(Copy, Eq)
-pub enum Kind { Search, ChevronDown, ChevronUp, XMark, CheckMark, SortArrows, Comment, SlashKey, ArrowLeft, Refresh, Github }
+pub enum Kind { Search, ChevronDown, ChevronUp, XMark, CheckMark, SortArrows, Comment, SlashKey, ArrowLeft, Refresh, Github, Expand }
 
 fn seg(mut c: ui.canvas.Ctx, k: f32, x0: f32, y0: f32, x1: f32, y1: f32, st: ui.canvas.StrokeStyle) {
     c.line(ui.canvas.Pt.new(x0 * k, y0 * k), ui.canvas.Pt.new(x1 * k, y1 * k), st)
@@ -39,6 +39,11 @@ pub fn paint(mut c: ui.canvas.Ctx, kind: Kind, size: f32, ink: ui.Color) {
             c.arc(ui.canvas.Pt.new(8.0 * k, 8.0 * k), 5.8 * k, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: 1.6 * k, ink, caps: ui.CAP_ROUND })
             seg(mut c, k, 6.2, 10.6, 6.2, 13.6, st); seg(mut c, k, 9.8, 10.6, 9.8, 13.6, st)
             seg(mut c, k, 5.0, 4.6, 6.4, 5.6, st); seg(mut c, k, 11.0, 4.6, 9.6, 5.6, st)
+        }
+        .Expand => {
+            seg(mut c, k, 3.5, 12.5, 12.5, 3.5, st)
+            seg(mut c, k, 8.5, 3.5, 12.5, 3.5, st); seg(mut c, k, 12.5, 3.5, 12.5, 7.5, st)
+            seg(mut c, k, 3.5, 8.5, 3.5, 12.5, st); seg(mut c, k, 3.5, 12.5, 7.5, 12.5, st)
         }
         .ArrowLeft => { seg(mut c, k, 12.75, 8.0, 3.5, 8.0, st); seg(mut c, k, 7.25, 4.25, 3.5, 8.0, st); seg(mut c, k, 3.5, 8.0, 7.25, 11.75, st) }
         .Refresh => {

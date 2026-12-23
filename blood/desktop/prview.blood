@@ -25,7 +25,7 @@ fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
                 v.row("slug", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     let dim = ink(mut v, 13.0, ui.FACE_MEDIUM, t.muted)
                     v.text("repo", a.head.slug, dim)
-                    let num = ink(mut v, 14.0, supd.metrics.CODE_FACE, t.text_bright)
+                    let num = ink(mut v, 13.0, ui.FACE_SEMIBOLD, t.text_bright)
                     v.text("num", a.head.number, num)
                 }
             }
@@ -144,10 +144,34 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                     keycap(a, mut v, "layout", "Layout", "s")
                     keycap(a, mut v, "thread", "Thread", "n")
                 }
+                if a.tab != .Files && !a.images.is_empty() { keycap(a, mut v, "images", "Images", "g") }
                 keycap(a, mut v, "commands", "Commands", "⌘K")
                 keycap(a, mut v, "back", "Back", "Esc")
                 v.on_click(supd.Msg.Back)
             }
+        }
+    }
+}
+
+fn conversation(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let at = a.conv_page.list.shown()
+    v.col("conv", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list("items", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
+            for i in at.first..at.end {
+                let it = a.conv_page.items[i]
+                v.stack_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: it.h } }) { mut v =>
+                    supd.page.paint_item(a.conv_page, mut v, it, 0.0)
+                    // The sidebar sits beside the description and scrolls away with it.
+                    if i == 1 && a.side_page.items.len() > 1 { supd.page.paint_item(a.side_page, mut v, a.side_page.items[1], 0.0) }
+                    supd.page.place_images(a.conv_page, mut v, i, a.theme)
+                }
+            }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => .Send(supd.Msg.Wheel { dy }),
+            _ => .Pass,
         }
     }
 }
@@ -160,7 +184,7 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     tabs(a, mut v, side)
     v.col("pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         match a.tab {
-            .Conversation => (),
+            .Conversation => conversation(a, mut v),
             .Files => supd.diff_view.draw(a, mut v),
             .Commits => supd.page.draw(a.commits_page, mut v, "commits"),
             .Checks => supd.page.draw(a.checks_page, mut v, "checks"),

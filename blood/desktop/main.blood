@@ -45,6 +45,7 @@ fn key_code(name: str) -> u32 {
     match name {
         "tab" => 9u32, "enter" => 13u32, "escape" => 27u32, "space" => 32u32, "backspace" => 127u32,
         "up" => 0xf700u32, "down" => 0xf701u32, "left" => 0xf702u32, "right" => 0xf703u32,
+        "delete" => 0xf728u32, "home" => 0xf729u32, "end" => 0xf72bu32, "pageup" => 0xf72cu32, "pagedown" => 0xf72du32,
         _ => { let c: u32 = std.text.decode_char(name, 0).c; c },
     }
 }
@@ -116,6 +117,11 @@ fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: 
 
 /// Work `update` asked for that needs the window: pasteboard and opening links.
 fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, std.sys.Process } {
+    if a.conv_dirty && a.detail_open {
+        a.conv_dirty = false
+        let _ = r.with_window(.Main) { mut sh => a.layout_conversation(mut sh) }
+        r.invalidate(.Main)
+    }
     if a.copy_out is .None && !a.paste_wanted && a.open_urls.is_empty() { return }
     let copy = a.copy_out.take()
     let paste = a.paste_wanted

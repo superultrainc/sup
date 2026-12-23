@@ -19,7 +19,12 @@ pub struct Op {
 @derive(Copy)
 pub struct Item { pub h: f32, pub first: u64, pub n: u64 }
 
+/// An uploaded image placed inside item `item`.
+@derive(Copy)
+pub struct Placed { pub item: u64, pub id: ui.ImageId, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
 pub struct Page {
+    pub images: Vec<Placed> = [],
     pub ops: Vec<Op> = [],
     pub items: Vec<Item> = [],
     pub text: str = "",
@@ -30,6 +35,7 @@ pub struct Page {
 pub fn Page.empty() -> Page { Page { list: ui.VList.from(1, 0, [], [], 0.0, 0.0) } }
 
 pub fn Page.clear(mut p: Page) {
+    p.images.clear()
     p.ops.clear()
     p.items.clear()
     p.text = ""
@@ -54,6 +60,12 @@ pub fn Page.label_right(mut p: Page, x: f32, y: f32, w: f32, h: f32, s: str, siz
     p.label(x, y, w, h, s, size, face, color)
     let n = p.ops.len()
     p.ops[n - 1].right = true
+}
+
+/// Places an image in the item being built.
+pub fn Page.image(mut p: Page, id: ui.ImageId, x: f32, y: f32, w: f32, h: f32) {
+    let item = p.items.len()
+    p.images.push(Placed { item, id, x, y, w, h })
 }
 
 /// Closes the item holding every op added since the previous one.
@@ -82,6 +94,21 @@ pub fn Page.seal(mut p: Page, view: f32) {
     let _ = p.list.scroll_to(at)
 }
 
+/// Paints one item's ops into the open group.
+pub fn paint_item(p: Page, mut v: ui.View<supd.Msg>, it: Item, dy: f32) {
+    for k in it.first..it.first + it.n {
+        let o = p.ops[k]
+        let at = ui.Rect.new(o.x, o.y + dy, o.w, o.h)
+        if o.text {
+            let font = ui.Font.sized(o.size, o.face)
+            let font = if o.right { ui.Font { align: .Right, ..font } } else { font }
+            let _ = v.paint_text(p.text[o.from..o.to], ui.PaintText { at, color: o.color, font })
+        } else {
+            let _ = v.paint_rect(ui.PaintRect { at, fill: o.color, radius: o.radius, border_w: o.border_w, border_color: o.border })
+        }
+    }
+}
+
 pub fn draw(p: Page, mut v: ui.View<supd.Msg>, key: str) {
     let at = p.list.shown()
     v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -89,17 +116,7 @@ pub fn draw(p: Page, mut v: ui.View<supd.Msg>, key: str) {
             for i in at.first..at.end {
                 let it = p.items[i]
                 v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: it.h } }) { mut v =>
-                    for k in it.first..it.first + it.n {
-                        let o = p.ops[k]
-                        let at = ui.Rect.new(o.x, o.y, o.w, o.h)
-                        if o.text {
-                            let font = ui.Font.sized(o.size, o.face)
-                            let font = if o.right { ui.Font { align: .Right, ..font } } else { font }
-                            let _ = v.paint_text(p.text[o.from..o.to], ui.PaintText { at, color: o.color, font })
-                        } else {
-                            let _ = v.paint_rect(ui.PaintRect { at, fill: o.color, radius: o.radius, border_w: o.border_w, border_color: o.border })
-                        }
-                    }
+                    paint_item(p, mut v, it, 0.0)
                 }
             }
         }
@@ -108,6 +125,36 @@ pub fn draw(p: Page, mut v: ui.View<supd.Msg>, key: str) {
         match e.kind {
             .Wheel { dy, .. } => .Send(supd.Msg.Wheel { dy }),
             _ => .Pass,
+        }
+    }
+}
+
+/// The item's images over its painted ops, each with the baseline's Expand badge; call inside a stack.
+pub fn place_images(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.Theme) {
+    for k in 0..p.images.len() {
+        let im = p.images[k]
+        if im.item != item { continue }
+        v.col_ix(k, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: im.x, top: im.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("frame", ui.Box { w: .Fixed { pt: im.w }, h: .Fixed { pt: im.h } }) { mut v =>
+                v.image("img", ui.Size { w: im.w, h: im.h }, im.id)
+                v.row("corner", ui.Box { w: .Fill, h: .Hug, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 4.0, bottom: 0.0 } }) { mut v =>
+                    expand_badge(mut v, t)
+                }
+            }
+        }
+    }
+}
+
+fn expand_badge(mut v: ui.View<supd.Msg>, t: supd.theme.Theme) {
+    let bg = v.style(ui.Style { bg: .Some(t.bg), radius: 4.0, pad: ui.Insets.zero() })
+    v.row("badge", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, style: bg, gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        supd.icon.show(mut v, "icon", .Expand, 10.5, t.muted)
+        let st = supd.prview.ink(mut v, 10.5, ui.FACE_REGULAR, t.muted)
+        v.text("label", "Expand", st)
+        let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), radius: 4.0, pad: ui.Insets.zero() })
+        v.row("cap", ui.Box { w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, style: kc, align: .Center, justify: .Center }) { mut v =>
+            let st = supd.prview.ink(mut v, 10.0, ui.FACE_MEDIUM, t.muted)
+            v.text("k", "g", st)
         }
     }
 }

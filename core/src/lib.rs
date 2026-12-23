@@ -10,5 +10,7 @@ pub mod htmlscan;
 pub mod images;
 pub mod model;
 pub mod openarg;
+pub mod par;
+pub mod shared;
 pub mod sort;
 mod timeparse;

@@ -1,0 +1,246 @@
+/// The worker tasks: everything that touches the network, the disk or a decoder runs here.
+/// The UI sends `Job`s and drains `Done`s between frames.
+namespace supd.net
+
+pub const MAX_DIM: u64 = 1280
+const DEVICE_WAIT_HINT: str = "Code expired — click Sign in to request a new one."
+
+pub enum Job {
+    /// Token and viewer login plus organizations; `env_org` overrides them.
+    Viewer { gen: u64 },
+    Discover { gen: u64, queries: Vec<str> },
+    Batch { gen: u64, prs: Vec<sup.model.PR> },
+    /// Detail and patch of one PR. `show` sends the disk copy first; a warm-up only fills the cache.
+    Load { pr: sup.model.PR, show: bool },
+    Save { prs: Vec<sup.model.PR> },
+    SaveMeta { orgs: Vec<str>, me: str },
+    Image { url: str, download: str },
+    SignIn { session: u64 },
+    Poll { session: u64, code: str },
+    Prune,
+    /// A GitHub write or other action a dialog asked for.
+    Act { job: supd.Job },
+}
+
+pub enum Done {
+    Viewer { gen: u64, login: str, orgs: Vec<str>, err: str },
+    Discovered { gen: u64, prs: Vec<sup.model.PR>, failed: bool, err: str },
+    Batch { gen: u64, prs: Vec<sup.model.PR>, err: str },
+    Detail { key: str, detail: sup.model.PrDetail },
+    Patch { key: str, patch: str },
+    Loaded { key: str, show: bool, err: str },
+    Image { url: str, w: u64, h: u64, rgba: Vec<u8>, err: str },
+    Device { session: u64, user_code: str, uri: str, code: str, interval: u64, expires: u64, err: str },
+    /// 0 pending, 1 authorized, 2 slow down, 3 expired, 4 denied, 5 error.
+    Polled { session: u64, state: u8, interval: u64, err: str },
+    /// Fire-and-forget jobs, so the pending count stays right.
+    Quiet,
+    Acted { done: supd.Done },
+}
+
+pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    loop {
+        let job = jobs.recv() catch { _ => break }
+        run(move job, done)
+    }
+}
+
+fn send(done: std.sync.Channel<Done>, move d: Done) {
+    let _ = done.try_send(move d)
+}
+
+fn run(move job: Job, done: std.sync.Channel<Done>) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    match move job {
+        .Act { job } => send(done, .Acted { done: supd.run_job(job) }),
+        .Viewer { gen } => viewer(gen, done),
+        .Discover { gen, queries } => discover(gen, queries, done),
+        .Batch { gen, prs } => {
+            let err: str = ""
+            let got: Vec<sup.model.PR> = try { sup.github.fetch_pr_batch(prs)? } catch {
+                sup.github.Error { message } => { err = move message; Vec.new() }
+            }
+            send(done, Done.Batch { gen, prs: move got, err: move err })
+        }
+        .Load { pr, show } => load(pr, show, done),
+        .Save { prs } => { sup.cache.save_cached_prs(prs); send(done, .Quiet) }
+        .SaveMeta { orgs, me } => {
+            sup.cache.save_cached_meta(sup.cache.MetaCache { orgs: orgs.clone(), current_user: me.clone() })
+            send(done, .Quiet)
+        }
+        .Image { url, download } => picture(move url, download, done),
+        .SignIn { session } => {
+            try {
+                let s = sup.github.start_device_flow()?
+                send(done, Done.Device { session, user_code: s.user_code.clone(), uri: s.verification_uri.clone(), code: s.device_code.clone(), interval: s.interval, expires: s.expires_in, err: "" })
+            } catch {
+                sup.github.Error { message } => send(done, Done.Device { session, user_code: "", uri: "", code: "", interval: 0, expires: 0, err: move message }),
+            }
+        }
+        .Poll { session, code } => {
+            let state: u8 = 0
+            let interval: u64 = 0
+            let err: str = ""
+            match sup.github.poll_device_flow(code) {
+                .Pending => {}
+                .SlowDown(n) => { state = 2; interval = n }
+                .Authorized(_) => state = 1,
+                .Expired => { state = 3; err = DEVICE_WAIT_HINT.clone() }
+                .Denied => state = 4,
+                .Error(m) => { state = 5; err = m.clone() }
+            }
+            send(done, Done.Polled { session, state, interval, err: move err })
+        }
+        .Prune => { sup.cache.prune_disk_caches(); send(done, .Quiet) }
+    }
+}
+
+fn viewer(gen: u64, done: std.sync.Channel<Done>) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try {
+        let _ = sup.github.load_token()?
+        let (login, orgs) = sup.github.fetch_viewer()?
+        send(done, Done.Viewer { gen, login: login.clone(), orgs: orgs.clone(), err: "" })
+    } catch {
+        sup.github.Error { message } => send(done, Done.Viewer { gen, login: "", orgs: [], err: move message }),
+    }
+}
+
+fn discover(gen: u64, queries: Vec<str>, done: std.sync.Channel<Done>) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let prs: Vec<sup.model.PR> = []
+    let err: str = ""
+    try {
+        let shards = sup.github.discover_shards(queries)?
+        for s in shards {
+            if !s.error.is_empty() && err.is_empty() { err.push(s.error) }
+            for p in s.prs { prs.push(p.clone()) }
+        }
+    } catch {
+        sup.github.Error { message } => err = move message,
+    }
+    let failed = !err.is_empty()
+    send(done, Done.Discovered { gen, prs: move prs, failed, err: move err })
+}
+
+/// Disk copy first, then whatever is stale, written back to the cache.
+fn load(pr: sup.model.PR, show: bool, done: std.sync.Channel<Done>) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let key = pr.key()
+    let entry = sup.cache.PrCacheEntry {}
+    if sup.cache.read_pr_disk_cache(key) is .Some(disk) {
+        if disk.detail is .Some(d) {
+            entry.has_detail = true
+            entry.detail_updated_at = d.updated_at
+            entry.detail_at = disk.detail_at
+            if show { send(done, Done.Detail { key: key.clone(), detail: d.clone() }) }
+        }
+    }
+    if sup.cache.read_pr_disk_patch(key) is .Some(found) {
+        let (patch, head, _) = move found
+        entry.has_patch = true
+        entry.head = move head
+        if show { send(done, Done.Patch { key: key.clone(), patch: move patch }) }
+    }
+    let need_detail = !entry.detail_fresh(pr)
+    let need_patch = !entry.patch_fresh(pr)
+    let err: str = ""
+    if need_detail {
+        try {
+            let (detail, raw) = sup.github.fetch_pr_detail(pr)?
+            sup.cache.update_pr_disk_cache(key, raw, .Some(std.sys.Clock.wall()), .None, "")
+            if show { send(done, Done.Detail { key: key.clone(), detail: detail.clone() }) }
+        } catch {
+            sup.github.Error { message } => err = move message,
+        }
+    }
+    if need_patch {
+        try {
+            let patch = sup.github.fetch_pr_patch(pr)?
+            sup.cache.update_pr_disk_cache(key, "", .None, .Some(patch.clone()), pr.head_ref_oid)
+            if show { send(done, Done.Patch { key: key.clone(), patch: move patch }) }
+        } catch {
+            sup.github.Error { message } => { if err.is_empty() { err = move message } }
+        }
+    }
+    send(done, Done.Loaded { key: move key, show, err: move err })
+}
+
+// ---- images ----
+
+fn picture(move url: str, download: str, done: std.sync.Channel<Done>) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let w: u64 = 0
+    let h: u64 = 0
+    let rgba: Vec<u8> = []
+    let err: str = ""
+    let again = false
+    loop {
+        try {
+            let got = sup.github.load_image_bytes(url, download)?
+            if decode(got.bytes, mut w, mut h, mut rgba) {
+                if got.downloaded { sup.github.store_image(url, got.bytes) }
+            } else if got.cached && !again {
+                sup.github.evict_image(url)
+                again = true
+                continue
+            } else {
+                err.push("image decode failed")
+            }
+        } catch {
+            sup.github.Error { message } => err = move message,
+        }
+        break
+    }
+    send(done, Done.Image { url: move url, w, h, rgba: move rgba, err: move err })
+}
+
+fn is_svg(bytes: [u8]) -> bool {
+    let i: u64 = 0
+    while i < bytes.len() && i < 512 {
+        if bytes[i] == '<' {
+            if i + 4 > bytes.len() { return false }
+            if bytes[i + 1] == 's' && bytes[i + 2] == 'v' && bytes[i + 3] == 'g' { return true }
+            if bytes[i + 1] != '?' && bytes[i + 1] != '!' { return false }
+        }
+        i += 1
+    }
+    false
+}
+
+/// RGBA no larger than `MAX_DIM` on a side; SVGs are rasterized at 2x. False when undecodable.
+pub fn decode(bytes: Vec<u8>, mut w: u64, mut h: u64, mut out: Vec<u8>) -> bool {
+    if is_svg(bytes) { return decode_svg(bytes, mut w, mut h, mut out) }
+    try {
+        let img = image.decode(bytes, image.Caps.default())?
+        let iw: u64 = img.w.to_u64()
+        let ih: u64 = img.h.to_u64()
+        if iw == 0 || ih == 0 { return false }
+        let most = std.num.max(iw, ih)
+        if most > MAX_DIM {
+            let small = image.resample(img, std.num.max(iw * MAX_DIM / most, 1).to_u32(), std.num.max(ih * MAX_DIM / most, 1).to_u32(), .Bilinear)?
+            w = small.w.to_u64()
+            h = small.h.to_u64()
+            out = small.pixels.clone()
+        } else {
+            w = iw
+            h = ih
+            out = img.pixels.clone()
+        }
+        true
+    } catch {
+        _ => false,
+    }
+}
+
+fn decode_svg(bytes: Vec<u8>, mut w: u64, mut h: u64, mut out: Vec<u8>) -> bool {
+    try {
+        let natural = svg.render(bytes, 0, 0)?
+        let nw = std.num.max(natural.width, 1)
+        let nh = std.num.max(natural.height, 1)
+        let most = std.num.max(nw, nh)
+        let (tw, th) = if most * 2 <= MAX_DIM { (nw * 2, nh * 2) } else { (std.num.max(nw * MAX_DIM / most, 1), std.num.max(nh * MAX_DIM / most, 1)) }
+        let s = svg.render(bytes, tw, th)?
+        w = s.width
+        h = s.height
+        out = s.pixels.clone()
+        true
+    } catch {
+        _ => false,
+    }
+}

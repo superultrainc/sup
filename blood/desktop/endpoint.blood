@@ -1,0 +1,34 @@
+/// Points GitHub traffic at a local fake server for tests (`SUP_API_BASE`). Only a
+/// `http://127.0.0.1:` base is honored, and the real token is never sent to it.
+namespace supd
+
+priv fn swap_host(url: str, base: str) -> str {
+    for host in ["https://api.github.com", "https://github.com", "https://raw.githubusercontent.com"] {
+        if url.starts_with(host) { return "$base${url[host.len()..url.len()]}" }
+    }
+    url.clone()
+}
+
+/// The accepted base, `""` when unset or not loopback.
+pub fn api_base() -> str needs { std.sys.Env } {
+    let v: str = std.sys.Env.var("SUP_API_BASE") ?? ""
+    if v.starts_with("http://127.0.0.1:") { v } else { "" }
+}
+
+pub layer Http.Endpoint(base: str): sup.github.Http needs { sup.github.Http } {
+    fn remembered_token() -> str { sup.github.Http.remembered_token() }
+    fn remember_token(token: str) { sup.github.Http.remember_token(token) }
+    fn send_all(requests: Vec<sup.github.Request>) -> Vec<sup.github.Reply> {
+        if base.is_empty() { return sup.github.Http.send_all(requests) }
+        let out: Vec<sup.github.Request> = []
+        for r in requests {
+            let headers: Vec<str> = []
+            for h in r.headers { headers.push(h.clone()) }
+            out.push(sup.github.Request {
+                method: r.method.clone(), url: swap_host(r.url, base), headers: move headers,
+                token: if r.token.is_empty() { "" } else { "test-token" }, body: r.body.clone(), max_bytes: r.max_bytes,
+            })
+        }
+        sup.github.Http.send_all(out)
+    }
+}

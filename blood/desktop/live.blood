@@ -1,0 +1,503 @@
+/// Live GitHub data: cache first, then refresh, warming and images. All slow work is in
+/// `supd.net` workers; this file applies their answers between frames.
+namespace supd
+
+const WORKERS_BATCH: u64 = 10
+const WARM_CONCURRENCY: u64 = 2
+const MAX_WARM: u64 = 25
+const AUTO_REFRESH_NS: u64 = 120_000_000_000
+const CLOCK_NS: u64 = 60_000_000_000
+const KEEP_DETAILS: u64 = 12
+const KEEP_PATCHES: u64 = 4
+const IMAGE_BUDGET: u64 = 12_582_912
+
+pub struct Picture { pub url: str, pub bytes: u64 }
+
+pub struct Live {
+    pub demo: bool = true,
+    /// Under test: nothing opens in the browser or lands on the pasteboard.
+    pub quiet: bool = false,
+    pub mine: bool = false,
+    pub env_orgs: Vec<str> = [],
+    pub orgs: Vec<str> = [],
+    pub gen: u64 = 0,
+    /// Jobs sent whose last answer has not arrived.
+    pub pending: u64 = 0,
+    pub need: Vec<sup.model.PR> = [],
+    pub discover_failed: bool = false,
+    pub warm: Vec<sup.model.PR> = [],
+    pub warming: u64 = 0,
+    /// The row version each PR was last loaded for.
+    pub asked: Map<str, str>,
+    pub detail_keys: Vec<str> = [],
+    pub patch_keys: Vec<str> = [],
+    pub pictures: Vec<Picture> = [],
+    pub asked_images: Set<str>,
+    pub session: u64 = 0,
+    pub device_code: str = "",
+    pub interval: u64 = 5,
+    pub poll_at: u64 = 0,
+    pub expires_at: u64 = 0,
+    pub polling: bool = false,
+    pub next_refresh: u64 = 0,
+    pub next_clock: u64 = 0,
+}
+
+pub fn Live.new(demo: bool) -> Live { Live { demo, asked: Map.new(), asked_images: Set.new() } }
+
+fn Live.put(mut l: Live, jobs: std.sync.Channel<supd.net.Job>, move j: supd.net.Job) {
+    l.pending += 1
+    let _ = jobs.try_send(move j)
+}
+
+fn env_orgs() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    if env("SUP_ORG") is .Some(v) {
+        for part in v.split(",") {
+            let o: str = ""
+            o.push(sup.text.trim(part))
+            if !o.is_empty() { out.push(move o) }
+        }
+    }
+    out
+}
+
+/// What the window shows before the first answer: the cached list.
+pub fn load_cached(mut a: App, mut l: Live) needs { std.sys.Env, std.sys.Fs } {
+    l.env_orgs = env_orgs()
+    a.net.live = true
+    if sup.cache.load_cached_meta() is .Some(meta) {
+        l.orgs = meta.orgs.clone()
+        a.me = meta.current_user.clone()
+    }
+    if !l.env_orgs.is_empty() { l.orgs = l.env_orgs.clone() }
+    a.orgs_label = std.text.join(l.orgs.clone(), ", ")
+    if sup.cache.load_cached_prs() is .Some(prs) {
+        for p in prs {
+            a.prs.push(p.clone())
+            a.details.push(sup.model.PrDetail {})
+            a.patches.push("")
+        }
+        a.rebuild("")
+    } else {
+        a.net.loading = true
+    }
+}
+
+/// Rows, filters and the shown order after `prs` changed, keeping `selected` under the cursor.
+fn App.rebuild(mut a: App, selected: str) {
+    a.rows.clear()
+    for i in 0..a.prs.len() { a.rows.push(RowVM.from_pr(a.prs[i])) }
+    a.filter.sync_repo_list(a.prs)
+    let at = a.list.offset()
+    a.refilter(false)
+    let _ = a.list.scroll_to(at)
+    if selected.is_empty() { return }
+    for i in 0..a.shown.len() {
+        if a.prs[a.shown[i]].key() == selected { a.cursor = i; break }
+    }
+    a.reveal()
+}
+
+fn App.selected_key(a: App) -> str {
+    if a.cursor < a.shown.len() { a.prs[a.shown[a.cursor]].key() } else { "" }
+}
+
+fn App.open_key(a: App) -> str {
+    if a.detail_open && a.open_ix < a.prs.len() { a.prs[a.open_ix].key() } else { "" }
+}
+
+fn App.index_of(a: App, key: str) -> Option<u64> {
+    for i in 0..a.prs.len() {
+        if a.prs[i].key() == key { return .Some(i) }
+    }
+    .None
+}
+
+/// Lays the open PR out again from its new data, keeping the cursor row.
+fn App.reload_open(mut a: App) {
+    if !a.detail_open { return }
+    let was = a.cursor
+    for i in 0..a.shown.len() {
+        if a.shown[i] == a.open_ix {
+            a.cursor = i
+            let tab = a.tab
+            a.open_detail(tab)
+            break
+        }
+    }
+    a.cursor = was
+}
+
+pub fn start_refresh(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) {
+    if l.demo {
+        a.status = "Demo PR list refreshed"
+        return
+    }
+    l.gen += 1
+    a.net.refreshing = true
+    a.net.error = ""
+    if a.prs.is_empty() { a.net.loading = true }
+    l.put(jobs, .Viewer { gen: l.gen })
+}
+
+fn finish_refresh(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) needs { std.sys.Clock } {
+    a.net.refreshing = false
+    a.net.loading = false
+    l.next_refresh = std.sys.Clock.now() + AUTO_REFRESH_NS
+    if l.discover_failed { return }
+    let rows: Vec<sup.model.PR> = []
+    for p in a.prs { rows.push(p.clone()) }
+    l.put(jobs, .Save { prs: move rows })
+    l.warm.clear()
+    let order = sup.cache.build_warm_queue(a.prs, a.shown, a.cursor, MAX_WARM)
+    // Popped from the back, so nearest last.
+    let i = order.len()
+    while i > 0 {
+        i -= 1
+        l.warm.push(a.prs[order[i]].clone())
+    }
+}
+
+fn next_batch(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) needs { std.sys.Clock } {
+    if l.need.is_empty() {
+        finish_refresh(mut a, mut l, jobs)
+        return
+    }
+    let rest: Vec<sup.model.PR> = []
+    let batch: Vec<sup.model.PR> = []
+    for p in l.need {
+        if batch.len() < WORKERS_BATCH { batch.push(p.clone()) } else { rest.push(p.clone()) }
+    }
+    l.need = move rest
+    l.put(jobs, .Batch { gen: l.gen, prs: move batch })
+}
+
+/// Folds the search results in: new rows appended, gone rows dropped, changed rows queued.
+fn discovered(mut a: App, mut l: Live, stubs: Vec<sup.model.PR>, failed: bool) {
+    let selected = a.selected_key()
+    let open = a.open_key()
+    let index: Map<str, u64> = Map.new()
+    for i in 0..a.prs.len() { index.insert(a.prs[i].key(), i) }
+    let found: Set<str> = Set.new()
+    let need: Vec<sup.model.PR> = []
+    for s in stubs {
+        // Shards overlap, so one PR can come back several times.
+        let key = s.key()
+        if !found.insert(key.clone()) { continue }
+        if index.lookup(key) is .Some(i) {
+            if a.prs[i].partial || a.prs[i].updated_at != s.updated_at || a.prs[i].head_ref_oid != s.head_ref_oid {
+                a.prs[i].title = s.title.clone()
+                a.prs[i].head_ref_name = s.head_ref_name.clone()
+                a.prs[i].is_draft = s.is_draft
+                need.push(s.clone())
+            }
+        } else {
+            index.insert(key, a.prs.len())
+            a.prs.push(s.clone())
+            a.details.push(sup.model.PrDetail {})
+            a.patches.push("")
+            need.push(s.clone())
+        }
+    }
+    if !failed {
+        let prs: Vec<sup.model.PR> = []
+        let details: Vec<sup.model.PrDetail> = []
+        let patches: Vec<str> = []
+        for i in 0..a.prs.len() {
+            let key = a.prs[i].key()
+            if !found.contains(key) && key != open { continue }
+            prs.push(a.prs[i].clone())
+            details.push(a.details[i].clone())
+            patches.push(a.patches[i].clone())
+        }
+        a.prs = move prs
+        a.details = move details
+        a.patches = move patches
+    }
+    if !open.is_empty() {
+        if a.index_of(open) is .Some(i) { a.open_ix = i }
+    }
+    a.preview_for = 0
+    a.rebuild(selected)
+    l.need = move need
+    l.need.sort_by(|x: sup.model.PR, y: sup.model.PR| -> std.Ordering { y.number.cmp(x.number) })
+}
+
+fn updated_rows(mut a: App, got: Vec<sup.model.PR>) {
+    let selected = a.selected_key()
+    for u in got {
+        if a.index_of(u.key()) is .Some(i) { a.prs[i] = u.clone() }
+    }
+    a.preview_for = 0
+    a.rebuild(selected)
+}
+
+/// Moves `key` to the young end and returns what fell off.
+fn touch(mut keys: Vec<str>, key: str, keep: u64) -> str {
+    let out: Vec<str> = []
+    for k in keys {
+        if k != key { out.push(k.clone()) }
+    }
+    out.push(key.clone())
+    let dropped: str = ""
+    if out.len() > keep {
+        dropped.push(out[0])
+        let _ = try { out.remove(0)? } catch { std.NotFound => "" }
+    }
+    keys = move out
+    dropped
+}
+
+fn queue_images(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, ix: u64) {
+    for j in sup.images.collect_detail_images(a.details[ix], a.theme.is_dark) {
+        if j.key.starts_with("demo:") || l.asked_images.contains(j.key) { continue }
+        let _ = l.asked_images.insert(j.key.clone())
+        l.put(jobs, .Image { url: j.key.clone(), download: j.download_url.clone() })
+    }
+}
+
+fn got_picture(mut a: App, mut l: Live, mut sh: ui.Window, url: str, w: u64, h: u64, rgba: [u8]) needs { ui.WindowHost } {
+    let id = sh.upload_image(rgba, w, h)
+    // SVGs are rasterized at 2x, so they show at half their pixel size.
+    let scale: f32 = if url.contains(".svg") || url.contains("img.shields.io") { 2.0 } else { 1.0 }
+    a.images.push(supd.images.Loaded { url: url.clone(), id, w: w.to_f32() / scale, h: h.to_f32() / scale })
+    l.pictures.push(Picture { url: url.clone(), bytes: w * h * 4 })
+    let total: u64 = 0
+    for p in l.pictures { total += p.bytes }
+    while total > IMAGE_BUDGET && l.pictures.len() > 1 {
+        let old = try { l.pictures.remove(0)? } catch { std.NotFound => break }
+        total -= old.bytes
+        let kept: Vec<supd.images.Loaded> = []
+        for x in a.images {
+            if x.url == old.url { sh.release_image(x.id) } else {
+                kept.push(supd.images.Loaded { url: x.url.clone(), id: x.id, w: x.w, h: x.h })
+            }
+        }
+        a.images = move kept
+        let _ = l.asked_images.remove(old.url)
+    }
+    a.conv_dirty = true
+    a.preview_for = 0
+}
+
+/// One answer from a worker. True when something visible may have changed.
+pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut sh: ui.Window, move d: supd.net.Done) -> bool needs { ui.WindowHost, std.sys.Clock } {
+    match move d {
+        .Quiet => { l.pending -= 1; return false }
+        .Acted { done } => { l.pending -= 1; a.dlg.finished.push(done) }
+        .Viewer { gen, login, orgs, err } => {
+            l.pending -= 1
+            if gen != l.gen { return false }
+            if !err.is_empty() {
+                a.net.refreshing = false
+                a.net.loading = false
+                if a.prs.is_empty() { a.net.error = move err } else { a.status = "Error: $err" }
+                return true
+            }
+            if !l.env_orgs.is_empty() { l.orgs = l.env_orgs.clone() } else if !l.mine && !orgs.is_empty() { l.orgs = orgs.clone() }
+            if !login.is_empty() { a.me = login.clone() }
+            a.orgs_label = std.text.join(l.orgs.clone(), ", ")
+            let o: Vec<str> = l.orgs.clone()
+            l.put(jobs, .SaveMeta { orgs: move o, me: a.me.clone() })
+            let queries = sup.github.search_shards(l.orgs, l.mine)
+            if queries.is_empty() {
+                a.net.refreshing = false
+                a.net.loading = false
+            } else {
+                l.put(jobs, .Discover { gen: l.gen, queries: move queries })
+            }
+        }
+        .Discovered { gen, prs, failed, err } => {
+            l.pending -= 1
+            if gen != l.gen { return false }
+            l.discover_failed = failed
+            if !err.is_empty() {
+                if a.prs.is_empty() && prs.is_empty() { a.net.error = move err } else { a.status = "Error: $err" }
+            }
+            discovered(mut a, mut l, prs, failed)
+            if !a.prs.is_empty() { a.net.loading = false }
+            next_batch(mut a, mut l, jobs)
+        }
+        .Batch { gen, prs, err } => {
+            l.pending -= 1
+            if gen != l.gen { return false }
+            if err.is_empty() { updated_rows(mut a, prs) } else { a.status = "Error: $err" }
+            a.net.loading = false
+            next_batch(mut a, mut l, jobs)
+        }
+        .Detail { key, detail } => {
+            let .Some(i) = a.index_of(key) else { return false }
+            a.details[i] = detail.clone()
+            let gone = touch(mut l.detail_keys, key, KEEP_DETAILS)
+            if !gone.is_empty() && gone != a.open_key() {
+                if a.index_of(gone) is .Some(g) { a.details[g] = sup.model.PrDetail {} }
+                let _ = l.asked.remove(gone)
+            }
+            queue_images(mut a, mut l, jobs, i)
+            a.preview_for = 0
+            if a.open_key() == key { a.reload_open() }
+        }
+        .Patch { key, patch } => {
+            let .Some(i) = a.index_of(key) else { return false }
+            let same = a.patches[i] == patch
+            let gone = touch(mut l.patch_keys, key, KEEP_PATCHES)
+            if !gone.is_empty() && gone != a.open_key() {
+                if a.index_of(gone) is .Some(g) { a.patches[g] = "" }
+                let _ = l.asked.remove(gone)
+            }
+            if same { return false }
+            a.patches[i] = patch.clone()
+            if a.open_key() == key { a.reload_open() }
+        }
+        .Loaded { key, show, err } => {
+            l.pending -= 1
+            if !show {
+                if l.warming > 0 { l.warming -= 1 }
+                return false
+            }
+            if a.open_key() == key {
+                a.net.detail_loading = false
+                a.net.detail_error = move err
+            }
+        }
+        .Image { url, w, h, rgba, err } => {
+            l.pending -= 1
+            if err.is_empty() && w > 0 { got_picture(mut a, mut l, mut sh, url, w, h, rgba) }
+        }
+        .Device { session, user_code, uri, code, interval, expires, err } => {
+            l.pending -= 1
+            if session != l.session { return false }
+            if !err.is_empty() {
+                a.net.auth = 3
+                a.net.auth_msg = move err
+                return true
+            }
+            a.net.auth = 2
+            a.net.user_code = user_code.clone()
+            a.net.uri = uri.clone()
+            a.net.copied = true
+            if !l.quiet {
+                a.copy_out = .Some(user_code.clone())
+                a.open_urls.push(uri.clone())
+            }
+            l.device_code = code.clone()
+            l.interval = std.num.max(interval, 5)
+            l.poll_at = std.sys.Clock.now() + l.interval * 1_000_000_000
+            l.expires_at = std.sys.Clock.now() + expires * 1_000_000_000
+            l.polling = true
+        }
+        .Polled { session, state, interval, err } => {
+            l.pending -= 1
+            if session != l.session || a.net.auth != 2 { return false }
+            l.poll_at = std.sys.Clock.now() + l.interval * 1_000_000_000
+            if state == 2 { l.interval = std.num.max(interval, l.interval + 5) }
+            if state == 1 {
+                a.net.auth = 0
+                l.polling = false
+                a.net.error = ""
+                a.status = "Signed in to GitHub"
+                start_refresh(mut a, mut l, jobs)
+            } else if state >= 3 {
+                l.polling = false
+                a.net.auth = if state == 4 { 0u8 } else { 3u8 }
+                a.net.auth_msg = err.clone()
+            }
+        }
+    }
+    true
+}
+
+/// What the screen asked for, what is selected now, and the timers. True when the view changed.
+pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bool needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let changed = false
+    let now = std.sys.Clock.now()
+    if a.net.live && !a.dlg.jobs.is_empty() {
+        let queued = std.mem.replace(mut a.dlg.jobs, [])
+        for job in move queued { l.put(jobs, .Act { job: move job }) }
+    }
+    if a.net.want_refresh {
+        a.net.want_refresh = false
+        changed = true
+        if a.detail_open && !l.demo {
+            let key = a.open_key()
+            let _ = l.asked.remove(key)
+            a.status = "Refreshing"
+        } else if !a.net.refreshing {
+            start_refresh(mut a, mut l, jobs)
+        }
+    }
+    if a.net.want_signin {
+        a.net.want_signin = false
+        changed = true
+        l.session += 1
+        l.polling = false
+        a.net.auth = 1
+        l.put(jobs, .SignIn { session: l.session })
+    }
+    if a.net.want_cancel {
+        a.net.want_cancel = false
+        changed = true
+        l.session += 1
+        l.polling = false
+        a.net.auth = 0
+    }
+    if a.net.want_signout {
+        a.net.want_signout = false
+        changed = true
+        sup.github.sign_out_oauth()
+        l.session += 1
+        l.gen += 1
+        l.polling = false
+        a.prs = []
+        a.details = []
+        a.patches = []
+        a.detail_open = false
+        a.preview_on = false
+        a.rebuild("")
+        a.net.auth = 0
+        a.net.loading = false
+        a.net.refreshing = false
+        a.net.error = "not signed in to GitHub — sign in to continue"
+        a.status = "Signed out of GitHub"
+    }
+    if l.demo { return changed }
+    if l.polling && now >= l.poll_at {
+        if now >= l.expires_at {
+            l.polling = false
+            a.net.auth = 3
+            a.net.auth_msg = "Code expired — click Sign in to request a new one."
+            changed = true
+        } else {
+            l.poll_at = now + 3600_000_000_000
+            l.put(jobs, .Poll { session: l.session, code: l.device_code.clone() })
+        }
+    }
+    let ix: Option<u64> = if a.detail_open { .Some(a.open_ix) } else if a.preview_on && a.cursor < a.shown.len() { .Some(a.shown[a.cursor]) } else { .None }
+    if ix is .Some(i) && i < a.prs.len() {
+        let key = a.prs[i].key()
+        let stamp = "${if a.prs[i].updated_at is .Some(t) { t.ns } else { 0 }}/${a.prs[i].head_ref_oid}"
+        if l.asked.lookup(key) != .Some(stamp.clone()) {
+            l.asked.insert(key.clone(), move stamp)
+            if a.detail_open { a.net.detail_loading = a.details[i].title.is_empty(); a.net.detail_error = "" }
+            l.put(jobs, .Load { pr: a.prs[i].clone(), show: true })
+            if !a.details[i].title.is_empty() { queue_images(mut a, mut l, jobs, i) }
+            changed = true
+        }
+    }
+    while l.warming < WARM_CONCURRENCY && !l.warm.is_empty() {
+        let pr = try { l.warm.pop()? } catch { std.NotFound => break }
+        l.warming += 1
+        l.put(jobs, .Load { pr: move pr, show: false })
+    }
+    if l.next_refresh != 0 && now >= l.next_refresh && !a.net.refreshing {
+        start_refresh(mut a, mut l, jobs)
+        changed = true
+    }
+    if now >= l.next_clock {
+        l.next_clock = now + CLOCK_NS
+        a.now = std.sys.Clock.wall()
+        changed = true
+    }
+    changed
+}

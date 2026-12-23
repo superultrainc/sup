@@ -1,0 +1,151 @@
+/// The list's loading, empty, error and sign-in states, and what the views know about the
+/// live connection. Port of baseline list_view.rs `render_table_body`/`render_gh_setup_screen`.
+namespace supd
+
+pub struct Net {
+    pub live: bool = false,
+    pub loading: bool = false,
+    pub refreshing: bool = false,
+    pub error: str = "",
+    /// 0 idle, 1 requesting a code, 2 waiting for the browser, 3 failed.
+    pub auth: u8 = 0,
+    pub auth_msg: str = "",
+    pub user_code: str = "",
+    pub uri: str = "",
+    pub copied: bool = false,
+    pub detail_loading: bool = false,
+    pub detail_error: str = "",
+    /// Requests the run loop picks up.
+    pub want_refresh: bool = false,
+    pub want_signin: bool = false,
+    pub want_cancel: bool = false,
+    pub want_signout: bool = false,
+}
+
+@derive(Copy, Eq)
+pub enum NetAct { Refresh, SignIn, CancelSignIn, CopyCode, OpenVerify, SignOut }
+
+pub fn App.net_act(mut a: App, act: NetAct) {
+    match act {
+        .Refresh => a.net.want_refresh = true,
+        .SignIn => a.net.want_signin = true,
+        .CancelSignIn => a.net.want_cancel = true,
+        .CopyCode => { a.copy_out = .Some(a.net.user_code.clone()); a.net.copied = true }
+        .OpenVerify => a.open_urls.push(a.net.uri.clone()),
+        .SignOut => a.net.want_signout = true,
+    }
+}
+
+/// True when a state screen replaces the rows.
+pub fn App.list_blocked(a: App) -> bool { !a.net.error.is_empty() || a.shown.is_empty() }
+
+fn text_line(mut v: ui.View<Msg>, key: str, s: str, size: f32, face: u8, color: ui.Color) {
+    let st = v.style(ui.Style { font: ui.Font { align: .Center, ..ui.Font.sized(size, face) }, color: .Some(color), pad: ui.Insets.zero() })
+    v.text(key, s, st)
+}
+
+fn button(mut v: ui.View<Msg>, a: App, key: str, label: str, primary: bool, w: f32, move msg: Msg) {
+    let t = a.theme
+    let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let box = v.style(ui.Style {
+        bg: .Some(if primary { t.blue } else { t.surface_alt }),
+        hover_bg: .Some(if primary { ui.Color.mix_srgb(t.blue, white, 0.10) } else { t.surface_hover }),
+        border_w: 1.0, border: .Some(if primary { ui.Color.over_srgb(t.blue, white, 0.18) } else { t.border }),
+        radius: 9.5, squircle: true, pad: ui.Insets.zero(),
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: if primary { 36.0 } else { 34.0 } }, align: .Center, justify: .Center, gap: 8.0, style: box }) { mut v =>
+        if label.starts_with("Sign in") { supd.icon.show(mut v, "gh", .Github, 14.5, white) }
+        text_line(mut v, "label", label, 13.0, ui.FACE_MEDIUM, if primary { white } else { t.text })
+        v.on_click(move msg)
+    }
+}
+
+fn gh_badge(mut v: ui.View<Msg>, a: App) {
+    let t = a.theme
+    let st = v.style(ui.Style { bg: .Some(t.surface_alt), border_w: 1.0, border: .Some(t.border), radius: 13.0, squircle: true, pad: ui.Insets.zero() })
+    v.row("badge", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        supd.icon.show(mut v, "gh", .Github, 24.0, t.text_bright)
+    }
+}
+
+/// Replaces the table body while there is nothing to list.
+pub fn state_screen(a: App, mut v: ui.View<Msg>) {
+    let t = a.theme
+    v.col("state", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.xy(24.0, 10.0) }) { mut v =>
+        if !a.net.error.is_empty() {
+            if sup.github.classify_gh_error(a.net.error) is .Some(_) {
+                setup(a, mut v)
+            } else {
+                text_line(mut v, "err", "Could not load pull requests: ${a.net.error}", 14.0, ui.FACE_SEMIBOLD, t.red)
+                button(mut v, a, "retry", "Retry   R", false, 96.0, Msg.Net { act: .Refresh })
+            }
+        } else if a.net.loading && a.shown.is_empty() {
+            v.row("loading", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                supd.icon.show(mut v, "spin", .Refresh, 16.0, t.accent)
+                text_line(mut v, "text", "Loading pull requests", 14.0, ui.FACE_REGULAR, t.muted)
+            }
+        } else {
+            v.col("none", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+                text_line(mut v, "a", "No pull requests match the current filter", 14.0, ui.FACE_MEDIUM, t.text_secondary)
+                text_line(mut v, "b", "Press Esc to clear filters", 12.0, ui.FACE_REGULAR, t.muted)
+            }
+        }
+    }
+}
+
+fn setup(a: App, mut v: ui.View<Msg>) {
+    let t = a.theme
+    gh_badge(mut v, a)
+    if a.net.auth == 1 {
+        v.row("req", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            supd.icon.show(mut v, "spin", .Refresh, 14.0, t.blue)
+            text_line(mut v, "text", "Connecting to GitHub...", 13.5, ui.FACE_MEDIUM, t.text)
+        }
+    } else if a.net.auth == 2 {
+        text_line(mut v, "head", "Enter this code on GitHub", 16.0, ui.FACE_SEMIBOLD, t.text_bright)
+        text_line(mut v, "sub", "Paste this code at github.com/login/device to finish signing in.", 12.5, ui.FACE_REGULAR, t.muted)
+        v.row("code", ui.Box { w: .Hug, h: .Fixed { pt: 48.0 }, gap: 6.0, align: .Center }) { mut v =>
+            let cell = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(if a.net.copied { ui.Color.mix_srgb(t.bg, t.blue, 0.65) } else { t.border }), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
+            let glyph = v.style(ui.Style { font: ui.Font { align: .Center, ..ui.Font.sized(21.0, ui.FACE_SEMIBOLD) }, color: .Some(t.text_bright), pad: ui.Insets.zero() })
+            let dash = v.style(ui.Style { bg: .Some(t.border_strong), radius: 1.0, pad: ui.Insets.zero() })
+            for i in 0..a.net.user_code.len() {
+                if a.net.user_code.byte(i) == '-' {
+                    v.row_ix(i, ui.Box { w: .Fixed { pt: 14.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        v.row("d", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 2.0 }, style: dash }) { mut v => }
+                    }
+                } else {
+                    v.row_ix(i, ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 48.0 }, align: .Center, justify: .Center, style: cell }) { mut v =>
+                        v.text("c", a.net.user_code[i..i + 1], glyph)
+                        v.on_click(Msg.Net { act: .CopyCode })
+                    }
+                }
+            }
+        }
+        v.row("hint", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            if a.net.copied { supd.icon.show(mut v, "ok", .CheckMark, 12.0, t.blue) }
+            text_line(mut v, "text", if a.net.copied { "Copied to clipboard" } else { "Click code to copy" }, 11.5, ui.FACE_REGULAR, if a.net.copied { t.blue } else { t.muted })
+            v.on_click(Msg.Net { act: .CopyCode })
+        }
+        v.row("wait", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            supd.icon.show(mut v, "spin", .Refresh, 12.0, t.blue)
+            text_line(mut v, "text", "Waiting for browser authorization...", 12.0, ui.FACE_REGULAR, t.muted)
+        }
+        v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+            button(mut v, a, "open", "Open GitHub in Browser  ↗", true, 208.0, Msg.Net { act: .OpenVerify })
+            button(mut v, a, "cancel", "Cancel", false, 78.0, Msg.Net { act: .CancelSignIn })
+        }
+    } else {
+        text_line(mut v, "head", "Sign in to GitHub", 16.0, ui.FACE_SEMIBOLD, t.text_bright)
+        v.col("subs", ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+            text_line(mut v, "sub", "Connect your GitHub account in your browser to view, review, and", 12.5, ui.FACE_REGULAR, t.muted)
+            text_line(mut v, "sub2", "merge pull requests.", 12.5, ui.FACE_REGULAR, t.muted)
+        }
+        if a.net.auth == 3 { text_line(mut v, "msg", a.net.auth_msg, 12.0, ui.FACE_REGULAR, t.red) }
+        button(mut v, a, "signin", "Sign in with GitHub", true, 176.0, Msg.Net { act: .SignIn })
+        v.row("gh", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            supd.icon.show(mut v, "icon", .Refresh, 11.0, t.muted)
+            text_line(mut v, "text", if a.net.refreshing { "Checking GitHub CLI..." } else { "Already signed in with gh? Retry (R)" }, 11.5, ui.FACE_REGULAR, t.muted)
+            v.on_click(Msg.Net { act: .Refresh })
+        }
+    }
+}

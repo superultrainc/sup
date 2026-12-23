@@ -1,0 +1,166 @@
+/// The window loop: one UI task plus `WORKERS` background tasks, joined at quit.
+namespace supd
+
+const WORKERS: u64 = 6
+
+/// How long the loop may sleep: short while answers are due, long when nothing is.
+fn idle_ms(l: Live) -> u64 { if l.pending > 0 || l.polling { 8 } else { 500 } }
+
+/// Runs `a` in a window. `shot` renders offscreen instead and writes that PNG once the
+/// scripted keys are done and no answers are due.
+pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, supd.fonts.Families } {
+    let l = Live.new(demo)
+    l.mine = env("SUP_MINE").is_some()
+    l.quiet = !shot.is_empty() || !api_base().is_empty()
+    if demo { a.net.live = false } else { load_cached(mut a, mut l) }
+    let jobs: std.sync.Channel<supd.net.Job> = std.sync.Channel.new(0)
+    let done: std.sync.Channel<supd.net.Done> = std.sync.Channel.new(0)
+    let code: u8 = 0
+    let base = api_base()
+    provide { std.sys.Env.Snapshot } {
+    provide { Http.Endpoint(base) } {
+        scope {
+            let w0 = fork { supd.net.work(jobs, done) }
+            let w1 = fork { supd.net.work(jobs, done) }
+            let w2 = fork { supd.net.work(jobs, done) }
+            let w3 = fork { supd.net.work(jobs, done) }
+            let w4 = fork { supd.net.work(jobs, done) }
+            let w5 = fork { supd.net.work(jobs, done) }
+            if !demo {
+                l.put(jobs, .Prune)
+                start_refresh(mut a, mut l, jobs)
+            }
+            code = if shot.is_empty() { window_loop(mut a, mut l, jobs, done) } else { shot_loop(mut a, mut l, jobs, done, shot) }
+            // Unstarted jobs are dropped; ones in flight finish first.
+            loop {
+                if !(jobs.try_recv() is .Ok(_)) { break }
+            }
+            std.sync.Channel.close(jobs)
+            let _ = std.tasks.Task.join(move w0)
+            let _ = std.tasks.Task.join(move w1)
+            let _ = std.tasks.Task.join(move w2)
+            let _ = std.tasks.Task.join(move w3)
+            let _ = std.tasks.Task.join(move w4)
+            let _ = std.tasks.Task.join(move w5)
+        }
+    }
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move done)
+    code
+}
+
+/// Applies everything the workers have answered so far.
+fn drain(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) needs { ui.WindowHost, std.sys.Clock, supd.fonts.Families } {
+    let changed = false
+    loop {
+        match done.try_recv() {
+            .Ok(d) => {
+                let _ = r.with_window(.Main) { mut sh => if apply(mut a, mut l, jobs, mut sh, move d) { changed = true } }
+            }
+            .Err(_) => break,
+        }
+    }
+    if changed { r.invalidate(.Main) }
+}
+
+fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families } {
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    let ready = false
+    let focused = false
+    loop {
+        let more = r.next(mut a,
+            { _, mut sh => sh.window(.Main, "Sup", 1360.0, 860.0) },
+            { _, s, mut v => supd.ui_list.draw(s, mut v) },
+            { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+        if !focused && r.is_open(.Main) {
+            r.send(mut a, .Main, .Refocus, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+            focused = true
+        }
+        let _ = effects(mut r, mut a)
+        if !ready && r.is_open(.Main) {
+            let _ = r.with_window(.Main) { mut sh =>
+                upload_logo(mut a, mut sh)
+                a.metrics.load(mut sh)
+            }
+            r.invalidate(.Main)
+            ready = true
+        }
+        if ready {
+            drain(mut r, mut a, mut l, jobs, done)
+            if pump(mut a, mut l, jobs) { r.invalidate(.Main) }
+        }
+        r.set_idle_wait_ms(idle_ms(l))
+        if !more { break }
+    }
+    0
+}
+
+/// The real loop on an offscreen window: replays `SUP_KEYS`, waits for answers, writes a PNG.
+/// `SUP_SHOT_WAIT_MS` bounds each wait for answers (default 6000); `SUP_SHOT_MIN_MS` holds the last frame.
+fn shot_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>, path: str) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families } {
+    let r = ui.app.Runner.open_headless<Win, Msg>()
+    defer r.close()
+    let w = env_size("SUP_WINDOW_W", 1360.0)
+    let h = env_size("SUP_WINDOW_H", 860.0)
+    let open = if env("SUP_OPEN_PR") is .Some(n) { std.num.parse_u64(n) ?? 0 } else { 0 }
+    let tab: Tab = if env("SUP_OPEN_TAB") is .Some(t) {
+        match t { "files" => .Files, "commits" => .Commits, "checks" => .Checks, _ => .Conversation }
+    } else { .Conversation }
+    a.resize(w, h)
+    let ready = false
+    let script: Vec<str> = []
+    if env("SUP_KEYS") is .Some(keys) { script = keys.split(" ") }
+    let at: u64 = 0
+    let ok = false
+    let settle: u64 = 0
+    let start = std.sys.Clock.now()
+    let last_key = start
+    let wait = env_size("SUP_SHOT_WAIT_MS", 6000.0).to_u64() * 1_000_000
+    let hold = env_size("SUP_SHOT_MIN_MS", 0.0).to_u64() * 1_000_000
+    r.set_idle_wait_ms(5)
+    loop {
+        let more = r.next(mut a,
+            { _, mut sh => sh.window(.Main, "Sup", w, h) },
+            { _, s, mut v => supd.ui_list.draw(s, mut v) },
+            { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+        if !more { break }
+        if !r.is_open(.Main) { continue }
+        if !ready {
+            let _ = r.with_window(.Main) { mut sh =>
+                upload_logo(mut a, mut sh)
+                a.metrics.load(mut sh)
+            }
+            r.send(mut a, .Main, .Refocus, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+            if open > 0 {
+                for i in 0..a.shown.len() {
+                    if a.prs[a.shown[i]].number.to_u64() == open { a.cursor = i }
+                }
+                a.open_detail(tab)
+                a.reveal()
+            }
+            r.invalidate(.Main)
+            ready = true
+            continue
+        }
+        let _ = effects(mut r, mut a)
+        drain(mut r, mut a, mut l, jobs, done)
+        if pump(mut a, mut l, jobs) { r.invalidate(.Main) }
+        settle += 1
+        if settle < 4 { continue }
+        settle = 0
+        let waited = std.sys.Clock.now() - last_key
+        if (l.pending > 0 || !l.warm.is_empty()) && waited < wait { continue }
+        if at >= script.len() && std.sys.Clock.now() - last_key < hold { continue }
+        if at < script.len() {
+            last_key = std.sys.Clock.now()
+            let _ = r.with_window(.Main) { mut sh => post_key(sh, script[at]) }
+            at += 1
+            continue
+        }
+        let _ = r.with_window(.Main) { mut sh => ok = sh.screenshot(path) }
+        break
+    }
+    if ok { 0 } else { 1 }
+}

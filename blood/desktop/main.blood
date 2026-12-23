@@ -117,12 +117,18 @@ fn post_pointer(sh: ui.Window, spec: str) needs { ui.WindowHost } {
     let _ = sh.post_event(kind, 0u32, x, y)
 }
 
+/// `SUP_SCALE=1` renders offscreen at the baseline screenshot's size, for pixel comparison.
+fn headless_scale() -> ui.BackingScale needs { std.sys.Env } {
+    if (env("SUP_SCALE") ?? "") == "1" { .Scale1x } else { .Retina2x }
+}
+
 /// Runs the real event loop on an offscreen window, replays `SUP_KEYS`, and writes the last frame.
 fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: Tab) -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families, Probe } {
     let real = env("SUP_REAL") is .Some
     if real { let _ = Probe.install() }
-    let r = if real { ui.app.Runner.open<Win, Msg>() } else { ui.app.Runner.open_headless<Win, Msg>() }
+    let r = if real { ui.app.Runner.open<Win, Msg>() } else { ui.app.Runner.open_headless<Win, Msg>(headless_scale()) }
     defer r.close()
+    a.still = env("SUP_ANIMATE") is .None
     a.resize(w, h)
     let ready = false
     let script: Vec<str> = []

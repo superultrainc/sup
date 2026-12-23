@@ -61,10 +61,13 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let w = v.width()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.zero() })
+    let (stage, rest) = a.stage(mut v)
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         v.stack("layers", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.col("screen", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                if a.detail_open {
+                if stage != rest {
+                    sliding(a, mut v, w, stage)
+                } else if a.detail_open {
                     supd.prview.draw(a, mut v)
                 } else {
                     top_bar(a, mut v, w)
@@ -99,10 +102,8 @@ fn scope_button(mut v: ui.View<supd.Msg>, a: supd.App, key: str, label: str, sco
         font: ui.Font { align: .Center, ..font(12.5, ui.FACE_MEDIUM) },
         color: .Some(if on { t.text_bright } else { t.muted }),
         hover_color: .Some(t.text_bright),
-        bg: .Some(if on { t.surface_alt } else { ui.Color.clear() }),
-        hover_bg: .Some(if on { t.surface_alt } else { ui.Color.clear() }),
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()),
         radius: 8.0, squircle: true, pad: ui.Insets.zero(),
-        border_w: 1.0, border: .Some(if on { ui.Color.over_srgb(t.surface_alt, t.text, 0.14) } else { ui.Color.clear() }),
     })
     v.button_box(key, label, .Fixed { pt: 68.0 }, .Fixed { pt: 24.0 }, st, supd.Msg.SetScope { scope })
 }
@@ -115,10 +116,20 @@ fn top_bar(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
         }
         v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 88.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
             let seg = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 9.0, squircle: true, pad: ui.Insets.all(2.0) })
-            v.row("scope", ui.Box { w: .Hug, h: .Hug, gap: 2.0, style: seg }) { mut v =>
-                scope_button(mut v, a, "all", "All", .All)
-                scope_button(mut v, a, "mine", "Mine", .Mine)
-                scope_button(mut v, a, "reviews", "Reviews", .Reviews)
+            v.row("scope", ui.Box { w: .Fixed { pt: 212.0 }, h: .Fixed { pt: 28.0 }, style: seg }) { mut v =>
+                v.stack("segments", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    let at: f32 = match a.scope() { .All => 0.0, .Mine => 70.0, .Reviews => 140.0 }
+                    let x = v.spring("scope-thumb", at, supd.PILL_SPRING)
+                    let thumb = v.style(ui.Style { bg: .Some(t.surface_alt), radius: 8.0, squircle: true, border_w: 1.0, border: .Some(ui.Color.over_srgb(t.surface_alt, t.text, 0.14)), pad: ui.Insets.zero() })
+                    v.row("thumb-track", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: if a.still { at } else { x }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        v.rect("thumb", ui.Box { w: .Fixed { pt: 68.0 }, h: .Fixed { pt: 24.0 }, style: thumb })
+                    }
+                    v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                        scope_button(mut v, a, "all", "All", .All)
+                        scope_button(mut v, a, "mine", "Mine", .Mine)
+                        scope_button(mut v, a, "reviews", "Reviews", .Reviews)
+                    }
+                }
             }
             v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
                 if a.net.refreshing { supd.icon.show(mut v, "refreshing", .Refresh, 14.0, t.amber) }
@@ -136,7 +147,8 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
     let most = std.f32.min(std.f32.max(v.width() * 0.5 - 76.0, 240.0), 520.0)
     let chips = !a.filter_mode && !a.chips.is_empty()
     let width = if a.filter_mode { std.f32.min(std.f32.max(typed, 276.0), most) } else if chips { a.chips_w } else { 228.0 }
-    v.row("search", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 30.0 }, style: pill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+    let sprung = v.spring("search-width", width, supd.SEARCH_SPRING)
+    v.row("search", ui.Box { w: .Fixed { pt: if a.still { width } else { sprung } }, h: .Fixed { pt: 30.0 }, style: pill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
         if !a.filter_mode { v.on_click(supd.Msg.FocusSearch) }
         if a.filter_mode {
             supd.icon.show(mut v, "icon", .Search, 12.5, t.text_secondary)
@@ -222,16 +234,62 @@ fn sort_icon(mut v: ui.View<supd.Msg>, a: supd.App, active: bool) {
     }
 }
 
-/// The list beside the preview pane, with an invisible drag strip over the boundary.
-fn split(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
+/// A frame between two of list, preview and pull request: the pane grows from the right edge
+/// while the list gives way, then slides off left.
+fn sliding(a: supd.App, mut v: ui.View<supd.Msg>, w: f32, stage: f32) {
+    let p1 = std.f32.min(stage, 1.0)
+    let p2 = std.f32.max(stage - 1.0, 0.0)
     let pane = a.pane_width()
-    let left = w - pane
+    let detail = p2 > 0.001 || (!a.preview_on && a.from_detail) || (!a.preview_on && a.detail_open)
+    let right_w = pane * p1 + (w - pane) * p2
+    let left_w = std.f32.max(w - right_w, 0.0)
+    let list_w = if p2 <= 0.001 { left_w } else { w - pane }
+    let bar_t = if !detail { 0.0 } else if a.preview_on { p2 } else { std.f32.min(stage * 0.5, 1.0) }
+    if detail {
+        v.stack("bars", ui.Box { w: .Fill, h: .Fixed { pt: 50.0 } }) { mut v =>
+            let under = v.style(ui.Style { opacity: 1.0 - bar_t, pad: ui.Insets.zero() })
+            v.col("list-bar", ui.Box { w: .Fill, h: .Fill, style: under }) { mut v => top_bar(a, mut v, w) }
+            let over = v.style(ui.Style { opacity: bar_t, pad: ui.Insets.zero() })
+            v.col("pr-bar", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v => supd.prview.top_row(a, mut v) }
+        }
+    } else {
+        top_bar(a, mut v, w)
+    }
+    v.row("slide", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let fading = v.style(ui.Style { opacity: std.f32.max(1.0 - p2 * 1.15, 0.0), clip_children: true, pad: ui.Insets.zero() })
+        v.col("left", ui.Box { w: .Fixed { pt: left_w }, h: .Fill, style: fading }) { mut v =>
+            v.col("list", ui.Box { w: .Fixed { pt: list_w }, h: .Fill }) { mut v =>
+                let c = if pane * p1 > 1.0 { split_cols(a, w, list_w) } else { columns(list_w) }
+                header(a, mut v, c)
+                body(a, mut v, c)
+            }
+        }
+        let clip = v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() })
+        v.col("right", ui.Box { w: .Fixed { pt: right_w }, h: .Fill, style: clip }) { mut v =>
+            if detail {
+                v.col("pr", ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v => supd.prview.body(a, mut v) }
+            } else {
+                v.col("preview", ui.Box { w: .Fixed { pt: pane }, h: .Fill }) { mut v => preview(a, mut v) }
+            }
+        }
+    }
+    if stage < 1.5 { footer(a, mut v) } else { supd.prview.footer(a, mut v) }
+}
+
+fn split_cols(a: supd.App, w: f32, left: f32) -> Cols {
     let author = left >= 765.0
     let size = w >= 760.0
     let fixed = 48.0 + COL_STATUS + GAP + COL_REPO + GAP + COL_NUM + GAP
         + (if author { GAP + COL_AUTHOR } else { 0.0 })
         + (if size { GAP + COL_SIZE } else { 0.0 })
-    let c = Cols { author, reviewer: false, branch: false, size, title_w: std.f32.max(left - fixed, 120.0) }
+    Cols { author, reviewer: false, branch: false, size, title_w: std.f32.max(left - fixed, 120.0) }
+}
+
+/// The list beside the preview pane, with an invisible drag strip over the boundary.
+fn split(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
+    let pane = a.pane_width()
+    let left = w - pane
+    let c = split_cols(a, w, left)
     v.stack("split", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("panes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.col("left", ui.Box { w: .Fixed { pt: left }, h: .Fill }) { mut v =>

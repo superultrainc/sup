@@ -10,7 +10,7 @@ fn state_color(a: supd.App) -> ui.Color {
     if a.head.state_override == 1 { t.purple } else if a.head.state_override == 2 { t.red_bright } else { supd.ui_list.status_color(t, a.head.kind) }
 }
 
-fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
+pub fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     v.stack("top", ui.Box { w: .Fill, h: .Fixed { pt: 50.0 } }) { mut v =>
         v.row("logo-row", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, pad: ui.Insets { left: 0.0, top: 1.5, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -129,7 +129,7 @@ fn keycap(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, cap: str)
     }
 }
 
-fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
+pub fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let bg = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.zero() })
     v.col("footer", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, style: bg }) { mut v =>
@@ -195,8 +195,14 @@ pub fn conversation(a: supd.App, mut v: ui.View<supd.Msg>) {
 }
 
 pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
-    let side = (a.win_w - a.content_w()) / 2.0 + 24.0
     top_row(a, mut v)
+    body(a, mut v)
+    footer(a, mut v)
+}
+
+/// Everything between the title bar and the footer.
+pub fn body(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let side = (a.win_w - a.content_w()) / 2.0 + 24.0
     title_block(a, mut v, side)
     tabs(a, mut v, side)
     v.col("pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -207,5 +213,4 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
             .Checks => supd.page.draw(a.checks_page, mut v, "checks", a.theme, a.dlg.approving),
         }
     }
-    footer(a, mut v)
 }

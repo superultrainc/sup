@@ -170,6 +170,7 @@ fn shot_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done
     let tab: Tab = if env("SUP_OPEN_TAB") is .Some(t) {
         match t { "files" => .Files, "commits" => .Commits, "checks" => .Checks, _ => .Conversation }
     } else { .Conversation }
+    a.still = env("SUP_ANIMATE") is .None
     a.resize(w, h)
     let ready = false
     let script: Vec<str> = []

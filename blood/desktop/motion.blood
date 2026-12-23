@@ -1,0 +1,72 @@
+/// The baseline's gpui springs (stiffness, damping, mass 1) as `ui.motion` springs:
+/// duration = 2*pi/sqrt(k), bounce = 1 - d/(2*sqrt(k)). Screenshot modes hold every one at rest.
+namespace supd
+
+/// List, preview and pull request stage: 320/32 going forward, 600/44 coming back.
+const STAGE_SPRING: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.3512, bounce: 0.106 },
+    exit: ui.motion.Spring { duration: 0.2565, bounce: 0.102 },
+}
+/// 420/34, the sliding segment pills.
+pub const PILL_SPRING: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.3066, bounce: 0.170 },
+    exit: ui.motion.Spring { duration: 0.3066, bounce: 0.170 },
+}
+/// 380/32, the search pill's width.
+pub const SEARCH_SPRING: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.3223, bounce: 0.179 },
+    exit: ui.motion.Spring { duration: 0.3223, bounce: 0.179 },
+}
+// A closing dialog is removed at once, so falling only has to re-arm the spring.
+const POP_420: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.3066, bounce: 0.219 },
+    exit: ui.motion.Spring { duration: 0.01, bounce: 0.0 },
+}
+const POP_460: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.2929, bounce: 0.254 },
+    exit: ui.motion.Spring { duration: 0.01, bounce: 0.0 },
+}
+
+/// How far the screen is between the list (0), the preview (1) and the pull request (2).
+pub fn App.stage(a: App, mut v: ui.View<Msg>) -> (f32, f32) {
+    let target: f32 = if a.detail_open { 2.0 } else if a.preview_on { 1.0 } else { 0.0 }
+    if a.still { return (target, target) }
+    let at = v.spring("stage", target, STAGE_SPRING)
+    (std.f32.min(std.f32.max(at, 0.0), 2.0), target)
+}
+
+fn pop(a: App, mut v: ui.View<Msg>, name: str, on: bool, token: ui.motion.Token) -> f32 {
+    let p = v.spring(name, if on { 1.0 } else { 0.0 }, token)
+    if !on { return 0.0 }
+    if a.still { 1.0 } else { std.f32.min(std.f32.max(p, 0.0), 1.0) }
+}
+
+/// The open dialog's opacity and how far below its resting place it is. Every dialog's spring
+/// is asked for on every draw, or a new one would start at rest.
+pub fn App.modal_pop(a: App, mut v: ui.View<Msg>) -> (f32, f32) {
+    let m = a.modal
+    let palette = pop(a, mut v, "pop-palette", m == .Palette, POP_420)
+    let themes = pop(a, mut v, "pop-themes", m == .Themes, POP_420)
+    let fonts = pop(a, mut v, "pop-fonts", m == .Fonts, POP_420)
+    let help = pop(a, mut v, "pop-help", m == .Help, POP_460)
+    let merge = pop(a, mut v, "pop-merge", m == .Merge, POP_460)
+    let confirm = pop(a, mut v, "pop-confirm", m == .Confirm, POP_460)
+    let comment = pop(a, mut v, "pop-comment", m == .Comment, POP_460)
+    let picker = pop(a, mut v, "pop-picker", m == .Picker, POP_460)
+    let feedback = pop(a, mut v, "pop-feedback", m == .Feedback, POP_460)
+    let extension = pop(a, mut v, "pop-extension", m == .Extension, POP_460)
+    let (p, from): (f32, f32) = match m {
+        .Palette => (palette, -10.0),
+        .Themes => (themes, -10.0),
+        .Fonts => (fonts, -10.0),
+        .Help => (help, 10.0),
+        .Merge => (merge, 10.0),
+        .Confirm => (confirm, 10.0),
+        .Comment => (comment, 10.0),
+        .Picker => (picker, 10.0),
+        .Feedback => (feedback, -10.0),
+        .Extension => (extension, -10.0),
+        _ => (1.0, 0.0),
+    }
+    (p, (1.0 - p) * from)
+}

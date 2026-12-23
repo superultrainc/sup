@@ -127,6 +127,7 @@ fn App.step(mut a: App, down: bool) {
 
 pub fn App.toggle_preview(mut a: App) {
     a.preview_on = !a.preview_on
+    a.from_detail = false
     a.preview_for = 0
     a.preview_grab = .None
 }

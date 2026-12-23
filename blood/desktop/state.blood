@@ -103,6 +103,10 @@ pub struct App {
     pub win_w: f32 = 1360.0,
     pub win_h: f32 = 860.0,
     pub preview_on: bool = false,
+    /// Screenshot modes: every spring sits at its target.
+    pub still: bool = false,
+    /// The pane sliding away holds the pull request, not the preview.
+    pub from_detail: bool = false,
     /// Width the preview was dragged to; `None` follows the window.
     pub preview_w: Option<f32> = .None,
     /// Pointer x plus preview width while the divider is held.

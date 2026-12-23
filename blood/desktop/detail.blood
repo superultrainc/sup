@@ -139,6 +139,7 @@ pub fn App.load_diff(mut a: App) needs { std.tasks.Tasks } {
 
 pub fn App.close_detail(mut a: App) {
     a.close_tab_search()
+    a.from_detail = true
     a.detail_open = false
 }
 

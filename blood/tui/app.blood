@@ -54,6 +54,21 @@ pub struct App {
     /// Unsent comments, by action and PR.
     pub draft_keys: Vec<str> = []
     pub draft_texts: Vec<str> = []
+    /// Which of the sign-in, feedback and update dialogs is up (`DIALOG_*`).
+    pub dialog: u64 = 0
+    pub sign: SignIn = SignIn {}
+    pub feedback: Feedback = Feedback {}
+    pub upd: UpdateUi = UpdateUi {}
+    pub starred: bool = false
+    /// Whether the palette offers signing out, checked when it opens.
+    pub can_sign_out: bool = false
+    /// Asked for on the command line, opened after signing in.
+    pub open_later: Option<str> = .None
+    /// Done once the terminal is back.
+    pub checkout: Option<sup.model.PR> = .None
+    pub restart: str = ""
+    pub refetch: Vec<sup.model.PR> = []
+    pub refetch_at: u64 = 0
 }
 
 pub fn App.current_pr(app: App) -> Option<u64> {
@@ -234,11 +249,17 @@ pub fn App.current(app: App) -> Option<u64> {
     if app.cursor < app.order.len() { .Some(app.order[app.cursor]) } else { .None }
 }
 
-pub fn App.handle_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+pub fn App.handle_key(mut app: App, k: Key) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
     if k.name == "ctrl+c" {
         app.quitting = true
     } else if app.palette.open {
         app.palette_key(k)
+    } else if app.dialog == DIALOG_FEEDBACK {
+        app.feedback_key(k)
+    } else if app.dialog == DIALOG_UPDATE {
+        app.update_key(k)
+    } else if app.dialog == DIALOG_SIGN_IN {
+        app.sign_in_key(k)
     } else if app.merge.open {
         app.merge_key(k)
     } else if app.comment.open {
@@ -379,6 +400,8 @@ priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys
         app.filter_mode = true
         app.filter.filter_text.clear()
         app.apply_filter()
+    } else if name == "R" && app.signed_out {
+        app.open_sign_in()
     } else if name == "R" {
         app.err = .None
         if app.live.on && app.prs.is_empty() { app.loading = true }

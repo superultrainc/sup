@@ -229,7 +229,7 @@ priv fn query_caps(mut h: terminal.Host) -> Caps needs { std.sys.Env, terminal.H
     caps
 }
 
-priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
     match ev {
         .Key { code, mods, kind, .. } => {
             if key_from(code, mods, kind) is .Some(k) { app.handle_key(k) }
@@ -255,13 +255,28 @@ priv fn dispatch(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Ch
     if app.live.out.is_empty() { return }
     let out: Vec<Job> = std.mem.replace(mut app.live.out, [])
     for j in out {
-        let write: bool = if j is .Run { .. } { true } else { false }
+        let write: bool = if j is .Run { .. } | .Star | .SendFeedback { .. } { true } else { false }
         let _ = if write { writes.try_send(j.clone()) } else { reads.try_send(j.clone()) }
     }
 }
 
+/// Settles a cancel against the installing worker, and shows how far it got.
+priv fn install_step(mut app: App, control: InstallState) {
+    if app.upd.cancel {
+        app.upd.cancel = false
+        if leave_download(control, INSTALL_CANCELLED) {
+            app.dialog = DIALOG_NONE
+            app.status = "Update cancelled"
+        }
+    }
+    for j in app.live.out {
+        if j is .Install { .. } { state_set(control, INSTALL_DOWNLOADING) }
+    }
+    if app.upd.state == UPD_INSTALLING { app.upd.held = state_get(control) }
+}
+
 /// Opens the terminal and runs `app` until it quits.
-pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, sup.github.Http, std.tasks.Tasks, std.sys.Stdio, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+pub fn run(mut app: App) -> () needs { std.sys.ProcSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, sup.github.Http, std.tasks.Tasks, std.sys.Stdio, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     let h = terminal.Host.open_options(terminal.HostOptions { mouse: false, kitty: false, probes: false })
     if !h.is_tty() {
         let _ = terminal.Host.close(move h)
@@ -288,6 +303,7 @@ pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Env, std.sys.Fs, s
     let reads: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let writes: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let done: std.sync.Channel<Done> = std.sync.Channel.new(0)
+    let control: InstallState = install_state()
     app.now_ns = now_ns()
     app.open_pending()
     if app.live.on { app.start_live() }
@@ -296,23 +312,30 @@ pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Env, std.sys.Fs, s
     canvas.encode(mut out, profile)
     let alive: bool = h.write(out.view_of())
     if !app.live.on {
-        ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, done, profile, mut alive)
+        ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, done, control, profile, mut alive)
         let _ = h.close()
         terminal.WakeChannel.close(move wake)
         release(move reads, move writes, move done)
+        control.drop_state()
         return
     }
     scope {
-        let w0 = fork { work(reads, done, waker) }
-        let w1 = fork { work(reads, done, waker) }
-        let w2 = fork { work(reads, done, waker) }
-        let w3 = fork { work(reads, done, waker) }
-        let writer = fork { work(writes, done, waker) }
-        ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, done, profile, mut alive)
+        let c0: InstallState = control.share()
+        let c1: InstallState = control.share()
+        let c2: InstallState = control.share()
+        let c3: InstallState = control.share()
+        let c4: InstallState = control.share()
+        let w0 = fork { work(reads, done, waker, c0) }
+        let w1 = fork { work(reads, done, waker, c1) }
+        let w2 = fork { work(reads, done, waker, c2) }
+        let w3 = fork { work(reads, done, waker, c3) }
+        let writer = fork { work(writes, done, waker, c4) }
+        ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, done, control, profile, mut alive)
         let _ = h.close()
+        finish_install(app, control)
         finish(mut app, reads, writes, done)
         // Reads still in flight aren't worth waiting for.
-        std.os.exit(0)
+        std.os.exit(after_ui(app))
         std.sync.Channel.close(reads)
         std.sync.Channel.close(writes)
         let _ = std.tasks.Task.join(move w0)
@@ -320,9 +343,15 @@ pub fn run(mut app: App) -> () needs { std.sys.Clock, std.sys.Env, std.sys.Fs, s
         let _ = std.tasks.Task.join(move w2)
         let _ = std.tasks.Task.join(move w3)
         let _ = std.tasks.Task.join(move writer)
+        c0.drop_state()
+        c1.drop_state()
+        c2.drop_state()
+        c3.drop_state()
+        c4.drop_state()
     }
     terminal.WakeChannel.close(move wake)
     release(move reads, move writes, move done)
+    control.drop_state()
 }
 
 priv fn release(move reads: std.sync.Channel<Job>, move writes: std.sync.Channel<Job>, move done: std.sync.Channel<Done>) {
@@ -331,8 +360,10 @@ priv fn release(move reads: std.sync.Channel<Job>, move writes: std.sync.Channel
     std.sync.Channel.release(move done)
 }
 
-priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut buf: Vec<u8>, mut input: terminal.InputStream, wake: terminal.WakeChannel, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, done: std.sync.Channel<Done>, profile: Profile, mut alive: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut buf: Vec<u8>, mut input: terminal.InputStream, wake: terminal.WakeChannel, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, done: std.sync.Channel<Done>, control: InstallState, profile: Profile, mut alive: bool) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     while alive && !app.quitting {
+        // Before the dispatch, so a new install starts from a clean state.
+        install_step(mut app, control)
         dispatch(mut app, reads, writes)
         app.now_ns = now_ns()
         app.tick_live()
@@ -394,6 +425,32 @@ priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out:
         }
         terminal.compact_input(mut input, mut rx)
     }
+}
+
+/// Lets a file replacement that has begun finish before sup exits.
+priv fn finish_install(app: App, control: InstallState) needs { std.tasks.Tasks } {
+    if app.upd.state != UPD_INSTALLING { return }
+    let _ = leave_download(control, INSTALL_CANCELLED)
+    let give_up: u64 = now_ns() + 5_000_000_000
+    while state_get(control) == INSTALL_REPLACING && now_ns() < give_up {
+        std.tasks.sleep(std.time.Duration { ns: 5_000_000 }) catch { std.tasks.Cancelled { .. } => {} }
+    }
+}
+
+/// Restarts, checks out, or clears a stale folder for the shell wrapper. The exit code.
+priv fn after_ui(app: App) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Stdio, std.os.Libc } {
+    if !app.restart.is_empty() {
+        say(restart(app.restart))
+        return 1
+    }
+    if app.checkout is .Some(pr) {
+        let failed: str = checkout(pr)
+        if failed.is_empty() { return 0 }
+        say(failed)
+        return 1
+    }
+    let _ = sup.cache.remove_file(selection_path())
+    0
 }
 
 /// Waits for reviews, merges and the like sent just before quitting, and says so if one

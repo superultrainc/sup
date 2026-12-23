@@ -14,6 +14,7 @@ const CMD_UPDATE: u64 = 6
 const CMD_FEEDBACK: u64 = 7
 const CMD_STAR: u64 = 8
 const CMD_SIGN_IN: u64 = 9
+const CMD_SIGN_OUT: u64 = 10
 
 /// "key description" rows under section titles, tab separated: the help screen and the
 /// palette both read them.
@@ -186,10 +187,16 @@ priv fn App.commands(app: App) -> Commands {
         }
     }
     // Ahead of sorting, so typing "update" doesn't land on "Sort by updated".
-    if matches(q, "Check for updates…", "Sup") { out.add("", "Check for updates…", "Sup", CMD_UPDATE, 0) }
+    let update: str = if app.upd.tag.is_empty() { "Check for updates…" } else { "Check for updates… (${app.upd.tag} available)" }
+    if matches(q, update, "Sup") { out.add("", update, "Sup", CMD_UPDATE, 0) }
     if matches(q, "Send feedback…", "Sup") { out.add("", "Send feedback…", "Sup", CMD_FEEDBACK, 0) }
-    if matches(q, "Star superultrainc/sup on GitHub ★", "Sup") { out.add("", "Star superultrainc/sup on GitHub ★", "Sup", CMD_STAR, 0) }
-    if app.signed_out && matches(q, "Sign in to GitHub…", "Account") { out.add("", "Sign in to GitHub…", "Account", CMD_SIGN_IN, 0) }
+    let star: str = if app.starred { "Starred superultrainc/sup ★" } else { "Star superultrainc/sup on GitHub ★" }
+    if matches(q, star, "Sup") { out.add("", star, "Sup", CMD_STAR, 0) }
+    if app.signed_out {
+        if matches(q, "Sign in to GitHub…", "Account") { out.add("", "Sign in to GitHub…", "Account", CMD_SIGN_IN, 0) }
+    } else if app.can_sign_out && matches(q, "Sign out of GitHub", "Account") {
+        out.add("", "Sign out of GitHub", "Account", CMD_SIGN_OUT, 0)
+    }
     if detail { return out }
     for i in 0..sup.sort.COLUMNS.len() {
         let col: sup.sort.SortColumn = sup.sort.COLUMNS[i]
@@ -213,7 +220,8 @@ priv fn App.commands(app: App) -> Commands {
     repos
 }
 
-pub fn App.open_palette(mut app: App) {
+pub fn App.open_palette(mut app: App) needs { std.sys.Env, std.sys.Fs } {
+    app.can_sign_out = !app.demo && !app.signed_out && sup.github.has_oauth_token()
     app.help = false
     app.palette = Palette { open: true }
 }
@@ -223,7 +231,7 @@ pub fn App.typing(app: App) -> bool {
     app.filter_mode || app.confirm.what != CONFIRM_NONE || app.merge.open || app.comment.open || app.picker.open || (app.detail.open && app.detail.search.on && app.detail.search.typing)
 }
 
-priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
     let kind: u64 = c.kind[i]
     if kind == CMD_KEY {
         if key_for(c.key[i]) is .Some(k) { app.handle_key(k) }
@@ -239,12 +247,25 @@ priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { std.sys.Clock
             app.status.clear()
             app.confirm = Confirm { what: CONFIRM_WORKFLOWS, pr }
         }
-    } else {
-        app.status = "Not available in this build yet"
+    } else if kind == CMD_CHECKOUT {
+        if app.action_pr() is .Some(pr) {
+            app.checkout = .Some(pr.clone())
+            app.quitting = true
+        }
+    } else if kind == CMD_UPDATE {
+        app.open_update()
+    } else if kind == CMD_FEEDBACK {
+        app.open_feedback()
+    } else if kind == CMD_STAR {
+        app.star()
+    } else if kind == CMD_SIGN_IN {
+        app.open_sign_in()
+    } else if kind == CMD_SIGN_OUT {
+        app.sign_out()
     }
 }
 
-pub fn App.palette_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+pub fn App.palette_key(mut app: App, k: Key) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
     let commands: Commands = app.commands()
     let count: u64 = commands.len()
     let last: u64 = if count == 0 { 0 } else { count - 1 }
@@ -533,6 +554,12 @@ priv fn App.help_box(app: App) -> Doc {
 pub fn App.draw_overlays(app: App, mut c: Canvas) {
     if app.palette.open {
         overlay(mut c, app.palette_box(), app.width, app.palette_top(), app.height)
+    } else if app.dialog == DIALOG_FEEDBACK {
+        app.center(mut c, app.feedback_view())
+    } else if app.dialog == DIALOG_UPDATE {
+        app.center(mut c, app.update_view())
+    } else if app.dialog == DIALOG_SIGN_IN {
+        app.center(mut c, app.sign_in_view())
     } else if app.merge.open {
         if app.demo_find(app.merge.pr) is .Some(j) {
             app.center(mut c, merge_box_view(app.merge, app.entries[j].detail, app.width, app.th))

@@ -1,0 +1,84 @@
+/// What runs once the terminal is back: checking out a PR, or restarting after an update.
+namespace sup.tui
+
+/// Where shell wrappers from before SUP_SELECTION_FILE look for the folder to cd into.
+const LEGACY_SELECTION: str = "/tmp/sup-selection"
+
+/// The file the shell wrapper reads to cd after a checkout.
+pub fn selection_path() -> str needs { std.sys.Env } {
+    let v: str = std.sys.Env.var("SUP_SELECTION_FILE") ?? ""
+    if v.is_empty() { LEGACY_SELECTION.clone() } else { v }
+}
+
+/// Won't follow a symlink or use someone else's file, so one planted in /tmp can't
+/// redirect the write or the shell's cd.
+priv fn write_selection(path: str, dir: str) -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, 0o600)?
+        defer std.sys.Fs.close_quiet(move fd)
+        // Ours means the owner of the home directory.
+        let home = std.os.lstat(std.sys.Env.var("HOME") ?? "/")?
+        let st = std.os.lstat(path)?
+        if !(std.sys.Fs.stat_fd(fd)?.kind is .File) || std.sys.stat_uid(st) != std.sys.stat_uid(home) { return "not our file" }
+        std.sys.Fs.truncate(fd, 0)?
+        std.sys.Fs.write_all(fd, dir)?
+        ""
+    } catch {
+        std.sys.IoError { kind, .. } => "$kind",
+        std.os.Errno { code } => "errno $code",
+    }
+}
+
+/// Checks out a PR in its local clone, with git's output on the terminal. Returns the
+/// error to show, or "".
+pub fn checkout(pr: sup.model.PR) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+    let slug: str = pr.slug()
+    let n: i64 = pr.number
+    let .Some(repo) = sup.github.find_repo_path(pr.repository.owner.login, pr.repository.name) else {
+        return "No clone of $slug found in common locations.\nClone it: gh repo clone $slug\nOr set SUP_DEV_DIR to your repos directory."
+    }
+    let target: str = repo.clone()
+    let branch: str = pr.head_ref_name.clone()
+    if sup.github.find_worktree_path(repo, pr.head_ref_name) is .Some(tree) {
+        out("Branch '$branch' already checked out at $tree\n")
+        target = tree.clone()
+    } else {
+        out("Checking out PR #$n in $repo...\n")
+        // No --force: it would reset a local branch and drop unpushed commits.
+        let cmd: std.sys.Command = std.sys.command("gh")
+        for a in ["pr", "checkout"] { cmd.args.push(a.clone()) }
+        cmd.args.push("$n")
+        cmd.args.push("--repo")
+        cmd.args.push(slug.clone())
+        cmd.cwd = repo.clone()
+        cmd.stdout = .Inherit
+        cmd.stderr = .Inherit
+        try {
+            let status = std.sys.Process.run_status(cmd)?
+            let ok: bool = match status.status {
+                .Code { code } => code == 0,
+                _ => false,
+            }
+            if !ok { return "Error: gh pr checkout failed: ${status.status}" }
+        } catch {
+            std.sys.IoError { kind, .. } => return "Error: gh pr checkout failed: $kind",
+        }
+    }
+    let failed: str = write_selection(selection_path(), target)
+    if !failed.is_empty() {
+        std.sys.Stdio.eprintln("Checked out at $target (couldn't tell the shell to cd there: $failed)")
+    }
+    ""
+}
+
+/// Becomes the program at `exe`, with the same arguments. Returns only on failure.
+pub fn restart(exe: str) -> str needs { std.sys.Env, std.sys.ProcSys } {
+    let argv: Vec<str> = [exe.clone()]
+    for a in std.os.args() { argv.push(a.clone()) }
+    try {
+        std.sys.exec_replace(exe, argv, std.sys.Env.snapshot())?
+        "Error: couldn't restart"
+    } catch {
+        std.os.Errno { code } => "Error: couldn't restart: errno $code",
+    }
+}

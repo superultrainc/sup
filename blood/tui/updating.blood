@@ -1,0 +1,230 @@
+/// The update dialog: check, install, restart.
+namespace sup.tui
+
+const NOTE_ROWS: u64 = 8
+
+pub const UPD_IDLE: u64 = 0
+pub const UPD_CHECKING: u64 = 1
+pub const UPD_LATEST: u64 = 2
+pub const UPD_AVAILABLE: u64 = 3
+pub const UPD_INSTALLING: u64 = 4
+pub const UPD_INSTALLED: u64 = 5
+pub const UPD_FAILED: u64 = 6
+
+/// Kept while the dialog is closed, so an install carries on behind it.
+pub struct UpdateUi {
+    pub state: u64 = 0
+    pub release: Release = Release {}
+    /// Why it can't be installed from here, or "".
+    pub problem: str = ""
+    pub done: u64 = 0
+    pub total: u64 = 0
+    pub exe: str = ""
+    pub err: str = ""
+    /// The install's `INSTALL_*` step, copied here by the UI loop.
+    pub held: u64 = 0
+    /// Cancel was pressed; the UI loop decides whether it was in time.
+    pub cancel: bool = false
+    /// The newer tag the palette names, or "".
+    pub tag: str = ""
+}
+
+/// Shows an install that's under way or done, else checks again.
+pub fn App.open_update(mut app: App) {
+    app.status.clear()
+    app.dialog = DIALOG_UPDATE
+    if app.upd.state == UPD_INSTALLING || app.upd.state == UPD_INSTALLED || app.upd.state == UPD_CHECKING { return }
+    if app.demo {
+        app.upd.state = UPD_AVAILABLE
+        app.upd.release = Release.demo()
+        app.upd.problem = ""
+        return
+    }
+    app.upd.state = UPD_CHECKING
+    app.send(.CheckUpdate)
+}
+
+/// The footer's hint and the palette's label.
+pub fn App.set_update_hint(mut app: App, tag: str) {
+    app.update_hint = if tag.is_empty() { "" } else { "sup $tag available · sup update" }
+    app.upd.tag = tag.clone()
+}
+
+pub fn App.update_checked(mut app: App, move found: Option<Release>, problem: str, err: str) {
+    if app.upd.state != UPD_CHECKING { return }
+    if !err.is_empty() {
+        app.upd.state = UPD_FAILED
+        app.upd.err = err.clone()
+    } else if found is .Some(release) {
+        app.set_update_hint(release.tag)
+        app.upd.release = release.clone()
+        app.upd.problem = problem.clone()
+        app.upd.state = UPD_AVAILABLE
+    } else {
+        app.set_update_hint("")
+        app.upd.state = UPD_LATEST
+    }
+}
+
+pub fn App.update_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let name: view str = k.name
+    if name == "esc" || name == "q" {
+        app.dialog = DIALOG_NONE
+        return
+    }
+    let s: u64 = app.upd.state
+    if s == UPD_LATEST && name == "enter" {
+        app.dialog = DIALOG_NONE
+    } else if s == UPD_FAILED && name == "enter" {
+        app.open_update()
+    } else if s == UPD_AVAILABLE && name == "enter" && app.upd.problem.is_empty() {
+        if app.demo {
+            app.dialog = DIALOG_NONE
+            app.status = "✓ Demo mode · update simulated"
+            return
+        }
+        app.upd.state = UPD_INSTALLING
+        app.upd.done = 0
+        app.upd.total = 0
+        app.upd.held = INSTALL_DOWNLOADING
+        app.send(Job.Install { release: app.upd.release.clone() })
+    } else if s == UPD_AVAILABLE && name == "o" {
+        app.status = open_url(app.upd.release.url())
+    } else if s == UPD_AVAILABLE && name == "s" {
+        let tag: str = app.upd.release.tag.clone()
+        app.status = "✓ Skipping $tag"
+        app.dialog = DIALOG_NONE
+        app.set_update_hint("")
+        if !app.demo { skip_release(tag) }
+    } else if s == UPD_INSTALLING && name == "c" {
+        app.upd.cancel = true
+    } else if s == UPD_INSTALLED && name == "enter" {
+        app.restart = app.upd.exe.clone()
+        app.quitting = true
+    }
+}
+
+pub fn App.update_installed(mut app: App, tag: str, exe: str, err: str) {
+    let shown: bool = app.dialog == DIALOG_UPDATE
+    if err.is_empty() {
+        app.set_update_hint("")
+        if !shown { app.status = "✓ Updated to $tag · restart sup to use it" }
+        app.upd.state = UPD_INSTALLED
+        app.upd.release.tag = tag.clone()
+        app.upd.exe = exe.clone()
+    } else if app.upd.held == INSTALL_CANCELLED {
+        app.upd.state = UPD_IDLE
+        // Opened again meanwhile: start over with a check.
+        if shown { app.open_update() }
+    } else {
+        if !shown { app.status = "Error updating sup: $err" }
+        app.upd.state = UPD_FAILED
+        app.upd.err = err.clone()
+    }
+}
+
+pub fn App.update_view(app: App) -> Doc {
+    let th: Theme = app.th
+    let color: u32 = th.branch_fg
+    let w: u64 = box_width(app.width, 8, 64)
+    let text: Style = fg(th.text)
+    let muted: Style = fg(th.muted)
+    let tag: str = app.upd.release.tag.clone()
+    let s: u64 = app.upd.state
+    let body = Doc {}
+    if s == UPD_IDLE || s == UPD_CHECKING {
+        titled(mut body, "Check for updates", color)
+        busy_line(mut body, "Asking GitHub…", app.spinner)
+        body.line()
+        body.line()
+        cancel_button(mut body, "Close", th)
+    } else if s == UPD_LATEST {
+        titled(mut body, "sup is up to date", color)
+        body.line()
+        body.put("Version $VERSION is the latest release.", text)
+        body.line()
+        body.line()
+        cancel_button(mut body, "Close", th)
+    } else if s == UPD_AVAILABLE {
+        titled(mut body, "sup $tag is available", color)
+        body.line()
+        body.put("You're on $VERSION.", muted)
+        let notes = Doc {}
+        markdown(mut notes, app.upd.release.notes, w, th)
+        let kept: Vec<u64> = []
+        for i in 0..notes.len() {
+            if !blank_line(notes, i) { kept.push(i) }
+        }
+        if !kept.is_empty() { body.line() }
+        let room: u64 = if app.height > 18 { app.height - 18 } else { 1 }
+        let rows: u64 = if room > NOTE_ROWS { NOTE_ROWS } else { room }
+        for j in 0..kept.len() {
+            if j >= rows { break }
+            body.line()
+            body.join(notes, kept[j])
+        }
+        if kept.len() > rows {
+            body.line()
+            body.put("… o for the full notes", muted)
+        }
+        if app.upd.problem.is_empty() {
+            body.line()
+            body.line()
+            button_row(mut body, "enter", color, "Install", "Later", "s skip this version", w, th)
+        } else {
+            body.line()
+            for line in app.upd.problem.split("\n") {
+                for piece in wrap_words(line, w) {
+                    body.line()
+                    body.put(piece, fg(idx(214)))
+                }
+            }
+            body.line()
+            body.line()
+            button_row(mut body, "o", color, "Open release", "Later", "s skip this version", w, th)
+        }
+    } else if s == UPD_INSTALLING {
+        titled(mut body, "Updating to $tag", color)
+        let held: u64 = app.upd.held
+        if held == INSTALL_CANCELLED {
+            busy_line(mut body, "Cancelling…", app.spinner)
+            body.line()
+            body.line()
+            cancel_button(mut body, "Hide", th)
+        } else if held != INSTALL_DOWNLOADING {
+            busy_line(mut body, "Installing…", app.spinner)
+            body.line()
+            body.line()
+            cancel_button(mut body, "Hide", th)
+        } else {
+            let done: u64 = app.upd.done
+            let total: u64 = app.upd.total
+            let filled: u64 = if total == 0 { 0 } else if done >= total { w } else { done * w / total }
+            body.line()
+            body.repeat("━", filled, fg(color))
+            body.repeat("━", w - filled, fg(th.border))
+            let size: str = if total == 0 { sup.github.format_byte_size(done) } else { "${sup.github.format_byte_size(done)} of ${sup.github.format_byte_size(total)}" }
+            busy_line(mut body, "Downloading · $size", app.spinner)
+            body.line()
+            body.line()
+            button_row(mut body, "c", color, "Cancel update", "Hide", "", w, th)
+        }
+    } else if s == UPD_INSTALLED {
+        titled(mut body, "sup $tag is installed", color)
+        body.line()
+        body.put("Restart to start using it.", text)
+        body.line()
+        body.line()
+        button_row(mut body, "enter", color, "Restart now", "Later", "", w, th)
+    } else {
+        titled(mut body, "Couldn't update sup", color)
+        for piece in wrap_words(app.upd.err, w) {
+            body.line()
+            body.put(piece, fg(idx(196)))
+        }
+        body.line()
+        body.line()
+        button_row(mut body, "enter", color, "Try again", "Close", "", w, th)
+    }
+    dialog(body, color, w)
+}

@@ -44,12 +44,12 @@ priv fn App.detail_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { std.sy
     app.detail.sync(app.height, app.th)
 }
 
-pub fn App.handle_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.handle_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     if app.help && !app.palette.open {
         if kind != LEFT_PRESS { app.scroll_help(kind == WHEEL_DOWN, WHEEL_STEP) }
         return
     }
-    if app.palette.open || app.confirm.what != CONFIRM_NONE || app.merge.open || app.comment.open { return }
+    if app.palette.open || app.dialog != DIALOG_NONE || app.confirm.what != CONFIRM_NONE || app.merge.open || app.comment.open { return }
     if app.detail.open {
         if !app.picker.open { app.detail_mouse(kind, x, y) }
         return

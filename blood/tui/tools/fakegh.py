@@ -19,6 +19,7 @@ ap.add_argument("--fail", action="append", default=[], help="substring of 'METHO
 ap.add_argument("--port-file")
 ap.add_argument("--release", help="directory holding latest.json and assets")
 ap.add_argument("--device", default="authorized", help="device flow outcome")
+ap.add_argument("--expired", action="store_true", help="answer every graphql request with 401")
 args = ap.parse_args()
 
 demo = json.load(open(os.path.join(ROOT, "blood/core/testdata/demo.json")))
@@ -110,6 +111,8 @@ class H(BaseHTTPRequestHandler):
         if failed:
             return self.reply(500, {"message": "injected failure"})
         if path == "/graphql":
+            if args.expired:
+                return self.reply(401, {"message": "Bad credentials"})
             return self.reply(200, graphql(q))
         m = re.match(r"/repos/([^/]+)/([^/]+)/pulls/(\d+)$", path)
         if m and self.command == "GET":

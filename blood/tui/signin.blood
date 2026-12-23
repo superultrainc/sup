@@ -1,5 +1,230 @@
+/// Signing in to GitHub from the browser, for when there's no usable token.
 namespace sup.tui
 
+const CODE_EXPIRED: str = "The code expired. Press enter for a new one."
+
+pub const SIGN_PROMPT: u64 = 0
+const SIGN_REQUESTING: u64 = 1
+const SIGN_WAITING: u64 = 2
+/// Trying the `gh` login instead.
+const SIGN_CHECKING_GH: u64 = 3
+/// Signed in; finding out who and which orgs.
+const SIGN_LOADING: u64 = 4
+
+pub struct SignIn {
+    /// Replies to an earlier attempt are ignored.
+    pub id: u64 = 0
+    pub state: u64 = 0
+    /// Why the last attempt failed.
+    pub err: str = ""
+    pub device_code: str = ""
+    pub user_code: str = ""
+    pub uri: str = ""
+    pub interval: u64 = 5
+    pub until_ns: u64 = 0
+    pub poll_at: u64 = 0
+}
+
 pub fn App.open_sign_in(mut app: App) {
-    app.status = "Sign-in screen not built yet"
+    app.sign = SignIn { id: app.sign.id + 1 }
+    app.dialog = DIALOG_SIGN_IN
+}
+
+priv fn App.sign_failed(mut app: App, why: str) {
+    app.sign.state = SIGN_PROMPT
+    app.sign.err = why.clone()
+    app.sign.poll_at = 0
+}
+
+pub fn App.sign_in_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let name: view str = k.name
+    let s: u64 = app.sign.state
+    if name == "enter" && s == SIGN_PROMPT {
+        app.sign.state = SIGN_REQUESTING
+        app.send(Job.DeviceStart { id: app.sign.id })
+    } else if (name == "r" || name == "R") && s == SIGN_PROMPT {
+        app.sign.state = SIGN_CHECKING_GH
+        app.send(Job.GhLogin { id: app.sign.id })
+    } else if (name == "enter" || name == "o") && s == SIGN_WAITING {
+        app.open_sign_in_page()
+    } else if name == "c" && s == SIGN_WAITING {
+        let _ = copy_text(app.sign.user_code)
+    } else if (name == "esc" || name == "q") && s == SIGN_PROMPT {
+        app.dialog = DIALOG_NONE
+        // Nothing to go back to.
+        if app.prs.is_empty() { app.quitting = true }
+    } else if name == "esc" {
+        // Ends the attempt.
+        app.open_sign_in()
+    }
+}
+
+/// Copies the code and opens GitHub's page to paste it into.
+priv fn App.open_sign_in_page(mut app: App) needs { std.sys.Process, std.sys.Env } {
+    let _ = copy_text(app.sign.user_code)
+    let _ = open_url_in_front(app.sign.uri)
+}
+
+pub fn App.device_started(mut app: App, id: u64, code: str, user_code: str, uri: str, expires_in: u64, interval: u64, err: str) needs { std.sys.Process, std.sys.Env } {
+    if id != app.sign.id || app.dialog != DIALOG_SIGN_IN { return }
+    if !err.is_empty() {
+        app.sign_failed(err)
+        return
+    }
+    // Both are printed to the terminal.
+    app.sign.device_code = code.clone()
+    app.sign.user_code = sup.controls.strip_controls(user_code)
+    app.sign.uri = sup.controls.strip_controls(uri)
+    app.sign.interval = if interval > 5 { interval } else { 5 }
+    app.sign.until_ns = app.now_ns + expires_in * 1_000_000_000
+    app.sign.state = SIGN_WAITING
+    app.open_sign_in_page()
+    app.sign.poll_at = app.now_ns + app.sign.interval * 1_000_000_000
+}
+
+/// Asks GitHub once the interval is up.
+pub fn App.poll_sign_in(mut app: App) {
+    app.sign.poll_at = 0
+    if app.dialog != DIALOG_SIGN_IN || app.sign.state != SIGN_WAITING { return }
+    if app.now_ns >= app.sign.until_ns {
+        app.sign_failed(CODE_EXPIRED)
+        return
+    }
+    app.send(Job.DevicePoll { id: app.sign.id, code: app.sign.device_code.clone() })
+}
+
+pub fn App.device_polled(mut app: App, id: u64, poll: sup.github.DevicePoll) {
+    if id != app.sign.id || app.dialog != DIALOG_SIGN_IN || app.sign.state != SIGN_WAITING { return }
+    match poll {
+        .Pending => app.sign.poll_at = app.now_ns + app.sign.interval * 1_000_000_000,
+        .SlowDown(secs) => {
+            app.sign.interval = if secs > app.sign.interval + 5 { secs } else { app.sign.interval + 5 }
+            app.sign.poll_at = app.now_ns + app.sign.interval * 1_000_000_000
+        }
+        .Authorized(_) => app.load_sign_viewer(),
+        .Expired => app.sign_failed(CODE_EXPIRED),
+        .Denied => app.sign_failed("Sign-in was cancelled on GitHub."),
+        .Error(e) => app.sign_failed(sup.controls.strip_controls(e)),
+    }
+}
+
+priv fn App.load_sign_viewer(mut app: App) {
+    app.sign.state = SIGN_LOADING
+    app.send(Job.SignViewer { id: app.sign.id })
+}
+
+pub fn App.gh_checked(mut app: App, id: u64, err: str) {
+    if id != app.sign.id || app.dialog != DIALOG_SIGN_IN { return }
+    if err.is_empty() { app.load_sign_viewer() } else { app.sign_failed(err) }
+}
+
+pub fn App.sign_viewer(mut app: App, id: u64, login: str, orgs: Vec<str>, err: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if id != app.sign.id || app.dialog != DIALOG_SIGN_IN { return }
+    if !err.is_empty() {
+        app.sign_failed(err)
+        return
+    }
+    app.dialog = DIALOG_NONE
+    app.signed_out = false
+    app.err = .None
+    app.current_user = login.clone()
+    if !(app.mine || !app.live.env_orgs.is_empty()) { app.live.orgs = orgs.clone() }
+    app.loading = app.prs.is_empty()
+    app.start_refresh()
+    app.send(.CheckStar)
+    if app.open_later is .Some(key) {
+        app.open_on_start = .Some(key.clone())
+        app.open_later = .None
+        app.open_pending()
+    }
+    app.status = "✓ Signed in to GitHub"
+}
+
+/// Drops everything loaded with the login that's gone.
+pub fn App.clear_session(mut app: App) {
+    // Replies still on their way belong to it too.
+    app.live.gen += 1
+    app.set_prs([])
+    app.detail.open = false
+    app.preview_on = false
+    app.preview.open = false
+    app.picker.open = false
+    app.merge.open = false
+    app.comment.open = false
+    app.confirm = Confirm {}
+    app.current_user.clear()
+    app.entries = []
+    app.entry_at = Map.new()
+    app.live.warm.clear()
+    app.live.refresh_at = 0
+    app.live.hover_at = 0
+    app.loading = false
+    app.refreshing = false
+    app.starred = false
+}
+
+/// No token at all when sup started: nothing is shown until there's one.
+pub fn App.start_signed_out(mut app: App) {
+    let later: Option<str> = std.mem.replace(mut app.open_on_start, .None)
+    if later is .Some(key) { app.open_later = .Some(key.clone()) }
+    if app.detail.open { app.open_later = .Some(app.detail.pr.key()) }
+    app.clear_session()
+    app.signed_out = true
+    app.status.clear()
+    app.err = .Some("not signed in to GitHub")
+    app.open_sign_in()
+}
+
+/// Forgets the browser login and everything it loaded.
+pub fn App.sign_out(mut app: App) needs { sup.github.Http, std.sys.Env, std.sys.Fs } {
+    sup.github.sign_out_oauth()
+    // The next login may be someone else's; these would show before it refreshes.
+    let _ = sup.cache.remove_file(sup.cache.prs_cache_path())
+    let _ = sup.cache.remove_file(sup.cache.meta_cache_path())
+    app.signed_out = true
+    app.clear_session()
+    app.err = .Some("not signed in to GitHub")
+    app.status = "✓ Signed out of GitHub"
+    app.open_sign_in()
+}
+
+pub fn App.sign_in_view(app: App) -> Doc {
+    let th: Theme = app.th
+    let color: u32 = th.branch_fg
+    let w: u64 = box_width(app.width, 8, 60)
+    let text: Style = fg(th.text)
+    let body = Doc {}
+    titled(mut body, "Sign in to GitHub", color)
+    let s: u64 = app.sign.state
+    if s == SIGN_PROMPT {
+        wrapped(mut body, "Connect your GitHub account in your browser to view, review and merge pull requests.", w, text)
+        if !app.sign.err.is_empty() {
+            body.line()
+            wrapped(mut body, app.sign.err, w, fg(idx(196)))
+        }
+        body.line()
+        wrapped(mut body, "Already signed in with gh? Press r to use that.", w, fg(th.muted))
+        body.line()
+        body.line()
+        button_row(mut body, "enter", color, "Sign in", if app.prs.is_empty() { "Quit" } else { "Close" }, "", w, th)
+    } else if s == SIGN_WAITING {
+        wrapped(mut body, "Enter this code on GitHub (it's on your clipboard):", w, text)
+        body.line()
+        body.line()
+        body.chip(app.sign.user_code, th.branch_fg, th.branch_bg)
+        body.line()
+        body.line()
+        body.put(app.sign.uri, path_style())
+        body.line()
+        busy_line(mut body, "Waiting for GitHub…", app.spinner)
+        body.line()
+        body.line()
+        button_row(mut body, "enter", color, "Open the page again", "Cancel", "c copy code", w, th)
+    } else {
+        busy_line(mut body, if s == SIGN_REQUESTING { "Asking GitHub for a code…" } else if s == SIGN_CHECKING_GH { "Checking the GitHub CLI…" } else { "Signed in. Loading your account…" }, app.spinner)
+        body.line()
+        body.line()
+        cancel_button(mut body, "Cancel", th)
+    }
+    dialog(body, color, w)
 }

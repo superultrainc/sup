@@ -4,15 +4,24 @@ namespace sup.tui
 /// Opens a web page; anything that isn't an http link never reaches the opener, since PR text
 /// can name any URL. Returns the error to show, or "".
 pub fn open_url(url: str) -> str needs { std.sys.Process } {
+    open_with(url, false)
+}
+
+/// For a page the user has to act on now, so the browser comes forward.
+pub fn open_url_in_front(url: str) -> str needs { std.sys.Process } {
+    open_with(url, true)
+}
+
+priv fn open_with(url: str, in_front: bool) -> str needs { std.sys.Process } {
     if !url.starts_with("https://") && !url.starts_with("http://") { return "Error: not a web link" }
-    let cmd: std.sys.Command = std.sys.command("/usr/bin/open")
-    cmd.args.push("-g")
+    let cmd: std.sys.Command = std.sys.command(if std.os.linux() { "xdg-open" } else { "open" })
+    if !in_front && !std.os.linux() { cmd.args.push("-g") }
     cmd.args.push(url.clone())
     try {
         let _ = std.sys.Process.run_status(cmd)?
         ""
     } catch {
-        std.sys.IoError { .. } => "Error: couldn't open the browser"
+        std.sys.IoError { .. } => "Error opening browser"
     }
 }
 
@@ -20,7 +29,7 @@ pub fn open_url(url: str) -> str needs { std.sys.Process } {
 pub fn copy_text(text: str) -> str needs { std.sys.Process } {
     let cmd: std.sys.Command = std.sys.command("/bin/sh")
     cmd.args.push("-c")
-    cmd.args.push("printf %s \"$$1\" | /usr/bin/pbcopy")
+    cmd.args.push("printf %s \"$$1\" | pbcopy")
     cmd.args.push("sh")
     cmd.args.push(text.clone())
     try {

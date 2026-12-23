@@ -1,0 +1,82 @@
+/// Pieces the sign-in, feedback and update dialogs share.
+namespace sup.tui
+
+pub const DIALOG_NONE: u64 = 0
+pub const DIALOG_FEEDBACK: u64 = 1
+pub const DIALOG_UPDATE: u64 = 2
+pub const DIALOG_SIGN_IN: u64 = 3
+
+pub fn box_width(screen: u64, margin: u64, max: u64) -> u64 {
+    let w: u64 = if screen > 30 + margin { screen - margin } else { 30 }
+    if w > max { max } else { w }
+}
+
+/// A title and the blank row under it.
+pub fn titled(mut body: Doc, title: str, color: u32) {
+    body.line()
+    body.put(title, bold(color))
+    body.line()
+}
+
+pub fn busy_line(mut body: Doc, what: str, spin: u64) {
+    let frame: str = spinner_frame(spin)
+    body.line()
+    body.put("$frame $what", fg(idx(214)))
+}
+
+pub fn cancel_button(mut body: Doc, label: str, th: Theme) {
+    body.chip("esc", th.text, th.chip_bg)
+    body.spaces(1)
+    body.put(label, fg(th.muted))
+}
+
+/// `s` cut into pieces of at most `w` cells.
+pub fn cut_cells(s: str, w: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest: str = s.clone()
+    while width(rest) > w {
+        let end: u64 = prefix_end(rest, w)
+        if end == 0 { break }
+        out.push(rest[0..end].clone())
+        rest = rest[end..rest.len()].clone()
+    }
+    out.push(move rest)
+    out
+}
+
+/// Plain text broken at spaces; a word longer than a line is cut.
+pub fn wrap_words(s: str, w: u64) -> Vec<str> {
+    let out: Vec<str> = [""]
+    for part in s.replace("\n", " ").replace("\t", " ").split(" ") {
+        if part.is_empty() { continue }
+        let word: str = part.clone()
+        let at: u64 = out.len() - 1
+        let used: u64 = width(out[at])
+        if used > 0 && used + 1 + width(word) > w {
+            out.push("")
+        } else if used > 0 {
+            word = " $word"
+        }
+        let pieces: Vec<str> = cut_cells(word, w)
+        for i in 0..pieces.len() {
+            if i > 0 { out.push("") }
+            let last: u64 = out.len() - 1
+            out[last].push(pieces[i])
+        }
+    }
+    out
+}
+
+pub fn wrapped(mut body: Doc, s: str, w: u64, st: Style) {
+    for piece in wrap_words(s, w) {
+        body.line()
+        body.put(piece, st)
+    }
+}
+
+pub fn blank_line(d: Doc, i: u64) -> bool {
+    for r in d.first_run(i)..d.last_run(i) {
+        if !sup.text.trim(d.run_text(r)).is_empty() { return false }
+    }
+    true
+}

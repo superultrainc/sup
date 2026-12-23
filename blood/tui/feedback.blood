@@ -1,0 +1,207 @@
+/// Feedback and stars for sup's own repo.
+namespace sup.tui
+
+const FEEDBACK_KINDS: [str; 3] = ["Bug", "Feature", "Feedback"]
+const DETAIL_INPUT_ROWS: u64 = 8
+
+const FIELD_KIND: u64 = 0
+const FIELD_TITLE: u64 = 1
+const FIELD_DETAILS: u64 = 2
+
+/// Kept while the dialog is closed, so what was typed comes back.
+pub struct Feedback {
+    pub category: u64 = 2
+    pub title: Editor = Editor {}
+    pub details: Editor = Editor {}
+    pub field: u64 = 1
+    pub sending: bool = false
+    pub err: str = ""
+}
+
+pub fn App.open_feedback(mut app: App) {
+    app.status.clear()
+    app.dialog = DIALOG_FEEDBACK
+}
+
+pub fn App.feedback_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let name: view str = k.name
+    if name == "esc" {
+        app.dialog = DIALOG_NONE
+        return
+    }
+    if app.feedback.sending { return }
+    app.feedback.err.clear()
+    let at: u64 = app.feedback.field
+    if name == "ctrl+s" || name == "alt+enter" {
+        app.send_feedback()
+    } else if name == "tab" {
+        app.feedback.field = (at + 1) % 3
+    } else if name == "shift+tab" {
+        app.feedback.field = (at + 2) % 3
+    } else if at == FIELD_KIND {
+        if (name == "left" || name == "h") && app.feedback.category > 0 {
+            app.feedback.category -= 1
+        } else if (name == "right" || name == "l") && app.feedback.category < 2 {
+            app.feedback.category += 1
+        } else if name == "enter" || name == "down" {
+            app.feedback.field = FIELD_TITLE
+        }
+    } else if at == FIELD_TITLE {
+        if name == "enter" || name == "down" {
+            app.feedback.field = FIELD_DETAILS
+        } else if name == "up" {
+            app.feedback.field = FIELD_KIND
+        } else if !k.text.is_empty() {
+            let line: str = ""
+            push_line(mut line, k.text)
+            let p: u64 = app.feedback.title.pos
+            app.feedback.title.splice(p, p, line)
+        } else {
+            app.feedback.title.edit(k)
+        }
+    } else {
+        app.feedback.details.edit(k)
+    }
+}
+
+priv fn App.send_feedback(mut app: App) {
+    let title: str = sup.text.trim(app.feedback.title.text).to_owned()
+    if title.is_empty() {
+        app.feedback.err = "Please enter a short summary"
+        app.feedback.field = FIELD_TITLE
+        return
+    }
+    if app.demo {
+        app.dialog = DIALOG_NONE
+        app.feedback = Feedback {}
+        app.status = "✓ Demo mode · feedback issue simulated"
+        return
+    }
+    app.feedback.sending = true
+    app.live.writes += 1
+    app.send(Job.SendFeedback { category: FEEDBACK_KINDS[app.feedback.category].clone(), title: move title, details: app.feedback.details.text.clone() })
+}
+
+pub fn App.feedback_sent(mut app: App, text: str, number: u64, url: str, err: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if app.live.writes > 0 { app.live.writes -= 1 }
+    let open: bool = app.dialog == DIALOG_FEEDBACK
+    app.feedback.sending = false
+    if err.is_empty() {
+        app.feedback = Feedback {}
+        if open { app.dialog = DIALOG_NONE }
+        app.status = "✓ Feedback submitted (#$number in superultrainc/sup) · link copied"
+        let _ = copy_text(url)
+    } else if open && !app.quitting {
+        app.feedback.err = err.clone()
+    } else {
+        app.status = "Error: $err"
+        let path: str = "${sup.cache.cache_dir()}/last-feedback.md"
+        if app.quitting {
+            sup.github.write_secret_file(path, text)
+            app.status = "Error: $err · your text is saved in $path"
+        }
+    }
+}
+
+pub fn App.star(mut app: App) {
+    if app.starred {
+        app.status = "✓ You've already starred superultrainc/sup ★"
+        return
+    }
+    // Say so now; undone if GitHub refuses.
+    app.starred = true
+    app.status = "✓ Starred superultrainc/sup ★"
+    if !app.demo {
+        app.live.writes += 1
+        app.send(.Star)
+    }
+}
+
+pub fn App.star_saved(mut app: App, err: str) needs { std.sys.Process, std.sys.Env } {
+    if app.live.writes > 0 { app.live.writes -= 1 }
+    if err.is_empty() { return }
+    // Some tokens may not star; the browser still can.
+    app.starred = false
+    app.status = "Opened superultrainc/sup to star on GitHub"
+    let _ = open_url("https://github.com/superultrainc/sup")
+}
+
+/// An editor's visible rows: `min` to `max` of them, ending at the cursor's.
+priv fn input_rows(mut body: Doc, ed: Editor, focused: bool, hint: str, w: u64, min: u64, max: u64, th: Theme) {
+    let lines = Doc {}
+    let at: u64 = 0
+    if focused {
+        at = ed.lines(mut lines, w, th)
+    } else if !ed.text.is_empty() {
+        for part in ed.text.split("\n") {
+            for piece in cut_cells(part, w) {
+                lines.line()
+                lines.put(piece, fg(th.text))
+            }
+        }
+        at = lines.len() - 1
+    } else {
+        lines.line()
+    }
+    let top: u64 = if at + 1 > max { at + 1 - max } else { 0 }
+    let shown: u64 = 0
+    for i in top..lines.len() {
+        if shown >= max { break }
+        body.line()
+        body.join(lines, i)
+        if i == 0 && ed.text.is_empty() { body.put(hint, fg(th.muted)) }
+        shown += 1
+    }
+    while shown < min {
+        body.line()
+        shown += 1
+    }
+}
+
+priv fn field_label(mut body: Doc, name: str, on: bool, color: u32, th: Theme) {
+    body.put(name, if on { bold(color) } else { fg(th.muted) })
+}
+
+pub fn App.feedback_view(app: App) -> Doc {
+    let th: Theme = app.th
+    let color: u32 = th.branch_fg
+    let w: u64 = box_width(app.width, 8, 72)
+    let body = Doc {}
+    body.line()
+    body.put("Send feedback", bold(color))
+    body.line()
+    body.put("Opens an issue in superultrainc/sup", fg(th.muted))
+    body.line()
+    body.line()
+    field_label(mut body, "Type", app.feedback.field == FIELD_KIND, color, th)
+    body.spaces(2)
+    for i in 0u64..3 {
+        if i > 0 { body.spaces(1) }
+        let name: str = FEEDBACK_KINDS[i].clone()
+        body.put(" $name ", if i == app.feedback.category { sty(th.branch_fg, th.branch_bg, true) } else { fg(th.muted) })
+    }
+    body.line()
+    body.line()
+    field_label(mut body, "Summary", app.feedback.field == FIELD_TITLE, color, th)
+    input_rows(mut body, app.feedback.title, app.feedback.field == FIELD_TITLE, "Short summary…", w, 1, 2, th)
+    body.line()
+    body.line()
+    field_label(mut body, "Details", app.feedback.field == FIELD_DETAILS, color, th)
+    let room: u64 = if app.height > 20 { app.height - 20 } else { 0 }
+    let rows: u64 = if room < 2 { 2 } else if room > DETAIL_INPUT_ROWS { DETAIL_INPUT_ROWS } else { room }
+    input_rows(mut body, app.feedback.details, app.feedback.field == FIELD_DETAILS, "What happened, or what would make sup better?", w, if rows < 4 { rows } else { 4 }, rows, th)
+    body.line()
+    if !app.feedback.err.is_empty() {
+        body.line()
+        body.put(ellipsis(app.feedback.err, w), fg(idx(196)))
+        body.line()
+    }
+    body.line()
+    if app.feedback.sending {
+        let frame: str = spinner_frame(app.spinner)
+        body.put("$frame Sending…", fg(idx(214)))
+    } else {
+        button_row(mut body, "ctrl+s", color, "Submit", "Close", "tab next field", w, th)
+    }
+    dialog(body, color, w)
+}

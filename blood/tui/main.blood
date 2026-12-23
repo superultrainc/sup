@@ -33,6 +33,12 @@ pub fn main() -> u8 {
     provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
         let args = std.os.args()
         if args.len() == 1 {
+            if args[0] == "update" {
+                let base: str = api_base()
+                return provide { sup.github.Http.Curl } {
+                    provide { Http.Endpoint(base) } { run_update() }
+                }
+            }
             if args[0] == "--version" || args[0] == "-v" {
                 out("sup $VERSION\n")
                 return 0
@@ -75,7 +81,7 @@ pub fn main() -> u8 {
             }
         }
         let base: str = api_base()
-        provide { sup.github.Http.Curl, std.tasks.PoolTasks, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+        provide { sup.github.Http.Curl, std.tasks.PoolTasks, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.sys.ProcSys } {
         // Workers may only reach a copy of the environment.
         provide { std.sys.Env.Snapshot } {
         provide { Http.Endpoint(base) } {

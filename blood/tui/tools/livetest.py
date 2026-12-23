@@ -4,6 +4,7 @@ XDG folders. Stub `open`, `pbcopy` and `gh` come first on PATH, so nothing leave
 
     python3 -I livetest.py BINARY [case...] [-v]
 """
+import hashlib, io, re, tarfile
 import json, os, re, select, shutil, signal, struct, subprocess, sys, tempfile, time, fcntl, termios, pty
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,7 +18,7 @@ ONLY = args[1:]
 
 
 class Session:
-    def __init__(self, server=(), argv=(), size=(120, 40), env=None, cache=None, raw_env=False):
+    def __init__(self, server=(), argv=(), size=(120, 40), env=None, cache=None, binary=None):
         self.tmp = tempfile.mkdtemp(prefix="sup-live-")
         self.log = os.path.join(self.tmp, "log")
         port_file = os.path.join(self.tmp, "port")
@@ -38,7 +39,7 @@ class Session:
                 if name == "pbcopy":
                     f.write('cat >> "%s"\necho >> "%s"\n' % (self.calls, self.calls))
                 if name == "gh":
-                    f.write("exit 1\n")
+                    f.write("exit ${STUB_GH_EXIT:-1}\n")
             os.chmod(path, 0o755)
         e = {k: v for k, v in os.environ.items() if not k.startswith(("SUP_", "XDG_", "GH_", "GITHUB_"))}
         for k in ("TERM_PROGRAM", "COLORFGBG", "NO_COLOR", "TMUX", "KITTY_WINDOW_ID"):
@@ -56,7 +57,7 @@ class Session:
         w, h = size
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, w * 10, h * 20))
-        self.proc = subprocess.Popen([BIN, *argv], stdin=slave, stdout=slave, stderr=slave, env=e, start_new_session=True,
+        self.proc = subprocess.Popen([binary or BIN, *argv], stdin=slave, stdout=slave, stderr=slave, env=e, start_new_session=True,
                                      preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         self.slave = slave
         self.fd = master
@@ -256,6 +257,213 @@ def quit_keeps_writes():
         assert s.exit(15) == 0
         assert b"your text is saved in" in s.raw, s.raw[-600:]
         assert open(os.path.join(s.tmp, "cache/sup/last-review.md")).read() == "keep me"
+    finally:
+        s.close()
+
+
+CTRL_K = "\x0b"
+SIGNED_OUT = {"GH_TOKEN": "", "GITHUB_TOKEN": ""}
+
+
+def palette(s, query):
+    s.send(CTRL_K)
+    s.send(query)
+    s.send(ENTER)
+
+
+@case
+def sign_in():
+    s = Session(env=SIGNED_OUT)
+    try:
+        s.wait("Sign in to GitHub"); s.wait("Press r to use that"); s.wait("Quit")
+        assert not s.requests() or all(r["auth"] is None for r in s.requests()), s.requests()
+        # gh has no login either.
+        s.send("r"); s.wait("gh auth login")
+        os.write(s.fd, ENTER.encode()); s.wait("WDJB-MJHT"); s.wait("Waiting for GitHub")
+        assert "open https://github.com/login/device" in s.called(), s.called()
+        assert "WDJB-MJHT" in s.called(), "the code was not copied"
+        s.wait("Signed in to GitHub", 20); s.wait("#1428")
+        token = os.path.join(s.tmp, "config/sup/oauth_token")
+        assert open(token).read() == "test-token" and os.stat(token).st_mode & 0o777 == 0o600
+        palette(s, "sign out"); s.wait("not signed in to GitHub"); s.wait("Press r to use that")
+        assert not os.path.exists(token) and not os.path.exists(os.path.join(s.tmp, "cache/sup/prs.json"))
+        s.send(ESC); assert s.exit() == 0
+    finally:
+        s.close()
+    s = Session(server=("--device", "access_denied"), env=SIGNED_OUT)
+    try:
+        s.wait("Sign in to GitHub")
+        s.send(ENTER); s.wait("Sign-in was cancelled on GitHub.", 20)
+        s.send(ESC); assert s.exit() == 0
+    finally:
+        s.close()
+
+
+@case
+def feedback_and_star():
+    s = Session()
+    try:
+        s.wait("up to date")
+        palette(s, "feedback"); s.wait("Send feedback")
+        s.send(CTRL_S); s.wait("Please enter a short summary")
+        s.send("It flickers"); s.send("\t"); s.send("line one"); s.send(ENTER); s.send("line two")
+        s.send(ESC); palette(s, "feedback"); s.wait("It flickers"); s.wait("line two")
+        s.send(CTRL_S); s.wait("Feedback submitted (#42 in superultrainc/sup)")
+        post = [r for r in s.writes() if r["path"].endswith("/issues")]
+        assert len(post) == 1, s.writes()
+        body = json.loads(post[0]["body"])
+        assert body["title"] == "[Feedback] It flickers", body
+        assert body["body"].startswith("line one\nline two\n\n---") and "(terminal)" in body["body"], body
+        assert "issues/42" in s.called()
+        palette(s, "star"); s.wait("Starred superultrainc/sup")
+        s.send("q"); assert s.exit() == 0
+        assert [r for r in s.writes() if r["method"] == "PUT" and r["path"] == "/user/starred/superultrainc/sup"], s.writes()
+    finally:
+        s.close()
+    s = Session(server=("--fail", "PUT /user/starred", "--fail", "/issues"))
+    try:
+        s.wait("up to date")
+        palette(s, "star"); s.wait("to star on GitHub")
+        assert "open -g https://github.com/superultrainc/sup" in s.called(), s.called()
+        palette(s, "feedback"); s.send("x"); s.send(CTRL_S); s.wait("injected failure")
+        s.send(ESC); s.send("q"); assert s.exit() == 0
+    finally:
+        s.close()
+
+
+@case
+def lost_login():
+    s = Session(server=("--expired",))
+    try:
+        s.wait("Sign in to GitHub", 15)
+        os.write(s.fd, ESC.encode()); assert s.exit() == 0
+    finally:
+        s.close()
+
+
+def make_release(folder, payload, tamper=False):
+    os.makedirs(folder)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for name, data in (("README.md", b"readme\n"), ("sup", payload)):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755
+            t.addfile(info, io.BytesIO(data))
+    name = "sup_darwin_arm64.tar.gz"
+    open(os.path.join(folder, name), "wb").write(buf.getvalue())
+    digest = "0" * 64 if tamper else hashlib.sha256(buf.getvalue()).hexdigest()
+    open(os.path.join(folder, "checksums.txt"), "w").write("%s  %s\n" % (digest, name))
+    url = "https://github.com/superultrainc/sup/releases/download/v9.9.9/"
+    json.dump({"tag_name": "v9.9.9", "body": "- A note\u001b]0;pwn\u0007 here", "assets": [
+        {"name": n, "browser_download_url": url + n, "size": os.path.getsize(os.path.join(folder, n))} for n in (name, "checksums.txt")]},
+        open(os.path.join(folder, "latest.json"), "w"))
+
+
+def update_setup(tamper=False):
+    root = tempfile.mkdtemp(prefix="sup-update-")
+    marker = os.path.join(root, "restarted")
+    payload = ('#!/bin/sh\necho "restarted $*" > "%s"\n' % marker).encode()
+    make_release(os.path.join(root, "release"), payload, tamper)
+    exe = os.path.join(root, "bin", "sup")
+    os.makedirs(os.path.dirname(exe))
+    shutil.copy(BIN, exe)
+    return root, exe, payload, marker
+
+
+@case
+def update_command():
+    for tamper in (True, False):
+        root, exe, payload, _ = update_setup(tamper)
+        before = open(exe, "rb").read()
+        s = Session(server=("--release", os.path.join(root, "release")), argv=("update",), binary=exe)
+        try:
+            code = s.exit(30)
+            s.settle()
+            if tamper:
+                assert code == 1 and "checksum mismatch" in s.raw.decode(), (code, s.raw)
+                assert open(exe, "rb").read() == before
+            else:
+                assert code == 0 and "Updated" in s.raw.decode(), (code, s.raw)
+                assert open(exe, "rb").read() == payload and os.stat(exe).st_mode & 0o777 == 0o755
+            assert os.listdir(os.path.dirname(exe)) == ["sup"], os.listdir(os.path.dirname(exe))
+            assert all(r["auth"] is None for r in s.requests() if "/download/" in r["path"]), s.requests()
+        finally:
+            s.close()
+            shutil.rmtree(root)
+
+
+@case
+def update_dialog():
+    root, exe, payload, marker = update_setup()
+    s = Session(server=("--release", os.path.join(root, "release")), argv=("-m",), binary=exe)
+    try:
+        s.wait("sup v9.9.9 available")
+        palette(s, "updates"); s.wait("sup v9.9.9 is available"); s.wait("A note]0;pwn here")
+        assert b"\x1b]0;pwn" not in s.raw
+        s.send(ENTER); s.wait("sup v9.9.9 is installed", 30)
+        assert open(exe, "rb").read() == payload
+        os.write(s.fd, ENTER.encode())
+        assert s.exit() == 0
+        assert open(marker).read().strip() == "restarted -m"
+    finally:
+        s.close()
+        shutil.rmtree(root)
+    root, exe, payload, _ = update_setup()
+    s = Session(server=("--release", os.path.join(root, "release")), binary=exe)
+    try:
+        s.wait("sup v9.9.9 available")
+        palette(s, "updates"); s.wait("is available")
+        s.send("s"); s.wait("Skipping v9.9.9")
+        s.send("q"); assert s.exit() == 0
+        assert json.load(open(os.path.join(s.tmp, "cache/sup/update-check.json")))["skipped"] == "v9.9.9"
+    finally:
+        s.close()
+        shutil.rmtree(root)
+
+
+@case
+def checkout():
+    for gh_exit in ("0", "1"):
+        dev = tempfile.mkdtemp(prefix="sup-dev-")
+        sel = os.path.join(dev, "selection")
+        s = Session(env={"SUP_DEV_DIR": dev, "SUP_SELECTION_FILE": sel, "STUB_GH_EXIT": gh_exit})
+        try:
+            s.wait("up to date")
+            s.send("/"); s.send("#1403"); s.send(ENTER)
+            s.send("/"); s.send(ESC)
+            s.send("g")
+            row = next(l for l in s.text().split("\n") if "\u258c" in l or "#14" in l)
+            number = re.search(r"#(\d+)", row).group(1)
+            repo = None
+            for r in json.load(open(os.path.join(HERE, "../../core/testdata/demo.json")))["prs"]:
+                if str(r["pr"]["number"]) == number:
+                    repo = r["pr"]["repository"]["name"]
+            path = os.path.join(dev, repo)
+            for cmd in (["init", "-q", path], ["-C", path, "remote", "add", "origin", "https://github.com/kestrel-labs/%s.git" % repo]):
+                subprocess.run(["git", *cmd], check=True)
+            palette(s, "checkout")
+            code = s.exit()
+            s.settle()
+            assert "gh pr checkout %s --repo kestrel-labs/%s" % (number, repo) in s.called(), s.called()
+            if gh_exit == "0":
+                assert code == 0 and open(sel).read() == path, (code, s.raw[-400:])
+            else:
+                assert code == 1 and b"gh pr checkout failed" in s.raw and not os.path.exists(sel), (code, s.raw[-400:])
+        finally:
+            s.close()
+            shutil.rmtree(dev)
+
+
+@case
+def workflows():
+    s = Session(argv=("kestrel-labs/audio-engine#1403",))
+    try:
+        s.wait("wants to merge", 15); s.wait("#1403")
+        palette(s, "workflows"); s.wait("Approve 2 workflows")
+        s.send("y"); s.wait("Approved 2 workflows on #1403")
+        runs = [r for r in s.writes() if r["path"].endswith("/approve")]
+        assert len(runs) == 2 and runs[0]["method"] == "POST", s.writes()
+        s.send("q"); s.send("q"); assert s.exit() == 0
     finally:
         s.close()
 

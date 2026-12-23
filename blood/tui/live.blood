@@ -64,6 +64,8 @@ pub fn App.start_live(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.
     app.live.clock_at = app.now_ns + CLOCK_NS
     app.send(.Prune)
     app.send(.Viewer)
+    app.send(.DailyUpdate)
+    app.send(.CheckStar)
     // With a known login the search needn't wait for the account to answer.
     if !app.current_user.is_empty() && (app.mine || !app.live.orgs.is_empty()) { app.start_refresh() }
     app.hover_soon()
@@ -258,6 +260,9 @@ pub fn App.hover_soon(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.
 /// Whether anything on screen shows a spinner.
 pub fn App.busy(app: App) -> bool {
     app.loading || app.refreshing || !app.merging.is_empty()
+        || (app.dialog == DIALOG_FEEDBACK && app.feedback.sending)
+        || (app.dialog == DIALOG_UPDATE && (app.upd.state == UPD_CHECKING || app.upd.state == UPD_INSTALLING))
+        || (app.dialog == DIALOG_SIGN_IN && app.sign.state != SIGN_PROMPT)
         || (app.merge.open && app.demo_find(app.merge.pr).is_none())
         || (app.detail.open && app.detail.busy())
         || (app.preview.open && app.preview.busy())
@@ -288,6 +293,12 @@ pub fn App.tick_live(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.F
         app.spinner = (app.spinner + 1) % 10
     }
     if app.live.spin_at == 0 && app.busy() { app.live.spin_at = now + SPIN_NS }
+    if app.sign.poll_at != 0 && now >= app.sign.poll_at { app.poll_sign_in() }
+    if app.refetch_at != 0 && now >= app.refetch_at {
+        app.refetch_at = 0
+        let prs: Vec<sup.model.PR> = std.mem.replace(mut app.refetch, [])
+        for pr in prs { app.reload_pr(pr) }
+    }
     app.detail.spin = app.spinner
     app.preview.spin = app.spinner
     if !app.live.on { return }
@@ -309,7 +320,7 @@ pub fn App.tick_live(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.F
 /// When the next timer is due, or 0.
 pub fn App.live_due(app: App) -> u64 {
     let due: u64 = 0
-    for at in [app.live.spin_at, app.live.refresh_at, app.live.clock_at, app.live.hover_at] {
+    for at in [app.live.spin_at, app.live.refresh_at, app.live.clock_at, app.live.hover_at, app.sign.poll_at, app.refetch_at] {
         if at != 0 && (due == 0 || at < due) { due = at }
     }
     due
@@ -319,7 +330,11 @@ pub fn App.live_due(app: App) -> u64 {
 pub fn App.receive(mut app: App, move d: Done) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     match move d {
         .Quiet => {}
-        .Viewer { login, orgs, err } => {
+        .Viewer { login, orgs, err, no_token } => {
+            if no_token && needs_sign_in(err) {
+                app.start_signed_out()
+                return
+            }
             if !err.is_empty() {
                 if needs_sign_in(err) {
                     app.lost_login()
@@ -382,11 +397,25 @@ pub fn App.receive(mut app: App, move d: Done) needs { std.sys.Clock, std.sys.En
         }
         .People { key, people, err } => app.got_people(key, people, err),
         .Acted { acted } => app.on_acted(move acted),
+        .DeviceStarted { id, code, user_code, uri, expires_in, interval, err } => app.device_started(id, code, user_code, uri, expires_in, interval, err),
+        .DevicePolled { id, poll } => app.device_polled(id, poll),
+        .GhChecked { id, err } => app.gh_checked(id, err),
+        .SignViewer { id, login, orgs, err } => app.sign_viewer(id, login, orgs, err),
+        .Starred { on } => app.starred = on,
+        .StarSaved { err } => app.star_saved(err),
+        .FeedbackSent { text, number, url, err } => app.feedback_sent(text, number, url, err),
+        .UpdateAvailable { tag } => app.set_update_hint(tag),
+        .UpdateChecked { found, problem, err } => app.update_checked(move found, problem, err),
+        .Progress { done, total } => {
+            app.upd.done = done
+            app.upd.total = total
+        }
+        .Installed { tag, exe, err } => app.update_installed(tag, exe, err),
     }
 }
 
 /// Refetches a PR's row, and its detail if it's on screen.
-priv fn App.reload_pr(mut app: App, pr: sup.model.PR) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.reload_pr(mut app: App, pr: sup.model.PR) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let prs: Vec<sup.model.PR> = []
     prs.push(pr.clone())
     app.send(Job.Batch { gen: 0, prs: move prs })
@@ -466,7 +495,9 @@ priv fn App.on_acted(mut app: App, move r: Acted) needs { std.sys.Clock, std.sys
             app.entries[i].detail.queue_approved_runs()
             app.refresh_views(pr.key())
         }
-        app.reload_pr(pr)
+        // GitHub takes a moment to queue the approved runs.
+        app.refetch.push(pr.clone())
+        app.refetch_at = app.now_ns + 2_000_000_000
     }
 }
 

@@ -2,7 +2,7 @@
 /// sends `Job`s and drains `Done`s between frames. Ported from the desktop member's workers.
 namespace sup.tui
 
-priv fn swap_host(url: str, base: str) -> str {
+pub fn swap_host(url: str, base: str) -> str {
     for host in ["https://api.github.com", "https://github.com", "https://raw.githubusercontent.com"] {
         if url.starts_with(host) { return "$base${url[host.len()..url.len()]}" }
     }
@@ -15,12 +15,10 @@ pub fn api_base() -> str needs { std.sys.Env } {
     if v.starts_with("http://127.0.0.1:") { v } else { "" }
 }
 
-/// Sends GitHub traffic to the fake server with a made-up token, so the real one is never
-/// read or sent there.
+/// For tests: sends GitHub traffic to the fake server, never with a real token, and lets
+/// nothing else out.
 pub layer Http.Endpoint(base: str): sup.github.Http needs { sup.github.Http } {
-    fn remembered_token() -> str {
-        if base.is_empty() { sup.github.Http.remembered_token() } else { "test-token" }
-    }
+    fn remembered_token() -> str { sup.github.Http.remembered_token() }
     fn remember_token(token: str) { sup.github.Http.remember_token(token) }
     fn send_all(requests: Vec<sup.github.Request>) -> Vec<sup.github.Reply> {
         if base.is_empty() { return sup.github.Http.send_all(requests) }
@@ -28,8 +26,9 @@ pub layer Http.Endpoint(base: str): sup.github.Http needs { sup.github.Http } {
         for r in requests {
             let headers: Vec<str> = []
             for h in r.headers { headers.push(h.clone()) }
+            let url: str = swap_host(r.url, base)
             out.push(sup.github.Request {
-                method: r.method.clone(), url: swap_host(r.url, base), headers: move headers,
+                method: r.method.clone(), url: if url.starts_with("$base/") { url } else { "$base/blocked" }, headers: move headers,
                 token: if r.token.is_empty() { "" } else { "test-token" }, body: r.body.clone(), max_bytes: r.max_bytes,
             })
         }
@@ -75,10 +74,22 @@ pub enum Job {
     Prune,
     People { pr: sup.model.PR },
     Run { act: Act },
+    DeviceStart { id: u64 },
+    DevicePoll { id: u64, code: str },
+    GhLogin { id: u64 },
+    SignViewer { id: u64 },
+    CheckStar,
+    Star,
+    SendFeedback { category: str, title: str, details: str },
+    /// The once-a-day check.
+    DailyUpdate,
+    CheckUpdate,
+    Install { release: Release },
 }
 
 pub enum Done {
-    Viewer { login: str, orgs: Vec<str>, err: str },
+    /// `no_token` when there was nothing to sign in with.
+    Viewer { login: str, orgs: Vec<str>, err: str, no_token: bool },
     Discovered { gen: u64, prs: Vec<sup.model.PR>, err: str },
     Rows { gen: u64, prs: Vec<sup.model.PR>, err: str },
     Detail { key: str, detail: sup.model.PrDetail },
@@ -87,6 +98,17 @@ pub enum Done {
     Loaded { key: str, show: bool, fetched: bool, err: str, diff_err: str },
     People { key: str, people: Vec<sup.cache.ReviewerCandidate>, err: str },
     Acted { acted: Acted },
+    DeviceStarted { id: u64, code: str, user_code: str, uri: str, expires_in: u64, interval: u64, err: str },
+    DevicePolled { id: u64, poll: sup.github.DevicePoll },
+    GhChecked { id: u64, err: str },
+    SignViewer { id: u64, login: str, orgs: Vec<str>, err: str },
+    Starred { on: bool },
+    StarSaved { err: str },
+    FeedbackSent { text: str, number: u64, url: str, err: str },
+    UpdateAvailable { tag: str },
+    UpdateChecked { found: Option<Release>, problem: str, err: str },
+    Progress { done: u64, total: u64 },
+    Installed { tag: str, exe: str, err: str },
     Quiet,
 }
 
@@ -95,23 +117,29 @@ priv fn send(done: std.sync.Channel<Done>, waker: terminal.Waker, move d: Done) 
     let _ = waker.wake()
 }
 
-pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, waker: terminal.Waker) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
+pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, waker: terminal.Waker, control: InstallState) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, terminal.TermWakeSys } {
     loop {
         let job = jobs.recv() catch { _ => break }
-        run_job(move job, done, waker)
+        run_job(move job, done, waker, control)
     }
 }
 
-priv fn run_job(move job: Job, done: std.sync.Channel<Done>, waker: terminal.Waker) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
+priv fn send_progress(out: std.sync.Channel<Done>, waker: terminal.Waker, n: u64, total: u64) needs { terminal.TermWakeSys } {
+    send(out, waker, Done.Progress { done: n, total })
+}
+
+priv fn run_job(move job: Job, done: std.sync.Channel<Done>, waker: terminal.Waker, control: InstallState) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, terminal.TermWakeSys } {
     match move job {
         .Viewer => {
+            let signed: bool = false
             try {
                 let _ = sup.github.load_token()?
+                signed = true
                 let (login, orgs) = sup.github.fetch_viewer()?
                 sup.cache.save_cached_meta(sup.cache.MetaCache { orgs: orgs.clone(), current_user: login.clone() })
-                send(done, waker, Done.Viewer { login: login.clone(), orgs: orgs.clone(), err: "" })
+                send(done, waker, Done.Viewer { login: login.clone(), orgs: orgs.clone(), err: "", no_token: false })
             } catch {
-                sup.github.Error { message } => send(done, waker, Done.Viewer { login: "", orgs: [], err: move message }),
+                sup.github.Error { message } => send(done, waker, Done.Viewer { login: "", orgs: [], err: move message, no_token: !signed }),
             }
         }
         .Discover { gen, query } => {
@@ -150,6 +178,89 @@ priv fn run_job(move job: Job, done: std.sync.Channel<Done>, waker: terminal.Wak
             }
         }
         .Run { act } => send(done, waker, Done.Acted { acted: perform(move act) }),
+        .DeviceStart { id } => {
+            try {
+                let flow = sup.github.start_device_flow()?
+                send(done, waker, Done.DeviceStarted { id, code: flow.device_code.clone(), user_code: flow.user_code.clone(), uri: flow.verification_uri.clone(), expires_in: flow.expires_in, interval: flow.interval, err: "" })
+            } catch {
+                sup.github.Error { message } => send(done, waker, Done.DeviceStarted { id, code: "", user_code: "", uri: "", expires_in: 0, interval: 0, err: move message }),
+            }
+        }
+        .DevicePoll { id, code } => send(done, waker, Done.DevicePolled { id, poll: sup.github.poll_device_flow(code) }),
+        .GhLogin { id } => {
+            try {
+                let token = sup.github.refresh_token()?
+                sup.github.Http.remember_token(token)
+                send(done, waker, Done.GhChecked { id, err: "" })
+            } catch {
+                sup.github.Error { message } => send(done, waker, Done.GhChecked { id, err: move message }),
+            }
+        }
+        .SignViewer { id } => {
+            try {
+                let (login, orgs) = sup.github.fetch_viewer()?
+                sup.cache.save_cached_meta(sup.cache.MetaCache { orgs: orgs.clone(), current_user: login.clone() })
+                send(done, waker, Done.SignViewer { id, login: login.clone(), orgs: orgs.clone(), err: "" })
+            } catch {
+                sup.github.Error { message } => send(done, waker, Done.SignViewer { id, login: "", orgs: [], err: move message }),
+            }
+        }
+        .CheckStar => {
+            try {
+                let on: bool = sup.github.check_sup_starred()?
+                send(done, waker, Done.Starred { on })
+            } catch {
+                sup.github.Error { .. } => send(done, waker, .Quiet),
+            }
+        }
+        .Star => {
+            try {
+                sup.github.star_sup_repo()?
+                send(done, waker, Done.StarSaved { err: "" })
+            } catch {
+                sup.github.Error { message } => send(done, waker, Done.StarSaved { err: move message }),
+            }
+        }
+        .SendFeedback { category, title, details } => {
+            let text: str = "$title\n\n$details"
+            try {
+                // Tells these issues apart from the desktop app's.
+                let (number, url) = sup.github.create_sup_feedback_issue("$VERSION (terminal)", category, title, details)?
+                send(done, waker, Done.FeedbackSent { text: move text, number, url: url.clone(), err: "" })
+            } catch {
+                sup.github.Error { message } => send(done, waker, Done.FeedbackSent { text: move text, number: 0, url: "", err: move message }),
+            }
+        }
+        .DailyUpdate => {
+            let tag: str = check_for_update()
+            if !tag.is_empty() { send(done, waker, Done.UpdateAvailable { tag: move tag }) }
+        }
+        .CheckUpdate => {
+            try {
+                let found = check_latest()?
+                let problem: str = if found.is_some() { blocked_reason() } else { "" }
+                send(done, waker, Done.UpdateChecked { found: move found, problem: move problem, err: "" })
+            } catch {
+                ReleaseError { message } => send(done, waker, Done.UpdateChecked { found: .None, problem: "", err: move message }),
+            }
+        }
+        .Install { release } => {
+            let shown: u64 = 0
+            try {
+                let exe: str = install(release, control, |n: u64, total: u64| {
+                    if state_get(control) == INSTALL_CANCELLED { return false }
+                    // A report per 64 KiB is plenty to redraw the bar.
+                    if n >= shown + 65536 || n == total {
+                        shown = n
+                        send_progress(done, waker, n, total)
+                    }
+                    true
+                })?
+                send(done, waker, Done.Installed { tag: release.tag.clone(), exe: move exe, err: "" })
+            } catch {
+                ReleaseError { message } => send(done, waker, Done.Installed { tag: release.tag.clone(), exe: "", err: move message }),
+            }
+        }
     }
 }
 

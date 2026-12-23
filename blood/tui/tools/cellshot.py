@@ -33,7 +33,11 @@ SCENARIOS = {
     "picker": [("open", ENTER), ("rev", "r"), ("down", DOWN), ("toggle", " "), ("typed", "a"), ("sp", " "), ("bs", "\x7f"), ("esc", ESC),
                ("rev2", "r"), ("enter", ENTER), ("rev3", "r"), ("t3", " "), ("d3", DOWN), ("t4", " "), ("e3", ENTER), ("back", ESC)],
     "mouse": [("wd", "\x1b[<65;6;9M"), ("wd2", "\x1b[<65;6;9M"), ("wu", "\x1b[<64;6;9M"), ("click", "\x1b[<0;6;8M"), ("click2", "\x1b[<0;6;8M"), ("dw", "\x1b[<65;11;13M"), ("dw2", "\x1b[<65;11;13M"), ("tab", "\x1b[<0;23;3M"), ("tab3", "\x1b[<0;37;4M"), ("back", ESC), ("on", " "), ("pw", "\x1b[<65;91;11M"), ("pclick", "\x1b[<0;91;11M"), ("back2", ESC), ("help", "\x1b[<0;2;2M")],
-    "feedback": [("open", "!"), ("typed", "it works"), ("esc", ESC)],
+    "feedback": [("pal", "\x0b"), ("q", "feedback"), ("open", ENTER), ("empty", "\x13"), ("typed", "it works"), ("tab", "\t"), ("d1", "first line"), ("nl", "\r"), ("d2", "second"),
+                 ("shtab", "\x1b[Z"), ("shtab2", "\x1b[Z"), ("right", "\x1b[C"), ("left", "\x1b[D\x1b[D"), ("esc", ESC), ("pal2", "\x0b"), ("q2", "feedback"), ("reopen", ENTER), ("send", "\x13")],
+    "update": [("pal", "\x0b"), ("q", "updates"), ("open", ENTER), ("install", ENTER), ("pal2", "\x0b"), ("q2", "updates"), ("open2", ENTER), ("skip", "s"),
+               ("pal3", "\x0b"), ("q3", "star super"), ("star", ENTER), ("pal4", "\x0b"), ("q4", "starred"), ("star2", ENTER)],
+    "workflows": [("open", "/#1403"), ("sel", ENTER), ("pr", ENTER), ("pal", "\x0b"), ("q", "workflows"), ("confirm", ENTER), ("y", "y"), ("copy", "\x0b"), ("back", ESC), ("back2", ESC)],
 }
 
 

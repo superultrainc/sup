@@ -334,7 +334,7 @@ pub fn render_list_screen(
                             })
                             .when(!is_glass, |p| p.inset_0())
                             .opacity(prev_a)
-                            .child(crate::ui::pr_view::render_preview_pane(app, cx)),
+                            .child(crate::ui::pr_view::render_preview_pane(app, window, cx)),
                     )
                 })
                 .child(
@@ -435,7 +435,7 @@ pub fn render_list_screen(
                                 s.m(px(2.0)).rounded(px(18.0)).overflow_hidden()
                             })
                             .when(!is_glass, |s| s.w_full())
-                            .child(crate::ui::pr_view::render_preview_pane(app, cx)),
+                            .child(crate::ui::pr_view::render_preview_pane(app, window, cx)),
                     )
                     .when(is_glass && !native_pane, |s| {
                         s.child(squircle_border(

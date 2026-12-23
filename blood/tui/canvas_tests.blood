@@ -72,3 +72,24 @@ test "fill repairs the wide clusters it cuts, and encode skips unchanged rows" {
     c.encode(mut out, Profile.Plain)
     assert out.is_empty()
 }
+
+test "text that goes away is erased to the end of the row, in the default style" {
+    let c: Canvas = Canvas.new(20, 1)
+    let _ = c.put(0, 0, 20, "a long line of text", Style {})
+    let out = std.bytes.Bytes.with_capacity(256)
+    c.encode(mut out, Profile.Plain)
+    c.clear()
+    let _ = c.put(0, 0, 20, "a", Style {})
+    out.clear()
+    c.encode(mut out, Profile.Plain)
+    let b: [u8] = out.view_of()
+    let erase: bool = false
+    for i in 0..b.len {
+        if i + 2 < b.len && b[i] == 27 && b[i + 1] == '[' && b[i + 2] == 'K' { erase = true }
+    }
+    assert erase
+    assert b.len < 40
+    out.clear()
+    c.encode(mut out, Profile.Plain)
+    assert out.is_empty()
+}

@@ -217,6 +217,16 @@ priv fn Canvas.first_change(c: Canvas, row: u64) -> u64 {
     }
 }
 
+/// The first column of the row's empty tail: spaces with no background or attribute.
+priv fn Canvas.empty_from(c: Canvas, row: u64) -> u64 {
+    loop (x: u64 = c.w) {
+        if x == 0 { break 0 }
+        let cell: Cell = c.cells[row + x - 1]
+        if cell.ch != 32 || cell.bg != NONE || cell.attr != 0 { break x }
+        continue(x - 1)
+    }
+}
+
 priv fn Canvas.clustered(c: Canvas, row: u64) -> bool {
     for x in 0..c.w {
         // What it showed counts too: the terminal may have shifted the rest of that row.
@@ -254,10 +264,29 @@ pub fn Canvas.encode(mut c: Canvas, mut out: std.bytes.Bytes, profile: Profile) 
             pen_known = false
             cursor = 0
         }
+        // From here on the row is empty, so one erase does for every cell that changed there.
+        let empty: u64 = if through { c.w } else { c.empty_from(row) }
         for x in (if through { 0 } else { from })..c.w {
             let i: u64 = row + x
             let cell: Cell = c.cells[i]
             if !through && cell == c.shown[i] { continue }
+            if x >= empty && c.w - x > 3 {
+                if cursor != x {
+                    out.push_str("\u{1b}[")
+                    out.push_u64(y + 1)
+                    out.push_byte(';')
+                    out.push_u64(x + 1)
+                    out.push_byte('H')
+                }
+                if !pen_known || pen != (Style {}) {
+                    out.push_str("\u{1b}[0m")
+                    pen = Style {}
+                    pen_known = true
+                }
+                out.push_str("\u{1b}[K")
+                for k in i..row + c.w { c.shown[k] = c.cells[k] }
+                break
+            }
             c.shown[i] = cell
             // A changed second half is drawn by its first.
             let lead: u64 = if cell.ch == CONT && x > 0 { x - 1 } else { x }

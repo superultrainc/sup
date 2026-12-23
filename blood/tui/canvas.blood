@@ -129,7 +129,8 @@ priv fn Canvas.intern(mut c: Canvas, move cluster: str) -> u32 {
 /// `s` cut to `end - x` cells, ending in an ellipsis when shortened.
 pub fn Canvas.put_cut(mut c: Canvas, x: u64, y: u64, end: u64, s: str, st: Style) -> u64 {
     if end <= x { return x }
-    if width(s) <= end - x { return c.put(x, y, end, s, st) }
+    // No text is wider than it has bytes, so most need no measuring.
+    if s.len() <= end - x || width(s) <= end - x { return c.put(x, y, end, s, st) }
     let at: u64 = c.put(x, y, end - 1, s, st)
     c.put(at, y, end, "…", st)
 }

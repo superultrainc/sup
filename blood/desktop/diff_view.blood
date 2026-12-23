@@ -125,6 +125,7 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
     let d_main = a.diff.main_w
     let r = a.diff.rows[i]
     v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: r.h } }) { mut v =>
+        if r.kind == .Header || r.kind == .Notice { v.on_click(supd.Msg.ToggleFile { file: r.file }) }
         match r.kind {
             .Spacer => fill(mut v, 0.0, r.h - 1.0, d_main, 1.0, t.border),
             .Header => {
@@ -213,7 +214,6 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
             }
         }
     }
-    if r.kind == .Header || r.kind == .Notice { v.on_click(supd.Msg.ToggleFile { file: r.file }) }
 }
 
 fn toolbar(a: supd.App, mut v: ui.View<supd.Msg>) {
@@ -238,11 +238,11 @@ fn toolbar(a: supd.App, mut v: ui.View<supd.Msg>) {
                 segment(a, mut v, "unified", "Unified", !a.diff.split, supd.Msg.Layout { split: false })
             }
             v.row("wrap", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                v.on_click(supd.Msg.ToggleWrap)
                 if a.diff.wrap { supd.icon.show(mut v, "check", .CheckMark, 10.5, t.muted) }
                 let st = supd.prview.ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
                 v.text("label", "Wrap", st)
             }
-            v.on_click(supd.Msg.ToggleWrap)
         }
     }
     supd.ui_list.hline(mut v, "toolbar-line", t.border)

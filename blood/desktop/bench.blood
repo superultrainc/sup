@@ -7,6 +7,7 @@ pub extern service Probe {
     fn now() -> u64 = "sup_probe_now"
     fn arm() -> u64 = "sup_probe_arm"
     fn read(field: u64) -> u64 = "sup_probe_read"
+    fn mouse(kind: u64, x: u64, y: u64, arg: u64) -> u64 = "sup_probe_mouse"
 }
 
 pub const P_FRAMES: u64 = 0

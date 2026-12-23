@@ -61,6 +61,29 @@ fn key_code(name: str) -> u32 {
     }
 }
 
+/// "click@x,y", "dbl@x,y", "down@x,y", "drag@x,y", "up@x,y" or "move@x,y" as
+/// real AppKit events, so the toolkit's own mouse handlers run.
+fn post_mouse(spec: str) needs { Probe } {
+    let p = spec.split("@")
+    let xy = p[1].split(",")
+    let x = std.num.parse_u64(xy[0]) ?? 0
+    let y = std.num.parse_u64(xy[1]) ?? 0
+    match p[0] {
+        "click" | "dbl" => {
+            let n: u64 = if p[0] == "dbl" { 2 } else { 1 }
+            for k in 1..n + 1 {
+                let _ = Probe.mouse(1, x, y, k)
+                let _ = Probe.mouse(2, x, y, k)
+            }
+        }
+        "down" => { let _ = Probe.mouse(1, x, y, 1) }
+        "up" => { let _ = Probe.mouse(2, x, y, 1) }
+        "drag" => { let _ = Probe.mouse(3, x, y, 1) }
+        "move" => { let _ = Probe.mouse(0, x, y, 0) }
+        _ => (),
+    }
+}
+
 /// Sends one scripted key ("j", "down", "cmd-a") through the window's own event queue.
 pub fn post_key(sh: ui.Window, spec: str) needs { ui.WindowHost } {
     if spec.contains("@") {
@@ -85,13 +108,20 @@ fn post_pointer(sh: ui.Window, spec: str) needs { ui.WindowHost } {
     let xy = p[1].split(",")
     let x: i32 = (std.num.parse_u64(xy[0]) ?? 0).to_i32() * 16
     let y: i32 = (std.num.parse_u64(xy[1]) ?? 0).to_i32() * 16
+    // "scroll@x,y": the wheel, y points of it, at wherever the pointer was last moved.
+    if p[0] == "scroll" {
+        let _ = sh.post_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_PRECISE, 0i32, -y)
+        return
+    }
     let kind = match p[0] { "down" => ui.engine.EV_DOWN, "up" => ui.engine.EV_UP, _ => ui.engine.EV_MOVE }
     let _ = sh.post_event(kind, 0u32, x, y)
 }
 
 /// Runs the real event loop on an offscreen window, replays `SUP_KEYS`, and writes the last frame.
-fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: Tab) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let r = ui.app.Runner.open_headless<Win, Msg>()
+fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: Tab) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, Probe } {
+    let real = env("SUP_REAL") is .Some
+    if real { let _ = Probe.install() }
+    let r = if real { ui.app.Runner.open<Win, Msg>() } else { ui.app.Runner.open_headless<Win, Msg>() }
     defer r.close()
     a.resize(w, h)
     let ready = false
@@ -130,7 +160,11 @@ fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: 
         if settle < 4 { continue }
         settle = 0
         if at < script.len() {
-            let _ = r.with_window(.Main) { mut sh => post_key(sh, script[at]) }
+            if real && script[at].contains("@") && !script[at].starts_with("scroll") {
+                post_mouse(script[at])
+            } else {
+                let _ = r.with_window(.Main) { mut sh => post_key(sh, script[at]) }
+            }
             at += 1
             continue
         }

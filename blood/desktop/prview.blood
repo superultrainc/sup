@@ -19,9 +19,9 @@ fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
         v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 94.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
             v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 v.row("back", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(supd.Msg.Back)
                     supd.icon.show(mut v, "icon", .ArrowLeft, 14.5, t.muted)
                 }
-                v.on_click(supd.Msg.Back)
                 v.row("slug", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     let dim = ink(mut v, 13.0, ui.FACE_MEDIUM, t.muted)
                     v.text("repo", a.head.slug, dim)
@@ -42,9 +42,9 @@ fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
                     }
                 }
                 v.row("github", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(supd.Msg.OpenBrowser)
                     supd.icon.show(mut v, "gh", .Github, 19.0, t.muted)
                 }
-                v.on_click(supd.Msg.OpenBrowser)
             }
         }
     }
@@ -86,6 +86,7 @@ fn tab(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, which: supd.
     let t = a.theme
     let on = a.tab == which
     v.col(key, ui.Box { w: .Hug, h: .Fixed { pt: 33.0 } }) { mut v =>
+        v.on_click(supd.Msg.SetTab { tab: which })
         v.row("in", ui.Box { w: .Hug, h: .Fixed { pt: 31.0 }, gap: 6.0, align: .Center }) { mut v =>
             let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(if on { t.text_bright } else { t.muted }), hover_color: .Some(t.text_bright), pad: ui.Insets.zero() })
             v.text("label", label, st)
@@ -101,7 +102,6 @@ fn tab(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, which: supd.
         let line = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }) })
         v.rect("underline", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: line })
     }
-    v.on_click(supd.Msg.SetTab { tab: which })
 }
 
 fn tabs(a: supd.App, mut v: ui.View<supd.Msg>, side: f32) {
@@ -150,8 +150,10 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                 }
                 if a.tab != .Files && !a.images.is_empty() { keycap(a, mut v, "images", "Images", "g") }
                 keycap(a, mut v, "commands", "Commands", "⌘K")
-                keycap(a, mut v, "back", "Back", "Esc")
-                v.on_click(supd.Msg.Back)
+                v.row("back-hit", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    v.on_click(supd.Msg.Back)
+                    keycap(a, mut v, "back", "Back", "Esc")
+                }
             }
         }
     }

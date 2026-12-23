@@ -99,3 +99,21 @@ uint64_t sup_probe_read(uint64_t field) {
         default: return 0;
     }
 }
+
+// Real mouse events for driving tests: NSEvents posted to the app's own queue, so the toolkit
+// reads them exactly as it reads the mouse, without moving the pointer or taking focus.
+// kind: 0 move, 1 down, 2 up, 3 drag. Wheel is not covered: the app drops a windowless wheel event.
+// x/y in points from the content's top-left.
+uint64_t sup_probe_mouse(uint64_t kind, uint64_t x, uint64_t y, uint64_t arg) {
+    NSWindow *w = NSApp.windows.firstObject;
+    if (!w) return 0;
+    NSView *content = w.contentView;
+    NSPoint p = NSMakePoint((CGFloat)x, content.bounds.size.height - (CGFloat)y);
+    NSEventType type = kind == 1 ? NSEventTypeLeftMouseDown : kind == 2 ? NSEventTypeLeftMouseUp
+        : kind == 3 ? NSEventTypeLeftMouseDragged : NSEventTypeMouseMoved;
+    NSEvent *e = [NSEvent mouseEventWithType:type location:p modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
+        eventNumber:0 clickCount:(NSInteger)arg pressure:kind == 1 || kind == 3 ? 1.0 : 0.0];
+    [NSApp postEvent:e atStart:NO];
+    return 1;
+}

@@ -134,6 +134,7 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
     let chips = !a.filter_mode && !a.chips.is_empty()
     let width = if a.filter_mode { std.f32.min(std.f32.max(typed, 276.0), most) } else if chips { a.chips_w } else { 228.0 }
     v.row("search", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 30.0 }, style: pill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+        if !a.filter_mode { v.on_click(supd.Msg.FocusSearch) }
         if a.filter_mode {
             supd.icon.show(mut v, "icon", .Search, 12.5, t.text_secondary)
             supd.field.show(mut v, t, a.filter_input, "Search PRs, #repo, @reviewer…", 12.5)
@@ -145,9 +146,9 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
                 }
             } else {
                 v.row("clear", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(supd.Msg.ClearSearch)
                     supd.icon.show(mut v, "x", .XMark, 10.0, t.muted)
                 }
-                v.on_click(supd.Msg.ClearSearch)
             }
         } else if chips {
             v.row("chips", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
@@ -157,9 +158,9 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
                 }
             }
             v.row("clear", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(supd.Msg.ClearChips)
                 supd.icon.show(mut v, "x", .XMark, 10.0, t.muted)
             }
-            v.on_click(supd.Msg.ClearChips)
         } else {
             v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
                 supd.icon.show(mut v, "icon", .Search, 12.5, t.faint)
@@ -172,7 +173,6 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
             }
         }
     }
-    if !a.filter_mode { v.on_click(supd.Msg.FocusSearch) }
 }
 
 fn filter_chip(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
@@ -199,6 +199,7 @@ fn header_button(mut v: ui.View<supd.Msg>, a: supd.App, key: str, label: str, co
     let t = a.theme
     let active = a.sort.by == col
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 20.0 }, gap: 5.0, align: .Center, justify: if align_right { .End } else { .Start } }) { mut v =>
+        v.on_click(supd.Msg.Sort { by: col })
         let st = v.style(ui.Style { font: font(10.5, ui.FACE_SEMIBOLD), color: .Some(if active { t.text_bright } else { t.faint }), hover_color: .Some(t.text), pad: ui.Insets.zero(), inherit_hover: true })
         if align_right {
             sort_icon(mut v, a, active)
@@ -208,7 +209,6 @@ fn header_button(mut v: ui.View<supd.Msg>, a: supd.App, key: str, label: str, co
             sort_icon(mut v, a, active)
         }
     }
-    v.on_click(supd.Msg.Sort { by: col })
 }
 
 fn sort_icon(mut v: ui.View<supd.Msg>, a: supd.App, active: bool) {
@@ -288,14 +288,14 @@ fn preview(a: supd.App, mut v: ui.View<supd.Msg>) {
         v.row("actions", ui.Box { w: .Fixed { pt: 90.0 }, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
             let pill = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border_strong), radius: 14.0, squircle: true, pad: ui.Insets.zero() })
             v.row("open", ui.Box { w: .Fixed { pt: 56.0 }, h: .Fixed { pt: 28.0 }, style: pill, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(supd.Msg.OpenSelected)
                 let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.text_bright)
                 v.text("t", "Open", st)
             }
-            v.on_click(supd.Msg.OpenSelected)
             v.row("close", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(supd.Msg.TogglePreview)
                 supd.icon.show(mut v, "x", .XMark, 13.0, t.muted)
             }
-            v.on_click(supd.Msg.TogglePreview)
         }
     }
     supd.prview.conversation(a, mut v)
@@ -339,6 +339,7 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, i: u64) {
     let bg = if selected { t.row_selected } else { t.bg }
     let outer = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { t.row_selected } else { t.surface_hover }), pad: ui.Insets.zero() })
     v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: supd.ROW_H }, style: outer }) { mut v =>
+        v.on_click(supd.Msg.Click { row: i })
         v.row("cells", ui.Box { w: .Fill, h: .Fixed { pt: 37.0 }, gap: GAP, align: .Center, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
             let title_color = if selected { t.text_bright } else if a.rows[r].is_draft { t.muted } else { t.text }
             let dim = if selected { t.text_secondary } else { t.muted }
@@ -366,7 +367,6 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, i: u64) {
         }
         hline(mut v, "line", t.divider)
     }
-    v.on_click(supd.Msg.Click { row: i })
 }
 
 fn stats(a: supd.App, mut v: ui.View<supd.Msg>, r: u64, selected: bool) {
@@ -436,10 +436,14 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                     v.text("label", "Feedback", st)
                 }
                 dot(mut v, a, "d", t.border_strong)
-                hint(a, mut v, "commands", "Commands", "⌘K", 24.0)
-                v.on_click(supd.Msg.OpenPalette)
-                hint(a, mut v, "preview", "Preview", "Space", 38.0)
-                v.on_click(supd.Msg.TogglePreview)
+                v.row("commands-hit", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    v.on_click(supd.Msg.OpenPalette)
+                    hint(a, mut v, "commands", "Commands", "⌘K", 24.0)
+                }
+                v.row("preview-hit", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    v.on_click(supd.Msg.TogglePreview)
+                    hint(a, mut v, "preview", "Preview", "Space", 38.0)
+                }
                 hint(a, mut v, "shortcuts", "Shortcuts", "?", 17.0)
             }
         }

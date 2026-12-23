@@ -235,7 +235,15 @@ __attribute__((constructor)) static void drive(void) {
         Method r = class_getInstanceMethod(NSRunningApplication.class, @selector(activateWithOptions:));
         method_setImplementation(r, imp_implementationWithBlock(^BOOL(id app, NSUInteger options) { return NO; }));
     }
-    const char *early = getenv("SUP_DRIVE_EARLY_URL");
-    if (early) send_url(@(early));
+    // A cold open: the link is on its way while the app is still launching, before any window.
+    // Sent as finishLaunching returns, the first moment this process can be addressed.
+    if (getenv("SUP_DRIVE_EARLY_URL")) {
+        Method f = class_getInstanceMethod(NSApplication.class, @selector(finishLaunching));
+        void (*original)(id, SEL) = (void *)method_getImplementation(f);
+        method_setImplementation(f, imp_implementationWithBlock(^(id app) {
+            original(app, @selector(finishLaunching));
+            send_url(@(getenv("SUP_DRIVE_EARLY_URL")));
+        }));
+    }
     after(1500);
 }

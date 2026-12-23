@@ -25,5 +25,8 @@ pub fn show(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: supd.edit.Field, p
 
 fn caret(mut v: ui.View<supd.Msg>, t: supd.theme.Theme) {
     let st = v.style(ui.Style { bg: .Some(t.accent) })
-    v.rect("caret", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 15.0 }, style: st })
+    // No layout width, as the baseline's caret: text must not move when it appears.
+    v.row("caret", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 15.0 } }) { mut v =>
+        v.rect("bar", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 15.0 }, style: st })
+    }
 }

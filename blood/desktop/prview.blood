@@ -65,7 +65,8 @@ fn title_block(a: supd.App, mut v: ui.View<supd.Msg>, side: f32) {
             let st = ink(mut v, 21.0, ui.FACE_MEDIUM, t.text_secondary)
             v.text("num", a.head.number, st)
         }
-        v.row("meta", ui.Box { w: .Fill, h: .Fixed { pt: 17.0 }, gap: 8.0, align: .Center }) { mut v =>
+        // The baseline rounds each text's width up to a whole point; the extra half point stands in for that.
+        v.row("meta", ui.Box { w: .Fill, h: .Fixed { pt: 17.0 }, gap: 8.5, align: .Center }) { mut v =>
             let state = ink(mut v, 12.0, ui.FACE_SEMIBOLD, state_color(a))
             let dot = ink(mut v, 12.0, ui.FACE_REGULAR, t.faint)
             let author = ink(mut v, 12.0, ui.FACE_MEDIUM, t.text)

@@ -54,7 +54,7 @@ pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Ve
 fn emit(mut p: supd.page.Page, t: supd.theme.Theme, s: str, x: f32, y: f32, w: f32, line: f32, size: f32, face: u8, color: ui.Color, code: bool) {
     if code {
         p.rect(x, y + 1.5, w, line - 3.0, t.chip_bg, 0.0)
-        p.label(x + 1.5, y + 2.0, w + 4.0, line - 3.0, s, size, face, color)
+        p.label(x + 1.5, y + 2.0, w + 4.0, line - 2.0, s, size, face, color)
     } else {
         p.label(x, y + 2.0, w + 6.0, line - 2.0, s, size, face, color)
     }

@@ -31,7 +31,7 @@ use crate::ui::modals::{ALL_MERGE_METHODS, MergeMethod, allowed_merge_methods};
 use crate::ui::squircle::{
     native_pane_glass, squircle_border, squircle_fill, squircle_hover_fill, squircle_surface,
 };
-use crate::ui::text_input::{TextInputState, render_single_line_input};
+use crate::ui::text_input::{FieldStyle, InputId, TextInputState, text_field};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PrTab {
@@ -896,14 +896,15 @@ fn render_pr_header(
 
     let (btn_bg, btn_hover, btn_border, btn_fg, btn_shadow): (
         gpui::Background,
-        gpui::Rgba,
+        gpui::Background,
         gpui::Rgba,
         gpui::Rgba,
         Vec<gpui::BoxShadow>,
     ) = if can_clean_merge {
         (
             green_pill.fill,
-            green_pill.hover_overlay,
+            // Only half of the capsule is hovered, so tint it instead of covering its rim
+            crate::theme::with_alpha(crate::theme::hex(0xffffff), 0.14).into(),
             green_pill.border,
             green_pill.fg,
             green_pill.shadow,
@@ -911,7 +912,7 @@ fn render_pr_header(
     } else {
         (
             t.control_bg().into(),
-            t.surface_hover,
+            t.surface_hover.into(),
             t.border,
             t.text_bright,
             t.pill_shadow(),
@@ -1346,15 +1347,13 @@ fn render_tab_bar(
     if let Some(s) = search {
         let th = current_theme();
         let search_body: AnyElement = if s.typing {
-            render_single_line_input(
+            text_field(
+                InputId::TabSearch,
                 &s.input,
-                "tab-search-caret",
                 "Search tab…",
-                px(12.0),
-                13.0,
-                th.text_bright,
-                th.faint,
-                th.accent,
+                FieldStyle::size(12.0),
+                true,
+                cx,
             )
         } else {
             div()

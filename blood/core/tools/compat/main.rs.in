@@ -1,0 +1,43 @@
+// Writes or checks the shared cache with the baseline Rust core, on demo data only.
+use chrono::{DateTime, Utc};
+use sup_core::{cache, demo, github};
+
+fn main() {
+    let mode = std::env::args().nth(1).expect("write | read");
+    assert!(std::env::var("XDG_CACHE_HOME").is_ok(), "needs a throwaway XDG_CACHE_HOME");
+    let data = demo::load_demo();
+    let prs = demo::demo_prs();
+    let meta = github::MetaCache { orgs: vec!["acme".into(), "umbrella".into()], current_user: "neo".into() };
+    let people = vec![
+        github::ReviewerCandidate { id: "max".into(), name: "Max \"M\" é\n".into(), team: false, suggested: false },
+        github::ReviewerCandidate { id: "acme/core".into(), name: String::new(), team: true, suggested: false },
+    ];
+    let at: DateTime<Utc> = DateTime::from_timestamp(1_790_000_000, 123_000_000).unwrap();
+    if mode == "write" {
+        cache::save_cached_prs(&prs);
+        cache::save_cached_meta(&meta);
+        cache::save_cached_people("acme", &people);
+        for e in &data.prs {
+            let raw = serde_json::to_vec(&e.detail).unwrap();
+            cache::update_pr_disk_cache(&e.pr.key(), Some(&raw), Some(at), None, None);
+            cache::update_pr_disk_cache(&e.pr.key(), None, None, Some(&e.patch), Some(&e.pr.head_ref_oid));
+        }
+        println!("rust wrote {} PRs", data.prs.len());
+        return;
+    }
+    let mut bad = Vec::new();
+    if cache::load_cached_prs().as_deref() != Some(&prs[..]) { bad.push("prs.json".to_string()) }
+    let m = cache::load_cached_meta().unwrap_or_default();
+    if m.orgs != meta.orgs || m.current_user != meta.current_user { bad.push("meta.json".into()) }
+    if cache::load_cached_people("acme") != people { bad.push("people".into()) }
+    for e in &data.prs {
+        let key = e.pr.key();
+        let ok = cache::read_pr_disk_cache(&key).is_some_and(|c| {
+            c.detail.as_deref() == Some(&e.detail) && c.detail_at == Some(at) && c.head == e.pr.head_ref_oid
+        }) && cache::read_pr_disk_patch(&key).is_some_and(|(p, h, _)| p == e.patch && h == e.pr.head_ref_oid)
+            && cache::read_pr_disk_meta(&key).is_some_and(|m| m.has_detail && m.detail_updated_at == e.detail.updated_at);
+        if !ok { bad.push(key) }
+    }
+    println!("rust read {} PRs, {} mismatches {:?}", data.prs.len(), bad.len(), &bad[..bad.len().min(5)]);
+    std::process::exit(if bad.is_empty() { 0 } else { 1 });
+}

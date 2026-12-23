@@ -200,6 +200,28 @@ priv fn row_reviews(mut p: std.json.Pull) -> sup.model.Nodes<sup.model.RowReview
     sup.model.Nodes { nodes: move v }
 }
 
+/// JSON without the whitespace between tokens, so the same object compares equal
+/// however it was printed.
+priv fn compact(raw: [u8]) -> str {
+    let out: Vec<u8> = []
+    out.reserve(raw.len())
+    let quoted = false
+    let escaped = false
+    for c in raw {
+        if quoted {
+            if escaped { escaped = false }
+            else if c == '\\' { escaped = true }
+            else if c == '"' { quoted = false }
+        } else if c == ' ' || c == '\n' || c == '\r' || c == '\t' {
+            continue
+        } else if c == '"' {
+            quoted = true
+        }
+        out.push(c)
+    }
+    std.text.from_utf8_lossy(out)
+}
+
 pub fn pr(mut p: std.json.Pull) -> sup.model.PR fails { std.json.Bad } {
     let v = sup.model.PR {}
     p.enter_object()?
@@ -258,7 +280,7 @@ pub fn pr(mut p: std.json.Pull) -> sup.model.PR fails { std.json.Bad } {
                     v.is_in_merge_queue = bool_value(mut p)?
                 } else if k == b"autoMergeRequest" {
                     if !(p.peek_kind()? is .Null) {
-                        v.auto_merge_request = .Some(std.text.from_utf8_lossy(p.read_raw()?))
+                        v.auto_merge_request = .Some(compact(p.read_raw()?))
                     } else {
                         p.read_null()?
                     }

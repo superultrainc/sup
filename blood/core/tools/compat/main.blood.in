@@ -1,0 +1,92 @@
+/// Writes or checks the shared cache with the Blood core, on demo data only.
+namespace compat
+
+priv fn meta() -> sup.cache.MetaCache {
+    sup.cache.MetaCache { orgs: ["acme", "umbrella"], current_user: "neo" }
+}
+
+priv fn people() -> Vec<sup.cache.ReviewerCandidate> {
+    [
+        sup.cache.ReviewerCandidate { id: "max", name: "Max \"M\" é\n" },
+        sup.cache.ReviewerCandidate { id: "acme/core", team: true },
+    ]
+}
+
+priv fn same_people(a: Vec<sup.cache.ReviewerCandidate>, b: Vec<sup.cache.ReviewerCandidate>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].id != b[i].id || a[i].name != b[i].name || a[i].team != b[i].team { return false }
+    }
+    true
+}
+
+priv fn one_matches(e: sup.demo.DemoEntry, at: std.time.Timestamp) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let key = e.pr.key()
+    let .Some(c) = sup.cache.read_pr_disk_cache(key) else { return false }
+    let .Some(p) = sup.cache.read_pr_disk_patch(key) else { return false }
+    let .Some(m) = sup.cache.read_pr_disk_meta(key) else { return false }
+    if !(c.detail is .Some(d) && d == e.detail) { return false }
+    c.detail_at == .Some(at) && c.head == e.pr.head_ref_oid && p.0 == e.patch && p.1 == e.pr.head_ref_oid
+        && m.has_detail && m.detail_updated_at == e.detail.updated_at
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        assert std.sys.Env.var("XDG_CACHE_HOME").is_some()
+        let args = std.os.args()
+        let data = sup.demo.load_demo()
+        let prs: Vec<sup.model.PR> = []
+        for e in data.prs { prs.push(e.pr.clone()) }
+        let at = std.time.Timestamp { ns: 1_790_000_000_123_000_000 }
+        if args[0] == "write" {
+            sup.cache.save_cached_prs(prs)
+            sup.cache.save_cached_meta(meta())
+            sup.cache.save_cached_people("acme", people())
+            let text = sup.demo.demo_json()
+            let bytes: [u8] = text
+            let entries = sup.wire.json_items(bytes, ["prs"])
+            for i in 0..data.prs.len() {
+                let raw = sup.wire.json_at(entries[i], ["detail"])
+                let detail = std.text.from_utf8_lossy(raw)
+                let key = data.prs[i].pr.key()
+                sup.cache.update_pr_disk_cache(key, detail, .Some(at), .None, "")
+                sup.cache.update_pr_disk_cache(key, "", .None, .Some(data.prs[i].patch.clone()), data.prs[i].pr.head_ref_oid)
+            }
+            std.sys.Stdio.eprintln("blood wrote ${data.prs.len()} PRs")
+            0
+        } else {
+            let bad: u64 = 0
+            let loaded: Vec<sup.model.PR> = sup.cache.load_cached_prs() ?? []
+            let same_list = loaded.len() == prs.len()
+            if same_list {
+                for i in 0..prs.len() {
+                    if !(loaded[i] == prs[i]) {
+                        same_list = false
+                        std.sys.Stdio.eprintln("row ${prs[i].number}: disk ${loaded[i].auto_merge_request ?? "-"} demo ${prs[i].auto_merge_request ?? "-"}")
+                    }
+                }
+            }
+            if !same_list {
+                bad += 1
+                std.sys.Stdio.eprintln("mismatch prs.json")
+            }
+            let m = sup.cache.load_cached_meta() ?? sup.cache.MetaCache {}
+            if m.current_user != "neo" || m.orgs.len() != 2 {
+                bad += 1
+                std.sys.Stdio.eprintln("mismatch meta.json")
+            }
+            if !same_people(sup.cache.load_cached_people("acme"), people()) {
+                bad += 1
+                std.sys.Stdio.eprintln("mismatch people")
+            }
+            for e in data.prs {
+                if !one_matches(e, at) {
+                    bad += 1
+                    std.sys.Stdio.eprintln("mismatch ${e.pr.key()}")
+                }
+            }
+            std.sys.Stdio.eprintln("blood read ${data.prs.len()} PRs, $bad mismatches")
+            if bad == 0 { 0 } else { 1 }
+        }
+    }
+}

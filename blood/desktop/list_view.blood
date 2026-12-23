@@ -115,7 +115,7 @@ fn top_bar(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
     let t = a.theme
     v.stack("top", ui.Box { w: .Fill, h: .Fixed { pt: 49.0 } }) { mut v =>
         v.row("logo-row", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, pad: ui.Insets { left: 0.0, top: 1.5, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.image("logo", ui.Size { w: supd.logo.W, h: supd.logo.H }, a.logo)
+            v.image("logo", supd.logo.size(a.theme.glass), a.logo)
         }
         v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 88.0, top: 0.0, right: if t.glass { 12.0 } else { 24.0 }, bottom: 0.0 } }) { mut v =>
             let seg = v.style(ui.Style { bg: .Some(t.chrome_surface()), border_w: 1.0, border: .Some(t.seam()), radius: 9.0, squircle: true, pad: ui.Insets.all(3.0) })

@@ -6,6 +6,67 @@ pub const H: f32 = 31.0
 
 pub fn pixels(rgb: [u8; 3]) -> Vec<u8> { tinted(SVG, 134, 62, rgb) }
 
+/// Liquid glass presses the mark into the titlebar; its picture carries 1 pt of padding.
+pub const DEBOSS_W: u64 = 139
+pub const DEBOSS_H: u64 = 66
+
+pub fn size(glass: bool) -> ui.Size {
+    if glass { ui.Size { w: DEBOSS_W.to_f32() / 2.0, h: DEBOSS_H.to_f32() / 2.0 } } else { ui.Size { w: W, h: H } }
+}
+
+fn sample(mask: [u8], x: i64, y: i64) -> f32 {
+    if x < 0 || y < 0 || x >= 139 || y >= 66 { return 0.0 }
+    mask[(y * 139 + x).to_u64()].to_f32() / 255.0
+}
+
+fn unit(v: f32) -> f32 { std.f32.min(std.f32.max(v, 0.0), 1.0) }
+
+struct Pixel { r: f32 = 0.0, g: f32 = 0.0, b: f32 = 0.0, a: f32 = 0.0 }
+
+fn Pixel.over(mut p: Pixel, c: [f32; 3], alpha: f32) {
+    let sa = unit(alpha)
+    if sa <= 0.0 { return }
+    let na = sa + p.a * (1.0 - sa)
+    let inv = 1.0 / std.f32.max(na, 0.000001)
+    p.r = (c[0] * sa + p.r * p.a * (1.0 - sa)) * inv
+    p.g = (c[1] * sa + p.g * p.a * (1.0 - sa)) * inv
+    p.b = (c[2] * sa + p.b * p.a * (1.0 - sa)) * inv
+    p.a = na
+}
+
+fn byte(v: f32) -> u8 { (std.f32.min(std.f32.max(v, 0.0), 255.0) + 0.5).to_u64().to_u8() }
+
+/// The baseline's build_debossed_logo_image: a shadow on the upper left wall, a dark floor and a
+/// light lip on the lower right. `bg` and `fg` are the theme's sRGB background and text colors.
+pub fn deboss(mask: [u8], dark: bool, bg: [u8; 3], fg: [u8; 3]) -> Vec<u8> {
+    let b: [f32; 3] = [bg[0].to_f32(), bg[1].to_f32(), bg[2].to_f32()]
+    let f: [f32; 3] = [fg[0].to_f32(), fg[1].to_f32(), fg[2].to_f32()]
+    let floor: [f32; 3] = if dark { [b[0] * 0.44, b[1] * 0.50, b[2] * 0.48] } else { [f[0] * 0.85, f[1] * 0.88, f[2] * 0.90] }
+    let hi: [f32; 3] = if dark { [122.4 + 0.52 * f[0], 122.4 + 0.52 * f[1], 122.4 + 0.52 * f[2]] } else { [248.0, 250.0, 251.0] }
+    let shade: [f32; 3] = if dark { [0.0, 0.0, 0.0] } else { [24.0, 30.0, 34.0] }
+    let out: Vec<u8> = Vec.with_capacity<u8>(DEBOSS_W * DEBOSS_H * 4)
+    for y in 0..66i64 {
+        let yn = y.to_f32() / 65.0
+        for x in 0..139i64 {
+            let a = sample(mask, x, y)
+            let gx = 0.5 * (sample(mask, x + 1, y) - sample(mask, x - 1, y))
+            let gy = 0.5 * (sample(mask, x, y + 1) - sample(mask, x, y - 1))
+            let mag = std.f32.sqrt(gx * gx + gy * gy) + 0.000001
+            let dot = gx / mag * 0.52 + gy / mag * 0.854
+            let up = 0.65 * sample(mask, x, y - 1) + 0.35 * sample(mask, x - 1, y)
+            let inner = a * unit(1.0 - up) * std.f32.pow(unit(dot), 0.85)
+            let lip = (1.0 - a) * (0.70 * sample(mask, x, y - 1) + 0.30 * sample(mask, x - 1, y))
+            let bevel = lip * std.f32.pow(unit(-dot), 1.35)
+            let p = Pixel {}
+            p.over(hi, bevel * if dark { 0.46 } else { 0.74 })
+            p.over(floor, a * ((if dark { 0.76 } else { 0.48 }) - 0.02 * yn))
+            p.over(shade, inner * if dark { 0.65 } else { 0.68 })
+            out.push(byte(p.r)); out.push(byte(p.g)); out.push(byte(p.b)); out.push(byte(p.a * 255.0))
+        }
+    }
+    out
+}
+
 /// The baseline's GitHub mark at twice its 19 pt.
 pub const GITHUB_PX: u32 = 38
 pub fn github_pixels(rgb: [u8; 3]) -> Vec<u8> { tinted(GITHUB_SVG, GITHUB_PX.to_u64(), GITHUB_PX.to_u64(), rgb) }

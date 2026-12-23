@@ -9,6 +9,17 @@ static const unsigned char kIconPng[] = {
 #embed "assets/machined-titanium.png"
 };
 
+// The baseline's logo mask, 139 x 66 coverage bytes.
+static const unsigned char kLogoMask[] = {
+#embed "assets/sup-logo-mask.gray"
+};
+
+uint64_t sup_mac_logo_mask(uint8_t *out, size_t cap) {
+    if (cap < sizeof(kLogoMask)) return 0;
+    memcpy(out, kLogoMask, sizeof(kLogoMask));
+    return sizeof(kLogoMask);
+}
+
 static NSMutableArray<NSString *> *g_events;
 
 static void push_event(NSString *event) {

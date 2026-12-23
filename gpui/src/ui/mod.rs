@@ -3514,42 +3514,29 @@ impl SupApp {
         self.action_status = Some(format!("Merging #{}…", pr.number));
         cx.notify();
 
-        if self.demo_mode {
-            self.merging.remove(&key);
-            if md.auto {
-                for p in &mut self.prs {
-                    if p.same(&pr) {
-                        p.auto_merge_request = Some(serde_json::json!({}));
-                    }
-                }
-                self.action_status = Some(format!(
-                    "Auto-merge enabled for #{} ({})",
-                    pr.number,
-                    method.label.to_lowercase()
-                ));
-            } else {
-                self.prs.retain(|p| !p.same(&pr));
-                self.filter.sync_repo_list(&self.prs);
-                self.action_status = Some(format!(
-                    "Merged #{} ({})",
-                    pr.number,
-                    method.label.to_lowercase()
-                ));
-            }
-            self.refilter(cx);
-            cx.notify();
-            return;
-        }
-
         let delete_branch = md.delete_branch;
         let auto = md.auto;
         let admin = md.admin;
         let method_id = method.id;
         let method_label = method.label;
+        let demo = self.demo_mode;
         cx.spawn(async move |this, cx| {
+            if demo {
+                // About as long as GitHub takes, so the demo shows the merge in progress.
+                cx.background_executor()
+                    .timer(Duration::from_millis(1500))
+                    .await;
+            }
             let res = cx
                 .background_executor()
                 .spawn(async move {
+                    if demo {
+                        let done = github::MergeOutcome {
+                            delete_ref: None,
+                            queued: false,
+                        };
+                        return Ok((pr, done));
+                    }
                     github::merge_pr(&pr, &detail, method_id, delete_branch, auto, admin)
                         .map(|o| (pr, o))
                 })
@@ -3585,6 +3572,10 @@ impl SupApp {
                                 pr.number,
                                 method_label.to_lowercase()
                             ));
+                            app.mark_detail_merged(&key);
+                            if !demo && app.detail.as_ref().is_some_and(|v| v.pr.same(&pr)) {
+                                app.fetch_detail_async(pr.clone(), cx);
+                            }
                             if let Some(branch) = outcome.delete_ref {
                                 let pr_del = pr.clone();
                                 cx.spawn(async move |this2, cx| {
@@ -3605,7 +3596,9 @@ impl SupApp {
                             }
                         }
                         app.refilter(cx);
-                        save_cached_prs(&app.prs);
+                        if !demo {
+                            save_cached_prs(&app.prs);
+                        }
                     }
                     Err(e) => {
                         app.action_status = Some(format!("Error: {e}"));
@@ -3615,6 +3608,20 @@ impl SupApp {
             });
         })
         .detach();
+    }
+
+    /// Shows an open PR as merged right away, before GitHub is asked again.
+    fn mark_detail_merged(&mut self, key: &str) {
+        let Some(d) = self.detail_cache.get_mut(key) else {
+            return;
+        };
+        Arc::make_mut(d).state = "MERGED".into();
+        let d = d.clone();
+        if let Some(v) = self.detail.as_mut()
+            && v.pr.key() == key
+        {
+            v.detail = Some(d);
+        }
     }
 
     pub fn open_confirm_modal(&mut self, action: &str, pr: PR, cx: &mut Context<Self>) {

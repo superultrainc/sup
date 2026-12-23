@@ -1,0 +1,58 @@
+# Invariant: only main publishes; the Google provider enforces the same, since a branch can edit this file.
+name: Publish extension
+
+on:
+  push:
+    branches: [main]
+    paths: [extension/manifest.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Skipped until the one-time setup in extension/PUBLISHING.md is done.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      vars.CWS_PUBLISHER_ID != '' &&
+      vars.CWS_ITEM_ID != '' &&
+      vars.CWS_WORKLOAD_IDENTITY_PROVIDER != '' &&
+      vars.CWS_SERVICE_ACCOUNT != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Test and package
+        run: |
+          node --test extension/test.mjs
+          make extension-zip
+
+      - name: Sign in to Google
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.CWS_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          access_token_lifetime: 1200s
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Upload and publish
+        env:
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+          CWS_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: python3 scripts/publish_extension.py

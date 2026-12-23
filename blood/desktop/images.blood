@@ -29,24 +29,29 @@ pub fn relight(mut px: Vec<u8>, under: f32) {
     for v in 0..256u64 { lut.push(linear(v.to_f32() / 255.0)) }
     let back: f32 = if under <= 0.0031308 { under * 12.92 } else { 1.055 * std.f32.pow(under, 1.0 / 2.4) - 0.055 }
     let back8 = back * 255.0
-    let i: u64 = 3
-    while i < px.len() {
-        let a: u64 = px[i].to_u64()
-        if a > 0 && a < 255 {
-            let r: u64 = px[i - 3].to_u64()
-            let g: u64 = px[i - 2].to_u64()
-            let b: u64 = px[i - 1].to_u64()
-            let ink: u64 = (r * 54 + g * 183 + b * 19) / 256
+    // Fills and grid lines are long runs of one pixel, so the last answer is kept.
+    let seen: u64 = 0
+    let answer: u8 = 0
+    let n = px.len() / 4
+    for k in 0..n {
+        let i = k * 4 + 3
+        let a = px[i]
+        if a == 0 || a == 255 { continue }
+        let ink: u64 = (px[i - 3].to_u64() * 54 + px[i - 2].to_u64() * 183 + px[i - 1].to_u64() * 19) / 256
+        let key = ink * 256 + a.to_u64()
+        if key != seen {
+            seen = key
+            answer = a
             let span = lut[ink] - under
             if span > 0.02 || span < -0.02 {
                 let share = a.to_f32() / 255.0
                 let mixed = ink.to_f32() * share + back8 * (1.0 - share)
                 let at: u64 = std.num.min((mixed + 0.5).to_u64(), 255)
                 let fixed = std.f32.max(0.0, std.f32.min((lut[at] - under) / span, 1.0))
-                px[i] = (fixed * 255.0 + 0.5).to_u64().to_u8()
+                answer = (fixed * 255.0 + 0.5).to_u64().to_u8()
             }
         }
-        i += 4
+        px[i] = answer
     }
 }
 

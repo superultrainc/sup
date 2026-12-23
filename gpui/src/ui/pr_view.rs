@@ -3203,7 +3203,7 @@ fn render_inline_image(
                                         .line_height(px(12.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(th.muted)
-                                        .child("g"),
+                                        .child("i"),
                                 ),
                         ),
                 )
@@ -4141,18 +4141,15 @@ fn render_gallery_modal(
                 .min(1.0);
             let w = (loaded.width as f32 * scale).max(120.0);
             let h = (loaded.height as f32 * scale).max(80.0);
-            div()
-                .relative()
-                .child(match loaded.render {
-                    Some(render) => img(render)
-                        .w(px(w))
-                        .h(px(h))
-                        .object_fit(ObjectFit::Contain)
-                        .into_any_element(),
-                    None => div().w(px(w)).h(px(h)).into_any_element(),
-                })
-                .child(app.watch_image(&key))
-                .into_any_element()
+            // A direct flex child: wrapped in a box, the image lands a fraction of a pixel off.
+            match loaded.render {
+                Some(render) => img(render)
+                    .w(px(w))
+                    .h(px(h))
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
+                None => div().w(px(w)).h(px(h)).into_any_element(),
+            }
         }
         (Some(ImageEntry::Failed(e)), _) => div()
             .p_6()
@@ -4161,8 +4158,6 @@ fn render_gallery_modal(
             .child(format!("Could not load image: {e}"))
             .into_any_element(),
         _ => div()
-            .relative()
-            .child(app.watch_image(&key))
             .p_6()
             .text_sm()
             .text_color(current_theme().amber)
@@ -4242,7 +4237,9 @@ fn render_gallery_modal(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(content),
+                        .relative()
+                        .child(content)
+                        .child(app.watch_image(&key)),
                 ),
         )
         .into_any_element()
@@ -4290,7 +4287,7 @@ fn render_pr_footer(app: &SupApp, tab: PrTab, search: Option<&DetailSearch>) -> 
             ("Back", "Esc"),
         ]
     } else if has_images {
-        vec![("Images", "g"), ("Commands", "⌘K"), ("Back", "Esc")]
+        vec![("Images", "i"), ("Commands", "⌘K"), ("Back", "Esc")]
     } else {
         vec![("Commands", "⌘K"), ("Back", "Esc")]
     };

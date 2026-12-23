@@ -808,7 +808,7 @@ impl App {
 
     pub fn row_kind(&self, pr: &PR) -> StatusKind {
         // A merge in flight outranks the review state.
-        if self.merging.contains_key(&pr.key()) {
+        if !self.merging.is_empty() && self.merging.contains_key(&pr.key()) {
             return StatusKind::Merging;
         }
         status_kind(pr)

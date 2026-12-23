@@ -180,6 +180,34 @@ pub fn spaces(n: usize) -> String {
     " ".repeat(n)
 }
 
+pub fn push_spaces(out: &mut String, mut n: usize) {
+    const RUN: &str = "                                                                ";
+    while n > RUN.len() {
+        out.push_str(RUN);
+        n -= RUN.len();
+    }
+    out.push_str(&RUN[..n]);
+}
+
+/// Appends `ellipsis(s, max)` and returns the cells it took.
+pub fn push_ellipsis(out: &mut String, s: &str, max: usize) -> usize {
+    // Plain ASCII, which most cells are, needs one pass and no string of its own.
+    if is_plain_ascii(s) {
+        if s.len() <= max {
+            out.push_str(s);
+            return s.len();
+        }
+        if max > 0 {
+            out.push_str(&s[..max - 1]);
+            out.push('…');
+        }
+        return max;
+    }
+    let cut = ellipsis(s, max);
+    out.push_str(&cut);
+    width(&cut)
+}
+
 /// Plain text cut to `max` cells, ending in … when shortened.
 pub fn ellipsis(s: &str, max: usize) -> String {
     if width(s) <= max {
@@ -269,6 +297,32 @@ mod tests {
                     assert_eq!(width(&s), want, "{s:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn pushed_cells_match_the_string_forms() {
+        for s in [
+            "",
+            "a",
+            "abcdef",
+            "日本語",
+            "e\u{301}tude",
+            "a\tb",
+            "\x1b[1mabc\x1b[0m",
+            "…x",
+        ] {
+            for max in 0..9 {
+                let mut out = String::from("|");
+                let w = push_ellipsis(&mut out, s, max);
+                assert_eq!(out[1..], ellipsis(s, max), "{s:?} {max}");
+                assert_eq!(w, width(&out[1..]), "{s:?} {max}");
+            }
+        }
+        for n in [0, 1, 64, 65, 200] {
+            let mut out = String::new();
+            push_spaces(&mut out, n);
+            assert_eq!(out, spaces(n));
         }
     }
 

@@ -270,6 +270,19 @@ impl Painter {
         out
     }
 
+    /// Appends what `body` writes, styled, so callers need no string of their own.
+    pub fn wrap(&self, out: &mut String, body: impl FnOnce(&mut String)) {
+        let start = out.len();
+        out.push_str(&self.prefix);
+        let opened = out.len();
+        body(out);
+        if out.len() == opened {
+            out.truncate(start);
+        } else if !self.prefix.is_empty() {
+            out.push_str("\x1b[0m");
+        }
+    }
+
     /// Appends styled `s` to `out`.
     pub fn push(&self, out: &mut String, s: &str) {
         if s.is_empty() || self.prefix.is_empty() {

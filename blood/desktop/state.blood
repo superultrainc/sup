@@ -174,6 +174,8 @@ pub struct App {
     /// Row the cursor's PR sat on before a re-sort moved it out of view; j and k go on from here.
     pub left_row: Option<u64> = .None,
     pub tree: supd.page.Page,
+    /// The parsed diff's "+n" and "−n" for one PR, when it covers every changed file.
+    pub totals: Option<(u64, str, str)> = .None,
     pub file_adds: Vec<str> = [],
     pub file_dels: Vec<str> = [],
     pub commits_page: supd.page.Page,

@@ -42,7 +42,7 @@ fn App.card_head(mut a: App, sh: ui.Window, x: f32, y: f32, author: str, verb: s
     let aw = sh.measure_text(author, size, ui.FACE_SEMIBOLD, "")
     a.conv_page.label(x, y, aw + 6.0, 18.0, author, size, ui.FACE_SEMIBOLD, t.text_bright)
     a.conv_page.label(x + aw + 8.0, y + 1.0, 8.0, 17.0, "·", 12.0, ui.FACE_REGULAR, t.faint)
-    a.conv_page.label(x + aw + 20.0, y + 1.0, 400.0, 17.0, verb, 12.0, ui.FACE_REGULAR, t.muted)
+    a.conv_page.label(x + aw + 21.0, y + 1.0, 400.0, 17.0, verb, 12.0, ui.FACE_REGULAR, t.muted)
 }
 
 fn App.connector(mut a: App, x: f32) {
@@ -168,7 +168,7 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
     let ix = a.open_ix
     let d_author = owned_str(sup.model.login(a.details[ix].author))
     a.conv_page.clear()
-    a.conv_page.end(if preview { 20.0 } else { 22.0 })
+    a.conv_page.end(if preview { 20.0 } else { 21.0 })
     if preview { a.compact_row(sh, left, w) }
 
     // The description sits on the background with a divider under it.
@@ -181,7 +181,7 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
         a.conv_page.label(left, 30.0, w, 20.0, "No description provided.", 14.0, ui.FACE_REGULAR, t.faint)
         h = 20.0
     } else {
-        h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, left, 30.0, w)
+        h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, left, 31.0, w)
     }
     a.conv_page.rect(left, 30.0 + h + 21.0, w, 1.0, if a.search.hit(body) || a.search.hit(d_author) { t.accent } else { t.divider }, 0.0)
     a.conv_page.end(30.0 + h + 22.0)
@@ -232,21 +232,29 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
             let who = owned_str(sup.model.login(a.details[ix].reviews.nodes[e.ix].author))
             let ago = rel_time(a.details[ix].reviews.nodes[e.ix].submitted_at, a.now, a.tz)
             let body = a.details[ix].reviews.nodes[e.ix].body.clone()
+            let aw = sh.measure_text(who, 13.0, ui.FACE_SEMIBOLD, "")
             if body.is_empty() {
-                a.conv_page.rect(left + 16.0, 11.0, 8.0, 8.0, tone, 4.0)
-                a.card_head(sh, left + 34.0, 6.0, who, "$verb · $ago", 13.0)
-                a.conv_page.end(30.0)
+                let said = "$verb · $ago"
+                a.conv_page.rect(left + 16.0, 12.5, 8.0, 8.0, tone, 0.0)
+                a.conv_page.label(left + 34.0, 7.5, aw + 6.0, 18.0, who, 13.0, ui.FACE_SEMIBOLD, t.text_bright)
+                a.conv_page.label(left + 44.0 + aw, 7.5, w - 60.0 - aw, 18.0, said, 13.0, ui.FACE_REGULAR, t.muted)
+                a.conv_page.end(33.0)
             } else {
+                let said = "$verb $ago"
                 let slot = a.conv_page.ops.len()
                 a.conv_page.frame(left, 0.0, w, 0.0, t.surface, if a.search.hit(body) { t.accent } else { t.border }, 0.0)
-                a.conv_page.rect(left + 1.0, 1.0, w - 2.0, 38.0, t.surface_alt, 0.0)
-                a.conv_page.rect(left, 39.0, w, 1.0, t.border, 0.0)
-                a.conv_page.rect(left + 20.0, 16.0, 7.0, 7.0, tone, 3.5)
-                a.card_head(sh, left + 35.0, 11.0, who, "$verb $ago", 13.0)
-                let h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, left + 20.0, 52.0, w - 36.0)
-                let total = 52.0 + h + 12.0
+                // The accent bar goes under the header's fill, so only the body shows it.
+                let bar = a.conv_page.ops.len()
+                a.conv_page.rect(left + 1.0, 1.0, 3.0, 0.0, tone, 0.0)
+                a.conv_page.rect(left + 1.0, 1.0, w - 2.0, 40.0, t.surface_alt, 0.0)
+                a.conv_page.rect(left + 1.0, 41.0, w - 2.0, 1.0, t.border, 0.0)
+                a.conv_page.rect(left + 21.0, 17.5, 7.0, 7.0, tone, 0.0)
+                a.conv_page.label(left + 36.0, 12.0, aw + 6.0, 18.0, who, 13.0, ui.FACE_SEMIBOLD, t.text_bright)
+                a.conv_page.label(left + 45.0 + aw, 12.5, 400.0, 17.0, said, 12.0, ui.FACE_REGULAR, t.muted)
+                let h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, left + 21.0, 54.0, w - 38.0)
+                let total = 54.0 + h + 13.0
                 a.conv_page.ops[slot].h = total
-                a.conv_page.rect(left, 0.0, 3.0, total, tone, 0.0)
+                a.conv_page.ops[bar].h = total - 2.0
                 a.conv_page.end(total)
             }
             i += 1
@@ -262,27 +270,28 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
             let ago = rel_time(a.details[ix].all_commits.nodes[e.ix].commit.committed_date, a.now, a.tz)
             let noun = if n == 1 { "commit" } else { "commits" }
             let aw = sh.measure_text(who, 12.0, ui.FACE_SEMIBOLD, "")
-            a.conv_page.frame(left + 12.5, 7.0, 8.0, 8.0, t.bg, t.muted, 4.0)
-            a.conv_page.label(left + 30.5, 3.0, aw + 6.0, 16.0, who, 12.0, ui.FACE_SEMIBOLD, t.text)
-            a.conv_page.label(left + 38.5 + aw, 3.0, 300.0, 16.0, "added $n $noun · $ago", 12.0, ui.FACE_REGULAR, t.muted)
-            let y: f32 = 26.0
             let shown = std.num.min(n, 5)
+            let total = 28.0 + 26.0 * shown.to_f32() + (if n > 5 { 24.0 } else { 0.0 })
+            a.conv_page.rect(left + 16.0, 0.0, 1.0, total, t.border, 0.0)
+            a.conv_page.frame(left + 12.5, 10.0, 8.0, 8.0, t.bg, t.muted, 4.0)
+            a.conv_page.label(left + 30.5, 6.0, aw + 6.0, 16.0, who, 12.0, ui.FACE_SEMIBOLD, t.text)
+            a.conv_page.label(left + 40.5 + aw, 6.0, 300.0, 16.0, "added $n $noun · $ago", 12.0, ui.FACE_REGULAR, t.muted)
+            let y: f32 = 28.0
             for k in 0..shown {
                 let c = entries[i + k].ix
                 let oid = a.details[ix].all_commits.nodes[c].commit.abbreviated_oid.clone()
                 let headline = a.details[ix].all_commits.nodes[c].commit.message_headline.clone()
-                a.conv_page.rect(left + 30.5, y, 61.0, 19.0, t.chip_bg, 0.0)
-                a.conv_page.label(left + 36.5, y + 2.0, 56.0, 15.0, oid, 11.0, supd.metrics.CODE_FACE, t.muted)
-                a.conv_page.label(left + 101.5, y + 2.0, w - 120.0, 16.0, headline, 12.0, ui.FACE_REGULAR, t.text_secondary)
-                y += 23.0
+                let cw = sh.measure_text(oid, 11.0, supd.metrics.CODE_FACE, "") + 12.0
+                a.conv_page.rect(left + 30.5, y, cw, 22.0, t.chip_bg, 0.0)
+                a.conv_page.label(left + 36.5, y + 3.5, cw, 15.0, oid, 11.0, supd.metrics.CODE_FACE, t.muted)
+                a.conv_page.label(left + 40.5 + cw, y + 2.0, w - 56.0 - cw, 16.0, headline, 12.0, ui.FACE_REGULAR, t.text_secondary)
+                y += 26.0
             }
             if n > 5 {
                 let more = n - 5
-                a.conv_page.label(left + 30.5, y, 300.0, 16.0, "… $more more in Commits", 12.0, ui.FACE_REGULAR, t.faint)
-                y += 23.0
+                a.conv_page.label(left + 28.5, y + 2.0, 300.0, 16.0, "… $more more in Commits", 12.0, ui.FACE_REGULAR, t.faint)
             }
-            a.conv_page.rect(left + 16.0, 18.0, 1.0, y - 14.0, t.border, 0.0)
-            a.conv_page.end(y)
+            a.conv_page.end(total)
             i = j
         }
     }
@@ -293,6 +302,19 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
     a.conv_page.seal(view)
 }
 
+/// The last three lines of the hunk a thread hangs on, headers left out.
+fn hunk_tail(hunk: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for l in hunk.split("\n") {
+        if !l.starts_with("@@") { lines.push(l.replace("\t", "    ")) }
+    }
+    if !lines.is_empty() && lines[lines.len() - 1].is_empty() { let _ = lines.pop() catch { std.NotFound => "" } }
+    let out: Vec<str> = []
+    let from = if lines.len() > 3 { lines.len() - 3 } else { 0 }
+    for i in from..lines.len() { out.push(lines[i].clone()) }
+    out
+}
+
 fn App.thread_card(mut a: App, sh: ui.Window, x: f32, w: f32, k: u64) needs { ui.WindowHost } {
     let t = a.theme
     let ix = a.open_ix
@@ -301,32 +323,60 @@ fn App.thread_card(mut a: App, sh: ui.Window, x: f32, w: f32, k: u64) needs { ui
     let loc = if line > 0 { "$path:$line" } else { path.clone() }
     let n = a.details[ix].review_threads.nodes[k].comments.nodes.len()
     if a.details[ix].review_threads.nodes[k].is_resolved {
-        a.conv_page.frame(x, 0.0, w, 34.0, t.surface, t.divider, 0.0)
-        a.conv_page.rect(x + 16.0, 14.0, 7.0, 7.0, t.green, 3.5)
-        a.conv_page.label(x + 31.0, 9.0, 160.0, 16.0, "Resolved conversation on", 12.0, ui.FACE_REGULAR, t.muted)
-        a.conv_page.label(x + 188.0, 9.0, w - 300.0, 16.0, loc, 12.0, supd.metrics.CODE_FACE, t.cyan)
+        a.conv_page.frame(x, 0.0, w, 37.0, t.surface, t.divider, 0.0)
+        a.conv_page.rect(x + 17.0, 15.0, 7.0, 7.0, t.green, 0.0)
+        let said = "Resolved conversation on"
+        let sw = sh.measure_text(said, 12.0, ui.FACE_REGULAR, "")
+        a.conv_page.label(x + 32.0, 9.5, sw + 6.0, 16.0, said, 12.0, ui.FACE_REGULAR, t.muted)
+        a.conv_page.label(x + 40.0 + sw, 9.5, w - 150.0 - sw, 16.0, loc, 12.0, supd.metrics.CODE_FACE, t.cyan)
         let noun = if n == 1 { "comment" } else { "comments" }
-        a.conv_page.label_right(x + w - 116.0, 9.0, 100.0, 16.0, "$n $noun", 12.0, ui.FACE_REGULAR, t.faint)
-        a.conv_page.end(34.0)
+        a.conv_page.label_right(x + w - 117.0, 9.5, 100.0, 16.0, "$n $noun", 12.0, ui.FACE_REGULAR, t.faint)
+        a.conv_page.end(37.0)
         return
     }
     let marked = a.search.hit(loc)
     for c in 0..n { marked = marked || a.search.hit(a.details[ix].review_threads.nodes[k].comments.nodes[c].body) }
     let slot = a.conv_page.ops.len()
     a.conv_page.frame(x, 0.0, w, 0.0, t.surface, if marked { t.accent } else { t.divider }, 12.0)
-    a.conv_page.label(x + 16.0, 8.0, w - 140.0, 16.0, loc, 12.0, supd.metrics.CODE_FACE, t.text_secondary)
+    a.conv_page.label(x + 16.0, 9.5, w - 140.0, 16.0, loc, 12.0, supd.metrics.CODE_FACE, t.text_secondary)
     if a.details[ix].review_threads.nodes[k].is_outdated {
-        a.conv_page.label_right(x + w - 100.0, 8.0, 84.0, 16.0, "Outdated", 11.0, ui.FACE_MEDIUM, t.amber)
+        let bw = sh.measure_text("Outdated", 10.5, ui.FACE_REGULAR, "") + 16.0
+        a.conv_page.rect(x + w - 16.0 - bw, 7.0, bw, 21.0, t.chip_bg, 2.0)
+        a.conv_page.label(x + w - 8.0 - bw, 9.5, bw, 16.0, "Outdated", 10.5, ui.FACE_REGULAR, t.muted)
     }
-    a.conv_page.rect(x, 32.0, w, 1.0, t.divider, 0.0)
-    let y: f32 = 44.0
+    a.conv_page.rect(x, 35.0, w, 1.0, t.divider, 0.0)
+    let y: f32 = 36.0
+    let hunk: str = ""
+    if n > 0 { hunk.push(a.details[ix].review_threads.nodes[k].comments.nodes[0].diff_hunk) }
+    if !hunk.is_empty() {
+        let lines = hunk_tail(hunk)
+        let tall = 8.0 + 23.0 * lines.len().to_f32()
+        a.conv_page.rect(x, y, w, tall, t.bg, 0.0)
+        let at = y + 4.0
+        for l in lines {
+            let (bg, fg) = if l.starts_with("+") { (t.add_bg, t.add_num) } else if l.starts_with("-") { (t.del_bg, t.del_num) } else { (t.bg, t.text_secondary) }
+            a.conv_page.rect(x, at, w, 23.0, bg, 0.0)
+            a.conv_page.label(x + 16.0, at + 3.0, w - 32.0, 16.0, l, 11.5, supd.metrics.CODE_FACE, fg)
+            at += 23.0
+        }
+        y += tall
+        a.conv_page.rect(x, y, w, 1.0, t.divider, 0.0)
+        y += 1.0
+    }
     for c in 0..n {
         let who = owned_str(sup.model.login(a.details[ix].review_threads.nodes[k].comments.nodes[c].author))
         let ago = rel_time(a.details[ix].review_threads.nodes[k].comments.nodes[c].created_at, a.now, a.tz)
         let body = a.details[ix].review_threads.nodes[k].comments.nodes[c].body.clone()
-        a.card_head(sh, x + 16.0, y, who, ago, 13.0)
-        y += 24.0
-        y += supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, x + 16.0, y, w - 32.0) + 12.0
+        if c > 0 {
+            a.conv_page.rect(x, y, w, 1.0, t.divider, 0.0)
+            y += 1.0
+        }
+        let aw = sh.measure_text(who, 12.0, ui.FACE_SEMIBOLD, "")
+        a.conv_page.label(x + 16.0, y + 10.5, aw + 6.0, 16.0, who, 12.0, ui.FACE_SEMIBOLD, t.text_bright)
+        a.conv_page.label(x + 24.0 + aw, y + 10.5, 200.0, 16.0, ago, 12.0, ui.FACE_REGULAR, t.muted)
+        // Header 19 and a gap of 6 above the body, 10 above and below the whole comment.
+        let from = y + 35.0
+        y = from + supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, x + 16.0, from - 1.0, w - 32.0) + 10.0
     }
     a.conv_page.ops[slot].h = y
     a.conv_page.end(y)
@@ -406,29 +456,35 @@ fn App.merge_box(mut a: App, x: f32, w: f32) {
     let waiting = a.details[ix].runs_awaiting_approval().len()
     if waiting > 0 && worst > 0 { worst = 0 }
     let overall = if worst < 0 { t.red } else if worst == 0 { t.amber } else if worst == 2 { t.purple } else { t.green }
-    let height: f32 = if waiting > 0 { 62.0 } else { 0.0 }
-    for r in rows { height += if r.2.is_empty() { 44.0 } else { 62.0 } }
+    // Two points of border, the rows, and a hairline between them.
+    let height: f32 = if waiting > 0 { 68.0 } else { 2.0 }
+    for i in 0..rows.len() { height += (if rows[i].2.is_empty() { 45.0 } else { 66.0 }) + (if i > 0 { 1.0 } else { 0.0 }) }
+    if waiting > 0 && !rows.is_empty() { height += 1.0 }
     a.conv_page.frame(x, 0.0, w, height, t.surface, t.border_strong, 0.0)
-    a.conv_page.rect(x, 0.0, 3.0, height, overall, 0.0)
-    let y: f32 = 0.0
+    // The bar goes first: the hairlines cross it, which leaves a gap between rows.
+    a.conv_page.rect(x + 1.0, 1.0, 3.0, height - 2.0, overall, 0.0)
+    let y: f32 = 1.0
     if waiting > 0 {
-        a.conv_page.rect(x + 20.0, y + 17.0, 8.0, 8.0, t.amber, 0.0)
-        a.conv_page.label(x + 40.0, y + 13.0, w - 240.0, 18.0, awaiting_title(waiting), 13.0, ui.FACE_SEMIBOLD, t.text_bright)
-        a.conv_page.label(x + 40.0, y + 33.0, w - 240.0, 16.0, awaiting_note(waiting), 12.0, ui.FACE_REGULAR, t.muted)
-        a.conv_page.approve = .Some(supd.page.Spot { item: a.conv_page.items.len(), x, y: 17.0, w: w - 16.0 })
-        y += 62.0
+        a.conv_page.rect(x + 21.0, y + 17.0, 8.0, 8.0, t.amber, 0.0)
+        a.conv_page.label(x + 41.0, y + 14.0, w - 240.0, 18.0, awaiting_title(waiting), 13.0, ui.FACE_SEMIBOLD, t.text_bright)
+        a.conv_page.label(x + 41.0, y + 37.0, w - 240.0, 16.0, awaiting_note(waiting), 12.0, ui.FACE_REGULAR, t.muted)
+        a.conv_page.approve = .Some(supd.page.Spot { item: a.conv_page.items.len(), x, y: 20.0, w: w - 16.0 })
+        y += 66.0
     }
     for i in 0..rows.len() {
         let tone = rows[i].0
         let dot = if tone == 2 { t.purple } else if tone > 0 { t.green_bright } else if tone < 0 { t.red_bright } else { t.amber }
-        if i > 0 || waiting > 0 { a.conv_page.rect(x + 3.0, y, w - 3.0, 1.0, t.divider, 0.0) }
-        a.conv_page.rect(x + 20.0, y + 18.0, 8.0, 8.0, dot, 4.0)
-        a.conv_page.label(x + 40.0, y + 13.0, w - 56.0, 18.0, rows[i].1, 13.0, ui.FACE_SEMIBOLD, t.text_bright)
+        if i > 0 || waiting > 0 {
+            a.conv_page.rect(x + 1.0, y, w - 2.0, 1.0, t.divider, 0.0)
+            y += 1.0
+        }
+        a.conv_page.rect(x + 21.0, y + 17.0, 8.0, 8.0, dot, 0.0)
+        a.conv_page.label(x + 41.0, y + 14.0, w - 56.0, 18.0, rows[i].1, 13.0, ui.FACE_SEMIBOLD, t.text_bright)
         if rows[i].2.is_empty() {
-            y += 44.0
+            y += 45.0
         } else {
-            a.conv_page.label(x + 40.0, y + 33.0, w - 56.0, 16.0, rows[i].2, 12.0, ui.FACE_REGULAR, t.muted)
-            y += 62.0
+            a.conv_page.label(x + 41.0, y + 37.0, w - 56.0, 16.0, rows[i].2, 12.0, ui.FACE_REGULAR, t.muted)
+            y += 66.0
         }
     }
     a.conv_page.end(height)
@@ -454,18 +510,18 @@ fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost }
     let t = a.theme
     let ix = a.open_ix
     a.side_page.clear()
-    a.side_page.end(22.0)
+    a.side_page.end(21.0)
     let w: f32 = 280.0
     let y: f32 = 2.0
     a.side_page.label(x, y, w, 15.0, "REVIEWERS", 11.0, ui.FACE_SEMIBOLD, t.muted)
-    y += 23.0
+    y += 24.0
     let (names, states) = latest_reviews(a.details[ix])
     for i in 0..names.len() {
         let color = if states[i] == "APPROVED" { t.green_bright } else if states[i] == "CHANGES_REQUESTED" { t.red_bright } else { t.muted }
         let label = if states[i] == "APPROVED" { "Approved" } else if states[i] == "CHANGES_REQUESTED" { "Denied" } else { "Commented" }
         let face = if states[i] == "APPROVED" || states[i] == "CHANGES_REQUESTED" { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
         a.side_page.label(x, y + 3.0, 180.0, 18.0, names[i], 13.0, ui.FACE_MEDIUM, t.text_bright)
-        a.side_page.label_right(x + w - 100.0, y + 3.0, 100.0, 18.0, label, 12.5, face, color)
+        a.side_page.label_right(x + w - 100.0, y + 4.0, 100.0, 18.0, label, 12.5, face, color)
         y += 32.0
     }
     let asked = waiting(a, names)
@@ -482,17 +538,17 @@ fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost }
     a.side_page.rect(x, y, w, 1.0, t.divider, 0.0)
     y += 15.0
     a.side_page.label(x, y, w, 15.0, "ASSIGNEES", 11.0, ui.FACE_SEMIBOLD, t.muted)
-    y += 25.0
+    y += 23.0
     if a.details[ix].assignees.nodes.is_empty() {
         a.side_page.label(x, y, w, 16.0, "No one assigned", 12.0, ui.FACE_REGULAR, t.faint)
         y += 26.0
     }
     for i in 0..a.details[ix].assignees.nodes.len() {
         let login = a.details[ix].assignees.nodes[i].login.clone()
-        a.side_page.label(x, y, w, 17.0, login, 12.5, ui.FACE_REGULAR, t.text)
+        a.side_page.label(x, y + 2.0, w, 17.0, login, 12.5, ui.FACE_REGULAR, t.text)
         y += 26.0
     }
-    y += 3.0
+    y += 5.0
     a.side_page.rect(x, y, w, 1.0, t.divider, 0.0)
     y += 15.0
     a.side_page.label(x, y, w, 15.0, "LABELS", 11.0, ui.FACE_SEMIBOLD, t.muted)

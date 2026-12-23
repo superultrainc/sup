@@ -110,3 +110,13 @@ test "a merge shows as in progress until it is answered, then as merged" {
         assert a.head.settled == "Merging…" && !a.head.can_merge
     }
 }
+
+test "a header rebuilt after a write keeps the parsed diff's counts" {
+    provide { std.sys.Clock.Test } {
+        let (a, ix) = merge_app()
+        a.open_ix = ix
+        a.totals = .Some((ix, "+0", "−18"))
+        a.load_head()
+        assert a.head.adds == "+0" && a.head.dels == "−18"
+    }
+}

@@ -17,12 +17,12 @@ pub fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
             v.image("logo", supd.logo.size(a.theme.glass), a.logo)
         }
         v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 94.0, top: 0.0, right: if t.glass { 12.0 } else { 24.0 }, bottom: 0.0 } }) { mut v =>
-            v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.0 } }) { mut v =>
                 v.row("back", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
                     v.on_click(supd.Msg.Back)
                     supd.icon.show(mut v, "icon", .ArrowLeft, 14.5, t.muted)
                 }
-                v.row("slug", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.row("slug", ui.Box { w: .Hug, h: .Hug, gap: 6.5, align: .Center }) { mut v =>
                     let dim = ink(mut v, 13.0, ui.FACE_MEDIUM, t.muted)
                     v.text("repo", a.head.slug, dim)
                     let num = ink(mut v, 14.5, supd.metrics.CODE_BOLD, t.text_bright)
@@ -74,8 +74,8 @@ fn merge_parts(a: supd.App, mut v: ui.View<supd.Msg>, shown: bool) {
 
 fn title_block(a: supd.App, mut v: ui.View<supd.Msg>, side: f32) {
     let t = a.theme
-    v.col("title-block", ui.Box { w: .Fill, h: .Fixed { pt: 71.0 }, gap: 5.0, pad: ui.Insets { left: side, top: 15.0, right: side, bottom: 0.0 } }) { mut v =>
-        v.row("title-row", ui.Box { w: .Fill, h: .Fixed { pt: 23.0 }, gap: 8.0, align: .Center }) { mut v =>
+    v.col("title-block", ui.Box { w: .Fill, h: .Fixed { pt: 71.0 }, gap: 6.0, pad: ui.Insets { left: side, top: 14.0, right: side, bottom: 0.0 } }) { mut v =>
+        v.row("title-row", ui.Box { w: .Fill, h: .Fixed { pt: 23.0 }, gap: 9.0, align: .Center }) { mut v =>
             let st = ink(mut v, 18.0, ui.FACE_BOLD, t.text_bright)
             v.text("title", a.head.title, st)
             let st = ink(mut v, 21.0, ui.FACE_MEDIUM, t.text_secondary)
@@ -111,14 +111,14 @@ fn tab(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, which: supd.
     v.col(key, ui.Box { w: .Hug, h: .Fixed { pt: 33.0 } }) { mut v =>
         v.on_click(supd.Msg.SetTab { tab: which })
         // gpui rounds the label and the counter up to whole points; the extra point of gap stands for that.
-        v.row("in", ui.Box { w: .Hug, h: .Fixed { pt: 31.0 }, gap: 7.0, align: .Center }) { mut v =>
+        v.row("in", ui.Box { w: .Hug, h: .Fixed { pt: 31.0 }, gap: 6.5, align: .Center, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(if on { t.text_bright } else { t.muted }), hover_color: .Some(t.text_bright), pad: ui.Insets.zero() })
             v.text("label", label, st)
             let tone: u8 = if i == 3 { a.head.checks_tone } else { 0 }
             let bg = if tone == 1 { t.del_bg } else if tone == 2 { t.add_bg } else { t.surface_alt }
             let fg = if tone == 1 { t.red_bright } else if tone == 2 { t.green_bright } else if on { t.text_secondary } else { t.muted }
             let pill = v.style(ui.Style { bg: .Some(bg), radius: 9.0, pad: ui.Insets.zero() })
-            v.row("pill", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, style: pill, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            v.row("pill", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, style: pill, align: .Center, justify: .Center, pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 2.0 } }) { mut v =>
                 let st = ink(mut v, 11.0, if tone == 0 { ui.FACE_MEDIUM } else { ui.FACE_SEMIBOLD }, fg)
                 v.text("n", a.head.counts[i], st)
             }

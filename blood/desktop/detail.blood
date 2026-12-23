@@ -133,6 +133,7 @@ pub fn App.load_diff(mut a: App) needs { std.tasks.Tasks } {
         }
         a.head.adds = "+$adds"
         a.head.dels = "−$dels"
+        a.totals = .Some((at, "+$adds", "−$dels"))
     }
     a.diff.load(move files)
     a.diff.mono = a.metrics.mono
@@ -171,6 +172,11 @@ fn App.load_head(mut a: App) {
     let dels = a.details[ix].deletions
     h.adds = "+$adds"
     h.dels = "−$dels"
+    // A header rebuilt after a write keeps what the parsed diff showed.
+    if a.totals is .Some(sum) && sum.0 == ix {
+        h.adds = sum.1.clone()
+        h.dels = sum.2.clone()
+    }
     let (passed, failed, pending) = count_checks(a.details[ix])
     let conv = a.details[ix].comments.nodes.len() + a.details[ix].review_threads.nodes.len()
     let changed = std.num.max(a.details[ix].changed_files, 0).to_u64()

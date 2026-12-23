@@ -1363,20 +1363,11 @@ fn line_colors(kind: DiffLineKind) -> (Rgba, Option<Rgba>, Option<Rgba>, Rgba, &
     }
 }
 
-/// Long lines share their buffer; short ones are stored inline either way.
-fn shared_text(s: &smol_str::SmolStr) -> gpui::SharedString {
-    if s.is_heap_allocated() {
-        std::sync::Arc::<str>::from(s.clone()).into()
-    } else {
-        s.as_str().into()
-    }
-}
-
 fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> AnyElement {
     let text: gpui::SharedString = if line.text.is_empty() {
         gpui::SharedString::new_static(" ")
     } else {
-        shared_text(&line.text)
+        line.text.as_str().to_owned().into()
     };
 
     let len = line.text.len();

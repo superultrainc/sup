@@ -1,16 +1,17 @@
 //! Inline image extraction and disk caching (`~/.cache/sup/img`). Decoding for display lives in each app.
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
 use anyhow::{Result, anyhow};
-use regex_lite::Regex;
 use sha1::{Digest, Sha1};
 
 use crate::demo;
 use crate::diffparse::DiffFile;
 use crate::github::{self, cache_dir};
+use crate::htmlscan::{self as scan, Rewrite};
 use crate::model::{PR, PrDetail};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,193 +23,153 @@ pub struct ImageRef {
     pub width: Option<u32>,
 }
 
-fn md_image_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r#"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)"#).unwrap()
-    })
-}
-
-fn html_img_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?is)<img\b[^>]*>").unwrap())
-}
-
-fn img_src_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"(?i)\bsrc\s*=\s*["']([^"']+)["']"#).unwrap())
-}
-
-fn img_alt_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"(?i)\balt\s*=\s*["']([^"']*)["']"#).unwrap())
-}
-
-fn img_width_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"(?i)\bwidth\s*=\s*["']?(\d+)["']?(?:\s|/|>)?"#).unwrap())
-}
-
-fn emoji_img_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"(?i)\bclass\s*=\s*["'][^"']*\bemoji\b"#).unwrap())
-}
-
-fn html_comment_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?s)<!--.*?-->").unwrap())
-}
-
-fn html_picture_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?is)<picture\b[^>]*>(.*?)</picture>").unwrap())
-}
-
-fn html_source_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?is)<source\b[^>]*>").unwrap())
-}
-
-fn srcset_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"(?i)\bsrcset\s*=\s*["']([^"']+)["']"#).unwrap())
-}
-
-fn media_dark_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)prefers-color-scheme\s*:\s*dark").unwrap())
-}
-
-fn media_light_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)prefers-color-scheme\s*:\s*light").unwrap())
-}
-
 /// Resolves `<picture><source ...><img ...></picture>` blocks into a single `<img ...>` tag
 /// choosing the dark or light `srcset` matching `is_dark`.
 pub fn resolve_picture_tags(body: &str, is_dark: bool) -> String {
-    if !body.contains("<picture") && !body.contains("<PICTURE") {
-        return body.to_string();
-    }
-    html_picture_re()
-        .replace_all(body, |caps: &regex_lite::Captures| {
-            let inner = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            let mut chosen_src: Option<String> = None;
-            for sm in html_source_re().find_iter(inner) {
-                let tag = sm.as_str();
-                let matches_theme = if is_dark {
-                    media_dark_re().is_match(tag)
-                } else {
-                    media_light_re().is_match(tag)
-                };
-                if matches_theme && let Some(src) = srcset_re().captures(tag).and_then(|c| c.get(1))
-                {
-                    let url = src
-                        .as_str()
-                        .split(',')
-                        .next()
-                        .unwrap_or("")
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or("")
-                        .replace("&amp;", "&");
-                    if !url.is_empty() {
-                        chosen_src = Some(url);
-                        break;
-                    }
-                }
-            }
-            let img_tag = html_img_re().find(inner).map(|m| m.as_str()).unwrap_or("");
-            let alt = img_alt_re()
-                .captures(img_tag)
-                .and_then(|c| c.get(1))
-                .map(|g| g.as_str())
-                .unwrap_or("");
-            let width = img_width_re()
-                .captures(img_tag)
-                .and_then(|c| c.get(1))
-                .map(|g| g.as_str());
-            let fallback_src = img_src_re()
-                .captures(img_tag)
-                .and_then(|c| c.get(1))
-                .map(|g| g.as_str().replace("&amp;", "&"));
-            let Some(url) = chosen_src.or(fallback_src) else {
-                return String::new();
-            };
-            match width {
-                Some(w) => format!(r#"<img alt="{alt}" width="{w}" src="{url}">"#),
-                None => format!(r#"<img alt="{alt}" src="{url}">"#),
-            }
-        })
-        .into_owned()
+    resolve_pictures(body.into(), is_dark).into_owned()
 }
 
+/// [`resolve_picture_tags`], copying only when there is a `<picture>` to replace.
+pub fn resolve_pictures(body: Cow<'_, str>, is_dark: bool) -> Cow<'_, str> {
+    if !body.contains("<picture") && !body.contains("<PICTURE") {
+        return body;
+    }
+    let mut rw = Rewrite::default();
+    let mut at = 0;
+    while let Some(e) = scan::find_element(body.as_bytes(), at, &["picture"]) {
+        let out = rw.replace(&body, e.start, e.end);
+        push_picture_img(out, &body[e.body..e.close], is_dark);
+        at = e.end;
+    }
+    rw.finish(body)
+}
+
+/// Appends the `<img>` one `<picture>`'s content resolves to, if any.
+fn push_picture_img(out: &mut String, inner: &str, is_dark: bool) {
+    let b = inner.as_bytes();
+    let scheme = if is_dark { "dark" } else { "light" };
+    let mut chosen: Option<String> = None;
+    let mut at = 0;
+    while let Some(t) = scan::find_tag(b, at, &["source"], false) {
+        at = t.end;
+        if media_matches(b, t.start, t.end, scheme)
+            && let Some((from, to)) = scan::attr(b, t.start, t.end, "srcset", false)
+        {
+            let url = inner[from..to]
+                .split(',')
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .replace("&amp;", "&");
+            if !url.is_empty() {
+                chosen = Some(url);
+                break;
+            }
+        }
+    }
+    let (mut alt, mut width, mut src) = ("", None, None);
+    if let Some(t) = scan::find_tag(b, 0, &["img"], false) {
+        let value = |(from, to): (usize, usize)| &inner[from..to];
+        alt = scan::attr(b, t.start, t.end, "alt", true).map_or("", value);
+        width = scan::width_attr(b, t.start, t.end).map(value);
+        src = scan::attr(b, t.start, t.end, "src", false).map(value);
+    }
+    let Some(url) = chosen.or_else(|| src.map(|s| s.replace("&amp;", "&"))) else {
+        return;
+    };
+    let _ = match width {
+        Some(w) => write!(out, r#"<img alt="{alt}" width="{w}" src="{url}">"#),
+        None => write!(out, r#"<img alt="{alt}" src="{url}">"#),
+    };
+}
+
+/// `prefers-color-scheme\s*:\s*<scheme>` inside `from..to`, ignoring case.
+fn media_matches(b: &[u8], from: usize, to: usize, scheme: &str) -> bool {
+    const KEY: &str = "prefers-color-scheme";
+    (from..to.saturating_sub(KEY.len())).any(|i| {
+        if !scan::at_fold(b, i, KEY) {
+            return false;
+        }
+        let j = scan::skip_space(b, i + KEY.len());
+        j < to && b[j] == b':' && scan::at_fold(&b[..to], scan::skip_space(b, j + 1), scheme)
+    })
+}
+
+/// Normalizes newlines, drops HTML comments and trims.
 pub fn clean_body(s: &str) -> String {
+    clean(s).into_owned()
+}
+
+/// [`clean_body`], borrowing the input when trimming is all it needs.
+pub fn clean(s: &str) -> Cow<'_, str> {
     let has_cr = s.contains('\r');
     let has_comment = s.contains("<!--");
     if !has_cr && !has_comment {
-        return s.trim().to_string();
+        return Cow::Borrowed(s.trim());
     }
-    if !has_comment {
-        return s.replace("\r\n", "\n").trim().to_string();
+    let mut text = if has_cr {
+        Cow::Owned(s.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(s)
+    };
+    if has_comment {
+        let mut rw = Rewrite::default();
+        let mut at = 0;
+        while let Some(start) = scan::find_fold(text.as_bytes(), at, "<!--") {
+            let Some(len) = text[start + 4..].find("-->") else {
+                break;
+            };
+            at = start + 4 + len + 3;
+            rw.replace(&text, start, at);
+        }
+        text = rw.finish(text);
     }
-    if !has_cr {
-        return html_comment_re().replace_all(s, "").trim().to_string();
-    }
-    let normalized = s.replace("\r\n", "\n");
-    html_comment_re()
-        .replace_all(&normalized, "")
-        .trim()
-        .to_string()
+    Cow::Owned(text.trim().to_string())
+}
+
+fn has_img_tag(b: &[u8]) -> bool {
+    scan::find_fold(b, 0, "<img").is_some()
 }
 
 pub fn find_images(body: &str) -> Vec<ImageRef> {
-    let has_md = body.contains("![");
-    let has_html = body
-        .as_bytes()
-        .windows(4)
-        .any(|w| w.eq_ignore_ascii_case(b"<img"));
-    if !has_md && !has_html {
-        return Vec::new();
-    }
+    let b = body.as_bytes();
     let mut refs = Vec::new();
-    if has_md {
-        for cap in md_image_re().captures_iter(body) {
-            let m = cap.get(0).unwrap();
-            let alt = cap.get(1).map(|g| g.as_str()).unwrap_or("").to_string();
-            let url = cap.get(2).map(|g| g.as_str()).unwrap_or("").to_string();
-            refs.push(ImageRef {
-                start: m.start(),
-                end: m.end(),
-                url,
-                alt,
-                width: None,
-            });
+    let mut from = 0;
+    let mut seen = scan::MdScan::default();
+    while let Some(at) = b.get(from..).and_then(|rest| memchr::memchr(b'!', rest)) {
+        let start = from + at;
+        match scan::md_image_at(b, start, &mut seen) {
+            Some((alt_end, d)) => {
+                refs.push(ImageRef {
+                    start,
+                    end: d.end,
+                    url: body[d.url..d.url_end].to_string(),
+                    alt: body[start + 2..alt_end].to_string(),
+                    width: None,
+                });
+                from = d.end;
+            }
+            None => from = start + 1,
         }
     }
-    if has_html {
-        for m in html_img_re().find_iter(body) {
-            let tag = m.as_str();
-            let Some(src) = img_src_re().captures(tag).and_then(|c| c.get(1)) else {
-                continue;
-            };
-            let alt = img_alt_re()
-                .captures(tag)
-                .and_then(|c| c.get(1))
-                .map(|g| g.as_str().to_string())
-                .unwrap_or_default();
-            let width = img_width_re()
-                .captures(tag)
-                .and_then(|c| c.get(1))
-                .and_then(|g| g.as_str().parse::<u32>().ok());
-            refs.push(ImageRef {
-                start: m.start(),
-                end: m.end(),
-                url: src.as_str().to_string(),
-                alt,
-                width,
-            });
-        }
+    let mut at = 0;
+    while let Some(t) = scan::find_tag(b, at, &["img"], false) {
+        at = t.end;
+        let value = |(from, to): (usize, usize)| &body[from..to];
+        let Some(src) = scan::attr(b, t.start, t.end, "src", false).map(value) else {
+            continue;
+        };
+        let alt = scan::attr(b, t.start, t.end, "alt", true).map_or("", value);
+        let width = scan::width_attr(b, t.start, t.end).and_then(|r| value(r).parse().ok());
+        refs.push(ImageRef {
+            start: t.start,
+            end: t.end,
+            url: src.to_string(),
+            alt: alt.to_string(),
+            width,
+        });
     }
     if refs.len() > 1 {
         refs.sort_by_key(|r| r.start);
@@ -218,24 +179,50 @@ pub fn find_images(body: &str) -> Vec<ImageRef> {
 
 /// Lists non-emoji `<img src>` URLs from GitHub's `bodyHTML` (signed URLs for private repos).
 pub fn html_image_srcs(html: &str) -> Vec<String> {
-    if !html
-        .as_bytes()
-        .windows(4)
-        .any(|w| w.eq_ignore_ascii_case(b"<img"))
-    {
-        return Vec::new();
-    }
+    let b = html.as_bytes();
     let mut out = Vec::new();
-    for m in html_img_re().find_iter(html) {
-        let tag = m.as_str();
-        if emoji_img_re().is_match(tag) {
+    if !has_img_tag(b) {
+        return out;
+    }
+    let mut at = 0;
+    while let Some(t) = scan::find_tag(b, at, &["img"], false) {
+        at = t.end;
+        if scan::has_emoji_class(b, t.start, t.end) {
             continue;
         }
-        if let Some(src) = img_src_re().captures(tag).and_then(|c| c.get(1)) {
-            out.push(src.as_str().replace("&amp;", "&"));
+        if let Some((from, to)) = scan::attr(b, t.start, t.end, "src", false) {
+            out.push(html[from..to].replace("&amp;", "&"));
         }
     }
     out
+}
+
+/// A set of hashed byte pairs.
+type Pairs = [u64; 4];
+
+const fn pairs(s: &[u8]) -> Pairs {
+    let mut set = [0u64; 4];
+    let mut i = 1;
+    while i < s.len() {
+        let h = (s[i - 1] as usize * 31 + s[i] as usize) & 255;
+        set[h / 64] |= 1 << (h % 64);
+        i += 1;
+    }
+    set
+}
+
+/// Needles with their pairs, worked out at compile time.
+macro_rules! needles {
+    ($($n:literal),* $(,)?) => {
+        const { &[$(($n, pairs($n.as_bytes()))),*] }
+    };
+}
+
+/// Whether `hay` holds any needle. `have` covers `hay`'s pairs (or a superset's).
+fn contains_any(hay: &str, have: &Pairs, needles: &[(&str, Pairs)]) -> bool {
+    needles.iter().any(|(needle, want)| {
+        want.iter().zip(have).all(|(w, h)| w & !h == 0) && hay.contains(needle)
+    })
 }
 
 /// Returns `true` when an image is a web-only interactive bot control/action button
@@ -258,6 +245,9 @@ pub fn is_bot_action_image(alt: &str, url: &str) -> bool {
     let url_path = url_l.split(['?', '#']).next().unwrap_or(&url_l);
     let filename = url_path.rsplit('/').next().unwrap_or(url_path);
 
+    // Which byte pairs the URL holds: most needles are ruled out without a search.
+    let have = pairs(url_l.as_bytes());
+
     // 1x1 tracking pixels & spacer beacons
     if matches!(
         filename,
@@ -270,99 +260,106 @@ pub fn is_bot_action_image(alt: &str, url: &str) -> bool {
 
     // Greptile action buttons (keep severity/category badges like p0/p1/p2/p3/security/performance/logic)
     if url_l.contains("greptile-static-assets") || url_l.contains("greptile.com") {
-        let is_action = [
-            "retrigger",
-            "viewin",
-            "fixall",
-            "fixin",
-            "fix-",
-            "fix_",
-            "openin",
-            "claude",
-            "cursor",
-            "codex",
-            "windsurf",
-            "ask",
-            "button",
-            "thumbs",
-            "feedback",
-            "upvote",
-            "downvote",
-            "resolve",
-            "dismiss",
-            "copy",
-        ]
-        .iter()
-        .any(|pat| filename.contains(pat));
+        let is_action = contains_any(
+            filename,
+            &have,
+            needles![
+                "retrigger",
+                "viewin",
+                "fixall",
+                "fixin",
+                "fix-",
+                "fix_",
+                "openin",
+                "claude",
+                "cursor",
+                "codex",
+                "windsurf",
+                "ask",
+                "button",
+                "thumbs",
+                "feedback",
+                "upvote",
+                "downvote",
+                "resolve",
+                "dismiss",
+                "copy",
+            ],
+        );
         if is_action {
             return true;
         }
     }
 
     // Known bot / IDE / deploy button URL patterns
-    if [
-        "cursor.com/open-in-cursor",
-        "cursor.com/fix-in-cursor",
-        "cursor.com/assets/fix",
-        "cursor.com/assets/open",
-        "cursor.sh/open",
-        "fix-in-cursor",
-        "open-in-cursor",
-        "fix-in-web",
-        "open-in-web",
-        "fix-in-claude",
-        "fix-in-codex",
-        "fix-in-windsurf",
-        "vercel.com/button",
-        "netlify.com/img/deploy/button",
-        "render.com/images/deploy",
-        "railway.app/button",
-        "heroku.com/deploy/button",
-        "stackblitz.com/img/open",
-        "codesandbox.io/static/img/play",
-        "gitpod.io/button",
-        "colab.research.google.com/assets/colab-badge",
-        "replit.com/badge",
-    ]
-    .iter()
-    .any(|pat| url_l.contains(pat))
-    {
+    if contains_any(
+        &url_l,
+        &have,
+        needles![
+            "cursor.com/open-in-cursor",
+            "cursor.com/fix-in-cursor",
+            "cursor.com/assets/fix",
+            "cursor.com/assets/open",
+            "cursor.sh/open",
+            "fix-in-cursor",
+            "open-in-cursor",
+            "fix-in-web",
+            "open-in-web",
+            "fix-in-claude",
+            "fix-in-codex",
+            "fix-in-windsurf",
+            "vercel.com/button",
+            "netlify.com/img/deploy/button",
+            "render.com/images/deploy",
+            "railway.app/button",
+            "heroku.com/deploy/button",
+            "stackblitz.com/img/open",
+            "codesandbox.io/static/img/play",
+            "gitpod.io/button",
+            "colab.research.google.com/assets/colab-badge",
+            "replit.com/badge",
+        ],
+    ) {
         return true;
     }
 
     // Bot-host action buttons (CodeRabbit, Ellipsis, Graphite, Devin, Qodo/Codium, Sourcery)
-    let is_bot_host = [
-        "coderabbit.ai",
-        "ellipsis.dev",
-        "graphite.dev",
-        "devin.ai",
-        "qodo.ai",
-        "codium.ai",
-        "sourcery.ai",
-        "anysphere",
-    ]
-    .iter()
-    .any(|host| url_l.contains(host));
+    let is_bot_host = contains_any(
+        &url_l,
+        &have,
+        needles![
+            "coderabbit.ai",
+            "ellipsis.dev",
+            "graphite.dev",
+            "devin.ai",
+            "qodo.ai",
+            "codium.ai",
+            "sourcery.ai",
+            "anysphere",
+        ],
+    );
     if is_bot_host
-        && [
-            "button",
-            "action",
-            "retrigger",
-            "fix",
-            "open",
-            "view",
-            "ask",
-            "thumbs",
-            "feedback",
-            "upvote",
-            "downvote",
-            "resolve",
-            "dismiss",
-            "merge",
-            "copy",
-        ]
-        .iter()
-        .any(|pat| filename.contains(pat))
+        && contains_any(
+            filename,
+            &have,
+            needles![
+                "button",
+                "action",
+                "retrigger",
+                "fix",
+                "open",
+                "view",
+                "ask",
+                "thumbs",
+                "feedback",
+                "upvote",
+                "downvote",
+                "resolve",
+                "dismiss",
+                "merge",
+                "copy",
+            ],
+        )
     {
         return true;
     }
@@ -430,25 +427,28 @@ pub fn is_bot_action_image(alt: &str, url: &str) -> bool {
 /// Returns `true` when an anchor `href` wrapping an image points to a web-only bot action endpoint.
 pub fn is_bot_action_href(href: &str) -> bool {
     let h = href.trim().to_ascii_lowercase();
-    [
-        "app.greptile.com/api/retrigger",
-        "app.greptile.com/api/ide/",
-        "app.greptile.com/ide/",
-        "app.greptile.com/-/switch-tenant",
-        "cursor.com/open?",
-        "cursor.com/link/",
-        "cursor.sh/open",
-        "claude.ai/code",
-        "claude.ai/new?",
-        "chatgpt.com/codex",
-        "windsurf.com/open",
-        "codeium.com/open",
-        "vercel.com/new/clone",
-        "app.netlify.com/start/deploy",
-        "app.ellipsis.dev/api/",
-    ]
-    .iter()
-    .any(|pat| h.contains(pat))
+    let have = pairs(h.as_bytes());
+    contains_any(
+        &h,
+        &have,
+        needles![
+            "app.greptile.com/api/retrigger",
+            "app.greptile.com/api/ide/",
+            "app.greptile.com/ide/",
+            "app.greptile.com/-/switch-tenant",
+            "cursor.com/open?",
+            "cursor.com/link/",
+            "cursor.sh/open",
+            "claude.ai/code",
+            "claude.ai/new?",
+            "chatgpt.com/codex",
+            "windsurf.com/open",
+            "codeium.com/open",
+            "vercel.com/new/clone",
+            "app.netlify.com/start/deploy",
+            "app.ellipsis.dev/api/",
+        ],
+    )
 }
 
 /// Returns `true` for tiny inline status/severity/shield badges that should render inline in markdown
@@ -746,6 +746,38 @@ pub fn load_image<T>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pair_filter_agrees_with_plain_search() {
+        let list: &[(&str, super::Pairs)] = needles!["fix-", "button", "a", "claude.ai/code", "ab"];
+        let atoms = [
+            "a",
+            "b",
+            "f",
+            "i",
+            "x",
+            "-",
+            "button",
+            "claude.ai/",
+            "code",
+            "é",
+            "/",
+        ];
+        let mut seed = 3u64;
+        for len in (0..12).cycle().take(20_000) {
+            let hay: String = (0..len)
+                .map(|_| {
+                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    atoms[(seed >> 33) as usize % atoms.len()]
+                })
+                .collect();
+            let have = super::pairs(hay.as_bytes());
+            for one in list {
+                let got = super::contains_any(&hay, &have, std::slice::from_ref(one));
+                assert_eq!(got, hay.contains(one.0), "{hay:?} {}", one.0);
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

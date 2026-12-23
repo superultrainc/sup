@@ -7,11 +7,15 @@
 //! independently along the old and new sides of each diff file.
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::Arc;
 
-use crate::diffparse::{DiffFile, DiffLineKind, HighlightSpan};
+use crate::diffparse::{DiffFile, DiffHunk, DiffLineKind, HighlightSpan};
+use crate::par;
+use crate::shared::Slice;
 
 const MAX_HIGHLIGHT_LINE_BYTES: usize = 2048;
+/// Smaller diffs highlight on the calling thread.
+const PARALLEL_HIGHLIGHT_LINES: usize = 2000;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Lang {
@@ -205,7 +209,10 @@ enum LineState {
 }
 
 struct SpanBuilder {
+    /// The spans of every line since the last `attach`.
     out: Vec<HighlightSpan>,
+    /// Where the current line's spans start in `out`.
+    line: usize,
     pal: Palette,
 }
 
@@ -213,6 +220,7 @@ impl SpanBuilder {
     fn new(pal: Palette) -> Self {
         Self {
             out: Vec::new(),
+            line: 0,
             pal,
         }
     }
@@ -232,7 +240,7 @@ impl SpanBuilder {
         let (rgba, flags) = self.pal.style(kind);
         let s = start as u32;
         let e = end as u32;
-        if let Some(prev) = self.out.last_mut()
+        if let Some(prev) = self.out[self.line..].last_mut()
             && prev.end == s
             && prev.rgba == rgba
             && prev.flags == flags
@@ -248,8 +256,25 @@ impl SpanBuilder {
         }
     }
 
-    fn finish(self) -> Box<[HighlightSpan]> {
-        self.out.into_boxed_slice()
+    /// The line's spans, pointing into a buffer that `attach` hands over.
+    fn finish(&mut self) -> Slice<HighlightSpan> {
+        let spans = Slice::pending(self.line, self.out.len() - self.line);
+        self.line = self.out.len();
+        spans
+    }
+
+    fn discard(&mut self) {
+        self.out.truncate(self.line);
+    }
+
+    /// Gives the lines finished since the last call their one shared buffer.
+    fn attach<'a>(&mut self, spans: impl Iterator<Item = &'a mut Slice<HighlightSpan>>) {
+        if !self.out.is_empty() {
+            let buf = Arc::new(self.out.to_vec());
+            spans.for_each(|s| s.attach(&buf));
+        }
+        self.out.clear();
+        self.line = 0;
     }
 }
 
@@ -953,17 +978,12 @@ fn find_rust_raw_end(b: &[u8], mut i: usize, hashes: u8) -> Option<usize> {
     None
 }
 
-fn highlight_markdown_line(
-    line: &str,
-    state: &mut LineState,
-    pal: Palette,
-) -> Box<[HighlightSpan]> {
+fn highlight_markdown_line(line: &str, state: &mut LineState, pal: Palette, sb: &mut SpanBuilder) {
     let trimmed = line.trim_start();
     if let Some(rest) = trimmed
         .strip_prefix("```")
         .or_else(|| trimmed.strip_prefix("~~~"))
     {
-        let mut sb = SpanBuilder::new(pal);
         sb.push(line, 0, line.len(), TokKind::Comment);
         if matches!(*state, LineState::MdFence(_)) {
             *state = LineState::Normal;
@@ -975,28 +995,26 @@ fn highlight_markdown_line(
                 .to_ascii_lowercase();
             *state = LineState::MdFence(Lang::from_token(&lang_tok));
         }
-        return sb.finish();
+        return;
     }
     if let LineState::MdFence(inner_lang) = *state {
         if inner_lang == Lang::Plain || inner_lang == Lang::Markdown {
-            let mut sb = SpanBuilder::new(pal);
             sb.push(line, 0, line.len(), TokKind::String);
-            return sb.finish();
+            return;
         }
         let mut inner_state = LineState::Normal;
-        return highlight_code_line(line, inner_lang, &mut inner_state, pal);
+        return highlight_code_line(line, inner_lang, &mut inner_state, pal, sb);
     }
 
-    let mut sb = SpanBuilder::new(pal);
     let b = line.as_bytes();
     let indent = line.len() - trimmed.len();
     if trimmed.starts_with('#') {
         sb.push(line, indent, line.len(), TokKind::Keyword);
-        return sb.finish();
+        return;
     }
     if trimmed.starts_with('>') {
         sb.push(line, indent, line.len(), TokKind::Comment);
-        return sb.finish();
+        return;
     }
 
     let mut i = 0;
@@ -1052,11 +1070,9 @@ fn highlight_markdown_line(
             }
         }
     }
-    sb.finish()
 }
 
-fn highlight_markup_line(line: &str, state: &mut LineState, pal: Palette) -> Box<[HighlightSpan]> {
-    let mut sb = SpanBuilder::new(pal);
+fn highlight_markup_line(line: &str, state: &mut LineState, sb: &mut SpanBuilder) {
     let b = line.as_bytes();
     let mut i = 0;
 
@@ -1068,7 +1084,7 @@ fn highlight_markup_line(line: &str, state: &mut LineState, pal: Palette) -> Box
             i = end;
         } else {
             sb.push(line, 0, line.len(), TokKind::Comment);
-            return sb.finish();
+            return;
         }
     }
 
@@ -1082,7 +1098,7 @@ fn highlight_markup_line(line: &str, state: &mut LineState, pal: Palette) -> Box
             } else {
                 sb.push(line, start, line.len(), TokKind::Comment);
                 *state = LineState::HtmlComment;
-                return sb.finish();
+                return;
             }
             continue;
         }
@@ -1127,20 +1143,18 @@ fn highlight_markup_line(line: &str, state: &mut LineState, pal: Palette) -> Box
         }
         i += line[i..].chars().next().map_or(1, char::len_utf8);
     }
-    sb.finish()
 }
 
-fn highlight_yaml_toml_line(line: &str, lang: Lang, pal: Palette) -> Box<[HighlightSpan]> {
-    let mut sb = SpanBuilder::new(pal);
+fn highlight_yaml_toml_line(line: &str, lang: Lang, sb: &mut SpanBuilder) {
     let b = line.as_bytes();
     let trimmed = line.trim_start();
     let indent = line.len() - trimmed.len();
     if trimmed.is_empty() {
-        return sb.finish();
+        return;
     }
     if trimmed.starts_with('#') {
         sb.push(line, indent, line.len(), TokKind::Comment);
-        return sb.finish();
+        return;
     }
     if lang == Lang::Toml
         && trimmed.starts_with('[')
@@ -1151,7 +1165,7 @@ fn highlight_yaml_toml_line(line: &str, lang: Lang, pal: Palette) -> Box<[Highli
         if let Some(hash) = line[rest_start..].find('#') {
             sb.push(line, rest_start + hash, line.len(), TokKind::Comment);
         }
-        return sb.finish();
+        return;
     }
 
     let mut i = indent;
@@ -1222,29 +1236,29 @@ fn highlight_yaml_toml_line(line: &str, lang: Lang, pal: Palette) -> Box<[Highli
             }
         }
     }
-    sb.finish()
 }
 
+/// Appends the line's spans to `sb`, which holds none yet.
 fn highlight_code_line(
     line: &str,
     lang: Lang,
     state: &mut LineState,
     pal: Palette,
-) -> Box<[HighlightSpan]> {
+    sb: &mut SpanBuilder,
+) {
     if lang == Lang::Plain {
-        return Box::new([]);
+        return;
     }
     if lang == Lang::Markdown {
-        return highlight_markdown_line(line, state, pal);
+        return highlight_markdown_line(line, state, pal, sb);
     }
     if lang == Lang::Markup {
-        return highlight_markup_line(line, state, pal);
+        return highlight_markup_line(line, state, sb);
     }
     if matches!(lang, Lang::Yaml | Lang::Toml) {
-        return highlight_yaml_toml_line(line, lang, pal);
+        return highlight_yaml_toml_line(line, lang, sb);
     }
 
-    let mut sb = SpanBuilder::new(pal);
     let b = line.as_bytes();
     let mut i = 0;
 
@@ -1272,7 +1286,7 @@ fn highlight_code_line(
             if *state != LineState::Normal {
                 *state = LineState::BlockComment(depth);
                 sb.push(line, start, line.len(), TokKind::Comment);
-                return sb.finish();
+                return;
             }
         }
         LineState::TripleString(q) => {
@@ -1297,7 +1311,7 @@ fn highlight_code_line(
                 i = end;
             } else {
                 sb.push(line, 0, line.len(), TokKind::String);
-                return sb.finish();
+                return;
             }
         }
         LineState::BacktickString => {
@@ -1321,7 +1335,7 @@ fn highlight_code_line(
                 i = end;
             } else {
                 sb.push(line, 0, line.len(), TokKind::String);
-                return sb.finish();
+                return;
             }
         }
         LineState::RustRawString(hashes) => {
@@ -1331,17 +1345,17 @@ fn highlight_code_line(
                 i = end;
             } else {
                 sb.push(line, 0, line.len(), TokKind::String);
-                return sb.finish();
+                return;
             }
         }
         LineState::Normal | LineState::HtmlComment | LineState::MdFence(_) => {}
     }
 
     // Rust attributes `#[...]` / `#![...]` or C/Swift `#directive` at start of line
-    if i == 0 {
+    if i == 0 && matches!(lang, Lang::CLike | Lang::Swift) {
         let trimmed = line.trim_start();
         let indent = line.len() - trimmed.len();
-        if matches!(lang, Lang::CLike | Lang::Swift) && trimmed.starts_with('#') {
+        if trimmed.starts_with('#') {
             let mut end = indent + 1;
             while end < b.len() && b[end] == b' ' {
                 end += 1;
@@ -1356,6 +1370,11 @@ fn highlight_code_line(
 
     while i < b.len() {
         let c = b[i];
+        // Indentation and gaps start no token.
+        if c == b' ' {
+            i += 1;
+            continue;
+        }
 
         // Comments
         if lang.supports_c_comments() && c == b'/' && i + 1 < b.len() {
@@ -1651,76 +1670,107 @@ fn highlight_code_line(
 
         i += line[i..].chars().next().map_or(1, char::len_utf8);
     }
-
-    sb.finish()
 }
 
-/// Highlights a single `DiffFile`.
-pub fn highlight_file(file: &mut DiffFile, pal: Palette) {
+/// The language to highlight `file` as, if it gets highlighted at all.
+fn file_lang(file: &DiffFile) -> Option<Lang> {
     if file.binary || file.hunks.is_empty() || file.is_generated() {
-        return;
+        return None;
     }
-    let lang = Lang::from_path(file.path());
-    if lang == Lang::Plain {
-        return;
+    Some(Lang::from_path(file.path())).filter(|&l| l != Lang::Plain)
+}
+
+/// What highlighting one hunk needs; hunks are independent of each other.
+#[derive(Copy, Clone)]
+struct HunkPass {
+    lang: Lang,
+    old: bool,
+    new: bool,
+}
+
+impl HunkPass {
+    fn of(file: &DiffFile) -> Option<Self> {
+        Some(Self {
+            lang: file_lang(file)?,
+            old: file.deletions > 0,
+            new: file.status != "deleted",
+        })
     }
 
-    if file.deletions > 0 {
-        for h in &mut file.hunks {
+    fn run(self, h: &mut DiffHunk, pal: Palette, sb: &mut SpanBuilder) {
+        // Spans from an earlier run would keep their buffer.
+        for l in &mut h.lines {
+            l.spans = Slice::default();
+        }
+        if self.old {
             let mut old_state = LineState::Normal;
             for l in &mut h.lines {
                 if l.kind != DiffLineKind::Add && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
-                    let spans = highlight_code_line(&l.text, lang, &mut old_state, pal);
+                    highlight_code_line(&l.text, self.lang, &mut old_state, pal, sb);
                     if l.kind == DiffLineKind::Del {
-                        l.spans = spans;
+                        l.spans = sb.finish();
+                    } else {
+                        sb.discard();
                     }
                 }
             }
         }
-    }
-
-    if file.status != "deleted" {
-        for h in &mut file.hunks {
+        if self.new {
             let mut new_state = LineState::Normal;
             for l in &mut h.lines {
                 if l.kind != DiffLineKind::Del && l.text.len() <= MAX_HIGHLIGHT_LINE_BYTES {
-                    l.spans = highlight_code_line(&l.text, lang, &mut new_state, pal);
+                    highlight_code_line(&l.text, self.lang, &mut new_state, pal, sb);
+                    l.spans = sb.finish();
                 }
             }
         }
+        sb.attach(h.lines.iter_mut().map(|l| &mut l.spans));
     }
 }
 
-/// Highlights all files in a diff. Zero static memory overhead; parallelizes across
-/// up to 4 threads only for larger multi-file diffs.
+/// Highlights a single `DiffFile` on the calling thread.
+pub fn highlight_file(file: &mut DiffFile, pal: Palette) {
+    let Some(pass) = HunkPass::of(file) else {
+        return;
+    };
+    let mut sb = SpanBuilder::new(pal);
+    for h in &mut file.hunks {
+        pass.run(h, pal, &mut sb);
+    }
+}
+
+/// Highlights all files in a diff. Zero static memory overhead; spreads hunks
+/// across threads for larger diffs.
 pub fn highlight_files(files: &mut [DiffFile], pal: Palette) {
     let total_lines: usize = files.iter().map(|f| f.line_count()).sum();
-    if files.len() <= 2 || total_lines < 2000 {
+    if total_lines < PARALLEL_HIGHLIGHT_LINES {
         for f in files {
             highlight_file(f, pal);
         }
         return;
     }
-
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(2)
-        .min(4)
-        .min(files.len());
-    let work = Mutex::new(files.iter_mut());
-
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            let work_ref = &work;
-            s.spawn(move || {
-                loop {
-                    let next = work_ref.lock().unwrap().next();
-                    let Some(f) = next else {
-                        break;
-                    };
-                    highlight_file(f, pal);
-                }
-            });
+    // Runs of hunks big enough that taking one from the shared queue costs nothing.
+    let mut jobs: Vec<Vec<(HunkPass, &mut DiffHunk)>> = Vec::new();
+    let (mut job, mut lines) = (Vec::new(), 0);
+    for f in files {
+        let Some(pass) = HunkPass::of(f) else {
+            continue;
+        };
+        for h in &mut f.hunks {
+            lines += h.lines.len();
+            job.push((pass, h));
+            if lines >= total_lines / 64 {
+                jobs.push(std::mem::take(&mut job));
+                lines = 0;
+            }
+        }
+    }
+    jobs.push(job);
+    let threads = jobs.len();
+    par::for_each(jobs.into_iter(), threads, |job| {
+        let mut sb = SpanBuilder::new(pal);
+        for (pass, h) in job {
+            pass.run(h, pal, &mut sb);
         }
     });
 }
@@ -1818,7 +1868,9 @@ diff --git a/src/a.rs b/src/a.rs
         for (path, line) in samples {
             let lang = Lang::from_path(path);
             let mut st = LineState::Normal;
-            let spans = highlight_code_line(line, lang, &mut st, pal);
+            let mut sb = SpanBuilder::new(pal);
+            highlight_code_line(line, lang, &mut st, pal, &mut sb);
+            let spans = std::mem::take(&mut sb.out);
             assert!(!spans.is_empty(), "expected spans for {path}");
             for sp in spans.iter() {
                 assert!(line.is_char_boundary(sp.start as usize));

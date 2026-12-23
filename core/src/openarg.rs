@@ -5,7 +5,7 @@ use std::process::Command;
 
 use anyhow::{Result, bail};
 
-use crate::model::{Owner, PR, Repository};
+use crate::model::{Owner, PR, Pull, Repository};
 
 /// Parses a PR URL, `owner/repo#N`, `repo#N`, `repo [words...] N`, or `N`/`#N` (origin remote).
 pub fn parse_pr_args(args: &[String], prs: &[PR], orgs: &[String]) -> Result<PR> {
@@ -66,7 +66,7 @@ pub fn parse_pr_args(args: &[String], prs: &[PR], orgs: &[String]) -> Result<PR>
         );
     }
 
-    Ok(PR {
+    Ok(PR::from(Pull {
         number: n,
         repository: Repository {
             name: name.to_string(),
@@ -75,7 +75,7 @@ pub fn parse_pr_args(args: &[String], prs: &[PR], orgs: &[String]) -> Result<PR>
             },
         },
         ..Default::default()
-    })
+    }))
 }
 
 /// Maps a repo query to `owner/repo` using listed PRs, else the single org.
@@ -226,7 +226,7 @@ mod tests {
     use super::*;
 
     fn repo_pr(owner: &str, repo: &str, n: i64, title: &str) -> PR {
-        PR {
+        PR::from(Pull {
             number: n,
             title: title.to_string(),
             repository: Repository {
@@ -236,7 +236,7 @@ mod tests {
                 },
             },
             ..Default::default()
-        }
+        })
     }
 
     fn s(args: &[&str]) -> Vec<String> {

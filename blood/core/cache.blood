@@ -178,43 +178,37 @@ pub fn save_cached_people(owner: str, cands: Vec<ReviewerCandidate>) needs { std
     write_replace(people_cache_path(owner), o)
 }
 
-@overflow(wrap)
-priv fn fnv(mut h: u64, bytes: [u8]) {
-    for c in bytes {
-        h = (h ^ c.to_u64()) * 0x100000001b3
-    }
-}
-
+/// Neither hash is stored on disk, so both take the fast one.
 pub fn str_hash(s: str) -> u64 {
-    let h: u64 = 0xcbf29ce484222325
-    fnv(mut h, s)
-    h
+    std.hash.wyhash(s, 0)
 }
 
 /// Hashes PR detail JSON without its `"bodyHTML":"..."` strings, whose signed
-/// URLs change on every fetch. Not stored on disk.
+/// URLs change on every fetch.
 pub fn detail_fingerprint(raw: [u8]) -> u64 {
     let key: [u8] = "\"bodyHTML\":\""
-    let h: u64 = 0xcbf29ce484222325
+    let h: u64 = 0
     let n: u64 = raw.len()
     let from: u64 = 0
-    let i: u64 = 0
-    while i + key.len() <= n {
-        if raw[i] != '"' || raw[i..i + key.len()] != key {
-            i += 1
-            continue
-        }
-        let at: u64 = i + key.len()
-        while at < n && raw[at] != '"' {
-            at += if raw[at] == '\\' { 2 } else { 1 }
+    loop {
+        let i = std.bytes.find(raw, from, n, key)
+        if i >= n { break }
+        // The string ends at the first quote an even run of backslashes precedes.
+        let body: u64 = i + key.len()
+        let at: u64 = body
+        loop {
+            at = std.bytes.find_byte(raw, at, n, '"')
+            if at >= n { break }
+            let k = at
+            while k > body && raw[k - 1] == '\\' { k -= 1 }
+            if (at - k) % 2 == 0 { break }
+            at += 1
         }
         if at >= n { break }
-        fnv(mut h, raw[from..i])
+        h = std.hash.wyhash(raw[from..i], h)
         from = at + 1
-        i = from
     }
-    fnv(mut h, raw[from..n])
-    h
+    std.hash.wyhash(raw[from..n], h)
 }
 
 /// Metadata-only per-PR entry; the heavy payloads live in bounded caches and on disk.
@@ -253,13 +247,38 @@ pub fn PrCacheEntry.patch_fresh(e: PrCacheEntry, pr: sup.model.PR) -> bool {
 // ---- per-PR files ----
 
 /// Drops raw control bytes, which would make a cache file unreadable.
-priv fn clean_bytes(data: Vec<u8>) -> Vec<u8> {
+/// Without the control bytes a JSON file may not hold. A file has none, as a rule,
+/// so it is looked over 32 bytes at a time and handed back as it is.
+priv fn clean_bytes(move data: Vec<u8>) -> Vec<u8> {
+    if !has_controls(data) { return data }
     let out: Vec<u8> = []
     out.reserve(data.len())
     for c in data {
         if c >= 32 || c == '\t' || c == '\n' || c == '\r' { out.push(c) }
     }
     out
+}
+
+priv fn has_controls(b: [u8]) -> bool {
+    let n: u64 = b.len()
+    let i: u64 = 0
+    while i + 32 <= n {
+        let x = std.simd.u8x32.load(b, i)
+        let low = (x < std.simd.u8x32.splat(32)).bitmask()
+        if low != 0u32 {
+            for k in i..i + 32 {
+                let c = b[k]
+                if c < 32 && c != '\t' && c != '\n' && c != '\r' { return true }
+            }
+        }
+        i += 32
+    }
+    while i < n {
+        let c = b[i]
+        if c < 32 && c != '\t' && c != '\n' && c != '\r' { return true }
+        i += 1
+    }
+    false
 }
 
 /// The top-level values of one per-PR file, still as JSON text.
@@ -297,13 +316,13 @@ priv fn split_entry(data: [u8]) -> DiskEntry fails { std.json.Bad, std.Malformed
 
 priv fn read_entry(key: str) -> Option<DiskEntry> needs { std.sys.Env, std.sys.Fs } {
     let .Some(data) = read_file(pr_disk_cache_path(key)) else { return .None }
-    let clean = clean_bytes(data)
+    let clean = clean_bytes(move data)
     try { .Some(split_entry(clean)?) } catch { std.json.Bad { .. } | std.Malformed { .. } => .None }
 }
 
 priv fn time_of(raw: str) -> Option<std.time.Timestamp> {
     if raw.len() < 2 { return .None }
-    try { .Some(std.time.parse_rfc3339(raw[1..raw.len() - 1])?) } catch { std.Malformed { .. } => .None }
+    try { .Some(sup.timeparse.parse(raw[1..raw.len() - 1])?) } catch { std.Malformed { .. } => .None }
 }
 
 priv fn string_of(raw: str) -> str {
@@ -367,7 +386,7 @@ priv fn updated_at_of(detail: str) -> Option<std.time.Timestamp> fails { std.jso
     while p.next_field_key()? is .Some(k) {
         if k == b"updatedAt" {
             let raw = sup.wire.str_value(mut p)?
-            return try { .Some(std.time.parse_rfc3339(raw)?) } catch { std.Malformed { .. } => .None }
+            return try { .Some(sup.timeparse.parse(raw)?) } catch { std.Malformed { .. } => .None }
         }
         p.skip_value()?
     }
@@ -411,7 +430,7 @@ priv fn merge_entry(
     if !detail_raw.is_empty() && is_json(detail_raw) {
         e.detail = detail_raw.clone()
         if detail_at is .Some(t) {
-            e.detail_at = sup.wire.json_string(std.time.format_rfc3339(t))
+            e.detail_at = sup.wire.json_string(sup.timeparse.format(t))
         }
     }
     if patch is .Some(p) {

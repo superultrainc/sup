@@ -19,3 +19,19 @@ test "the parallel parse and highlight match the serial ones" {
         }
     }
 }
+
+test "a cut adds no line to a truncated hunk" {
+    provide { std.tasks.PoolTasks } {
+        let patch: str = ""
+        while patch.len() < 3 * MIN_BYTES {
+            // The hunk claims more lines than it holds, so a stray empty line would count.
+            patch.push("diff --git a/x.rs b/x.rs\n@@ -1,9 +1,9 @@\n a\n-b\n+c\n")
+        }
+        let whole = sup.diff.parse_unified_diff(patch)
+        let split = parse_unified_diff(patch)
+        assert whole.len() == split.len()
+        for i in 0..whole.len() {
+            assert whole[i].line_count() == split[i].line_count()
+        }
+    }
+}

@@ -72,7 +72,7 @@ priv fn put_pr(mut o: str, p: sup.model.PR) {
     put_str(mut o, p.head_ref_oid)
     o.push(",\"updatedAt\":")
     if p.updated_at is .Some(t) {
-        put_str(mut o, std.time.format_rfc3339(t))
+        put_str(mut o, sup.timeparse.format(t))
     } else {
         o.push("null")
     }

@@ -76,7 +76,7 @@ priv fn opt_str(mut o: str, name: str, value: Option<str>) {
 priv fn time(mut o: str, name: str, value: Option<std.time.Timestamp>) {
     o.push(name)
     if value is .Some(t) {
-        o.push_i64(t.ns / 1000000000)
+        o.push_i64(sup.timeparse.unix_secs(t))
     } else {
         o.push("~")
     }

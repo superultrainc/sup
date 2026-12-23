@@ -28,7 +28,9 @@ pub fn parse_unified_diff(patch: str) -> Vec<sup.diff.DiffFile> needs { std.task
     if patch.len() < MIN_BYTES { return sup.diff.parse_unified_diff(patch) }
     let ranges = cuts(patch, std.tasks.Tasks.width() * 3)
     let parts = std.tasks.par_map_dynamic(ranges, 1, |r: (u64, u64)| -> Vec<sup.diff.DiffFile> {
-        sup.diff.parse_unified_diff(patch[r.0..r.1])
+        // A cut's last newline ends its last line: keeping it would add an empty one.
+        let end: u64 = if r.1 < patch.len() { r.1 - 1 } else { r.1 }
+        sup.diff.parse_unified_diff(patch[r.0..end])
     })
     let files: Vec<sup.diff.DiffFile> = []
     for part in move parts {

@@ -67,3 +67,9 @@ test "sorting indices matches comparing rows, non-ASCII included" {
         }
     }
 }
+
+test "a made-up size wraps instead of trapping" {
+    let a = sup.model.PR { additions: std.i64.MAX, deletions: 1 }
+    let b = sup.model.PR { additions: 1 }
+    assert SortColumn.Size.compare(a, b) == b.additions.cmp(std.i64.MIN)
+}

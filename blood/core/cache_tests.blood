@@ -89,3 +89,11 @@ test "per-PR files merge detail and patch" {
         assert load_cached_prs().is_some()
     }
 }
+
+test "the fingerprint skips escaped quotes and unclosed strings" {
+    let a: [u8] = b"{\"bodyHTML\":\"a\\\"b\\\\\",\"state\":\"OPEN\"}"
+    let b: [u8] = b"{\"bodyHTML\":\"other\",\"state\":\"OPEN\"}"
+    let c: [u8] = b"{\"bodyHTML\":\"never closed"
+    assert detail_fingerprint(a) == detail_fingerprint(b)
+    assert detail_fingerprint(c) != detail_fingerprint(a)
+}

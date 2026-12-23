@@ -75,7 +75,8 @@ pub fn SortColumn.compare(c: SortColumn, a: sup.model.PR, b: sup.model.PR) -> Or
         .Author => cmp_text(a.author_login(), b.author_login()),
         .Reviewer => cmp_text(sup.model.get_reviewer(a), sup.model.get_reviewer(b)),
         .Branch => cmp_text(a.head_ref_name, b.head_ref_name),
-        .Size => (b.additions + b.deletions).cmp(a.additions + a.deletions),
+        // Wraps like the release Rust build, instead of trapping.
+        .Size => (b.additions.wrapping_add(b.deletions)).cmp(a.additions.wrapping_add(a.deletions)),
     }
 }
 

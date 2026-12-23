@@ -1,0 +1,427 @@
+/// The slow path for replies the fast decoders reject but serde accepts: structs written
+/// as arrays, escaped keys, and anything at all inside fields the app ignores. It rewrites
+/// such a reply into the plain form, which the fast decoders then judge.
+namespace sup.wire
+
+priv enum Shape {
+    Text,
+    Int,
+    Flag,
+    Time,
+    Raw,
+    Record { id: u8 },
+    List { id: u8 },
+    Texts,
+}
+
+priv struct Field {
+    name: str
+    shape: Shape
+}
+
+priv fn t(name: str) -> Field { Field { name: name.clone(), shape: .Text } }
+priv fn n(name: str) -> Field { Field { name: name.clone(), shape: .Int } }
+priv fn f(name: str) -> Field { Field { name: name.clone(), shape: .Flag } }
+priv fn w(name: str) -> Field { Field { name: name.clone(), shape: .Time } }
+priv fn one(name: str, id: u8) -> Field { Field { name: name.clone(), shape: .Record { id } } }
+priv fn many(name: str, id: u8) -> Field { Field { name: name.clone(), shape: .List { id } } }
+
+const ACTOR: u8 = 1
+const REPO: u8 = 2
+const REVIEWER: u8 = 3
+const REQUEST: u8 = 4
+const REQUESTS: u8 = 5
+const ROW_REVIEW: u8 = 6
+const ROW_REVIEWS: u8 = 7
+const PR: u8 = 8
+const COMMENT: u8 = 9
+const COMMENTS: u8 = 10
+const REVIEW: u8 = 11
+const REVIEWS: u8 = 12
+const THREAD: u8 = 13
+const THREADS: u8 = 14
+const WORKFLOW: u8 = 15
+const RUN: u8 = 16
+const SUITE: u8 = 17
+const SUITES: u8 = 18
+const CONTEXT: u8 = 19
+const CONTEXTS: u8 = 20
+const ROLLUP: u8 = 21
+const HEAD_INFO: u8 = 22
+const HEAD: u8 = 23
+const HEADS: u8 = 24
+const COMMIT_AUTHOR: u8 = 25
+const ROLLUP_STATE: u8 = 26
+const COMMIT_INFO: u8 = 27
+const PR_COMMIT: u8 = 28
+const PR_COMMITS: u8 = 29
+const LABEL: u8 = 30
+const LABELS: u8 = 31
+const ACTORS: u8 = 32
+const REQUEST_NODES: u8 = 33
+const FILE: u8 = 34
+const FILES: u8 = 35
+const SETTINGS: u8 = 36
+const PARAMS: u8 = 37
+const RULE: u8 = 38
+const RULES: u8 = 39
+const PROTECTION: u8 = 40
+const BASE_REF: u8 = 41
+const AUTO_MERGE: u8 = 42
+const DETAIL: u8 = 43
+const REPLY: u8 = 44
+const DATA: u8 = 45
+const REPO_WRAP: u8 = 46
+/// Ids of the reply wrappers, whose one field may not be left out.
+const FIRST_REQUIRED: u8 = REPLY
+
+priv fn nodes_of(id: u8) -> Vec<Field> {
+    [many("nodes", id)]
+}
+
+/// The fields of each struct in the Rust model's declaration order.
+priv fn fields(id: u8) -> Vec<Field> {
+    match id {
+        ACTOR => [t("login")],
+        REPO => [t("name"), one("owner", ACTOR)],
+        REVIEWER => [t("login"), t("name"), t("slug")],
+        REQUEST => [one("requestedReviewer", REVIEWER)],
+        REQUESTS => [n("totalCount"), many("nodes", REQUEST)],
+        ROW_REVIEW => [one("author", ACTOR), t("state")],
+        ROW_REVIEWS => nodes_of(ROW_REVIEW),
+        PR => [
+            n("number"), t("title"), t("headRefName"), t("headRefOid"), w("updatedAt"), f("partial"), f("isDraft"),
+            n("additions"), n("deletions"), one("author", ACTOR), one("repository", REPO), t("reviewDecision"),
+            f("isInMergeQueue"), Field { name: "autoMergeRequest", shape: .Raw }, one("reviewRequests", REQUESTS),
+            one("reviews", ROW_REVIEWS),
+        ],
+        COMMENT => [one("author", ACTOR), t("body"), t("bodyHTML"), w("createdAt"), t("diffHunk")],
+        COMMENTS => nodes_of(COMMENT),
+        REVIEW => [one("author", ACTOR), t("state"), t("body"), t("bodyHTML"), w("submittedAt")],
+        REVIEWS => nodes_of(REVIEW),
+        THREAD => [
+            t("path"), n("line"), n("startLine"), n("originalLine"), t("diffSide"), f("isResolved"), f("isOutdated"),
+            one("comments", COMMENTS),
+        ],
+        THREADS => nodes_of(THREAD),
+        WORKFLOW => [t("name")],
+        RUN => [n("databaseId"), one("workflow", WORKFLOW)],
+        SUITE => [t("conclusion"), one("workflowRun", RUN)],
+        SUITES => nodes_of(SUITE),
+        CONTEXT => [t("__typename"), t("name"), t("conclusion"), t("status"), t("context"), t("state"), one("checkSuite", SUITE)],
+        CONTEXTS => nodes_of(CONTEXT),
+        ROLLUP => [t("state"), one("contexts", CONTEXTS)],
+        HEAD_INFO => [one("checkSuites", SUITES), one("statusCheckRollup", ROLLUP)],
+        HEAD => [one("commit", HEAD_INFO)],
+        HEADS => [n("totalCount"), many("nodes", HEAD)],
+        COMMIT_AUTHOR => [t("name"), one("user", ACTOR)],
+        ROLLUP_STATE => [t("state")],
+        COMMIT_INFO => [
+            t("abbreviatedOid"), t("messageHeadline"), w("committedDate"), one("author", COMMIT_AUTHOR),
+            one("statusCheckRollup", ROLLUP_STATE),
+        ],
+        PR_COMMIT => [one("commit", COMMIT_INFO)],
+        PR_COMMITS => nodes_of(PR_COMMIT),
+        LABEL => [t("name"), t("color")],
+        LABELS => nodes_of(LABEL),
+        ACTORS => nodes_of(ACTOR),
+        REQUEST_NODES => nodes_of(REQUEST),
+        FILE => [t("path"), n("additions"), n("deletions")],
+        FILES => nodes_of(FILE),
+        SETTINGS => [
+            t("viewerPermission"), f("mergeCommitAllowed"), f("squashMergeAllowed"), f("rebaseMergeAllowed"),
+            t("viewerDefaultMergeMethod"),
+        ],
+        PARAMS => [Field { name: "allowedMergeMethods", shape: .Texts }],
+        RULE => [t("type"), one("parameters", PARAMS)],
+        RULES => nodes_of(RULE),
+        PROTECTION => [f("requiresLinearHistory")],
+        BASE_REF => [one("rules", RULES), one("branchProtectionRule", PROTECTION)],
+        AUTO_MERGE => [t("mergeMethod")],
+        DETAIL => [
+            t("title"), t("body"), t("bodyHTML"), t("url"), t("state"), f("isDraft"), w("createdAt"), one("author", ACTOR),
+            t("baseRefName"), t("headRefName"), n("additions"), n("deletions"), n("changedFiles"), t("reviewDecision"),
+            t("mergeable"), t("headRefOid"), t("id"), f("isCrossRepository"), w("updatedAt"), t("mergeStateStatus"),
+            f("viewerCanMergeAsAdmin"), one("autoMergeRequest", AUTO_MERGE), one("repository", SETTINGS),
+            one("baseRef", BASE_REF), one("labels", LABELS), one("assignees", ACTORS), one("allCommits", PR_COMMITS),
+            one("reviewRequests", REQUEST_NODES), one("files", FILES), one("commits", HEADS), one("comments", COMMENTS),
+            one("reviews", REVIEWS), one("reviewThreads", THREADS),
+        ],
+        REPLY => [one("data", DATA)],
+        DATA => [one("repository", REPO_WRAP)],
+        REPO_WRAP => [one("pullRequest", DETAIL)],
+        _ => [],
+    }
+}
+
+priv struct Source {
+    b: Vec<u8>
+    at: u64 = 0
+}
+
+priv fn bad(at: u64) -> std.json.Bad {
+    std.json.Bad { at, field: .None, expected: "a PR reply", found: .Other }
+}
+
+/// The next byte that is not JSON whitespace; 0 at the end.
+priv fn next(mut s: Source) -> u8 {
+    while s.at < s.b.len() {
+        let c = s.b[s.at]
+        if c != ' ' && c != '\n' && c != '\r' && c != '\t' { return c }
+        s.at += 1
+    }
+    0
+}
+
+priv fn take(mut s: Source, want: u8) fails { std.json.Bad } {
+    if next(mut s) != want { fail bad(s.at) }
+    s.at += 1
+}
+
+priv fn is_hex(c: u8) -> bool {
+    (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'f')
+}
+
+/// Past one string, checking only what serde checks in a string it ignores.
+priv fn skip_string(mut s: Source) fails { std.json.Bad } {
+    take(mut s, '"')?
+    let end: u64 = s.b.len()
+    while s.at < end {
+        let c = s.b[s.at]
+        s.at += 1
+        if c == '"' { return }
+        if c < 32 { fail bad(s.at) }
+        if c != '\\' { continue }
+        if s.at >= end { break }
+        let e = s.b[s.at]
+        s.at += 1
+        if e == 'u' {
+            for _ in 0..4 {
+                if s.at >= end || !is_hex(s.b[s.at]) { fail bad(s.at) }
+                s.at += 1
+            }
+        } else if e != '"' && e != '\\' && e != '/' && e != 'b' && e != 'f' && e != 'n' && e != 'r' && e != 't' {
+            fail bad(s.at)
+        }
+    }
+    fail bad(s.at)
+}
+
+priv fn digits(mut s: Source) fails { std.json.Bad } {
+    let start = s.at
+    while s.at < s.b.len() && s.b[s.at] >= '0' && s.b[s.at] <= '9' { s.at += 1 }
+    if s.at == start { fail bad(s.at) }
+}
+
+priv fn at_byte(s: Source, c: u8) -> bool {
+    s.at < s.b.len() && s.b[s.at] == c
+}
+
+priv fn skip_scalar(mut s: Source) fails { std.json.Bad } {
+    let c = next(mut s)
+    if c == '"' {
+        skip_string(mut s)?
+    } else if c == 't' || c == 'f' || c == 'n' {
+        let word: str = if c == 't' { "true" } else if c == 'f' { "false" } else { "null" }
+        let letters: [u8] = word
+        for l in letters {
+            if !at_byte(s, l) { fail bad(s.at) }
+            s.at += 1
+        }
+    } else {
+        if c == '-' { s.at += 1 }
+        if at_byte(s, '0') { s.at += 1 } else { digits(mut s)? }
+        if at_byte(s, '.') {
+            s.at += 1
+            digits(mut s)?
+        }
+        if at_byte(s, 'e') || at_byte(s, 'E') {
+            s.at += 1
+            if at_byte(s, '+') || at_byte(s, '-') { s.at += 1 }
+            digits(mut s)?
+        }
+    }
+}
+
+priv fn member_key(mut s: Source) fails { std.json.Bad } {
+    skip_string(mut s)?
+    take(mut s, ':')?
+}
+
+/// Past one ignored value, however deeply it nests.
+priv fn skip_any(mut s: Source) fails { std.json.Bad } {
+    let closers: Vec<u8> = []
+    loop {
+        let c = next(mut s)
+        if c == '[' || c == '{' {
+            s.at += 1
+            let close: u8 = if c == '[' { ']' } else { '}' }
+            if next(mut s) == close {
+                s.at += 1
+            } else {
+                closers.push(close)
+                if c == '{' { member_key(mut s)? }
+                continue
+            }
+        } else {
+            skip_scalar(mut s)?
+        }
+        // A value just ended: close containers until a comma asks for another.
+        loop {
+            if closers.is_empty() { return }
+            let close = closers[closers.len() - 1]
+            let d = next(mut s)
+            s.at += 1
+            if d == ',' {
+                if close == '}' { member_key(mut s)? }
+                break
+            }
+            if d != close { fail bad(s.at) }
+            let _ = closers.pop() ?? 0
+        }
+    }
+}
+
+/// The bytes of the next value, for the fast decoders to judge.
+priv fn copy_value(mut s: Source, mut out: Vec<u8>) fails { std.json.Bad } {
+    let _ = next(mut s)
+    let start = s.at
+    skip_any(mut s)?
+    for i in start..s.at { out.push(s.b[i]) }
+}
+
+priv fn push_text(mut out: Vec<u8>, text: str) {
+    let b: [u8] = text
+    for c in b { out.push(c) }
+}
+
+priv fn key_text(mut s: Source) -> str fails { std.json.Bad } {
+    let _ = next(mut s)
+    let start = s.at
+    skip_string(mut s)?
+    let p = std.json.Pull.with_surrogates(s.b[start..s.at], .Reject)
+    p.read_str()?
+}
+
+/// One value in a position of type `shape`.
+priv fn rewrite(mut s: Source, shape: Shape, mut out: Vec<u8>) fails { std.json.Bad } {
+    let c = next(mut s)
+    if c == 'n' {
+        copy_value(mut s, mut out)?
+        return
+    }
+    match shape {
+        .Record { id } => record(mut s, id, mut out)?,
+        .List { id } => {
+            take(mut s, '[')?
+            out.push('[')
+            if next(mut s) != ']' {
+                loop {
+                    // A list element may not be null, so the copy below is left to fail.
+                    rewrite(mut s, .Record { id }, mut out)?
+                    if next(mut s) != ',' { break }
+                    s.at += 1
+                    out.push(',')
+                }
+            }
+            take(mut s, ']')?
+            out.push(']')
+        },
+        .Texts => {
+            if c != '[' { fail bad(s.at) }
+            copy_value(mut s, mut out)?
+        },
+        .Raw => copy_value(mut s, mut out)?,
+        .Int => {
+            if c == '[' || c == '{' || (c == '-' && s.at + 1 < s.b.len() && s.b[s.at + 1] == '0') { fail bad(s.at) }
+            copy_value(mut s, mut out)?
+        },
+        _ => {
+            if c == '[' || c == '{' { fail bad(s.at) }
+            copy_value(mut s, mut out)?
+        },
+    }
+}
+
+priv fn record(mut s: Source, id: u8, mut out: Vec<u8>) fails { std.json.Bad } {
+    let known = fields(id)
+    let written: u64 = 0
+    let c = next(mut s)
+    if c == '{' {
+        s.at += 1
+        out.push('{')
+        let more = next(mut s) != '}'
+        while more {
+            let name = key_text(mut s)?
+            take(mut s, ':')?
+            let found: u64 = known.len()
+            for i in 0..known.len() {
+                if known[i].name == name {
+                    found = i
+                    break
+                }
+            }
+            if found == known.len() {
+                skip_any(mut s)?
+            } else {
+                if written > 0 { out.push(',') }
+                out.push('"')
+                push_text(mut out, known[found].name)
+                push_text(mut out, "\":")
+                rewrite(mut s, known[found].shape, mut out)?
+                written += 1
+            }
+            more = next(mut s) == ','
+            if more { s.at += 1 }
+        }
+        take(mut s, '}')?
+        out.push('}')
+    } else if c == '[' {
+        // serde reads a struct from an array too, field by field.
+        s.at += 1
+        out.push('{')
+        if next(mut s) != ']' {
+            loop {
+                if written >= known.len() { fail bad(s.at) }
+                if written > 0 { out.push(',') }
+                out.push('"')
+                push_text(mut out, known[written].name)
+                push_text(mut out, "\":")
+                rewrite(mut s, known[written].shape, mut out)?
+                written += 1
+                if next(mut s) != ',' { break }
+                s.at += 1
+            }
+        }
+        take(mut s, ']')?
+        if id >= FIRST_REQUIRED && written < known.len() { fail bad(s.at) }
+        out.push('}')
+    } else {
+        fail bad(s.at)
+    }
+}
+
+priv fn normalized(data: [u8], shape: Shape) -> Vec<u8> fails { std.json.Bad } {
+    let copy: Vec<u8> = []
+    copy.reserve(data.len())
+    for c in data { copy.push(c) }
+    let s = Source { b: move copy }
+    let out: Vec<u8> = []
+    out.reserve(data.len())
+    rewrite(mut s, shape, mut out)?
+    let _ = next(mut s)
+    if s.at != s.b.len() { fail bad(s.at) }
+    out
+}
+
+pub fn plain_pr_list(data: [u8]) -> Vec<u8> fails { std.json.Bad } {
+    normalized(data, .List { id: PR })?
+}
+
+pub fn plain_detail(data: [u8]) -> Vec<u8> fails { std.json.Bad } {
+    normalized(data, .Record { id: DETAIL })?
+}
+
+pub fn plain_reply(data: [u8]) -> Vec<u8> fails { std.json.Bad } {
+    normalized(data, .Record { id: REPLY })?
+}

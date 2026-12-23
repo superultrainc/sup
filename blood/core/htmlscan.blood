@@ -69,7 +69,9 @@ pub fn find_tag(b: [u8], from: u64, names: [str], closers: bool) -> Option<Tag> 
         if name_at(b, at, names) is .Some(hit) {
             let (name, attrs) = hit
             let gt = std.bytes.find_byte(b, attrs, b.len(), '>')
-            if gt < b.len() { return .Some(Tag { start: i, attrs, end: gt + 1, name, closing }) }
+            // With no `>` left, no later tag can close either.
+            if gt >= b.len() { break }
+            return .Some(Tag { start: i, attrs, end: gt + 1, name, closing })
         }
         i += 1
     }
@@ -89,8 +91,9 @@ pub struct Element {
 }
 
 pub fn find_element(b: [u8], from: u64, names: [str]) -> Option<Element> {
-    let at = from
-    while find_tag(b, at, names, false) is .Some(t) {
+    if find_tag(b, from, names, false) is .Some(t) {
+        // A later opener ends no earlier than this one, so if no closer follows
+        // this one none follows any: looking again would be quadratic.
         let j = t.end
         while j < b.len() {
             j = std.bytes.find_byte(b, j, b.len(), '<')
@@ -106,7 +109,6 @@ pub fn find_element(b: [u8], from: u64, names: [str]) -> Option<Element> {
             }
             j += 1
         }
-        at = t.start + 1
     }
     .None
 }
@@ -163,28 +165,60 @@ pub struct Dest {
 
 priv fn url_byte(c: u8) -> bool { c != ')' && c != '>' && !space(c) }
 
-priv fn dest_from(b: [u8], url: u64) -> Option<Dest> {
-    let i = url
-    while i < b.len() && url_byte(b[i]) { i += 1 }
-    if i == url { return .None }
-    let url_end = i
+/// What the last scans found. Openers are tried left to right, so most of them
+/// share a closing bracket or a destination, and scanning afresh is quadratic.
+@derive(Copy)
+pub struct Scanned {
+    /// The next `]`.
+    close: u64 = 0
+    /// A run of destination bytes.
+    run_from: u64 = 0
+    run_end: u64 = 0
+    /// What follows a destination ending at `tail_of`: past its `)`, or 0.
+    tail_of: u64 = 0
+    tail_end: u64 = 0
+}
+
+/// Past the `)` that follows a destination ending at `url_end`, or 0.
+priv fn tail(b: [u8], url_end: u64) -> u64 {
+    let i = url_end
     if i < b.len() && b[i] == '>' { i += 1 }
     let title = skip_space(b, i)
     if title > i && title < b.len() && b[title] == '"' {
         let quote = std.bytes.find_byte(b, title + 1, b.len(), '"')
         if quote < b.len() {
             let paren = skip_space(b, quote + 1)
-            if paren < b.len() && b[paren] == ')' { return .Some(Dest { url, url_end, end: paren + 1 }) }
+            if paren < b.len() && b[paren] == ')' { return paren + 1 }
         }
     }
-    if title < b.len() && b[title] == ')' { .Some(Dest { url, url_end, end: title + 1 }) } else { .None }
+    if title < b.len() && b[title] == ')' { title + 1 } else { 0 }
+}
+
+priv fn dest_from(b: [u8], url: u64, mut seen: Scanned) -> Option<Dest> {
+    let i = url
+    if url >= seen.run_from && url < seen.run_end {
+        i = seen.run_end
+    } else {
+        // One byte short of the last run is the `<` before it.
+        let stop = if url + 1 == seen.run_from { url + 1 } else { b.len() }
+        while i < stop && url_byte(b[i]) { i += 1 }
+        if i == url + 1 && i == seen.run_from { i = seen.run_end }
+        seen.run_from = url
+        seen.run_end = i
+    }
+    if i == url { return .None }
+    if seen.tail_of != i {
+        seen.tail_of = i
+        seen.tail_end = tail(b, i)
+    }
+    if seen.tail_end == 0 { .None } else { .Some(Dest { url, url_end: i, end: seen.tail_end }) }
 }
 
 /// Parses from just after the `(`.
-pub fn dest(b: [u8], from: u64) -> Option<Dest> {
+pub fn dest(b: [u8], from: u64, mut seen: Scanned) -> Option<Dest> {
     let i = skip_space(b, from)
-    if i < b.len() && b[i] == '<' && dest_from(b, i + 1) is .Some(d) { return .Some(d) }
-    dest_from(b, i)
+    if i < b.len() && b[i] == '<' && dest_from(b, i + 1, mut seen) is .Some(d) { return .Some(d) }
+    dest_from(b, i, mut seen)
 }
 
 /// `!\[alt\](dest)` at `i`.
@@ -196,11 +230,12 @@ pub struct MdImage {
     pub dest: Dest
 }
 
-pub fn md_image_at(b: [u8], i: u64) -> Option<MdImage> {
+pub fn md_image_at(b: [u8], i: u64, mut seen: Scanned) -> Option<MdImage> {
     if i + 1 >= b.len() || b[i] != '!' || b[i + 1] != '[' { return .None }
     let alt = i + 2
-    let close = std.bytes.find_byte(b, alt, b.len(), ']')
+    if seen.close < alt { seen.close = std.bytes.find_byte(b, alt, b.len(), ']') }
+    let close = seen.close
     if close + 1 >= b.len() || b[close + 1] != '(' { return .None }
-    let .Some(d) = dest(b, close + 2) else { return .None }
+    let .Some(d) = dest(b, close + 2, mut seen) else { return .None }
     .Some(MdImage { start: i, alt, alt_end: close, dest: d })
 }

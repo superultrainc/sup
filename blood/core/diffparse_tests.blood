@@ -62,3 +62,10 @@ test "strips controls and expands tabs in lines" {
     assert files[0].line_text(files[0].hunks[0].lines[1]) == "é   z"
     assert is_generated_path("web/package-lock.json") && is_generated_path("a.min.js") && !is_generated_path("lock.rs")
 }
+
+test "a path holding b/ is split where both halves match" {
+    let files = parse_unified_diff("diff --git a/x b/y b/x b/y\ndiff --git a/p b/q\ndiff --git a/a b/ b/ b/a b/ b/")
+    assert files[0].old_path == "x b/y" && files[0].new_path == "x b/y"
+    assert files[1].old_path == "p" && files[1].new_path == "q"
+    assert files[2].old_path == "a b/ b/" && files[2].new_path == "a b/ b/"
+}

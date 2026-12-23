@@ -328,14 +328,16 @@ priv fn file_header(mut f: DiffFile, line: str) -> bool {
 priv fn split_git_paths(s: str) -> (str, str) {
     if s.starts_with("a/") {
         let rest: view str = s[2..]
-        let first: Option<u64> = .None
-        let at: u64 = 0
-        while std.text.find_sub_in(rest, at, rest.len(), " b/") is .Some(i) {
-            if first.is_none() { first = .Some(i) }
-            if rest[..i] == rest[i + 3..] { return (owned(rest[..i]), owned(rest[i + 3..])) }
-            at = i + 3
+        // The two halves can match at one place only, the middle: comparing at every
+        // ` b/` is quadratic.
+        let r: [u8] = rest
+        if r.len() >= 3 && (r.len() - 3) % 2 == 0 {
+            let m = (r.len() - 3) / 2
+            if r[m] == ' ' && r[m + 1] == 'b' && r[m + 2] == '/' && std.bytes.eq(r[..m], r[m + 3..]) {
+                return (owned(rest[..m]), owned(rest[m + 3..]))
+            }
         }
-        if first is .Some(i) { return (owned(rest[..i]), owned(rest[i + 3..])) }
+        if std.text.find_sub_in(rest, 0, rest.len(), " b/") is .Some(i) { return (owned(rest[..i]), owned(rest[i + 3..])) }
     }
     (owned(s), owned(s))
 }

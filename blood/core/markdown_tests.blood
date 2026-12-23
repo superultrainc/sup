@@ -106,3 +106,23 @@ test "entities are not decoded twice" {
     assert decode_html_entities("&amp;lt;div&amp;gt;") == "&lt;div&gt;"
     assert decode_html_entities("a &amp; b &lt; c") == "a & b < c"
 }
+
+fn links(text: str) -> u64 {
+    parse_inline(text).len()
+}
+
+test "shared brackets and destinations still parse" {
+    let images = sup.images.find_images("![![![a](u) ![b](<v> \"t\" ) ![c](w \"x) ![d](<) ![e](z)")
+    assert images.len() == 4
+    assert images[0].url == "u" && images[0].alt == "![![a"
+    assert images[1].url == "v" && images[2].url == "<" && images[3].url == "z"
+    assert links("[a](b [c](d) [e](") == 2
+}
+
+test "a long run of unclosed openers is read in one pass" {
+    for unit in ["<a ", "<summary>", "<picture>", "<table>", "<h1>", "<code>", "<img ", "[", "![", "![a](x ", "<a href=\""] {
+        let body: str = ""
+        while body.len() < 400000 { body.push(unit) }
+        assert !parse_markdown(body).is_empty()
+    }
+}

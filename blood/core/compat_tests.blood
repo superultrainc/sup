@@ -1,0 +1,131 @@
+namespace sup.wire
+
+/// Inputs the differential fuzzer found where these decoders and serde disagreed.
+fn one_pr(json: str) -> sup.model.PR {
+    let b: [u8] = json
+    let out = try { decode_prs(b)? } catch { std.json.Bad { .. } => [] }
+    assert out.len() == 1
+    out[0].clone()
+}
+
+fn refused(json: str) -> bool {
+    let b: [u8] = json
+    try {
+        let _ = decode_prs(b)?
+        false
+    } catch {
+        std.json.Bad { .. } => true,
+    }
+}
+
+fn secs(time: str) -> i64 {
+    try { sup.timeparse.unix_secs(sup.timeparse.parse(time)?) } catch { std.Malformed { .. } => -1 }
+}
+
+test "a struct may be written as an array" {
+    let v = one_pr("[[5,\"t\",\"h\",\"o\",null,false,true,1,2,[\"bob\"],[\"repo\",[\"me\"]]]]")
+    assert v.number == 5 && v.title == "t" && v.is_draft && v.deletions == 2
+    assert v.author_login() == "bob" && v.repository.owner.login == "me"
+    assert one_pr("[{\"reviewRequests\":{\"nodes\":[[]]},\"reviews\":[[]]}]").review_requests.nodes.len() == 1
+    assert refused("[{\"author\":[\"a\",\"b\"]}]")
+}
+
+test "a repeated or unreadable field is refused" {
+    assert refused("[{\"title\":\"a\",\"title\":\"b\"}]")
+    assert refused("[{\"title\":null,\"title\":\"b\"}]")
+    assert refused("[{\"title\":\"a\",\"t\\u0069tle\":\"b\"}]")
+    assert refused("[{\"reviews\":{\"nodes\":[],\"nodes\":[]}}]")
+    assert refused("null")
+    assert refused("[{\"number\":-0}]")
+    assert refused("[{\"number\":1.0}]")
+    assert refused("[{\"title\":\"\\ud800\"}]")
+    assert refused("[{\"\\udc00\":1}]")
+    assert refused("[{\"autoMergeRequest\":1e999}]")
+    assert refused("[{\"autoMergeRequest\":\"\\ud800\"}]")
+    assert one_pr("[{\"x\":1,\"x\":2,\"number\":-9223372036854775808}]").number == std.i64.MIN
+    assert one_pr("[{\"t\\u0069tle\":\"z\"}]").title == "z"
+}
+
+test "ignored values may hold anything serde skips" {
+    let deep: str = "[{\"x\":"
+    for _ in 0..5000 { deep.push("[") }
+    for _ in 0..5000 { deep.push("]") }
+    deep.push(",\"y\":\"\\ud800\",\"z\":1e999,\"number\":7}]")
+    assert one_pr(deep).number == 7
+    assert refused("[{\"x\":[1,]}]")
+    assert refused("[{\"x\":01}]")
+}
+
+test "autoMergeRequest nests only as deep as a serde value" {
+    let json: str = "[{\"autoMergeRequest\":"
+    for _ in 0..126 { json.push("[") }
+    for _ in 0..126 { json.push("]") }
+    json.push("}]")
+    assert refused(json)
+}
+
+test "times are read as chrono reads them" {
+    assert secs("2026-01-02T03:04:05Z") == 1767323045
+    assert secs("  2026- 1- 2 3 :4 : 5 +00 : 00 ") == 1767323045
+    assert secs("2026-01-02t04:04:05+0100") == 1767323045
+    assert secs("2026-01-02T03:04:05 utc") == 1767323045
+    assert secs("2026-12-31T23:59:60Z") == 1798761599
+    assert secs("1969-12-31T23:59:59.5Z") == -1
+    assert secs("9999-12-31T23:59:59+23:59") == 253402214459
+    assert secs("-0001-01-01T00:00:00Z") == -62198755200
+    assert secs("2026-02-29T00:00:00Z") == -1
+    assert secs("2026-01-02T03:04:05+24:00") == -1
+}
+
+test "far years survive a cache write" {
+    try {
+        let t = sup.timeparse.parse("+10000-01-01T00:00:00Z")?
+        assert sup.timeparse.format(t) == "+10000-01-01T00:00:00Z"
+        assert sup.timeparse.parse(sup.timeparse.format(t))?.ns == t.ns
+        assert sup.timeparse.format(sup.timeparse.parse("0000-03-01T12:00:01Z")?) == "0000-03-01T12:00:01Z"
+    } catch {
+        std.Malformed { .. } => assert false,
+    }
+}
+
+test "a null list entry is refused" {
+    let b: [u8] = "{\"assignees\":{\"nodes\":[null]}}"
+    let bad = try {
+        let _ = decode_pr_detail(b)?
+        false
+    } catch {
+        std.json.Bad { .. } => true,
+    }
+    assert bad
+}
+
+test "-0 is a float, but only where a number is read" {
+    assert refused("[{\"number\":-0}]")
+    assert refused("[{\"number\": -0 }]")
+    assert refused("[{\"reviewRequests\":{\"totalCount\":-0}}]")
+    assert refused("[[-0]]")
+    assert one_pr("[{\"title\":\"a, -0\",\"x\":-0,\"number\":-5}]").number == -5
+}
+
+test "empty and tiny replies are refused, not trapped on" {
+    assert refused("")
+    assert refused("-")
+}
+
+test "the plain Z form agrees with the general reader" {
+    assert secs("2024-02-29T23:59:59Z") == secs("2024-02-29T23:59:59+00:00")
+    assert secs("2023-02-29T00:00:00Z") == -1
+    assert secs("2026-13-01T00:00:00Z") == -1
+    assert secs("2026-01-01T24:00:00Z") == -1
+}
+
+test "a spaced zero is still a zero" {
+    assert one_pr("[{\"number\": 0 ,\"additions\":\n0}]").number == 0
+}
+
+test "the plain offset form agrees with the general reader" {
+    assert secs("2026-01-02T03:04:05-05:30") == secs("2026-01-02T03:04:05 -0530")
+    assert secs("2026-01-02T03:04:05+23:59") == secs("2026-01-02T03:04:05+2359")
+    assert secs("2026-01-02T03:04:05+24:00") == -1
+    assert secs("2026-01-02T03:04:05+01:60") == -1
+}

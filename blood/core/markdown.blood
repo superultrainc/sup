@@ -73,13 +73,16 @@ priv fn linked_images(s: str) -> str {
     let out: str = ""
     let kept: u64 = 0
     let i: u64 = 0
+    let seen = sup.html.Scanned {}
+    // The `(href)` of a linked image lies past the images still to come.
+    let hrefs = sup.html.Scanned {}
     while i < n {
         i = std.bytes.find_byte(b, i, n, '[')
         if i >= n { break }
         let bang = sup.html.skip_space(b, i + 1)
-        if sup.html.md_image_at(b, bang) is .Some(m) {
+        if sup.html.md_image_at(b, bang, mut seen) is .Some(m) {
             let close = sup.html.skip_space(b, m.dest.end)
-            if close + 1 < n && b[close] == ']' && b[close + 1] == '(' && sup.html.dest(b, close + 2) is .Some(href) {
+            if close + 1 < n && b[close] == ']' && b[close + 1] == '(' && sup.html.dest(b, close + 2, mut hrefs) is .Some(href) {
                 out.push(s[kept..i])
                 let alt: view str = s[m.alt..m.alt_end]
                 let img: view str = s[m.dest.url..m.dest.url_end]
@@ -108,12 +111,21 @@ priv fn anchors(s: str) -> str {
     let out: str = ""
     let kept: u64 = 0
     let at: u64 = 0
+    let gt: u64 = 0
+    // The `>` whose `href`s all failed, and where no quote or `</a>` follows.
+    let failed: u64 = n
+    let no_quote: u64 = n
+    let no_close: u64 = n
     while sup.html.find_fold(b, at, "<a") is .Some(start) {
         at = start + 1
         if start + 2 >= n || sup.html.word_byte(b[start + 2]) { continue }
-        let gt = std.bytes.find_byte(b, start + 2, n, '>')
+        if gt < start + 2 { gt = std.bytes.find_byte(b, start + 2, n, '>') }
+        // With no `>` left, no later tag can close either.
+        if gt >= n { break }
+        if gt == failed { continue }
         // Try each `href` from the last one back, as greedy matching does.
-        let k = std.num.min(gt, n)
+        let k = gt
+        let found = false
         while k > start + 2 {
             k -= 1
             if !sup.html.at_fold(b, k, "href") || sup.html.word_byte(b[k - 1]) { continue }
@@ -122,18 +134,27 @@ priv fn anchors(s: str) -> str {
             j = sup.html.skip_space(b, j + 1)
             if j >= n || (b[j] != '"' && b[j] != '\'') { continue }
             let href_from = j + 1
+            if href_from >= no_quote { continue }
             let href_to = href_from
             while href_to < n && b[href_to] != '"' && b[href_to] != '\'' { href_to += 1 }
-            if href_to >= n { continue }
+            if href_to >= n {
+                no_quote = href_from
+                continue
+            }
             let open_end = std.bytes.find_byte(b, href_to + 1, n, '>')
-            if open_end >= n { continue }
-            let .Some(close) = sup.html.find_fold(b, open_end + 1, "</a>") else { continue }
+            if open_end >= n || open_end + 1 >= no_close { continue }
+            let .Some(close) = sup.html.find_fold(b, open_end + 1, "</a>") else {
+                no_close = open_end + 1
+                continue
+            }
             out.push(s[kept..start])
             anchor(mut out, s[href_from..href_to], s[open_end + 1..close])
             kept = close + 4
             at = close + 4
+            found = true
             break
         }
+        if !found { failed = gt }
     }
     out.push(s[kept..])
     out
@@ -806,6 +827,7 @@ priv fn inline_text(mut out: Vec<InlineSpan>, text: str) {
     let no_tick = false
     let no_star = false
     let no_bracket = false
+    let no_paren = false
 
     while i < n {
         let c = b[i]
@@ -845,9 +867,11 @@ priv fn inline_text(mut out: Vec<InlineSpan>, text: str) {
             let close = std.bytes.find_byte(b, i + 1, n, ']')
             if close >= n {
                 no_bracket = true
-            } else if close + 1 < n && b[close + 1] == '(' {
+            } else if !no_paren && close + 1 < n && b[close + 1] == '(' {
                 let paren = std.bytes.find_byte(b, close + 2, n, ')')
-                if paren < n {
+                if paren >= n {
+                    no_paren = true
+                } else {
                     flush(mut out, text, plain, i)
                     let from = i + 1
                     let to = close

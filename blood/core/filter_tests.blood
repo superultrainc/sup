@@ -155,3 +155,18 @@ test "an ASCII query matches as lower-casing the whole field would" {
         }
     }
 }
+
+test "many repositories are listed once each, in order" {
+    let prs: Vec<sup.model.PR> = []
+    for i in 0..500 {
+        let n = i % 200
+        prs.push(sup.model.PR { repository: sup.model.Repository { name: "repo${1000 + n}" } })
+    }
+    let repos = build_repo_list(prs)
+    assert repos.len() == 200 && repos[0] == "repo1000" && repos[199] == "repo1199"
+}
+
+test "the smallest number can be searched for" {
+    let pr = sup.model.PR { number: std.i64.MIN }
+    assert PrFilter { text: "#9223372036854775808" }.matches(pr)
+}

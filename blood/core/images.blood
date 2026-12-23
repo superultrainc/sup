@@ -157,10 +157,11 @@ pub fn find_images(body: str) -> Vec<ImageRef> {
     if !has_md && !has_html { return refs }
     if has_md {
         let i: u64 = 0
+        let seen = sup.html.Scanned {}
         while i < b.len() {
             i = std.bytes.find_byte(b, i, b.len(), '!')
             if i >= b.len() { break }
-            if sup.html.md_image_at(b, i) is .Some(m) {
+            if sup.html.md_image_at(b, i, mut seen) is .Some(m) {
                 refs.push(ImageRef {
                     start: i,
                     end: m.dest.end,

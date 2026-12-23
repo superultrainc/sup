@@ -69,7 +69,8 @@ priv fn contains_ignore_case(haystack: str, needle_lower: str) -> bool {
 priv fn pr_number_matches(number: i64, needle_lower: str) -> bool {
     // A str of up to 23 bytes is inline, so this does not allocate.
     let s: str = "#"
-    s.push_u64(std.num.max(number, -number).to_u64())
+    // `-i64::MIN` does not fit an i64.
+    s.push_u64(if number >= 0 { number.to_u64() } else { (-(number + 1)).to_u64() + 1 })
     s.contains(needle_lower)
 }
 
@@ -133,11 +134,16 @@ pub struct FilterState {
     pub repo_filter_index: Option<u64> = .None
 }
 
+/// Past this many names a scan per row costs more than sorting every row once.
+const MANY_REPOS: u64 = 64
+
 pub fn build_repo_list(prs: [sup.model.PR]) -> Vec<str> {
     let repos: Vec<str> = []
     for pr in prs {
         let name: view str = pr.repository.name
-        if !name.is_empty() && !repos.contains(name) { repos.push(name.to_owned()) }
+        if name.is_empty() || repos.contains(name) { continue }
+        if repos.len() == MANY_REPOS { return many_repos(prs) }
+        repos.push(name.to_owned())
     }
     repos.sort_by { a, b => std.bytes.cmp(a, b) }
     repos
@@ -267,4 +273,22 @@ pub fn FilterState.active_labels(s: FilterState) -> Vec<str> {
         parts.push(s.filter_text.clone())
     }
     parts
+}
+
+
+/// Sort then drop repeats. A `Set<str>` would not do: its hash is unseeded, so chosen
+/// names can all collide.
+priv fn many_repos(prs: [sup.model.PR]) -> Vec<str> {
+    let all: Vec<str> = []
+    all.reserve(prs.len())
+    for pr in prs {
+        let name: view str = pr.repository.name
+        if !name.is_empty() { all.push(name.to_owned()) }
+    }
+    all.sort_by { a, b => std.bytes.cmp(a, b) }
+    let repos: Vec<str> = []
+    for name in all {
+        if repos.is_empty() || repos[repos.len() - 1] != name { repos.push(name.clone()) }
+    }
+    repos
 }

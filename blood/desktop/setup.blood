@@ -31,6 +31,8 @@ pub struct Net {
     pub update_error: str = "",
     pub update_hidden: bool = false,
     pub want_quit: bool = false,
+    /// A sign-in saved by this app, which "Sign out" removes.
+    pub signed_in: bool = false,
     /// Running from a `.app`, so an update can replace it.
     pub can_install: bool = false,
 }

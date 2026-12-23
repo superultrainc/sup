@@ -461,6 +461,7 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
                 l.polling = false
                 a.net.error = ""
                 a.status = "Signed in to GitHub"
+                a.net.signed_in = true
                 start_refresh(mut a, mut l, jobs)
             } else if state >= 3 {
                 l.polling = false
@@ -525,6 +526,7 @@ pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bo
         a.net.want_signout = false
         changed = true
         sup.github.sign_out_oauth()
+        a.net.signed_in = false
         l.session += 1
         l.gen += 1
         l.polling = false
@@ -585,6 +587,7 @@ pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bo
     }
     if now >= l.next_clock {
         l.next_clock = now + CLOCK_NS
+        a.net.signed_in = sup.github.has_oauth_token()
         a.now = std.sys.Clock.wall()
         changed = true
     }

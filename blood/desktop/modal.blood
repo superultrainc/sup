@@ -10,7 +10,7 @@ pub enum Act {
     Preview, Mine, Reviews, CycleStatus, CycleRepo, ClearFilters,
     Tab { tab: Tab }, CycleLayout, Wrap, Reviewers, Gallery, Workflows,
     ThemePicker, CodeFont, UiFont, MatchIcon, Material { ix: u64 }, Theme { ix: u64 },
-    Update, Extension, Feedback, Star, Refresh, Help, Quit,
+    Update, Extension, Feedback, Star, Refresh, Help, Quit, SignOut,
     Sort { by: sup.sort.SortColumn }, JumpRepo { ix: u64 }, AllRepos,
 }
 
@@ -101,6 +101,7 @@ fn App.build_items(a: App, query: str) -> Vec<Item> {
     actions.push(item("Sup", "Install browser extension (open GitHub PR links in Sup)…", "", .Extension))
     actions.push(item("Sup", "Send feedback (create issue in superultrainc/sup)…", "", .Feedback))
     actions.push(item("Sup", "Star superultrainc/sup on GitHub ★", "", .Star))
+    if a.net.signed_in { actions.push(item("Account", "Sign out of GitHub", "", .SignOut)) }
     actions.push(item("General", "Refresh", "R", .Refresh))
     actions.push(item("General", "Keyboard shortcuts", "?", .Help))
     actions.push(item("General", "Quit sup", "⌘Q", .Quit))

@@ -67,7 +67,7 @@ priv fn line_ranges(s: str, mut starts: Vec<u64>, mut ends: Vec<u64>) {
 // ---- HTML normalisation -------------------------------------------------
 
 /// Removes or rewrites `[![alt](img)](href)`.
-priv fn linked_images(s: str) -> str {
+priv fn linked_images(move s: str) -> str {
     let b: [u8] = s
     let n: u64 = b.len()
     let out: str = ""
@@ -100,12 +100,13 @@ priv fn linked_images(s: str) -> str {
         }
         i += 1
     }
+    if kept == 0 { return s }
     out.push(s[kept..])
     out
 }
 
 /// `<a ... href="...">inner</a>`: the last `href` before the tag's first `>`.
-priv fn anchors(s: str) -> str {
+priv fn anchors(move s: str) -> str {
     let b: [u8] = s
     let n: u64 = b.len()
     let out: str = ""
@@ -156,6 +157,7 @@ priv fn anchors(s: str) -> str {
         }
         if !found { failed = gt }
     }
+    if kept == 0 { return s }
     out.push(s[kept..])
     out
 }
@@ -188,7 +190,7 @@ priv fn anchor(mut out: str, href_raw: str, inner_raw: str) {
 }
 
 /// Replaces every `<name\b[^>]*>` and `</name\b[^>]*>` with `with`.
-priv fn replace_tags(s: str, names: [str], closers: bool, with: str) -> str {
+priv fn replace_tags(move s: str, names: [str], closers: bool, with: str) -> str {
     let out: str = ""
     let at: u64 = 0
     while sup.html.find_tag(s, at, names, closers) is .Some(t) {
@@ -196,12 +198,13 @@ priv fn replace_tags(s: str, names: [str], closers: bool, with: str) -> str {
         out.push(with)
         at = t.end
     }
+    if at == 0 { return s }
     out.push(s[at..])
     out
 }
 
 /// Replaces each element of `names` with its content between `mark`s.
-priv fn wrap_elements(s: str, names: [str], mark: str) -> str {
+priv fn wrap_elements(move s: str, names: [str], mark: str) -> str {
     let out: str = ""
     let at: u64 = 0
     while sup.html.find_element(s, at, names) is .Some(e) {
@@ -211,11 +214,12 @@ priv fn wrap_elements(s: str, names: [str], mark: str) -> str {
         out.push(mark)
         at = e.end
     }
+    if at == 0 { return s }
     out.push(s[at..])
     out
 }
 
-priv fn summaries(s: str) -> str {
+priv fn summaries(move s: str) -> str {
     let out: str = ""
     let at: u64 = 0
     while sup.html.find_element(s, at, ["summary"]) is .Some(e) {
@@ -229,12 +233,13 @@ priv fn summaries(s: str) -> str {
         }
         at = e.end
     }
+    if at == 0 { return s }
     out.push(s[at..])
     out
 }
 
 /// `<h([1-6])\b[^>]*>(.*?)</h[1-6]>`; any level closes any other.
-priv fn headings(s: str) -> str {
+priv fn headings(move s: str) -> str {
     let names: [str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"]
     let out: str = ""
     let at: u64 = 0
@@ -250,6 +255,7 @@ priv fn headings(s: str) -> str {
         }
         at = e.end
     }
+    if at == 0 { return s }
     out.push(s[at..])
     out
 }
@@ -373,8 +379,8 @@ priv fn pipe_table(mut out: str, inner: str) {
 }
 
 /// Turns HTML tables into pipe tables so they go through one parser and renderer.
-priv fn convert_html_tables(s: str) -> str {
-    if !s.contains("<table") && !s.contains("<TABLE") { return sup.images.slice(s, 0, s.len()) }
+priv fn convert_html_tables(move s: str) -> str {
+    if !s.contains("<table") && !s.contains("<TABLE") { return s }
     let out: str = ""
     let at: u64 = 0
     while sup.html.find_element(s, at, ["table"]) is .Some(e) {
@@ -382,26 +388,44 @@ priv fn convert_html_tables(s: str) -> str {
         pipe_table(mut out, s[e.body..e.close])
         at = e.end
     }
+    if at == 0 { return s }
     out.push(s[at..])
     out
 }
 
-priv fn decode_html_entities(s: str) -> str {
-    if !s.contains("&") { return sup.images.slice(s, 0, s.len()) }
-    let out = sup.images.replace_all(s, "&nbsp;", " ")
-    out = sup.images.replace_all(out, "&#160;", " ")
-    out = sup.images.replace_all(out, "&lt;", "<")
-    out = sup.images.replace_all(out, "&gt;", ">")
-    out = sup.images.replace_all(out, "&quot;", "\"")
-    out = sup.images.replace_all(out, "&#39;", "'")
-    out = sup.images.replace_all(out, "&apos;", "'")
-    // `&amp;` last, so `&amp;lt;` becomes `&lt;` and not `<`.
-    sup.images.replace_all(out, "&amp;", "&")
+const ENTITIES: [str; 8] = ["&nbsp;", "&#160;", "&lt;", "&gt;", "&quot;", "&#39;", "&apos;", "&amp;"]
+const ENTITY_TEXT: [str; 8] = [" ", " ", "<", ">", "\"", "'", "'", "&"]
+
+/// One pass for all entities. No replacement can help spell another, and `&amp;` output
+/// is never rescanned, so `&amp;lt;` becomes `&lt;` and not `<`.
+priv fn decode_html_entities(move s: str) -> str {
+    if !s.contains("&") { return s }
+    let b: [u8] = s
+    let n: u64 = b.len()
+    let out: str = ""
+    let kept: u64 = 0
+    let i = std.bytes.find_byte(b, 0, n, '&')
+    while i < n {
+        let next = i + 1
+        for k in 0..8 {
+            if s[i..].starts_with(ENTITIES[k]) {
+                out.push(s[kept..i])
+                out.push(ENTITY_TEXT[k])
+                next = i + ENTITIES[k].len()
+                kept = next
+                break
+            }
+        }
+        i = std.bytes.find_byte(b, next, n, '&')
+    }
+    if kept == 0 { return s }
+    out.push(s[kept..])
+    out
 }
 
 /// `<br>` inside a pipe-table line becomes U+2028 so the cell stays on its row.
-priv fn breaks(s: str) -> str {
-    if !s.contains("<br") && !s.contains("<BR") { return sup.images.slice(s, 0, s.len()) }
+priv fn breaks(move s: str) -> str {
+    if !s.contains("<br") && !s.contains("<BR") { return s }
     let b: [u8] = s
     let out: str = ""
     let at: u64 = 0
@@ -425,19 +449,19 @@ const WRAPPERS: [str; 15] = [
 priv fn normalize_segment(seg: str, is_dark: bool) -> str {
     if !seg.contains("<") && !seg.contains("&") && !seg.contains("![") { return sup.images.slice(seg, 0, seg.len()) }
     let s = sup.images.resolve_picture_tags(seg, is_dark)
-    if s.contains("![") { s = linked_images(s) }
+    if s.contains("![") { s = linked_images(move s) }
     if !s.contains("<") && !s.contains("&") { return s }
-    s = anchors(s)
-    s = replace_tags(s, ["details"], true, "\n\n")
-    s = summaries(s)
-    s = headings(s)
-    s = convert_html_tables(s)
-    s = wrap_elements(s, ["b", "strong"], "**")
-    s = wrap_elements(s, ["i", "em"], "*")
-    s = wrap_elements(s, ["code"], "`")
-    s = breaks(s)
-    s = replace_tags(s, WRAPPERS, true, "")
-    decode_html_entities(s)
+    s = anchors(move s)
+    s = replace_tags(move s, ["details"], true, "\n\n")
+    s = summaries(move s)
+    s = headings(move s)
+    s = convert_html_tables(move s)
+    s = wrap_elements(move s, ["b", "strong"], "**")
+    s = wrap_elements(move s, ["i", "em"], "*")
+    s = wrap_elements(move s, ["code"], "`")
+    s = breaks(move s)
+    s = replace_tags(move s, WRAPPERS, true, "")
+    decode_html_entities(move s)
 }
 
 /// Normalises everything outside fenced code.
@@ -828,8 +852,13 @@ priv fn inline_text(mut out: Vec<InlineSpan>, text: str) {
     let no_star = false
     let no_bracket = false
     let no_paren = false
+    // Nibble classes for exactly '*', '[' and '`'.
+    let lo: [u8; 16] = [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0]
+    let hi: [u8; 16] = [0, 0, 1, 0, 0, 2, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
     while i < n {
+        i = std.bytes.find_stop_nibble(b, i, n, lo, hi)
+        if i >= n { break }
         let c = b[i]
         if c == '`' && !no_tick {
             let end = std.bytes.find_byte(b, i + 1, n, '`')

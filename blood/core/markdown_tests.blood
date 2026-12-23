@@ -126,3 +126,22 @@ test "a long run of unclosed openers is read in one pass" {
         assert !parse_markdown(body).is_empty()
     }
 }
+
+test "entities decode once, ampersand text included" {
+    let blocks = sup.markdown.parse_markdown("&amp;lt; &lt;b&gt; a&nbsp;b &&amp; &quot;x&quot; &#39;&apos; & &am")
+    match blocks[0] {
+        .Paragraph(t) => assert t == "&lt; <b> a b && \"x\" '' & &am",
+        _ => assert false,
+    }
+}
+
+test "a bot button is found by each kind of rule, and a screenshot is not" {
+    assert sup.images.is_bot_action_image("", "https://HOST.invalid/Cursor.com/assets/fix.png")
+    assert sup.images.is_bot_action_image("", "https://greptile.com/a/retrigger.svg")
+    assert sup.images.is_bot_action_image("", "https://devin.ai/x/view.svg")
+    assert sup.images.is_bot_action_image("", "https://example.invalid/track?x")
+    assert !sup.images.is_bot_action_image("", "https://example.invalid/shot.png")
+    assert !sup.images.is_bot_action_image("", "https://github.com/user-attachments/assets/fix-in-cursor")
+    assert sup.images.is_bot_action_href("https://Claude.ai/code/x")
+    assert !sup.images.is_bot_action_href("https://claude.ai/cod")
+}

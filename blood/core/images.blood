@@ -244,9 +244,46 @@ priv fn is_emoji(b: [u8], from: u64, to: u64) -> bool {
     false
 }
 
-priv fn any_in(s: str, pats: [str]) -> bool {
-    for p in pats {
-        if s.contains(p) { return true }
+/// Which adjacent byte pairs a string has, hashed to 256 bits. A needle with a pair that
+/// is absent cannot be in the string, so a list of needles costs one pass over it.
+priv struct Pairs {
+    bits: [u64; 4] = [0; 4]
+}
+
+@overflow(wrap)
+priv fn pair_bit(a: u8, b: u8) -> u64 {
+    ((a.to_u64() * 31) ^ b.to_u64()) & 255
+}
+
+@overflow(wrap)
+priv fn pairs_of(s: str) -> Pairs {
+    let b: [u8] = s
+    let p = Pairs {}
+    let i: u64 = 1
+    while i < b.len() {
+        let h = pair_bit(b[i - 1], b[i])
+        p.bits[h >> 6] |= 1u64 << (h & 63)
+        i += 1
+    }
+    p
+}
+
+/// `s.contains(needle)`, where `p` is `pairs_of(s)`.
+@overflow(wrap)
+priv fn has(s: str, p: Pairs, needle: str) -> bool {
+    let n: [u8] = needle
+    let i: u64 = 1
+    while i < n.len() {
+        let h = pair_bit(n[i - 1], n[i])
+        if (p.bits[h >> 6] >> (h & 63)) & 1 == 0 { return false }
+        i += 1
+    }
+    s.contains(needle)
+}
+
+priv fn any_in(s: str, p: Pairs, pats: [str]) -> bool {
+    for x in pats {
+        if has(s, p, x) { return true }
     }
     false
 }
@@ -269,9 +306,9 @@ priv fn lowered(s: str) -> str {
     sup.text.ascii_lowered(sup.text.trim(s))
 }
 
-priv fn is_user_upload(url_l: str) -> bool {
-    url_l.starts_with("demo:") || url_l.contains("user-attachments/assets/")
-        || url_l.contains("private-user-images") || url_l.contains("github-production-user-asset")
+priv fn is_user_upload(url_l: str, p: Pairs) -> bool {
+    url_l.starts_with("demo:") || has(url_l, p, "user-attachments/assets/")
+        || has(url_l, p, "private-user-images") || has(url_l, p, "github-production-user-asset")
 }
 
 /// The URL without its query and fragment.
@@ -330,14 +367,16 @@ pub fn is_bot_action_image(alt: str, url: str) -> bool {
     let url_l = lowered(url)
     let alt_l = lowered(alt)
     // Demo images and real uploads are never dropped.
-    if is_user_upload(url_l) { return false }
+    let p = pairs_of(url_l)
+    if is_user_upload(url_l, p) { return false }
     let name: view str = file_of(url_path(url_l))
-    if is_one_of(name, PIXELS) || url_l.contains("/track?") || url_l.contains("/beacon") { return true }
-    if (url_l.contains("greptile-static-assets") || url_l.contains("greptile.com")) && any_in(name, GREPTILE_ACTIONS) {
+    if is_one_of(name, PIXELS) || has(url_l, p, "/track?") || has(url_l, p, "/beacon") { return true }
+    // The file name is part of the URL, so the URL's pairs cover it.
+    if (has(url_l, p, "greptile-static-assets") || has(url_l, p, "greptile.com")) && any_in(name, p, GREPTILE_ACTIONS) {
         return true
     }
-    if any_in(url_l, BUTTON_URLS) { return true }
-    if any_in(url_l, BOT_HOSTS) && any_in(name, BOT_ACTIONS) { return true }
+    if any_in(url_l, p, BUTTON_URLS) { return true }
+    if any_in(url_l, p, BOT_HOSTS) && any_in(name, p, BOT_ACTIONS) { return true }
     if is_one_of(alt_l, ACTION_ALTS) || alt_l == "edit on github" { return true }
     any_prefix(alt_l, ACTION_PREFIXES) || alt_l.starts_with("ask ai")
 }
@@ -350,7 +389,8 @@ const ACTION_HREFS: [str; 15] = [
 ]
 
 pub fn is_bot_action_href(href: str) -> bool {
-    any_in(lowered(href), ACTION_HREFS)
+    let href_l = lowered(href)
+    any_in(href_l, pairs_of(href_l), ACTION_HREFS)
 }
 
 const BADGE_ALTS: [str; 10] = ["p0", "p1", "p2", "p3", "p4", "security", "performance", "logic", "style", "bug"]
@@ -360,7 +400,7 @@ pub fn is_inline_badge_image(alt: str, url: str) -> bool {
     if is_bot_action_image(alt, url) { return true }
     let url_l = lowered(url)
     let alt_l = lowered(alt)
-    if is_user_upload(url_l) { return false }
+    if is_user_upload(url_l, pairs_of(url_l)) { return false }
     if (url_l.contains("greptile-static-assets") && url_l.contains("/badges/"))
         || url_l.contains("img.shields.io/") || url_l.contains("badgen.net/") || url_l.contains("badgen.org/")
         || (url_l.contains("codecov.io/") && url_l.contains("badge"))

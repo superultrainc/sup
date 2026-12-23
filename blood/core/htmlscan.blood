@@ -49,8 +49,13 @@ pub struct Tag {
 }
 
 priv fn name_at(b: [u8], i: u64, names: [str]) -> Option<(u64, u64)> {
+    if i >= b.len() { return .None }
+    // Most names fail on their first letter.
+    let first = std.text.ascii_lower(b[i])
     for n in 0..names.len() {
         let name: view str = names[n]
+        let l: [u8] = name
+        if l[0] != first { continue }
         let end = i + name.len()
         if at_fold(b, i, name) && (end >= b.len() || !word_byte(b[end])) { return .Some((n, end)) }
     }

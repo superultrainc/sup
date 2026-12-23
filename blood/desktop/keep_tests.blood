@@ -120,3 +120,9 @@ test "a header rebuilt after a write keeps the parsed diff's counts" {
         assert a.head.adds == "+0" && a.head.dels == "−18"
     }
 }
+
+test "file tree names are cut by single-character advances" {
+    let m = supd.metrics.Metrics {}
+    assert m.clip(supd.metrics.TREE, "abcdef", 42.0) == "abcdef"
+    assert m.clip(supd.metrics.TREE, "abcdefghij", 40.0) == "abcd…"
+}

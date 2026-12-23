@@ -297,7 +297,8 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
     }
     a.connector(left)
     a.merge_box(left, w)
-    a.conv_page.end(32.0)
+    // gpui ends the timeline with a 32pt spacer inside 32pt of bottom padding.
+    a.conv_page.end(64.0)
     if sidebar { a.layout_sidebar(sh, left + w + 32.0) }
     a.conv_page.seal(view)
 }

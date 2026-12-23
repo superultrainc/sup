@@ -159,7 +159,7 @@ fn Bench.pages(mut b: Bench, mut a: App, dir: str, name: str) needs { std.tasks.
         let _ = b.turn(mut a)
     }
     if a.detail_open && a.tab == .Files {
-        let h = (a.diff_reach() * 10.0 + 0.5).to_i64()
+        let h = (std.f32.max(a.diff_reach(), a.pr_pane_h() - 40.0) * 10.0 + 0.5).to_i64()
         let whole = h / 10
         let tenth = h % 10
         let text = bytes_of("$whole.$tenth")

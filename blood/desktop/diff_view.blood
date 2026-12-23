@@ -175,10 +175,17 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
             .Notice => {
                 fill(mut v, 0.0, 0.0, d_main, r.h, t.surface_alt)
                 fill(mut v, 0.0, r.h - 1.0, d_main, 1.0, t.border)
-                let msg = if a.diff.files[r.file].binary { "Binary file not shown" }
-                    else if a.diff.files[r.file].hunks.is_empty() { "No content changes" }
-                    else { "Collapsed — click header or press x to expand" }
-                paint_text(mut v, msg, 16.0, 11.0, d_main - 32.0, 12.0, ui.FACE_REGULAR, t.muted)
+                let f = a.diff.files[r.file]
+                let image = r.file < a.diff.art.len() && a.diff.art[r.file].on
+                let msg = if f.binary && !(image && a.diff.collapsed[r.file]) { "Binary file not shown" }
+                    else if f.binary { "Collapsed (image) — click header or press x to expand" }
+                    else if f.hunks.is_empty() && !image { "No content changes" }
+                    else {
+                        let why = if f.is_generated() { "generated file" } else if image { "image" } else { "large diff" }
+                        let n = f.line_count()
+                        "Collapsed ($why, $n lines) — click header or press x to expand"
+                    }
+                paint_text(mut v, msg, 16.0, 13.0, d_main - 32.0, 12.0, ui.FACE_REGULAR, t.muted)
             }
             .Sep => {
                 fill(mut v, 0.0, 0.0, d_main, 22.0, t.sep_bg)
@@ -250,7 +257,8 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
 fn toolbar(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 39.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
-        v.row("refs", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        // gpui rounds each word box up to whole points, hence the odd gap.
+        v.row("refs", ui.Box { w: .Hug, h: .Hug, gap: 8.6, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.0 } }) { mut v =>
             if a.diff.split {
                 let dim = supd.prview.ink(mut v, 11.0, ui.FACE_REGULAR, t.muted)
                 let mono = supd.prview.ink(mut v, 11.0, supd.metrics.CODE_FACE, t.text_secondary)
@@ -268,7 +276,8 @@ fn toolbar(a: supd.App, mut v: ui.View<supd.Msg>) {
                 v.stack("segments", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     let at: f32 = if a.diff.split { 0.0 } else { 68.0 }
                     let x = supd.spring_pt(mut v, "layout-thumb", at, supd.PILL_SPRING)
-                    let thumb = v.style(ui.Style { bg: .Some(t.surface_alt), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
+                    let edge = if !t.is_dark { t.pill_active_bg() } else if t.glass { supd.theme.tint(t.text, t.bg, 0.14) } else { ui.Color.over_srgb(t.surface_alt, t.text, 0.14) }
+                    let thumb = v.style(ui.Style { bg: .Some(t.pill_active_bg()), radius: 12.0, squircle: true, border_w: 1.0, border: .Some(edge), shadow_blur: if t.glass { 3.0 } else { 0.0 }, shadow_dy: 1.5, shadow_alpha: if !t.glass { 0.0 } else if t.is_dark { 0.22 } else { 0.08 }, pad: ui.Insets.zero() })
                     v.row("thumb-track", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: if a.still { at } else { x }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                         v.rect("thumb", ui.Box { w: .Fixed { pt: 66.0 }, h: .Fixed { pt: 24.0 }, style: thumb })
                     }

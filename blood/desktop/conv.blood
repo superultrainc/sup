@@ -43,7 +43,8 @@ pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Ve
             let word = if k + 1 < words.len() { "${words[k]} " } else { words[k].clone() }
             if word.is_empty() { continue }
             let ww = measure(sh, word, s.size, face)
-            if cx + rw + ww - (if word.ends_with(" ") { s.size * 0.25 } else { 0.0 }) > w && cx + rw > 0.0 {
+            // gpui wraps a word whose trailing space overflows.
+            if cx + rw + ww > w && cx + rw > 0.0 {
                 if !run.is_empty() {
                     emit(mut p, t, run, x + cx, y + cy, rw, s, face, color, style)
                     run = ""

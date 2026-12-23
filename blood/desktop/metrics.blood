@@ -14,19 +14,22 @@ pub const BODY: u64 = 0
 pub const BODY_BOLD: u64 = 1
 pub const BODY_MONO: u64 = 2
 pub const SMALL: u64 = 3
+/// File tree names.
+pub const TREE: u64 = 4
 
 pub struct Metrics {
     /// Advances for U+0020..U+007E, one block of 95 per style.
     pub adv: Vec<f32> = [],
     /// The renderer's monospace advance per point of size.
     pub mono: f32 = 0.6182,
+    pub dots: f32 = 12.0,
     /// The code font chosen in the picker.
     pub family: str = "",
 }
 
 fn style(k: u64) -> (f32, u8) {
     match k {
-        0 => (14.0, ui.FACE_REGULAR), 1 => (14.0, ui.FACE_SEMIBOLD), 2 => (13.0, CODE_FACE), _ => (12.0, ui.FACE_REGULAR),
+        0 => (14.0, ui.FACE_REGULAR), 1 => (14.0, ui.FACE_SEMIBOLD), 2 => (13.0, CODE_FACE), 3 => (12.0, ui.FACE_REGULAR), _ => (12.0, ui.FACE_MEDIUM),
     }
 }
 
@@ -50,7 +53,8 @@ pub fn Metrics.load(mut m: Metrics, mut sh: ui.Window) needs { ui.WindowHost } {
     let w = sh.measure_text("0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 13.0, supd.metrics.CODE_FACE, "")
     if w > 0.0 { m.mono = w / 1300.0 }
 
-    for k in 0..4u64 {
+    m.dots = sh.measure_text("…", 12.0, ui.FACE_MEDIUM, "")
+    for k in 0..5u64 {
         let (size, face) = style(k)
         for c in 32u32..127u32 {
             let one = std.text.from_scalar(c)
@@ -80,4 +84,20 @@ pub fn Metrics.width(m: Metrics, k: u64, s: str) -> f32 {
         }
     }
     w
+}
+
+/// Cuts `s` the way gpui ellipsizes: by the summed advance of single characters, not the shaped width.
+pub fn Metrics.clip(m: Metrics, k: u64, s: str, max: f32) -> str {
+    if m.width(k, s) <= max { return "$s" }
+    let room = max - m.dots
+    let at: u64 = 0
+    let w: f32 = 0.0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        w += m.width(k, s[at..at + d.len])
+        if w > room { break }
+        at += d.len
+    }
+    let head = s[0..at]
+    "${head}…"
 }

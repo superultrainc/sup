@@ -265,7 +265,7 @@ pub fn View.layout(mut d: View, win_w: f32, view: f32) {
             if d.files[fi].binary || d.files[fi].hunks.is_empty() { continue }
         }
         if d.files[fi].binary || d.files[fi].hunks.is_empty() || d.collapsed[fi] {
-            d.rows.push(Row { kind: .Notice, file: fi, h: 40.0 })
+            d.rows.push(Row { kind: .Notice, file: fi, h: 44.0 })
             continue
         }
         let single = d.files[fi].status == "added" || d.files[fi].status == "deleted"

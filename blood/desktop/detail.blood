@@ -210,8 +210,9 @@ fn App.layout_tree(mut a: App) {
     let t = a.theme
     a.tree.clear()
     let w = supd.diff.TREE_W - 1.0
-    a.tree.label(24.0, 10.0, 80.0, 16.0, "FILES", 10.5, ui.FACE_SEMIBOLD, t.muted)
-    a.tree.end(32.0)
+    let side: f32 = if t.glass { 16.0 } else { 24.0 }
+    a.tree.label(side, 10.0, 80.0, 16.0, "FILES", 10.5, ui.FACE_SEMIBOLD, t.muted)
+    a.tree.end(35.0)
     let dir: str = ""
     let current = a.diff.current_file()
     for i in 0..a.diff.files.len() {
@@ -219,7 +220,7 @@ fn App.layout_tree(mut a: App) {
         let slash: u64 = path.rfind("/") ?? 0
         let parent = owned(path[0..slash])
         if !parent.is_empty() && parent != dir {
-            a.tree.label(24.0, 11.0, w - 36.0, 16.0, parent, 11.5, ui.FACE_REGULAR, t.faint)
+            a.tree.label(side, 9.0, w - side - 12.0, 16.0, parent, 11.0, ui.FACE_MEDIUM, t.faint)
             a.tree.end(30.0)
         }
         dir = parent
@@ -231,30 +232,32 @@ fn App.layout_tree(mut a: App) {
         let inset: f32 = if t.glass { 8.0 } else { 0.0 }
         let status: view str = a.diff.files[i].status
         let letter_color = if status == "added" { t.green_bright } else if status == "deleted" { t.red_bright } else if status == "renamed" { t.purple } else { t.amber }
-        a.tree.label(24.0 - inset, 8.0, 10.0, 15.0, supd.diff_view.status_letter(a.diff.files[i].status), 10.5, supd.metrics.CODE_FACE, letter_color)
+        a.tree.label(24.0 - inset, 7.0, 10.0, 15.0, supd.diff_view.status_letter(a.diff.files[i].status), 10.5, supd.metrics.CODE_STRONG, letter_color)
         // Counts run leftwards from the edge, as wide as they are.
         let right = w - (if t.glass { 16.0 } else { 12.0 })
         let adv = 10.5 * a.metrics.mono
         let dels = std.text.char_count(a.file_dels[i]).to_f32() * adv
         if dels > 0.0 {
-            a.tree.label_right(right - dels - 4.0, 8.0, dels + 4.0, 15.0, a.file_dels[i], 10.5, supd.metrics.CODE_FACE, t.red)
+            a.tree.label_right(right - dels - 4.0, 7.0, dels + 4.0, 15.0, a.file_dels[i], 10.5, supd.metrics.CODE_FACE, t.red)
             right -= dels + 4.0
         }
         let adds = std.text.char_count(a.file_adds[i]).to_f32() * adv
         if adds > 0.0 {
-            a.tree.label_right(right - adds - 4.0, 8.0, adds + 4.0, 15.0, a.file_adds[i], 10.5, supd.metrics.CODE_FACE, t.green)
+            a.tree.label_right(right - adds - 4.0, 7.0, adds + 4.0, 15.0, a.file_adds[i], 10.5, supd.metrics.CODE_FACE, t.green)
             right -= adds + 4.0
         }
         let count = a.file_threads[i].len()
         if count > 0 {
             let x = right - 14.0
             let digits = a.file_threads[i][0..(a.file_threads[i].find(" ") ?? 0)]
-            a.tree.frame(x - 11.0, 11.5, 9.0, 7.0, ui.Color.clear(), t.muted, 1.5)
-            a.tree.rect(x - 10.0, 18.5, 2.0, 2.0, t.muted, 0.0)
-            a.tree.label(x, 8.0, 14.0, 15.0, digits, 10.5, supd.metrics.CODE_FACE, t.muted)
+            a.tree.frame(x - 11.0, 10.5, 9.0, 7.0, ui.Color.clear(), t.muted, 1.5)
+            a.tree.rect(x - 10.0, 17.5, 2.0, 2.0, t.muted, 0.0)
+            a.tree.label(x, 7.0, 14.0, 15.0, digits, 10.5, supd.metrics.CODE_FACE, t.muted)
             right = x - 15.0
         }
-        a.tree.label(37.0 - inset, 7.0, right - 37.0 + inset - 4.0, 17.0, name, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
+        let room = right - 37.0 + inset - 4.0
+        let name = a.metrics.clip(supd.metrics.TREE, name, room)
+        a.tree.label(37.0 - inset, 6.0, room + 2.0, 17.0, name, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
         a.tree.end(30.0)
     }
     a.tree.seal(a.pr_pane_h() - 40.0)
@@ -301,15 +304,15 @@ fn App.layout_commits(mut a: App) {
             let author: str = ""
             author.push(a.details[ix].all_commits.nodes[k].author_name())
             let aw = a.metrics.width(supd.metrics.SMALL, author) * 1.03
-            a.commits_page.label(x + 16.0, y + 38.0, aw + 8.0, 17.0, author, 12.0, ui.FACE_MEDIUM, t.text_secondary)
-            a.commits_page.label(x + 24.0 + aw, y + 38.0, 10.0, 17.0, "·", 12.0, ui.FACE_REGULAR, t.faint)
+            a.commits_page.label(x + 16.0, y + 40.0, aw + 8.0, 17.0, author, 12.0, ui.FACE_MEDIUM, t.text_secondary)
+            a.commits_page.label(x + 24.0 + aw, y + 40.0, 10.0, 17.0, "·", 12.0, ui.FACE_REGULAR, t.faint)
             let ago = rel_time(a.details[ix].all_commits.nodes[k].commit.committed_date, a.now, a.tz)
             let when = "committed $ago"
-            a.commits_page.label(x + 36.0 + aw, y + 38.0, 200.0, 17.0, when, 12.0, ui.FACE_REGULAR, t.muted)
+            a.commits_page.label(x + 36.0 + aw, y + 40.0, 200.0, 17.0, when, 12.0, ui.FACE_REGULAR, t.muted)
             if a.details[ix].all_commits.nodes[k].commit.status_check_rollup is .Some(r) {
                 let s = check_state(r.state)
                 let dot = if s > 0 { t.green_bright } else if s < 0 { t.red_bright } else { t.amber }
-                a.commits_page.rect(x + 44.0 + aw + a.metrics.width(supd.metrics.SMALL, when), y + 43.0, 7.0, 7.0, dot, 3.5)
+                a.commits_page.rect(x + 44.0 + aw + a.metrics.width(supd.metrics.SMALL, when), y + 45.0, 7.0, 7.0, dot, 3.5)
             }
             a.commits_page.frame(x + w - 85.0, y + 22.0, 70.0, 24.0, t.surface, t.border, 8.0)
             let oid = a.details[ix].all_commits.nodes[k].commit.abbreviated_oid.clone()
@@ -369,10 +372,10 @@ fn App.layout_checks(mut a: App) {
             let y = 45.0 + lead + row.to_f32() * 42.0
             let dot = if s > 0 { t.green_bright } else if s < 0 { t.red_bright } else { t.amber }
             if row > 0 || waiting > 0 { a.checks_page.rect(x + 16.0, y, w - 32.0, 1.0, t.divider, 0.0) }
-            a.checks_page.rect(x + 16.0, y + 17.0, 7.0, 7.0, dot, 3.5)
+            a.checks_page.rect(x + 16.0, y + 18.0, 7.0, 7.0, dot, 3.5)
             let name = a.details[ix].check(i).display_name()
-            a.checks_page.label(x + 33.0, y + 11.0, w - 180.0, 20.0, name, 13.0, ui.FACE_REGULAR, t.text)
-            a.checks_page.label_right(x + w - 136.0, y + 12.0, 120.0, 17.0, check_label(result), 12.0, ui.FACE_MEDIUM, dot)
+            a.checks_page.label(x + 33.0, y + 12.0, w - 180.0, 20.0, name, 13.0, ui.FACE_REGULAR, t.text)
+            a.checks_page.label_right(x + w - 136.0, y + 14.0, 120.0, 17.0, check_label(result), 12.0, ui.FACE_MEDIUM, dot)
             row += 1
         }
     }

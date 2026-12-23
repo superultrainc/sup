@@ -609,6 +609,10 @@ impl Screen {
         }
         rows.resize(self.height, String::new());
         for (i, row) in rows.into_iter().enumerate() {
+            // What is shown has been through the steps below, which leave it as it is.
+            if self.shown[i] == row {
+                continue;
+            }
             // GitHub text may hold a line break where one line is expected.
             let row = if row.contains(['\n', '\r', '\t']) {
                 row.replace(['\n', '\r', '\t'], " ")

@@ -138,8 +138,16 @@ extern "C" fn on_signal(_: libc::c_int) {
 
 /// Whether stdin is still a live terminal.
 fn has_tty() -> bool {
-    // SAFETY: isatty only inspects the descriptor.
-    unsafe { libc::isatty(0) == 1 }
+    // isatty stays true on macOS after a terminal closes, and with no controlling terminal no SIGHUP comes.
+    let mut fd = libc::pollfd {
+        fd: 0,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: both calls only inspect the descriptor; `fd` outlives the poll.
+    let gone = unsafe { libc::poll(&mut fd, 1, 0) } > 0
+        && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0;
+    !gone && unsafe { libc::isatty(0) == 1 }
 }
 
 /// Reads input on its own thread until stopped, so nothing competes with a

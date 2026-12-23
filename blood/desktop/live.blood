@@ -270,72 +270,24 @@ fn queue_images(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, i
     }
 }
 
-/// The pictures that are being looked at.
-fn on_screen(a: App) -> Vec<str> {
-    let out: Vec<str> = []
-    let page = if a.detail_open { a.tab == .Conversation } else { a.preview_on }
-    if page {
-        let at = a.conv_page.list.shown()
-        for k in 0..a.conv_page.images.len() {
-            let item = a.conv_page.images[k].item
-            if item >= at.first && item < at.end { out.push(a.conv_page.urls[k].clone()) }
-        }
-    }
-    if a.detail_open && a.tab == .Files {
-        for art in a.diff.art {
-            out.push(art.before.url.clone())
-            out.push(art.after.url.clone())
-        }
-    }
-    if a.dlg.shot < a.dlg.shots.len() { out.push(a.dlg.shots[a.dlg.shot].url.clone()) }
-    out
-}
-
-fn drop_loaded(mut a: App, url: str) {
-    let kept: Vec<supd.images.Loaded> = []
-    for x in a.images {
-        if x.url != url { kept.push(supd.images.Loaded { url: x.url.clone(), id: x.id, w: x.w, h: x.h, gone: x.gone }) }
-    }
-    a.images = move kept
-}
-
-/// Asks again for evicted pictures that have scrolled into view, and only those.
-fn ask_again(a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, ix: u64) {
-    let want: Vec<str> = []
-    for url in on_screen(a) {
-        if l.asked_images.contains(url) { continue }
-        for x in a.images {
-            if x.gone && x.url == url { want.push(url.clone()) }
-        }
-    }
-    if want.is_empty() { return }
-    for j in sup.images.collect_detail_images(a.details[ix], a.theme.is_dark) {
-        if !want.contains(j.key) || l.asked_images.contains(j.key) { continue }
-        let _ = l.asked_images.insert(j.key.clone())
-        l.put(jobs, .Image { url: j.key.clone(), download: j.download_url.clone() })
-    }
-}
-
 fn got_picture(mut a: App, mut l: Live, mut sh: ui.Window, url: str, w: u64, h: u64, rgba: [u8]) needs { ui.WindowHost } {
     let id = sh.upload_image(rgba, w, h)
     // SVGs are rasterized at 2x, so they show at half their pixel size.
     let scale: f32 = if url.contains(".svg") || url.contains("img.shields.io") { 2.0 } else { 1.0 }
-    l.pictures.push(Picture { url: url.clone(), bytes: w * h * 4 })
-    drop_loaded(mut a, url)
     a.images.push(supd.images.Loaded { url: url.clone(), id, w: w.to_f32() / scale, h: h.to_f32() / scale })
+    l.pictures.push(Picture { url: url.clone(), bytes: w * h * 4 })
     let total: u64 = 0
     for p in l.pictures { total += p.bytes }
-    // Oldest first, but never one on screen: over budget is better than a hole in view.
-    let keep = on_screen(a)
-    let at: u64 = 0
-    while total > IMAGE_BUDGET && at < l.pictures.len() {
-        if keep.contains(l.pictures[at].url) { at += 1; continue }
-        let old = try { l.pictures.remove(at)? } catch { std.NotFound => break }
+    while total > IMAGE_BUDGET && l.pictures.len() > 1 {
+        let old = try { l.pictures.remove(0)? } catch { std.NotFound => break }
         total -= old.bytes
-        for x in mut a.images {
-            // The size stays, so nothing on the page moves.
-            if x.url == old.url && !x.gone { sh.release_image(x.id); x.gone = true }
+        let kept: Vec<supd.images.Loaded> = []
+        for x in a.images {
+            if x.url == old.url { sh.release_image(x.id) } else {
+                kept.push(supd.images.Loaded { url: x.url.clone(), id: x.id, w: x.w, h: x.h })
+            }
         }
+        a.images = move kept
         let _ = l.asked_images.remove(old.url)
     }
     a.conv_dirty = true
@@ -642,7 +594,6 @@ pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bo
             changed = true
         }
     }
-    if ix is .Some(i) && i < a.details.len() { ask_again(a, mut l, jobs, i) }
     if a.detail_open && a.tab == .Files && a.open_ix < a.prs.len() {
         for art in a.diff.art {
             for url in [art.before.url.clone(), art.after.url.clone()] {

@@ -1,0 +1,64 @@
+namespace sup.diff
+
+const MOCK_PATCH: str = "diff --git a/internal/thing/thing.go b/internal/thing/thing.go\nindex 1111111..2222222 100644\n--- a/internal/thing/thing.go\n+++ b/internal/thing/thing.go\n@@ -1,8 +1,9 @@\n package thing\n\n import (\n-\t\"errors\"\n+\t\"context\"\n+\t\"errors\"\n \t\"fmt\"\n )\n\n // Thing does the thing.\n@@ -38,8 +39,10 @@ type Thing struct {\n\n func NewThing(cfg Config) (*Thing, error) {\n-\tif cfg.Name == \"\" {\n-\t\treturn nil, errors.New(\"missing name\")\n+\tif cfg.Name == \"\" || cfg.Timeout <= 0 {\n+\t\treturn nil, fmt.Errorf(\"invalid config: %+v\", cfg)\n \t}\n \tt := &Thing{}\n+\tt.cfg = cfg\n+\tt.started = time.Now()\n \treturn t, nil\n }\ndiff --git a/internal/thing/thing_test.go b/internal/thing/thing_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/thing/thing_test.go\n@@ -0,0 +1,12 @@\n+package thing\n+\n+import \"testing\"\n+\n+func TestNewThing(t *testing.T) {\n+\tif _, err := NewThing(Config{}); err == nil {\n+\t\tt.Fatal(\"expected error\")\n+\t}\n+\tif _, err := NewThing(Config{Name: \"ok\", Timeout: 1}); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+}\ndiff --git a/cmd/server/main.go b/cmd/server/main.go\n--- a/cmd/server/main.go\n+++ b/cmd/server/main.go\n@@ -10,3 +10,3 @@ func main() {\n-\tmux.HandleFunc(\"/things\", legacyThings)\n+\tmux.HandleFunc(\"/things\", withTimeout(things, 5*time.Second))\n }\ndiff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,2 +1,3 @@\n # thing\n+Now validates config.\n"
+
+test "parses a unified diff" {
+    let files = parse_unified_diff(MOCK_PATCH)
+    assert files.len() == 4
+    assert files[0].path() == "internal/thing/thing.go"
+    assert files[0].status == "modified"
+    assert files[0].hunks.len() == 2
+    assert files[0].additions == 6 && files[0].deletions == 3
+    let n: u64 = files[0].hunks[1].lines.len()
+    let last = files[0].hunks[1].lines[n - 1]
+    assert files[0].line_text(last) == "}"
+    assert last.old_no == 45 && last.new_no == 48
+    for l in files[0].hunks[1].lines {
+        if l.new_no == 42 { assert l.kind is .Add }
+    }
+    assert files[1].status == "added"
+    assert files[1].old_path == ""
+    assert files[1].additions == 12
+    assert files[1].line_text(files[1].hunks[0].lines[5]) == "    if _, err := NewThing(Config{}); err == nil {"
+}
+
+test "parses rename, delete and binary" {
+    let patch = "diff --git a/old.go b/new.go\nsimilarity index 90%\nrename from old.go\nrename to new.go\ndiff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\n--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\ndiff --git a/img.png b/img.png\nBinary files a/img.png and b/img.png differ\n"
+    let files = parse_unified_diff(patch)
+    assert files.len() == 3
+    assert files[0].status == "renamed"
+    assert files[0].old_path == "old.go"
+    assert files[0].new_path == "new.go"
+    assert files[1].status == "deleted"
+    assert files[1].path() == "gone.txt"
+    assert files[1].deletions == 1
+    assert files[2].binary
+}
+
+fn slices(s: str, spans: Vec<Span>) -> str {
+    let out: str = ""
+    for x in spans {
+        out.push("[")
+        out.push(s[x.start.to_u64()..x.end.to_u64()])
+        out.push("]")
+    }
+    out
+}
+
+test "word diff marks changed runs" {
+    let a = "\tmux.HandleFunc(\"/things\", legacyThings)"
+    let b = "\tmux.HandleFunc(\"/things\", withTimeout(things, 5*time.Second))"
+    let (x, y) = word_diff(a, b)
+    assert slices(a, x) == "[legacyThings]"
+    assert slices(b, y) == "[withTimeout(things, 5*time.Second)]"
+    let (p, q) = word_diff("return a + b", "log.Fatal(err)")
+    assert p.is_empty() && q.is_empty()
+}
+
+test "strips controls and expands tabs in lines" {
+    let files = parse_unified_diff("diff --git a/a b/a\n@@ -1 +1 @@ \x1b[1mfn\x07\r\n-é\tx\x1b[31my\r\n+é\tz\n")
+    assert files[0].hunks[0].header == "[1mfn"
+    assert files[0].line_text(files[0].hunks[0].lines[0]) == "é   x[31my"
+    assert files[0].line_text(files[0].hunks[0].lines[1]) == "é   z"
+    assert is_generated_path("web/package-lock.json") && is_generated_path("a.min.js") && !is_generated_path("lock.rs")
+}

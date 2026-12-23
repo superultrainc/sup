@@ -1,0 +1,612 @@
+/// Unified diff parser and word-level LCS differ.
+///
+/// A file keeps one text buffer and two span pools, so a line costs no allocation:
+/// read it with `f.line_text(l)`, `f.line_emph(l)` and `f.line_spans(l)`.
+namespace sup.diff
+
+@derive(Copy, Eq)
+pub enum DiffLineKind {
+    Context
+    Add
+    Del
+}
+
+/// A byte range in one line's text.
+@derive(Copy, Eq)
+pub struct Span {
+    pub start: u32 = 0
+    pub end: u32 = 0
+}
+
+/// A syntax colour run: byte offsets in the line, sRGB8, and bit 0 bold, bit 1 italic.
+@derive(Copy, Eq)
+pub struct HighlightSpan {
+    pub start: u32 = 0
+    pub end: u32 = 0
+    pub rgba: [u8; 4] = [0, 0, 0, 0]
+    pub flags: u8 = 0
+}
+
+pub const BOLD: u8 = 1
+pub const ITALIC: u8 = 2
+
+pub fn HighlightSpan.bold(s: HighlightSpan) -> bool { (s.flags & BOLD) != 0 }
+
+pub fn HighlightSpan.italic(s: HighlightSpan) -> bool { (s.flags & ITALIC) != 0 }
+
+@derive(Copy)
+pub struct DiffLine {
+    pub kind: DiffLineKind = DiffLineKind.Context
+    pub old_no: u32 = 0
+    pub new_no: u32 = 0
+    /// The line's range in `DiffFile.text`.
+    pub start: u32 = 0
+    pub end: u32 = 0
+    /// Changed words: a range of `DiffFile.emph`.
+    pub emph_at: u32 = 0
+    pub emph_len: u32 = 0
+    /// Syntax colours: a range of `DiffFile.highlights`, set by the highlighter.
+    pub span_at: u32 = 0
+    pub span_len: u32 = 0
+}
+
+pub struct DiffHunk {
+    pub old_start: u64 = 0
+    pub old_count: u64 = 0
+    pub new_start: u64 = 0
+    pub new_count: u64 = 0
+    pub header: str = ""
+    pub lines: Vec<DiffLine> = []
+}
+
+pub struct DiffFile {
+    pub old_path: str = ""
+    pub new_path: str = ""
+    /// "added", "deleted", "renamed" or "modified".
+    pub status: str = "modified"
+    pub binary: bool = false
+    pub hunks: Vec<DiffHunk> = []
+    pub additions: u64 = 0
+    pub deletions: u64 = 0
+    /// Every line's text, tabs expanded, back to back.
+    pub text: str = ""
+    pub emph: Vec<Span> = []
+    pub highlights: Vec<HighlightSpan> = []
+}
+
+pub fn DiffFile.path(f: DiffFile) -> view str {
+    if !f.new_path.is_empty() { f.new_path } else { f.old_path }
+}
+
+pub fn DiffFile.line_text(f: DiffFile, l: DiffLine) -> view str from { f } {
+    f.text[l.start.to_u64()..l.end.to_u64()]
+}
+
+pub fn DiffFile.line_emph(f: DiffFile, l: DiffLine) -> [Span] from { f } {
+    let from: u64 = l.emph_at.to_u64()
+    let to: u64 = from + l.emph_len.to_u64()
+    f.emph.view_of()[from..to]
+}
+
+pub fn DiffFile.line_spans(f: DiffFile, l: DiffLine) -> [HighlightSpan] from { f } {
+    let from: u64 = l.span_at.to_u64()
+    let to: u64 = from + l.span_len.to_u64()
+    f.highlights.view_of()[from..to]
+}
+
+/// Appends a line to hunk `h`; `text` must already be printable with tabs expanded.
+pub fn DiffFile.push_line(mut f: DiffFile, h: u64, kind: DiffLineKind, old_no: u32, new_no: u32, text: str) {
+    let start: u32 = f.text.len().to_u32()
+    f.text.push(text)
+    let end: u32 = f.text.len().to_u32()
+    f.hunks[h].lines.push(DiffLine { kind, old_no, new_no, start, end })
+}
+
+pub fn DiffFile.line_count(f: DiffFile) -> u64 {
+    let n: u64 = 0
+    for h in f.hunks { n += h.lines.len() }
+    n
+}
+
+pub fn DiffFile.status_letter(f: DiffFile) -> str {
+    if f.status == "added" { "A" }
+    else if f.status == "deleted" { "D" }
+    else if f.status == "renamed" { "R" }
+    else { "M" }
+}
+
+pub fn DiffFile.is_generated(f: DiffFile) -> bool {
+    is_generated_path(f.path())
+}
+
+/// Heap the parsed file holds, for the apps' cache limits.
+pub fn DiffFile.estimated_bytes(f: DiffFile) -> u64 {
+    let n: u64 = 200 + f.old_path.len() + f.new_path.len() + f.text.len() + f.emph.len() * 8 + f.highlights.len() * 16
+    for h in f.hunks { n += 100 + h.header.len() + h.lines.len() * 36 }
+    n
+}
+
+pub fn patch_estimated_bytes(files: [DiffFile]) -> u64 {
+    let n: u64 = 0
+    for f in files { n += f.estimated_bytes() }
+    n
+}
+
+pub fn is_generated_path(p: str) -> bool {
+    let b: [u8] = p
+    let end: u64 = b.len()
+    while end > 0 && b[end - 1] == '/' { end -= 1 }
+    let start = end
+    while start > 0 && b[start - 1] != '/' { start -= 1 }
+    let name: view str = p[start..end]
+    let base: view str = if name.is_empty() || name == ".." || name == "." { p } else { name }
+    base == "package-lock.json" || base == "yarn.lock" || base == "pnpm-lock.yaml" || base == "go.sum"
+        || base == "Cargo.lock" || base == "Gemfile.lock" || base == "poetry.lock" || base == "composer.lock"
+        || base == "Package.resolved" || base == "bun.lockb" || base == "uv.lock" || base.ends_with(".min.js")
+        || base.ends_with(".min.css") || base.ends_with(".pbxproj") || base.ends_with(".snap")
+}
+
+const TAB_WIDTH: u64 = 4
+
+/// Appends `s` to `out`, each tab padded to the next multiple of four columns (one per scalar).
+pub fn push_expanded(mut out: str, s: str) {
+    let b: [u8] = s
+    let n: u64 = b.len()
+    let col: u64 = 0
+    let run: u64 = 0
+    for i in 0..n {
+        let c = b[i]
+        if c == '\t' {
+            out.push(s[run..i])
+            let pad = TAB_WIDTH - col % TAB_WIDTH
+            for _ in 0..pad { out.push(" ") }
+            col += pad
+            run = i + 1
+        } else if c < 128 || c >= 192 {
+            col += 1
+        }
+    }
+    out.push(s[run..n])
+}
+
+pub fn expand_tabs(s: str) -> str {
+    let out: str = ""
+    push_expanded(mut out, s)
+    out
+}
+
+/// The next byte that makes the diff parser strip a line: C0 other than tab and newline, or DEL.
+@overflow(wrap)
+priv fn next_dirty(b: [u8], from: u64) -> u64 {
+    let n: u64 = b.len()
+    let i: u64 = from
+    while i + 32 <= n {
+        let x = std.simd.u8x32.load(b, i)
+        let low = x < std.simd.u8x32.splat(32)
+        let tab = x == std.simd.u8x32.splat(9)
+        let nl = x == std.simd.u8x32.splat(10)
+        let del = x == std.simd.u8x32.splat(127)
+        // Tabs and newlines are below space, so xor removes them.
+        let m: u32 = (low | del).bitmask() ^ (tab | nl).bitmask()
+        if m != 0 { return i + m.trailing_zeros().to_u64() }
+        i += 32
+    }
+    while i < n {
+        let c = b[i]
+        if (c < 32 && c != '\t' && c != '\n') || c == 127 { return i }
+        i += 1
+    }
+    n
+}
+
+priv struct Cursor {
+    old_no: u64 = 0
+    new_no: u64 = 0
+    old_left: i64 = 0
+    new_left: i64 = 0
+    in_hunk: bool = false
+}
+
+/// Parses `git diff` unified output. File headers are only recognized before a file's first hunk.
+pub fn parse_unified_diff(patch: str) -> Vec<DiffFile> {
+    let files: Vec<DiffFile> = []
+    let b: [u8] = patch
+    let n: u64 = b.len()
+    let c = Cursor {}
+    let file: DiffFile = DiffFile {}
+    let open = false
+    let dirty = next_dirty(b, 0)
+    let at: u64 = 0
+    while at <= n {
+        let nl = std.bytes.find_byte(b, at, n, '\n')
+        let end = nl
+        if end > at && b[end - 1] == '\r' { end -= 1 }
+        if dirty < end {
+            let cleaned = sup.controls.strip_controls(patch[at..end])
+            open = feed(mut files, mut file, open, mut c, cleaned)
+        } else {
+            open = feed(mut files, mut file, open, mut c, patch[at..end])
+        }
+        at = nl + 1
+        if dirty < at { dirty = next_dirty(b, at) }
+    }
+    if open { files.push(move file) }
+
+    let scratch = WordScratch {}
+    for i in 0..files.len() {
+        if !files[i].is_generated() && files[i].line_count() <= 2500 { pair_word_diffs(mut files[i], mut scratch) }
+    }
+    files
+}
+
+/// Takes one line; `file` is the open file when `open`. Returns whether a file is open now.
+priv fn feed(mut files: Vec<DiffFile>, mut file: DiffFile, open: bool, mut c: Cursor, line: str) -> bool {
+    if line.starts_with("diff --git ") {
+        let (old_path, new_path) = split_git_paths(line[11..])
+        let done = std.mem.replace(mut file, DiffFile { old_path: move old_path, new_path: move new_path })
+        if open { files.push(move done) }
+        c.in_hunk = false
+        return true
+    }
+    if !open { return false }
+    if !c.in_hunk && file_header(mut file, line) { return true }
+    if line.starts_with("@@") {
+        if parse_hunk_header(line) is .Some(h) {
+            c.old_no = h.old_start
+            c.new_no = h.new_start
+            c.old_left = h.old_count.to_i64()
+            c.new_left = h.new_count.to_i64()
+            c.in_hunk = true
+            file.hunks.push(h.clone())
+        }
+        return true
+    }
+    if c.in_hunk && (!line.is_empty() || (c.old_left > 0 && c.new_left > 0)) { hunk_line(mut file, mut c, line) }
+    true
+}
+
+priv fn low32(x: u64) -> u32 { (x & 0xffff_ffff).to_u32() }
+
+priv fn hunk_line(mut f: DiffFile, mut c: Cursor, line: str) {
+    let b: [u8] = line
+    let prefix: u8 = if b.is_empty() { ' ' } else { b[0] }
+    if prefix != '+' && prefix != '-' && prefix != ' ' { return }
+    let start: u32 = f.text.len().to_u32()
+    if b.len() > 1 {
+        if std.bytes.find_byte(b, 1, b.len(), '\t') == b.len() {
+            f.text.push(line[1..])
+        } else {
+            push_expanded(mut f.text, line[1..])
+        }
+    }
+    let end: u32 = f.text.len().to_u32()
+    let h: u64 = f.hunks.len() - 1
+    if prefix == '+' {
+        f.hunks[h].lines.push(DiffLine { kind: .Add, new_no: low32(c.new_no), start, end })
+        c.new_no += 1
+        c.new_left -= 1
+        f.additions += 1
+    } else if prefix == '-' {
+        f.hunks[h].lines.push(DiffLine { kind: .Del, old_no: low32(c.old_no), start, end })
+        c.old_no += 1
+        c.old_left -= 1
+        f.deletions += 1
+    } else {
+        f.hunks[h].lines.push(DiffLine { kind: .Context, old_no: low32(c.old_no), new_no: low32(c.new_no), start, end })
+        c.old_no += 1
+        c.new_no += 1
+        c.old_left -= 1
+        c.new_left -= 1
+    }
+}
+
+/// Applies a line of a file's header; false when it is not one.
+priv fn file_header(mut f: DiffFile, line: str) -> bool {
+    if line.starts_with("new file mode") {
+        f.status = "added"
+    } else if line.starts_with("deleted file mode") {
+        f.status = "deleted"
+    } else if line.starts_with("rename from ") {
+        f.old_path = owned(line[12..])
+        f.status = "renamed"
+    } else if line.starts_with("rename to ") {
+        f.new_path = owned(line[10..])
+        f.status = "renamed"
+    } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
+        f.binary = true
+    } else if line.starts_with("--- ") {
+        f.old_path = dev_null_path(line[4..], "a/")
+    } else if line.starts_with("+++ ") {
+        f.new_path = dev_null_path(line[4..], "b/")
+    } else {
+        return false
+    }
+    true
+}
+
+priv fn split_git_paths(s: str) -> (str, str) {
+    if s.starts_with("a/") {
+        let rest: view str = s[2..]
+        let first: Option<u64> = .None
+        let at: u64 = 0
+        while std.text.find_sub_in(rest, at, rest.len(), " b/") is .Some(i) {
+            if first.is_none() { first = .Some(i) }
+            if rest[..i] == rest[i + 3..] { return (owned(rest[..i]), owned(rest[i + 3..])) }
+            at = i + 3
+        }
+        if first is .Some(i) { return (owned(rest[..i]), owned(rest[i + 3..])) }
+    }
+    (owned(s), owned(s))
+}
+
+/// A copy that owns its bytes; a slice's `.clone()` can keep borrowing.
+priv fn owned(s: str) -> str {
+    let out: str = ""
+    out.push(s)
+    out
+}
+
+priv fn dev_null_path(p: str, prefix: str) -> str {
+    if p == "/dev/null" { return "" }
+    if p.starts_with(prefix) { owned(p[prefix.len()..]) } else { owned(p) }
+}
+
+priv fn parse_hunk_header(l: str) -> Option<DiffHunk> {
+    if !l.starts_with("@@") { return .None }
+    let after: view str = l[2..]
+    let .Some(end) = std.text.find_sub_in(after, 0, after.len(), "@@") else { return .None }
+    let fields = after[..end].split_whitespace()
+    if fields.len() < 2 { return .None }
+    let (old_start, old_count) = parse_range(fields[0], '-')
+    let (new_start, new_count) = parse_range(fields[1], '+')
+    let header = after[end + 2..].trim()
+    .Some(DiffHunk { old_start, old_count, new_start, new_count, header: move header })
+}
+
+/// A u32, so adding to a made-up line number can't overflow.
+priv fn num_or(s: [u8], fallback: u64) -> u64 {
+    let i: u64 = if s.len() > 1 && s[0] == '+' { 1 } else { 0 }
+    if s.is_empty() { return fallback }
+    let v: u64 = 0
+    while i < s.len() {
+        let c = s[i]
+        if c < '0' || c > '9' { return fallback }
+        v = v * 10 + (c - '0').to_u64()
+        if v > 4_294_967_295 { return fallback }
+        i += 1
+    }
+    v
+}
+
+priv fn parse_range(field: str, sign: u8) -> (u64, u64) {
+    let b: [u8] = field
+    let s: [u8] = if !b.is_empty() && b[0] == sign { b[1..] } else { b }
+    let comma = std.bytes.find_byte(s, 0, s.len(), ',')
+    if comma == s.len() {
+        (num_or(s, 0), 1)
+    } else {
+        (num_or(s[..comma], 0), num_or(s[comma + 1..], 1))
+    }
+}
+
+const MAX_LINE_DIFF_LENGTH: u64 = 1000
+const MAX_WORD_TOKENS: u64 = 400
+
+/// A word, a run of space, or one other character.
+@derive(Copy)
+priv struct Token {
+    start: u32
+    end: u32
+    class: u8
+}
+
+/// Buffers `word_diff_into` reuses, so a warm call does not allocate.
+pub struct WordScratch {
+    ta: Vec<Token> = []
+    tb: Vec<Token> = []
+    keep_a: Vec<bool> = []
+    keep_b: Vec<bool> = []
+    dp: Vec<u16> = []
+    pub a: Vec<Span> = []
+    pub b: Vec<Span> = []
+}
+
+priv fn class_ascii(c: u8) -> u8 {
+    if c == '_' || std.text.is_ascii_alnum(c) { 1 }
+    else if c == ' ' || (c >= 9 && c <= 13) { 2 }
+    else { 0 }
+}
+
+priv fn class_wide(c: std.text.Char) -> u8 {
+    if std.text.is_alphanumeric(c) { 1 }
+    else if std.text.is_whitespace(c) { 2 }
+    else { 0 }
+}
+
+priv fn tokenize(s: str, mut toks: Vec<Token>) {
+    toks.clear()
+    let b: [u8] = s
+    let n: u64 = b.len()
+    let start: u64 = 0
+    let prev: u8 = 3
+    let i: u64 = 0
+    while i < n {
+        let len: u64 = 1
+        let class: u8 = if b[i] < 128 {
+            class_ascii(b[i])
+        } else {
+            let d = std.text.decode_char(s, i)
+            len = d.len
+            class_wide(d.c)
+        }
+        if i > start && (prev != class || class == 0) {
+            toks.push(Token { start: start.to_u32(), end: i.to_u32(), class: prev })
+            start = i
+        }
+        prev = class
+        i += len
+    }
+    if start < n { toks.push(Token { start: start.to_u32(), end: n.to_u32(), class: prev }) }
+}
+
+priv fn token_eq(a: [u8], x: Token, b: [u8], y: Token) -> bool {
+    if x.end - x.start != y.end - y.start { return false }
+    let n: u64 = (x.end - x.start).to_u64()
+    let i = x.start.to_u64()
+    let j = y.start.to_u64()
+    for k in 0..n {
+        if a[i + k] != b[j + k] { return false }
+    }
+    true
+}
+
+priv fn keep(mut s: WordScratch, i: u64, j: u64, mut common: u64) {
+    s.keep_a[i] = true
+    s.keep_b[j] = true
+    let t = s.ta[i]
+    if t.class != 2 { common += (t.end - t.start).to_u64() }
+}
+
+priv fn non_space(toks: Vec<Token>) -> u64 {
+    let n: u64 = 0
+    for t in toks {
+        if t.class != 2 { n += (t.end - t.start).to_u64() }
+    }
+    n
+}
+
+/// Leaves the changed byte spans of `a` and `b` in `s.a` and `s.b`, both empty when
+/// the lines are mostly different or too long.
+pub fn word_diff_into(a: str, b: str, mut s: WordScratch) {
+    s.a.clear()
+    s.b.clear()
+    if a.len() > MAX_LINE_DIFF_LENGTH || b.len() > MAX_LINE_DIFF_LENGTH { return }
+    tokenize(a, mut s.ta)
+    tokenize(b, mut s.tb)
+    let n: u64 = s.ta.len()
+    let m: u64 = s.tb.len()
+    if n > MAX_WORD_TOKENS || m > MAX_WORD_TOKENS { return }
+    s.keep_a.clear()
+    s.keep_b.clear()
+    for _ in 0..n { s.keep_a.push(false) }
+    for _ in 0..m { s.keep_b.push(false) }
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let common: u64 = 0
+
+    let pre: u64 = 0
+    while pre < n && pre < m && token_eq(ab, s.ta[pre], bb, s.tb[pre]) {
+        keep(mut s, pre, pre, mut common)
+        pre += 1
+    }
+    let suf: u64 = 0
+    while suf < n - pre && suf < m - pre && token_eq(ab, s.ta[n - 1 - suf], bb, s.tb[m - 1 - suf]) {
+        keep(mut s, n - 1 - suf, m - 1 - suf, mut common)
+        suf += 1
+    }
+
+    let an: u64 = n - suf - pre
+    let bn: u64 = m - suf - pre
+    let w: u64 = bn + 1
+    s.dp.clear()
+    for _ in 0..(an + 1) * w { s.dp.push(0) }
+    for i in 1..=an {
+        for j in 1..=bn {
+            s.dp[i * w + j] = if token_eq(ab, s.ta[pre + i - 1], bb, s.tb[pre + j - 1]) {
+                s.dp[(i - 1) * w + j - 1] + 1
+            } else {
+                std.num.max(s.dp[(i - 1) * w + j], s.dp[i * w + j - 1])
+            }
+        }
+    }
+    let i = an
+    let j = bn
+    while i > 0 && j > 0 {
+        if token_eq(ab, s.ta[pre + i - 1], bb, s.tb[pre + j - 1]) {
+            keep(mut s, pre + i - 1, pre + j - 1, mut common)
+            i -= 1
+            j -= 1
+        } else if s.dp[(i - 1) * w + j] >= s.dp[i * w + j - 1] {
+            i -= 1
+        } else {
+            j -= 1
+        }
+    }
+
+    let shorter = std.num.min(non_space(s.ta), non_space(s.tb))
+    if shorter == 0 || common * 10 < shorter * 4 { return }
+    changed_spans(s.ta, s.keep_a, mut s.a)
+    changed_spans(s.tb, s.keep_b, mut s.b)
+}
+
+/// The changed byte spans of `a` and `b`.
+pub fn word_diff(a: str, b: str) -> (Vec<Span>, Vec<Span>) {
+    let s = WordScratch {}
+    word_diff_into(a, b, mut s)
+    (s.a.clone(), s.b.clone())
+}
+
+priv fn changed_spans(toks: Vec<Token>, kept: Vec<bool>, mut out: Vec<Span>) {
+    let i: u64 = 0
+    let n: u64 = toks.len()
+    while i < n {
+        if kept[i] {
+            i += 1
+            continue
+        }
+        let span = Span { start: toks[i].start, end: toks[i].end }
+        while i + 1 < n {
+            if !kept[i + 1] {
+                i += 1
+                span.end = toks[i].end
+            } else if i + 2 < n && !kept[i + 2] && toks[i + 1].end - toks[i + 1].start <= 2 {
+                i += 2
+                span.end = toks[i].end
+            } else {
+                break
+            }
+        }
+        out.push(span)
+        i += 1
+    }
+    // Fragmented highlights on a short rewritten expression read better as one run.
+    if out.len() >= 2 {
+        let first = out[0].start
+        let last = out[out.len() - 1].end
+        if last - first <= 36 {
+            out.clear()
+            out.push(Span { start: first, end: last })
+        }
+    }
+}
+
+priv fn put_emph(mut f: DiffFile, h: u64, l: u64, spans: Vec<Span>) {
+    f.hunks[h].lines[l].emph_at = f.emph.len().to_u32()
+    f.hunks[h].lines[l].emph_len = spans.len().to_u32()
+    for s in spans { f.emph.push(s) }
+}
+
+priv fn pair_word_diffs(mut f: DiffFile, mut s: WordScratch) {
+    for h in 0..f.hunks.len() {
+        let n: u64 = f.hunks[h].lines.len()
+        let i: u64 = 0
+        while i < n {
+            if !(f.hunks[h].lines[i].kind is .Del) {
+                i += 1
+                continue
+            }
+            let del = i
+            while i < n && f.hunks[h].lines[i].kind is .Del { i += 1 }
+            let add = i
+            while i < n && f.hunks[h].lines[i].kind is .Add { i += 1 }
+            let pairs = std.num.min(add - del, i - add)
+            for k in 0..pairs {
+                let x = f.hunks[h].lines[del + k]
+                let y = f.hunks[h].lines[add + k]
+                word_diff_into(f.line_text(x), f.line_text(y), mut s)
+                put_emph(mut f, h, del + k, s.a)
+                put_emph(mut f, h, add + k, s.b)
+            }
+        }
+    }
+}

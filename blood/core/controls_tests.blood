@@ -1,0 +1,21 @@
+namespace sup.controls
+
+test "strips terminal controls" {
+    assert strip_controls("hello\x1b[31mworld\n\t\r") == "hello[31mworld\n\t\r"
+    let j = r#"{"a":"ok\u001b[0m\n\t","b":"hi"}"#
+    let cleaned = strip_json_controls(j)
+    assert std.text.from_utf8_lossy(cleaned) == r#"{"a":"ok[0m\n\t","b":"hi"}"#
+}
+
+test "control search across blocks" {
+    let s: str = ""
+    for i in 0..100 { s.push("a") }
+    let long = "$s\x07$s\x7f$s\u{9b}$s é"
+    let want = "$s$s$s$s é"
+    assert strip_controls(long) == want
+    assert std.text.from_utf8_lossy(strip_json_controls(long)) == "$s\x07$s$s$s é"
+}
+
+test "raw control bytes other than DEL and C1 stay in JSON" {
+    assert std.text.from_utf8_lossy(strip_json_controls(r"a\\u001b\u009Fb\u00e9\")) == r"a\\u001bb\u00e9\"
+}

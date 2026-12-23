@@ -1,0 +1,50 @@
+/// The same parse and highlight spread over the task pool, for big diffs. Files
+/// are independent, so the result is byte for byte the serial one.
+namespace sup.parallel
+
+/// Below this the pool costs more than it saves.
+const MIN_BYTES: u64 = 65_536
+
+/// Byte ranges holding whole files, about `want` of them of similar size.
+priv fn cuts(patch: str, want: u64) -> Vec<(u64, u64)> {
+    let b: [u8] = patch
+    let n: u64 = b.len()
+    let step: u64 = n / std.num.max(want, 1) + 1
+    let out: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    while start < n {
+        let from: u64 = std.num.min(start + step, n)
+        let end: u64 = n
+        if from < n && std.text.find_sub_in(patch, from, n, "\ndiff --git ") is .Some(at) {
+            end = at + 1
+        }
+        out.push((start, end))
+        start = end
+    }
+    out
+}
+
+pub fn parse_unified_diff(patch: str) -> Vec<sup.diff.DiffFile> needs { std.tasks.Tasks } {
+    if patch.len() < MIN_BYTES { return sup.diff.parse_unified_diff(patch) }
+    let ranges = cuts(patch, std.tasks.Tasks.width() * 3)
+    let parts = std.tasks.par_map_dynamic(ranges, 1, |r: (u64, u64)| -> Vec<sup.diff.DiffFile> {
+        sup.diff.parse_unified_diff(patch[r.0..r.1])
+    })
+    let files: Vec<sup.diff.DiffFile> = []
+    for part in move parts {
+        for f in move part { files.push(move f) }
+    }
+    files
+}
+
+pub fn highlight_files(mut files: Vec<sup.diff.DiffFile>, pal: sup.highlight.Palette) needs { std.tasks.Tasks } {
+    let lines: u64 = 0
+    for f in files { lines += f.line_count() }
+    if files.len() <= 2 || lines < 2000 {
+        sup.highlight.highlight_files(mut files, pal)
+        return
+    }
+    std.tasks.par_for_chunks_mut(mut files, 1, |_i: u64, mut chunk: [sup.diff.DiffFile]| {
+        for f in mut chunk { sup.highlight.highlight_file(mut f, pal) }
+    })
+}

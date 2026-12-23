@@ -1,0 +1,21 @@
+namespace sup.parallel
+
+test "the parallel parse and highlight match the serial ones" {
+    provide { std.tasks.PoolTasks } {
+        let patch: str = ""
+        for i in 0..400 {
+            patch.push("diff --git a/src/f$i.rs b/src/f$i.rs\n--- a/src/f$i.rs\n+++ b/src/f$i.rs\n@@ -1,3 +1,3 @@\n fn main() {\n-    let a = \"old $i\"; // note\n+    let a = \"new $i\"; // note\n }\n")
+        }
+        let pal = sup.highlight.Palette.soft(true, [120, 120, 120, 255])
+        let serial = sup.diff.parse_unified_diff(patch)
+        sup.highlight.highlight_files(mut serial, pal)
+        let par = parse_unified_diff(patch)
+        highlight_files(mut par, pal)
+        assert par.len() == 400 && par.len() == serial.len()
+        for i in 0..par.len() {
+            assert par[i].old_path == serial[i].old_path && par[i].text == serial[i].text
+            assert par[i].highlights.len() == serial[i].highlights.len() && par[i].emph.len() == serial[i].emph.len()
+            assert par[i].additions == 1 && par[i].deletions == 1
+        }
+    }
+}

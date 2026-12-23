@@ -25,7 +25,7 @@ priv fn report(job: Job, dump: str, mut ns: Vec<u64>) -> () needs { std.sys.Stdi
     std.sys.Stdio.write_out(line)?
 }
 
-priv fn run(job: Job, data: Vec<u8>) -> () needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+priv fn run(job: Job, data: Vec<u8>) -> () needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let dump: str = ""
     let ns: Vec<u64> = []
     if !job.dump_only { ns.reserve(job.n) }
@@ -47,7 +47,7 @@ priv fn run(job: Job, data: Vec<u8>) -> () needs { std.sys.Stdio } fails { std.s
         }
     } else if w == "diff_parse" {
         let text = std.bytes.to_str(data)?
-        dump_diff(sup.diff.parse_unified_diff(text), false, mut dump)
+        dump_diff(sup.parallel.parse_unified_diff(text), false, mut dump)
         for _ in 0..count {
             let t = std.perf.now_ns()
             let _ = time_parse(text).black_box()
@@ -125,17 +125,17 @@ priv fn time_detail(data: Vec<u8>) -> u64 fails { std.json.Bad } {
     sup.wire.decode_detail_reply(data)?.files.nodes.len()
 }
 
-priv fn time_parse(text: str) -> u64 {
-    sup.diff.parse_unified_diff(text).len()
+priv fn time_parse(text: str) -> u64 needs { std.tasks.Tasks } {
+    sup.parallel.parse_unified_diff(text).len()
 }
 
-priv fn highlight(text: str) -> Vec<sup.diff.DiffFile> {
-    let files = sup.diff.parse_unified_diff(text)
-    sup.highlight.highlight_files(mut files, sup.highlight.Palette.soft(true, [120, 120, 120, 255]))
+priv fn highlight(text: str) -> Vec<sup.diff.DiffFile> needs { std.tasks.Tasks } {
+    let files = sup.parallel.parse_unified_diff(text)
+    sup.parallel.highlight_files(mut files, sup.highlight.Palette.soft(true, [120, 120, 120, 255]))
     files
 }
 
-priv fn time_highlight(text: str) -> u64 {
+priv fn time_highlight(text: str) -> u64 needs { std.tasks.Tasks } {
     highlight(text).len()
 }
 
@@ -225,7 +225,7 @@ priv fn time_md(text: str) -> u64 {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
         if args.len() < 3 {
             std.sys.Stdio.eprintln("usage: bench-core <workload> <fixture> <iterations> [--dump]")

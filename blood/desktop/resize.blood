@@ -7,6 +7,7 @@ namespace supd
 pub extern service Pump {
     fn pump(host: u64, wait_ms: u64, frame: std.ffi.CFn<fn(u64) -> u64>, ctx: u64) = "sup_mac_pump"
     fn window_size(host: u64) -> u64 = "sup_mac_window_size"
+    fn size_due(host: u64) -> u64 = "sup_mac_size_due"
     @c_symbol("sup_mac_frame")
     fn frame_sym() -> std.ffi.CFn<fn(u64) -> u64>
 }
@@ -18,15 +19,28 @@ pub struct Held {
 
 /// Gives the app the window's size if it changed, and redoes the layout that hangs on it.
 pub fn reflow(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, Pump } {
-    let size = Pump.window_size(r.window_handle(.Main))
+    // The diff is only laid out while its tab shows; catch up when it is switched to.
+    if a.detail_open && a.tab == .Files && a.diff_stale() {
+        a.relayout_detail()
+        r.invalidate(.Main)
+    }
+    let host = r.window_handle(.Main)
+    // A size drawn less than a refresh ago waits: nobody would see the one in between.
+    if Pump.size_due(host) == 0 { return }
+    let size = Pump.window_size(host)
     let w = (size >> 32).to_f32() / 16.0
     let h = (size & 0xffff_ffff).to_f32() / 16.0
     if w <= 0.0 || h <= 0.0 || (w == a.win_w && h == a.win_h) { return }
-    a.resize(w, h)
+    // Nothing wraps to the height, so a new one alone only moves the bottom of each scroller.
+    if w == a.win_w {
+        a.resize_height(h)
+        return
+    }
+    a.resize_width(w, h)
     if a.preview_on && !a.detail_open {
         let _ = r.with_window(.Main) { mut sh => let _ = a.layout_preview(mut sh) }
     }
-    if a.conv_dirty && a.detail_open {
+    if a.conv_dirty && a.detail_open && a.tab == .Conversation {
         a.conv_dirty = false
         let _ = r.with_window(.Main) { mut sh => a.layout_conversation(mut sh) }
     }
@@ -37,6 +51,42 @@ pub fn reflow(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost,
     }
     // No invalidate: the resize event queued with this size rebuilds (draw reads the viewport),
     // and asking here too would draw every size twice.
+}
+
+fn App.diff_stale(a: App) -> bool {
+    let w = a.view_w()
+    let main = if w >= 1020.0 && a.diff.files.len() > 1 { w - supd.diff.TREE_W } else { w }
+    a.diff.main_w != main
+}
+
+/// `App.resize`, but a hidden Files tab is left for `reflow` to catch up.
+fn App.resize_width(mut a: App, w: f32, h: f32) {
+    if !a.detail_open || a.tab == .Files {
+        a.resize(w, h)
+        return
+    }
+    a.win_w = w
+    a.resize_height(h)
+    a.conv_dirty = true
+}
+
+fn App.resize_height(mut a: App, h: f32) {
+    a.win_h = h
+    let at = a.list.offset()
+    a.list = a.new_list()
+    let _ = a.list.scroll_to(at)
+    if a.detail_open {
+        let view = a.pr_pane_h() - 40.0
+        a.diff.seal(view)
+        a.tree.seal(view)
+        // These two centre or fill to the height; they are short.
+        a.layout_commits()
+        a.layout_checks()
+        // A conversation waiting for its tab is sealed when it is laid out.
+        a.conv_page.seal(a.pr_pane_h())
+    } else if a.preview_on {
+        a.conv_page.seal(std.f32.max(a.win_h - 119.0 - 32.0, 0.0))
+    }
 }
 
 /// One turn of the runner, at the window's current size.

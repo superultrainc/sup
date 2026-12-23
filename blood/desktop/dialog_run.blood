@@ -60,9 +60,16 @@ fn apply_ui_font(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHo
             a.metrics.load(mut sh)
         }
     }
+    a.forget_widths()
     if a.detail_open { let tab = a.tab; a.open_detail(tab) }
     a.preview_for = 0
     r.invalidate(.Main)
+}
+
+/// Drops the measured words, which belong to the old fonts.
+fn App.forget_widths(mut a: App) {
+    a.conv_page.shaped = Map.new()
+    a.thread_page.shaped = Map.new()
 }
 
 /// True if it laid the open screen out again.
@@ -121,6 +128,7 @@ pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs 
     if a.metrics.ready() && a.metrics.family != a.dlg.fonts.code_family {
         a.metrics.family = a.dlg.fonts.code_family.clone()
         a.metrics.adv.clear()
+        a.forget_widths()
         let _ = r.with_window(.Main) { mut sh => a.metrics.load(mut sh) }
         if a.detail_open { let tab = a.tab; a.open_detail(tab) }
         a.preview_for = 0

@@ -348,7 +348,7 @@ pub fn View.layout(mut d: View, win_w: f32, view: f32) {
     d.seal(view)
 }
 
-fn View.seal(mut d: View, view: f32) {
+pub fn View.seal(mut d: View, view: f32) {
     let at = d.list.offset()
     let hs: Vec<i64> = Vec.with_capacity<i64>(d.rows.len())
     let heads: Vec<bool> = Vec.with_capacity<bool>(d.rows.len())

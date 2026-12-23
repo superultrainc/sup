@@ -145,6 +145,10 @@ typedef struct MacShell {
     id                 display_link;
     bool               link_running;
     bool               in_live_resize;
+    // SUP: at most one new size drawn per display refresh (sup_mac_size_due).
+    uint32_t sup_drawn_w_16, sup_drawn_h_16;
+    uint64_t sup_sized_ns;
+    bool sup_not_due, sup_wake_armed;
     bool               in_set_frame_size;
     atomic_bool        sync_next_present;
     bool               shadow_dirty;
@@ -3304,6 +3308,34 @@ uint64_t sup_mac_window_size(uint64_t host) {
     return ((uint64_t)(uint32_t)s->ev_w_16 << 32) | (uint32_t)s->ev_h_16;
 }
 
+// SUP: asked once a turn, before the app lays out. 0 while the window has a size newer than the one
+// drawn less than a refresh ago; a wake is armed for when it is due, so the last size is always
+// drawn. A size AppKit is applying now is always due: its frame belongs to that transaction.
+uint64_t sup_mac_size_due(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s) return 1u;
+    s->sup_not_due = false;
+    if (s->headless || g_sup_live.sized || !s->sup_drawn_w_16) return 1u;
+    if (s->ev_w_16 == s->sup_drawn_w_16 && s->ev_h_16 == s->sup_drawn_h_16) return 1u;
+    NSInteger hz = 0;
+    if (@available(macOS 12.0, *)) hz = s->window.screen.maximumFramesPerSecond;
+    if (hz <= 0) hz = 60;
+    uint64_t period = 1000000000ull / (uint64_t)hz;
+    uint64_t passed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - s->sup_sized_ns;
+    if (passed >= period) return 1u;
+    s->sup_not_due = true;
+    if (!s->sup_wake_armed) {
+        s->sup_wake_armed = true;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(period - passed)), dispatch_get_main_queue(), ^{
+            BORROW_SHELL(shell, host);
+            if (!shell) return;
+            shell->sup_wake_armed = false;
+            post_wakeup_event();
+        });
+    }
+    return 0u;
+}
+
 uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, uint64_t ev_cap) {
     return blood_ui_poll_impl(host, wait_ms, ev_buf, ev_cap, NULL, 0u);
 }
@@ -3393,6 +3425,7 @@ uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) {
         if (g && atomic_load(&g->latest) > 0 && (s->window.miniaturized || !s->window.visible)) return 2;
         // A frame for a size AppKit is applying now cannot be put off; it may wait for a drawable.
         if (g_sup_live.sized) return 0;
+        if (s->sup_not_due) return 1;
         return sup_drawables_full(g) ? 1 : 0;
     }
     return s ? ui_metal_gpu_fence(s->metal, token) : 0;
@@ -3498,6 +3531,13 @@ uint64_t blood_ui_present_frame(
     bool offscreen_only = (flags & UI_PRESENT_OFFSCREEN) != 0;
     bool on_main = [NSThread isMainThread];
     bool caller_sync_tx = ((flags & UI_PRESENT_SYNC_TX) != 0) && on_main;
+
+    // SUP: when this frame is the first of its size.
+    if (!offscreen_only && kind_bits >= 4uLL && (s->ev_w_16 != s->sup_drawn_w_16 || s->ev_h_16 != s->sup_drawn_h_16)) {
+        s->sup_drawn_w_16 = s->ev_w_16;
+        s->sup_drawn_h_16 = s->ev_h_16;
+        s->sup_sized_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    }
 
     if (!offscreen_only) set_display_link_active(s, any_active);
 

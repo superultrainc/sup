@@ -304,7 +304,7 @@ fn App.rail(a: App) -> (f32, f32) {
     (left, std.f32.min(outer - 48.0, 920.0))
 }
 
-fn App.layout_commits(mut a: App) {
+pub fn App.layout_commits(mut a: App) {
     let t = a.theme
     let ix = a.open_ix
     let (x, w) = a.rail()
@@ -371,7 +371,7 @@ fn App.centered(mut a: App, msg: str, commits: bool) {
     else { a.checks_page.label(x, y, w + 8.0, 20.0, msg, 14.0, ui.FACE_REGULAR, a.theme.muted) }
 }
 
-fn App.layout_checks(mut a: App) {
+pub fn App.layout_checks(mut a: App) {
     let t = a.theme
     let ix = a.open_ix
     let (x, w) = a.rail()

@@ -38,3 +38,6 @@ test files are left out, and `package.blood` paths and sources are rewritten so 
   menu and title-bar tracking). The app pumps with `sup_mac_pump`, passing a C callback that runs one
   turn; `setFrameSize` calls it inside the resize's transaction, a tracking-mode timer between sizes.
   `Runner.sup_wait_ms`, `sup_mac_window_size` and `sup_mac_built` support the loop and the resize bench.
+- `mac/shell_mac.m`: at most one new window size is drawn per display refresh (`sup_mac_size_due`, asked
+  by the app before it lays out; a wake draws the last size). Sizes AppKit applies inside its own loops
+  are always drawn, in the resize transaction.

@@ -270,7 +270,7 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { supd.Mac,
         a.preview_unsaved = false
         if !save_preview_width(a.preview_w) { a.status = "Error: could not save the preview width" }
     }
-    if a.conv_dirty && a.detail_open {
+    if a.conv_dirty && a.detail_open && a.tab == .Conversation {
         a.conv_dirty = false
         let _ = r.with_window(.Main) { mut sh => a.layout_conversation(mut sh) }
         r.invalidate(.Main)

@@ -51,7 +51,14 @@ pub struct Page {
     pub text: str = "",
     mark: u64 = 0,
     pub list: ui.VList,
+    /// What laying out again at another width does not change; `clear` keeps it.
+    pub md: Map<str, Vec<sup.markdown.MdBlock>> = Map.new(),
+    pub md_dark: bool = false,
+    pub shaped: Map<str, Vec<Word>> = Map.new(),
 }
+
+/// A word of a run with its measured width.
+pub struct Word { pub text: str, pub w: f32 }
 
 pub fn Page.empty() -> Page { Page { list: ui.VList.from(1, 0, [], [], 0.0, 0.0) } }
 

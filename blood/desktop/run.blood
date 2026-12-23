@@ -11,8 +11,16 @@ fn load_icon_pref() -> bool needs { std.sys.Env, std.sys.Fs } {
     v != "0" && v != "false" && v != "off" && v != "no"
 }
 
-/// How long the loop may sleep: short while answers are due, long when nothing is.
-fn idle_ms(a: App, l: Live) -> u64 { if l.pending > 0 || l.polling || !a.stars.shots.is_empty() { 8 } else { 2000 } }
+/// How long the loop may sleep: short while answers are due, otherwise until the next timer.
+/// Menu clicks and links post their own wake, so nothing is polled for.
+fn idle_ms(a: App, l: Live) -> u64 needs { std.sys.Clock } {
+    if l.pending > 0 || l.polling || !a.stars.shots.is_empty() { return 8 }
+    // Demo mode has no timers.
+    if l.demo { return 60_000 }
+    let due = if l.next_refresh != 0 { std.num.min(l.next_refresh, l.next_clock) } else { l.next_clock }
+    let now = std.sys.Clock.now()
+    if due > now { (due - now) / 1_000_000 + 1 } else { 1 }
+}
 
 /// Runs `a` in a window. `shot` renders offscreen instead and writes that PNG once the
 /// scripted keys are done and no answers are due.

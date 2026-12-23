@@ -53,10 +53,10 @@ for pr, scrolls in (("9001", (0, 600, 2400)), ("9002", (0, 600))):
     for at in scrolls:
         rows = ["wait_idle", "open_pr " + pr, "key tab"] + (["scroll %d 1" % at] if at else [])
         BIG.append(("big%s-split-%d" % (pr, at), rows, "noimg"))
-        BIG.append(("big%s-unified-%d" % (pr, at), rows[:3] + ["key s"] + rows[3:], "noimg"))
+        BIG.append(("big%s-unified-%d" % (pr, at), rows[:3] + ["key s", "key s"] + rows[3:], "noimg"))
 BIG += [("hard-conv", ["wait_idle", "open_pr 9001"], "hard"),
         ("hard-split", ["wait_idle", "open_pr 9001", "key tab"], "hard"),
-        ("hard-unified", ["wait_idle", "open_pr 9001", "key tab", "key s"], "hard")]
+        ("hard-unified", ["wait_idle", "open_pr 9001", "key tab", "key s", "key s"], "hard")]
 
 def hard_data(path):
     with open(RACE + "/bench/fixtures/demo_big_noimg.json") as f:

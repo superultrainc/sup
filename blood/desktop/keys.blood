@@ -463,7 +463,11 @@ fn App.detail_key(mut a: App, name: str, mods: ui.Mods) {
 
 fn App.cycle_layout(mut a: App) {
     if a.tab != .Files { return }
-    a.diff.split_pref = .Some(!a.diff.split)
+    // As the baseline: automatic, split, unified, and round again.
+    a.diff.split_pref = match a.diff.split_pref {
+        .None => .Some(true),
+        .Some(split) => if split { .Some(false) } else { .None },
+    }
     a.relayout_detail()
 }
 

@@ -32,7 +32,7 @@ priv fn App.detail_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { std.sy
     if kind != LEFT_PRESS {
         app.detail.panes[t].scroll = scrolled(app.detail.panes[t].scroll, kind)
     } else if y + 2 == top {
-        if app.detail.tab_at(x) is .Some(to) { app.detail.set_tab(to, app.width, app.th) }
+        if app.detail.tab_at(x) is .Some(to) { app.detail.set_tab(to, app.width, app.th, mut app.pics) }
     } else if t == TAB_FILES && x < app.detail.tree_width() && y >= top {
         let row: u64 = y - top
         if row < app.detail.tree_rows.len() {
@@ -45,6 +45,7 @@ priv fn App.detail_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { std.sy
 }
 
 pub fn App.handle_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if app.gallery.open && !app.palette.open && !app.help { return }
     if app.help && !app.palette.open {
         if kind != LEFT_PRESS { app.scroll_help(kind == WHEEL_DOWN, WHEEL_STEP) }
         return

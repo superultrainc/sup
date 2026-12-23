@@ -21,6 +21,7 @@ pub struct Canvas {
     pub cells: Vec<Cell> = []
     priv shown: Vec<Cell> = []
     priv pool: Vec<str> = []
+    priv pooled: Map<str, u64> = Map.new()
     /// The next frame clears the terminal and draws everything.
     pub repaint: bool = true
 }
@@ -103,9 +104,9 @@ pub fn Canvas.put(mut c: Canvas, x: u64, y: u64, end: u64, s: str, st: Style) ->
 }
 
 priv fn Canvas.intern(mut c: Canvas, move cluster: str) -> u32 {
-    for i in 0..c.pool.len() {
-        if c.pool[i] == cluster { return POOLED | i.to_u32() }
-    }
+    let i: u64 = c.pooled.get(cluster) ?? c.pool.len()
+    if i < c.pool.len() { return POOLED | i.to_u32() }
+    let _ = c.pooled.insert(cluster.clone(), c.pool.len())
     c.pool.push(move cluster)
     POOLED | (c.pool.len() - 1).to_u32()
 }
@@ -135,7 +136,8 @@ pub fn Canvas.fill(mut c: Canvas, x: u64, y: u64, end: u64, ch: str, st: Style) 
 /// Everything already drawn turns plain and dim, behind a dialog.
 pub fn Canvas.dim(mut c: Canvas, color: u32) {
     for cell in mut c.cells {
-        if cell.ch == 0x10_EEEE { cell.ch = 32 }
+        // A dimmed image placeholder would show another image.
+        if cell.attr & EXACT != 0 { cell.ch = 32 }
         cell.fg = color
         cell.bg = 0
         cell.attr = 0

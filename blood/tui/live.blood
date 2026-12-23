@@ -274,13 +274,15 @@ pub fn App.refresh_views(mut app: App, key: str) needs { std.sys.Clock, std.sys.
     let .Some(i) = app.entry_index(key) else { return }
     if app.detail.open && app.detail.pr.key() == key {
         app.detail.take(app.entries[i])
-        app.detail.rebuild(app.width, app.th)
+        app.detail.retry = true
+        app.detail.rebuild(app.width, app.th, mut app.pics)
         app.detail.sync(app.height, app.th)
         app.detail.clamp_scroll(app.height)
     }
     if app.preview.open && app.preview.pr.key() == key {
         app.preview.take(app.entries[i])
-        app.preview.rebuild(app.preview.width, app.th)
+        app.preview.retry = true
+        app.preview.rebuild(app.preview.width, app.th, mut app.pics)
         app.preview.clamp_scroll(app.height)
     }
 }
@@ -330,6 +332,8 @@ pub fn App.live_due(app: App) -> u64 {
 pub fn App.receive(mut app: App, move d: Done) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     match move d {
         .Quiet => {}
+        .Image { key, ok, picture } => app.pics.loaded(key, ok, move picture),
+        .Sizes { key, sizes } => app.sizes_arrived(key, move sizes),
         .Viewer { login, orgs, err, no_token } => {
             if no_token && needs_sign_in(err) {
                 app.start_signed_out()

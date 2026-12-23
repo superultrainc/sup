@@ -257,7 +257,7 @@ priv fn App.save_reviewers(mut app: App) needs { std.sys.Clock, std.sys.Env, std
     }
     app.resort()
     app.detail.detail = app.entries[j].detail.clone()
-    app.detail.rebuild(app.width, app.th)
+    app.detail.rebuild(app.width, app.th, mut app.pics)
     app.detail.sync(app.height, app.th)
 }
 

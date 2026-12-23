@@ -85,6 +85,8 @@ pub enum Job {
     DailyUpdate,
     CheckUpdate,
     Install { release: Release },
+    Image { load: ImageLoad },
+    Sizes { pr: sup.model.PR, base: str, head: str, files: Vec<sup.github.BinaryFile> },
 }
 
 pub enum Done {
@@ -109,6 +111,8 @@ pub enum Done {
     UpdateChecked { found: Option<Release>, problem: str, err: str },
     Progress { done: u64, total: u64 },
     Installed { tag: str, exe: str, err: str },
+    Image { key: str, ok: bool, picture: Picture },
+    Sizes { key: str, sizes: Map<str, sup.github.FileByteSizes> },
     Quiet,
 }
 
@@ -130,6 +134,22 @@ priv fn send_progress(out: std.sync.Channel<Done>, waker: terminal.Waker, n: u64
 
 priv fn run_job(move job: Job, done: std.sync.Channel<Done>, waker: terminal.Waker, control: InstallState) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, terminal.TermWakeSys } {
     match move job {
+        .Image { load } => {
+            let key: str = load.store_key.clone()
+            match load_picture(load) {
+                .Some(picture) => send(done, waker, Done.Image { key, ok: true, picture: move picture }),
+                .None => send(done, waker, Done.Image { key, ok: false, picture: Picture {} }),
+            }
+        }
+        .Sizes { pr, base, head, files } => {
+            try {
+                let sizes = sup.github.fetch_binary_file_sizes(pr, base, head, files)?
+                send(done, waker, Done.Sizes { key: pr.key(), sizes: move sizes })
+            } catch {
+                // The note stays "not shown".
+                sup.github.Error { .. } => send(done, waker, .Quiet),
+            }
+        }
         .Viewer => {
             let signed: bool = false
             try {

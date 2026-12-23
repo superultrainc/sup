@@ -17,6 +17,11 @@ pub fn App.demo_find(app: App, pr: sup.model.PR) -> Option<u64> {
 
 pub fn App.action_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let .Some(pr) = app.action_pr() else { return }
+    // The viewer leaves whatever the footer says.
+    if k.name == "i" && app.detail.open {
+        app.open_gallery()
+        return
+    }
     app.status.clear()
     let name: view str = k.name
     let n: i64 = pr.number
@@ -292,7 +297,7 @@ priv fn App.apply(mut app: App, act: u64, pr: sup.model.PR) needs { std.sys.Cloc
     // The view holds a copy of the PR.
     if app.detail.open {
         app.detail.detail = app.entries[j].detail.clone()
-        app.detail.rebuild(app.width, app.th)
+        app.detail.rebuild(app.width, app.th, mut app.pics)
         app.detail.sync(app.height, app.th)
     }
 }

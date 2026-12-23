@@ -53,6 +53,11 @@ pub struct DetailView {
     /// The spinner frame to draw while loading.
     pub spin: u64 = 0
     pub diff: Vec<sup.diff.DiffFile> = []
+    /// Blob sizes of binary files, once asked.
+    pub sizes: Map<str, sup.github.FileByteSizes> = Map.new()
+    /// New detail whose images aren't queued yet; `retry` for data fresh from GitHub.
+    pub queue: bool = false
+    pub retry: bool = false
     pub diffed: bool = false
     /// 0 auto, 1 split, 2 unified.
     pub layout: u64 = 0
@@ -76,6 +81,8 @@ pub fn DetailView.new(move pr: sup.model.PR, move detail: sup.model.PrDetail, pa
 
 /// Adopts what's loaded for the PR; panes are laid out again by `rebuild`.
 pub fn DetailView.take(mut v: DetailView, e: Entry) {
+    v.queue = true
+    v.sizes = e.sizes.clone()
     v.has_detail = e.meta.has_detail
     v.has_patch = e.meta.has_patch
     v.loading = e.loading && !e.meta.has_detail
@@ -158,16 +165,16 @@ priv fn DetailView.jump(mut v: DetailView, forward: bool) {
 }
 
 /// Lays everything out for a new width.
-pub fn DetailView.rebuild(mut v: DetailView, width: u64, th: Theme) needs { std.sys.Clock } {
+pub fn DetailView.rebuild(mut v: DetailView, width: u64, th: Theme, mut pics: Images) needs { std.sys.Clock } {
     // Cards need room for their borders.
     v.width = if width > 40 { width } else { 40 }
     v.build_header(width, th)
     for i in 0u64..4 { v.panes[i].dirty = true }
-    v.ensure(th)
+    v.ensure(th, mut pics)
 }
 
 /// Lays out the visible tab if it's stale.
-pub fn DetailView.ensure(mut v: DetailView, th: Theme) needs { std.sys.Clock } {
+pub fn DetailView.ensure(mut v: DetailView, th: Theme, mut pics: Images) needs { std.sys.Clock } {
     let t: u64 = v.tab
     if !v.panes[t].dirty { return }
     let scroll: u64 = v.panes[t].scroll
@@ -182,11 +189,11 @@ pub fn DetailView.ensure(mut v: DetailView, th: Theme) needs { std.sys.Clock } {
     if t == TAB_CONVERSATION {
         let side: u64 = v.sidebar_width()
         if side > 0 { build_sidebar(mut v.sidebar, v.detail, side, th) } else { v.sidebar.clear() }
-        conversation_tab(mut p, v.detail, w, side == 0, th)
+        conversation_tab(mut p, mut pics, v.detail, w, side == 0, th)
     } else if t == TAB_FILES {
         let at: u64 = v.current_file()
         let split: bool = v.layout == 1 || (v.layout == 0 && w + 2 >= 150)
-        render_diff(mut p, mut v.thread_marks, v.diff, v.detail, w, split, v.wrap, v.tree_width() == 0, v.toggled, v.collapsed, th)
+        render_diff(mut p, mut v.thread_marks, mut pics, v.sizes, v.diff, v.detail, w, split, v.wrap, v.tree_width() == 0, v.toggled, v.collapsed, th)
         // Stay on the same file when the layout changes under it.
         if at < v.panes[t].marks.len() && at < p.marks.len() { p.scroll = p.marks[at] }
         v.tree_key = 0
@@ -235,9 +242,9 @@ priv fn DetailView.toggle_collapsed(mut v: DetailView) {
     v.collapsed.push(!now)
 }
 
-priv fn DetailView.redo_files(mut v: DetailView, th: Theme) needs { std.sys.Clock } {
+priv fn DetailView.redo_files(mut v: DetailView, th: Theme, mut pics: Images) needs { std.sys.Clock } {
     v.panes[TAB_FILES].dirty = true
-    v.ensure(th)
+    v.ensure(th, mut pics)
 }
 
 // --- search ---
@@ -472,15 +479,15 @@ priv fn DetailView.build_header(mut v: DetailView, screen: u64, th: Theme) {
 
 // --- keys ---
 
-pub fn DetailView.set_tab(mut v: DetailView, tab: u64, screen: u64, th: Theme) needs { std.sys.Clock } {
+pub fn DetailView.set_tab(mut v: DetailView, tab: u64, screen: u64, th: Theme, mut pics: Images) needs { std.sys.Clock } {
     v.tab = tab
     v.build_header(screen, th)
-    v.ensure(th)
+    v.ensure(th, mut pics)
     v.refresh_search()
 }
 
 /// Handles a key; false when the key is not the view's own.
-pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64, th: Theme) -> bool needs { std.sys.Clock } {
+pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64, th: Theme, mut pics: Images) -> bool needs { std.sys.Clock } {
     if v.search.on && v.search.typing {
         v.search_key(k, height)
         return true
@@ -495,17 +502,17 @@ pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64
     } else if name == "/" {
         v.search = Search { on: true, typing: true, origin: v.panes[v.tab].scroll }
     } else if name == "tab" {
-        v.set_tab((v.tab + 1) % 4, screen, th)
+        v.set_tab((v.tab + 1) % 4, screen, th, mut pics)
     } else if name == "shift+tab" {
-        v.set_tab((v.tab + 3) % 4, screen, th)
+        v.set_tab((v.tab + 3) % 4, screen, th, mut pics)
     } else if name == "1" {
-        v.set_tab(TAB_CONVERSATION, screen, th)
+        v.set_tab(TAB_CONVERSATION, screen, th, mut pics)
     } else if name == "2" || name == "d" {
-        v.set_tab(TAB_FILES, screen, th)
+        v.set_tab(TAB_FILES, screen, th, mut pics)
     } else if name == "3" {
-        v.set_tab(TAB_COMMITS, screen, th)
+        v.set_tab(TAB_COMMITS, screen, th, mut pics)
     } else if name == "4" {
-        v.set_tab(TAB_CHECKS, screen, th)
+        v.set_tab(TAB_CHECKS, screen, th, mut pics)
     } else if name == "j" || name == "down" {
         v.scroll_by(true, 1, height)
     } else if name == "k" || name == "up" {
@@ -526,13 +533,13 @@ pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64
         v.panes[TAB_FILES].marks = std.mem.replace(mut marks, [])
     } else if name == "s" && v.tab == TAB_FILES {
         v.layout = (v.layout + 1) % 3
-        v.redo_files(th)
+        v.redo_files(th, mut pics)
     } else if name == "w" && v.tab == TAB_FILES {
         v.wrap = !v.wrap
-        v.redo_files(th)
+        v.redo_files(th, mut pics)
     } else if name == "x" && v.tab == TAB_FILES {
         v.toggle_collapsed()
-        v.redo_files(th)
+        v.redo_files(th, mut pics)
     } else if name == "g" || name == "home" {
         v.panes[v.tab].scroll = 0
     } else if name == "G" || name == "end" {

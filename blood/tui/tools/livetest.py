@@ -92,6 +92,13 @@ class Session:
             self.pump()
         raise AssertionError("no %r on screen:\n%s" % (needle, self.text()))
 
+    def wait_gone(self, needle, timeout=8.0):
+        end = time.time() + timeout
+        while needle in self.text():
+            if time.time() > end:
+                raise AssertionError("still on screen: %r" % needle)
+            self.pump()
+
     def settle(self, quiet=0.25, cap=6.0):
         end, last = time.time() + cap, time.time()
         while time.time() < end:
@@ -144,6 +151,60 @@ def case(fn):
 
 
 ENTER, ESC, CTRL_S = "\r", "\x1b", "\x13"
+
+
+def assets(s):
+    return [e for e in s.requests() if "/user-attachments/" in e["path"]]
+
+
+@case
+def images():
+    s = Session(["--images"])
+    try:
+        s.wait("#1428"); s.wait("up to date")
+        s.send(ENTER); s.wait("▀"); s.wait("gone · image unavailable"); s.wait("bad · image unavailable")
+        s.send("i"); s.wait("Image 1 of 4"); s.wait_gone("loading full size")
+        s.send("l"); s.wait("Image 2 of 4"); s.wait("gone · image unavailable")
+        s.send("q"); s.wait("wants to merge")
+        s.send("2"); s.wait("committedPrefix"); s.send("G"); s.wait("Binary file · 2.0 KB → 4.0 KB (+2.0 KB)")
+        stored = os.listdir(os.path.join(s.env["XDG_CACHE_HOME"], "sup", "img"))
+        assert len(stored) == 2, ("only decodable downloads are kept", stored)
+        assert all(e["auth"] is not False for e in assets(s)), assets(s)
+        s.send("q"); s.send("q")
+        kept = os.path.join(s.tmp, "kept")
+        shutil.copytree(s.env["XDG_CACHE_HOME"], kept)
+        again = Session(["--images"], cache=kept)
+        try:
+            again.wait("#1428"); again.wait("up to date")
+            again.send(ENTER); again.wait("▀")
+            assert not [e for e in assets(again) if e["path"].endswith(("/shot", "/anim"))], "cached images are not fetched again"
+        finally:
+            again.close()
+    finally:
+        s.close()
+
+
+@case
+def kitty_images():
+    s = Session(["--images"], env={"SUP_IMAGES": "kitty"})
+    try:
+        s.wait("#1428"); s.wait("up to date")
+        s.send(ENTER); s.wait("\U0010eeee")
+        end = time.time() + 5
+        while b"s=3,v=1" not in s.raw and time.time() < end:
+            s.pump()
+        assert b"\x1b_Ga=T,U=1,f=100,t=d,i=" in s.raw, "no transmission"
+        assert b"a=f,f=100" in s.raw and b"s=3,v=1" in s.raw, "no animation"
+        first = s.raw.index(b"\x1b_Ga=T,U=1")
+        assert first < s.raw.index("\U0010eeee".encode()), "data goes before its cells"
+        s.send("q"); s.send("q")
+        end = time.time() + 5
+        while s.proc.poll() is None and time.time() < end:
+            s.pump()
+        s.pump()
+        assert b"\x1b_Ga=d,d=A,q=2" in s.raw, "images not freed on exit"
+    finally:
+        s.close()
 
 
 @case

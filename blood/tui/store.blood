@@ -11,6 +11,9 @@ pub struct Entry {
     pub patch_loading: bool = false
     pub err: str = ""
     pub diff_err: str = ""
+    /// Blob sizes of binary files, and the head they were asked for.
+    pub sizes: Map<str, sup.github.FileByteSizes> = Map.new()
+    pub sizes_for: str = ""
 }
 
 pub fn App.entry_index(app: App, key: str) -> Option<u64> {

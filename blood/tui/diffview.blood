@@ -11,6 +11,8 @@ struct DiffOut {
     pub file_marks: Vec<u64> = []
     pub thread_marks: Vec<u64> = []
     pub th: Theme = theme(false)
+    pub pics: Images = Images {}
+    pub sizes: Map<str, sup.github.FileByteSizes> = Map.new()
 }
 
 pub fn is_collapsed(overrides: Vec<str>, flipped: Vec<bool>, f: sup.diff.DiffFile) -> bool {
@@ -204,14 +206,27 @@ priv fn DiffOut.file_list(mut r: DiffOut, files: Vec<sup.diff.DiffFile>, d: sup.
     r.emit(card)
 }
 
-priv fn binary_note(f: sup.diff.DiffFile) -> str {
+priv fn binary_note(f: sup.diff.DiffFile, sizes: sup.github.FileByteSizes) -> str {
+    if f.status == "deleted" {
+        if sizes.before is .Some(b) { return "Binary file removed · ${sup.github.format_byte_size(b)}" }
+    }
+    if sizes.before is .Some(b) {
+        if sizes.after is .Some(a) {
+            let sign: str = if a >= b { "+" } else { "−" }
+            let change: str = sup.github.format_byte_size(if a >= b { a - b } else { b - a })
+            return "Binary file · ${sup.github.format_byte_size(b)} → ${sup.github.format_byte_size(a)} ($sign$change)"
+        }
+        return "Binary file · ${sup.github.format_byte_size(b)}"
+    }
+    if sizes.after is .Some(a) { return "Binary file · ${sup.github.format_byte_size(a)}" }
     "Binary file not shown"
 }
 
 priv fn DiffOut.file_body(mut r: DiffOut, f: sup.diff.DiffFile, threads: Vec<u64>, d: sup.model.PrDetail, collapsed: bool) needs { std.sys.Clock } {
     let note: str = ""
     if f.binary {
-        let what: str = binary_note(f)
+        let path: str = f.path().to_owned()
+        let what: str = binary_note(f, r.sizes.get(path) ?? sup.github.FileByteSizes {})
         note = "  $what"
     } else if f.hunks.is_empty() {
         note = "  No content changes"
@@ -401,7 +416,7 @@ priv fn DiffOut.thread(mut r: DiffOut, d: sup.model.PrDetail, t: u64, label: str
             body.put(" $when", muted)
         }
         let before: u64 = body.len()
-        rich_body(mut body, c.body, width - 4, r.th)
+        rich_body(mut body, mut r.pics, c.body, width - 4, r.th)
         if body.len() == before {
             body.line()
             body.put("(empty)", Style { fg: r.th.muted, attr: ITALIC })
@@ -459,8 +474,10 @@ priv fn DiffOut.file(mut r: DiffOut, f: sup.diff.DiffFile, d: sup.model.PrDetail
 }
 
 /// Lays the whole diff out into `p`; `thread_marks` gets where each thread starts.
-pub fn render_diff(mut p: Pane, mut thread_marks: Vec<u64>, files: Vec<sup.diff.DiffFile>, d: sup.model.PrDetail, width: u64, split: bool, wrap: bool, summary: bool, over: Vec<str>, flipped: Vec<bool>, th: Theme) needs { std.sys.Clock } {
-    let r = DiffOut { width, split, wrap, th }
+pub fn render_diff(mut p: Pane, mut thread_marks: Vec<u64>, mut pics: Images, sizes: Map<str, sup.github.FileByteSizes>, files: Vec<sup.diff.DiffFile>, d: sup.model.PrDetail, width: u64, split: bool, wrap: bool, summary: bool, over: Vec<str>, flipped: Vec<bool>, th: Theme) needs { std.sys.Clock } {
+    // The store rides along while thread bodies are laid out.
+    let r = DiffOut { width, split, wrap, th, pics: std.mem.replace(mut pics, Images {}) }
+    r.sizes = sizes.clone()
     if files.is_empty() {
         r.emit(Doc.of("No file changes.", fg(idx(241))))
     } else {
@@ -472,6 +489,7 @@ pub fn render_diff(mut p: Pane, mut thread_marks: Vec<u64>, files: Vec<sup.diff.
         }
     }
     p.doc = std.mem.replace(mut r.doc, Doc {})
+    pics = std.mem.replace(mut r.pics, Images {})
     p.marks = std.mem.replace(mut r.file_marks, [])
     thread_marks = std.mem.replace(mut r.thread_marks, [])
 }

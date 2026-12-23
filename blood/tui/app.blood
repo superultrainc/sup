@@ -69,6 +69,9 @@ pub struct App {
     pub restart: str = ""
     pub refetch: Vec<sup.model.PR> = []
     pub refetch_at: u64 = 0
+    /// Images in PR text, and the full-screen viewer over them.
+    pub pics: Images = Images {}
+    pub gallery: Gallery = Gallery {}
 }
 
 pub fn App.current_pr(app: App) -> Option<u64> {
@@ -114,9 +117,9 @@ pub fn App.sync_preview(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sy
     let w: u64 = if room > 40 { room } else { 40 }
     if !(app.preview.open && app.preview.pr.same(app.prs[i])) {
         app.preview = app.view_of(app.prs[i].clone())
-        app.preview.rebuild(w, app.th)
+        app.preview.rebuild(w, app.th, mut app.pics)
     } else if app.preview.width != w {
-        app.preview.rebuild(w, app.th)
+        app.preview.rebuild(w, app.th, mut app.pics)
     }
     app.preview.clamp_scroll(app.height)
 }
@@ -157,7 +160,7 @@ pub fn App.resize(mut app: App, w: u64, h: u64) needs { std.sys.Clock, std.sys.E
     app.width = w
     app.height = h
     if app.detail.open {
-        app.detail.rebuild(w, app.th)
+        app.detail.rebuild(w, app.th, mut app.pics)
         app.detail.sync(h, app.th)
     }
     app.sync_preview()
@@ -178,7 +181,7 @@ pub fn App.open_pending(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sy
     let stub: sup.model.PR = app.open_stub.clone()
     app.load_pr(stub)
     let v: DetailView = app.view_of(stub.clone())
-    v.rebuild(app.width, app.th)
+    v.rebuild(app.width, app.th, mut app.pics)
     app.detail = v
     let prs: Vec<sup.model.PR> = []
     prs.push(move stub)
@@ -192,7 +195,7 @@ pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock, std.sys.En
     app.load_pr(pr)
     let v: DetailView = app.view_of(move pr)
     v.tab = tab
-    v.rebuild(app.width, app.th)
+    v.rebuild(app.width, app.th, mut app.pics)
     v.sync(app.height, app.th)
     app.detail = v
 }
@@ -284,10 +287,12 @@ pub fn App.handle_key(mut app: App, k: Key) needs { sup.github.Http, std.sys.Clo
     } else if app.detail.open && k.name == "?" && !app.detail.search.typing {
         app.help = true
         app.help_scroll = 0
+    } else if app.gallery.open {
+        app.gallery_key(k)
     } else if app.picker.open {
         app.picker_key(k)
     } else if app.detail.open {
-        if !app.detail.handle_key(k, app.width, app.height, app.th) {
+        if !app.detail.handle_key(k, app.width, app.height, app.th, mut app.pics) {
             app.action_key(k)
         } else if !app.detail.open {
             app.status.clear()
@@ -440,7 +445,9 @@ pub fn App.merging_text(app: App) -> str {
 /// Draws the whole screen.
 pub fn App.view(app: App, mut c: Canvas) {
     c.clear()
-    if app.detail.open {
+    if app.gallery.open {
+        app.draw_gallery(mut c)
+    } else if app.detail.open {
         app.detail.draw(mut c, app.width, app.height, app.status, app.merging_text(), app.th)
     } else if app.preview_active() {
         let list_w: u64 = app.preview_list_width()

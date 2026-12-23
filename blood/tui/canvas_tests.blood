@@ -34,3 +34,16 @@ test "text from GitHub can't put control characters on the terminal" {
         i += 1
     }
 }
+
+test "image placeholders are one cell each, for every row and column diacritic" {
+    for i in 0u64..297 {
+        let s: str = ""
+        if std.text.Char.check(0x10_EEEE) is .Some(c) { s.push_char(c) }
+        if std.text.Char.check(DIACRITICS[i]) is .Some(c) {
+            s.push_char(c)
+            s.push_char(c)
+        }
+        assert std.text.next_grapheme(s, 0) == s.len()
+        assert width(s) == 1
+    }
+}

@@ -6,7 +6,7 @@
 Nothing here talks to the network. The log has one JSON object per request; the
 Authorization header is recorded only as whether it is the test token.
 """
-import argparse, base64, hashlib, io, json, os, re, sys, tarfile, time
+import argparse, base64, hashlib, io, json, os, re, struct, sys, tarfile, time, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,7 +20,31 @@ ap.add_argument("--port-file")
 ap.add_argument("--release", help="directory holding latest.json and assets")
 ap.add_argument("--device", default="authorized", help="device flow outcome")
 ap.add_argument("--expired", action="store_true", help="answer every graphql request with 401")
+ap.add_argument("--images", action="store_true", help="PR 1428 gets pictures and a binary file")
 args = ap.parse_args()
+
+
+def png(w, h):
+    raw = b"".join(b"\x00" + bytes(v for x in range(w) for v in (x % 256, y % 256, 160)) for y in range(h))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def gif():
+    """Two 2x2 frames, black then white, 100 ms each."""
+    def frame(c):
+        codes = [4, c, c, 4, c, c, 5]
+        bits = sum(code << (3 * i) for i, code in enumerate(codes))
+        data = bits.to_bytes(3, "little")
+        return b"\x21\xf9\x04\x00\x0a\x00\x00\x00" + b"\x2c" + struct.pack("<HHHHB", 0, 0, 2, 2, 0) + b"\x02" + bytes([len(data)]) + data + b"\x00"
+
+    return b"GIF89a" + struct.pack("<HHBBB", 2, 2, 0x80, 0, 0) + b"\x00\x00\x00\xff\xff\xff" + frame(0) + frame(1) + b"\x3b"
+
+
+ASSETS = {"shot": png(300, 120), "anim": gif(), "bad": b"not an image"}
 
 demo = json.load(open(os.path.join(ROOT, "blood/core/testdata/demo.json")))
 rows = [e["pr"] for e in demo["prs"]]
@@ -42,6 +66,16 @@ if args.hostile:
         key = (p["repository"]["owner"]["login"], p["repository"]["name"], p["number"])
         details[key], patches[key] = detail, patch
 
+if args.images:
+    for key in list(details):
+        if key[2] != 1428:
+            continue
+        base = "https://github.com/user-attachments/assets/"
+        d = dict(details[key])
+        d["body"] = "Shot:\n\n![shot](%sshot)\n\nBroken:\n\n![gone](%sgone)\n\n![anim](%sanim)\n\n![bad](%sbad)\n" % (base, base, base, base)
+        details[key] = d
+        patches[key] += "diff --git a/art/logo.bin b/art/logo.bin\nindex 1111111..2222222 100644\nBinary files a/art/logo.bin and b/art/logo.bin differ\n"
+
 by_key = {(p["repository"]["owner"]["login"], p["repository"]["name"], p["number"]): p for p in rows}
 ORG = "kestrel-labs"
 
@@ -51,6 +85,8 @@ def graphql(q):
         return {"data": {"ok": {"clientMutationId": None}}}
     if "viewer {" in q and "organizations" in q:
         return {"data": {"viewer": {"login": "mchen-dev", "organizations": {"nodes": [{"login": ORG}]}}}}
+    if "byteSize" in q:
+        return {"data": {"repository": {"b0": {"byteSize": 2048}, "h0": {"byteSize": 4096}}}}
     if "search(query:" in q:
         query = json.loads(re.search(r'search\(query: ("(?:\\.|[^"\\])*")', q).group(1))
         found = rows if query.startswith(("org:", "involves:")) else []
@@ -118,6 +154,11 @@ class H(BaseHTTPRequestHandler):
         if m and self.command == "GET":
             patch = patches.get((m.group(1), m.group(2), int(m.group(3))), "")
             return self.reply(200, patch.encode("utf-8", "surrogateescape"), "text/plain")
+        if path.startswith("/user-attachments/assets/"):
+            name = path.rsplit("/", 1)[1]
+            if name in ASSETS:
+                return self.reply(200, ASSETS[name], "application/octet-stream")
+            return self.reply(404, {"message": "Not Found"})
         if path == "/login/device/code":
             return self.reply(200, {"device_code": "dev123", "user_code": "WDJB-MJHT", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 1})
         if path == "/login/oauth/access_token":

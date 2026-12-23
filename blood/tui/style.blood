@@ -7,6 +7,8 @@ pub const ITALIC: u32 = 4
 pub const UNDERLINE: u32 = 8
 pub const STRIKE: u32 = 16
 pub const REVERSE: u32 = 32
+/// The foreground is data (a kitty image id), so it is never rounded to the palette.
+pub const EXACT: u32 = 64
 
 /// 0 is no color; a palette index or 24-bit RGB carries its kind in the top byte.
 pub const NONE: u32 = 0
@@ -149,7 +151,8 @@ pub fn push_sgr(mut out: std.bytes.Bytes, st: Style, profile: Profile) {
         if st.attr & REVERSE != 0 { push_param(mut out, 7) }
         if st.attr & STRIKE != 0 { push_param(mut out, 9) }
     }
-    push_color(mut out, st.fg, false, profile)
+    let exact: bool = st.attr & EXACT != 0
+    push_color(mut out, st.fg, false, if exact { .TrueColor } else { profile })
     push_color(mut out, st.bg, true, profile)
     out.push_byte('m')
 }

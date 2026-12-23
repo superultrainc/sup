@@ -37,6 +37,8 @@ SCENARIOS = {
                  ("shtab", "\x1b[Z"), ("shtab2", "\x1b[Z"), ("right", "\x1b[C"), ("left", "\x1b[D\x1b[D"), ("esc", ESC), ("pal2", "\x0b"), ("q2", "feedback"), ("reopen", ENTER), ("send", "\x13")],
     "update": [("pal", "\x0b"), ("q", "updates"), ("open", ENTER), ("install", ENTER), ("pal2", "\x0b"), ("q2", "updates"), ("open2", ENTER), ("skip", "s"),
                ("pal3", "\x0b"), ("q3", "star super"), ("star", ENTER), ("pal4", "\x0b"), ("q4", "starred"), ("star2", ENTER)],
+    "gallery": [("open", ENTER), ("g", "i"), ("next", "l"), ("next2", "l"), ("prev", "h"), ("o", "o"), ("esc", ESC), ("g2", "i"), ("q", "q"),
+                ("files", "2"), ("end", "G"), ("up", "\x15"), ("back", ESC), ("down", "j"), ("open2", ENTER), ("g3", "i"), ("next3", "j"), ("close", "i"), ("end2", "G")],
     "workflows": [("open", "/#1403"), ("sel", ENTER), ("pr", ENTER), ("pal", "\x0b"), ("q", "workflows"), ("confirm", ENTER), ("y", "y"), ("copy", "\x0b"), ("back", ESC), ("back2", ESC)],
 }
 
@@ -137,6 +139,10 @@ class Screen:
             wide = unicodedata.east_asian_width(cl[0]) in "WF" or "\ufe0f" in cl or 0x1F1E6 <= o <= 0x1F1FF
             cw = 2 if wide else 1
             if unicodedata.category(cl[0]) in ("Mn", "Me", "Cf"):
+                # A read can split a kitty placeholder from its row and column marks.
+                x = self.x if self.wrap else self.x - 1
+                if x >= 0 and self.g[self.y][x][0].startswith("\U0010eeee"):
+                    self.g[self.y][x] = (self.g[self.y][x][0] + cl, self.g[self.y][x][1])
                 continue
             if self.wrap or self.x + cw > self.w:
                 self.x, self.wrap = 0, False

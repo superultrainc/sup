@@ -1,0 +1,188 @@
+/// The full-screen viewer that steps through a PR's images.
+namespace sup.tui
+
+pub struct Gallery {
+    pub open: bool = false
+    pub refs: Vec<sup.images.ImageRef> = []
+    pub idx: u64 = 0
+    /// The current image, laid out for the screen.
+    pub doc: Doc = Doc {}
+}
+
+pub fn App.open_gallery(mut app: App) {
+    if !app.detail.open || !app.detail.has_detail { return }
+    let refs: Vec<sup.images.ImageRef> = pr_images(app.detail.detail)
+    if refs.is_empty() {
+        app.status = "No images in this PR"
+        return
+    }
+    app.gallery = Gallery { open: true, refs: move refs }
+}
+
+pub fn App.gallery_key(mut app: App, k: Key) needs { std.sys.Process } {
+    let n: u64 = app.gallery.refs.len()
+    let name: view str = k.name
+    if name == "esc" || name == "q" || name == "i" {
+        app.gallery = Gallery {}
+    } else if name == "right" || name == "l" || name == "j" || name == "n" || name == " " || name == "down" {
+        app.gallery.idx = (app.gallery.idx + 1) % n
+    } else if name == "left" || name == "h" || name == "k" || name == "p" || name == "up" {
+        app.gallery.idx = (app.gallery.idx + n - 1) % n
+    } else if name == "o" {
+        let url: str = app.pics.source_url(app.gallery.refs[app.gallery.idx].url)
+        app.status = open_url(url)
+    }
+}
+
+/// Asks for the current and next image at natural size, and draws the current one as large
+/// as fits, or the inline copy until the full one has loaded. Run after every event, so its
+/// data goes out with the next frame.
+pub fn App.layout_gallery(mut app: App) {
+    if !app.gallery.open { return }
+    if !app.detail.open {
+        app.gallery = Gallery {}
+        return
+    }
+    let n: u64 = app.gallery.refs.len()
+    let at: u64 = app.gallery.idx
+    app.pics.queue_full(app.gallery.refs[at].url)
+    app.pics.queue_full(app.gallery.refs[(at + 1) % n].url)
+    let url: str = app.gallery.refs[at].url.clone()
+    let full: str = "$FULL_PREFIX$url"
+    let ready: bool = if app.pics.status(full) is .Some(s) { s == IMAGE_READY } else { false }
+    let r = sup.images.ImageRef { url: if ready { full } else { url }, alt: app.gallery.refs[at].alt.clone() }
+    let doc = Doc {}
+    let w: u64 = if app.width > 2 { app.width - 2 } else { 0 }
+    let h: u64 = if app.height > 4 { app.height - 4 } else { 0 }
+    image_lines(mut doc, mut app.pics, r, w, h, app.th)
+    app.gallery.doc = move doc
+}
+
+pub fn App.draw_gallery(app: App, mut c: Canvas) {
+    if app.height < 5 { return }
+    let w: u64 = app.width
+    let muted: Style = fg(app.th.muted)
+    let url: str = app.gallery.refs[app.gallery.idx].url.clone()
+    let label: str = if app.gallery.refs[app.gallery.idx].alt.is_empty() { image_label(url) } else { app.gallery.refs[app.gallery.idx].alt.clone() }
+    let loading: bool = if app.pics.status("$FULL_PREFIX$url") is .Some(s) { s == IMAGE_LOADING } else { false }
+    let at: u64 = app.gallery.idx + 1
+    let total: u64 = app.gallery.refs.len()
+    let x: u64 = c.put(1, 0, w, "Image $at of $total", bold(app.th.text))
+    x = c.put(x, 0, w, " · ", muted)
+    let room: u64 = if w > 40 { w - 30 } else { 10 }
+    x = c.put(x, 0, w, ellipsis(label, room), Style {})
+    if loading { let _ = c.put(x, 0, w, " · loading full size…", muted) }
+
+    let lines: u64 = app.gallery.doc.len()
+    let image_w: u64 = 0
+    for i in 0..lines {
+        let lw: u64 = app.gallery.doc.width_at(i)
+        if lw > image_w { image_w = lw }
+    }
+    let left: u64 = if w > image_w { (w - image_w) / 2 } else { 0 }
+    let body: u64 = app.height - 3
+    let top: u64 = 2 + (if body > lines { (body - lines) / 2 } else { 0 })
+    for i in 0..lines {
+        if top + i >= app.height - 1 { break }
+        app.gallery.doc.draw(i, mut c, left, top + i, w)
+    }
+    let help: str = if app.status.is_empty() { " ←/→ previous / next · o open in browser · esc back" } else { " ${app.status}" }
+    let _ = c.put(0, app.height - 1, w, clip(help, if w > 21 { w - 1 } else { 20 }), fg(idx(241)))
+}
+
+/// What has to follow an event before the next frame: image loads for views that changed,
+/// binary file sizes, layout after an image arrived, and the gallery.
+pub fn App.settle(mut app: App) needs { std.sys.Clock } {
+    app.pics.graphics.tick += 1
+    app.queue_views()
+    app.ask_sizes()
+    if app.pics.changed {
+        app.pics.changed = false
+        app.relayout()
+    }
+    app.layout_gallery()
+}
+
+priv fn App.queue_views(mut app: App) {
+    if app.detail.open && app.detail.queue && app.detail.has_detail {
+        app.detail.queue = false
+        app.free_images()
+        app.pics.queue(app.detail.detail, app.detail.retry)
+        app.detail.retry = false
+    }
+    if app.preview.open && app.preview.queue && app.preview.has_detail {
+        app.preview.queue = false
+        app.free_images()
+        app.pics.queue(app.preview.detail, app.preview.retry)
+        app.preview.retry = false
+    }
+}
+
+priv fn App.free_images(mut app: App) {
+    if !app.pics.over_budget() { return }
+    let shown: Vec<str> = []
+    if app.detail.open { for r in pr_images(app.detail.detail) { shown.push(r.url.clone()) } }
+    if app.preview.open { for r in pr_images(app.preview.detail) { shown.push(r.url.clone()) } }
+    app.pics.free(shown)
+}
+
+/// Lays the open views out again in place.
+priv fn App.relayout(mut app: App) needs { std.sys.Clock } {
+    if app.detail.open {
+        for i in 0u64..4 { app.detail.panes[i].dirty = true }
+        app.detail.ensure(app.th, mut app.pics)
+        app.detail.clamp_scroll(app.height)
+        app.detail.sync(app.height, app.th)
+    }
+    if app.preview.open {
+        for i in 0u64..4 { app.preview.panes[i].dirty = true }
+        app.preview.ensure(app.th, mut app.pics)
+        app.preview.clamp_scroll(app.height)
+    }
+}
+
+/// Asks for the sizes of the open PR's binary files, once per head commit.
+priv fn App.ask_sizes(mut app: App) needs { std.sys.Clock } {
+    if !app.detail.open || !app.detail.diffed || !app.detail.has_detail { return }
+    let .Some(i) = app.entry_index(app.detail.pr.key()) else { return }
+    let head: str = app.entries[i].meta.head.clone()
+    let asked: str = if head.is_empty() { "-" } else { head.clone() }
+    if app.entries[i].sizes_for == asked { return }
+    if app.live.on && head.is_empty() { return }
+    let files: Vec<sup.github.BinaryFile> = []
+    for f in app.detail.diff {
+        if !f.binary { continue }
+        files.push(sup.github.BinaryFile { key_path: f.path().to_owned(), old_path: f.old_path.clone(), new_path: f.new_path.clone(), status: f.status.clone() })
+    }
+    if files.is_empty() { return }
+    app.entries[i].sizes_for = asked
+    if !app.live.on {
+        app.sizes_arrived(app.detail.pr.key(), demo_sizes(files))
+        return
+    }
+    app.send(Job.Sizes { pr: app.detail.pr.clone(), base: app.detail.detail.base_ref_name.clone(), head, files: move files })
+}
+
+/// The demo's made-up sizes.
+priv fn demo_sizes(files: Vec<sup.github.BinaryFile>) -> Map<str, sup.github.FileByteSizes> {
+    let out: Map<str, sup.github.FileByteSizes> = Map.new()
+    for f in files {
+        let after: u64 = 1000 * f.key_path.len()
+        let sizes = sup.github.FileByteSizes {
+            before: if f.status == "added" { .None } else { .Some(after / 2) },
+            after: if f.status == "deleted" { .None } else { .Some(after) },
+        }
+        let _ = out.insert(f.key_path.clone(), sizes)
+    }
+    out
+}
+
+pub fn App.sizes_arrived(mut app: App, key: str, move sizes: Map<str, sup.github.FileByteSizes>) needs { std.sys.Clock } {
+    let .Some(i) = app.entry_index(key) else { return }
+    app.entries[i].sizes = move sizes
+    if app.detail.open && app.detail.pr.key() == key {
+        app.detail.sizes = app.entries[i].sizes.clone()
+        app.detail.panes[TAB_FILES].dirty = true
+        app.detail.ensure(app.th, mut app.pics)
+    }
+}

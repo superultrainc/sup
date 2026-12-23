@@ -1,128 +1,242 @@
-/// Images in PR text, drawn as half blocks: two stacked pixels per cell.
+/// Images in PR text: a store of decoded pictures, loaded by the workers, drawn as half blocks
+/// (two stacked pixels per cell) or kitty graphics.
 namespace sup.tui
 
 const MAX_IMAGE_ROWS: u64 = 40
 const MAX_SIDE: u64 = 1600
 /// CSS pixels; GitHub's comment column shrinks wider images to this.
 const BODY_WIDTH: u64 = 840
+const MAX_GIF_FRAMES: u64 = 300
+/// Faster frames are dropped to keep the payload small.
+const MIN_GIF_FRAME_MS: u64 = 100
+/// Decoded bytes per GIF; longer GIFs drop frames evenly.
+const GIF_MEMORY: u64 = 24 * 1024 * 1024
+/// Pixels decoded per GIF; a tiny file can claim far more.
+const MAX_GIF_PIXELS: u64 = 1 << 30
+/// Decoded images kept for PRs that aren't on screen.
+const IMAGE_MEMORY: u64 = 256 * 1024 * 1024
+/// Store key prefix for an image at natural size, for the gallery.
+pub const FULL_PREFIX: str = "full\n"
 
-/// RGBA pixels, shrunk to what is worth keeping.
-struct Picture {
+pub const IMAGE_LOADING: u64 = 0
+pub const IMAGE_FAILED: u64 = 1
+pub const IMAGE_READY: u64 = 2
+
+/// The changed region of a later GIF frame, as a base64 PNG.
+pub struct GifPart {
+    pub png: str = ""
+    pub x: u64 = 0
+    pub y: u64 = 0
+    pub delay: u64 = 0
+}
+
+/// RGBA pixels shrunk to what is worth keeping, with what the terminal is sent.
+pub struct Picture {
     pub w: u64 = 0
     pub h: u64 = 0
     pub pixels: Vec<u8> = []
+    /// Base64 PNG, kitty only.
+    pub png: str = ""
+    /// Width GitHub draws it at, in CSS pixels.
+    pub css_w: u64 = 0
+    /// Animated GIF frames after the first, kitty only.
+    pub frames: Vec<GifPart> = []
+    pub delay: u64 = 0
 }
 
-pub struct ImageRef {
-    pub start: u64 = 0
-    pub end: u64 = 0
+pub struct Stored {
+    pub key: str = ""
+    /// What to download; may be signed.
+    pub source: str = ""
+    pub state: u64 = 0
+    pub picture: Picture = Picture {}
+}
+
+/// What a worker needs to load one image.
+pub struct ImageLoad {
+    pub store_key: str = ""
+    /// The Markdown URL, which is stable and names the disk cache entry.
+    pub key: str = ""
     pub url: str = ""
-    pub alt: str = ""
-    /// The `width` attribute in CSS pixels, or 0.
+    /// The img tag's width in CSS pixels, 0 if unset.
     pub width: u64 = 0
+    /// Natural size for the gallery, not GitHub's.
+    pub full: bool = false
+    pub kitty: bool = false
 }
 
-priv fn find_byte(b: [u8], from: u64, c: u8) -> u64 {
-    let i: u64 = from
-    while i < b.len && b[i] != c { i += 1 }
-    i
+pub struct Images {
+    pub profile: Profile = .TrueColor
+    pub cell_w: u64 = 10
+    pub cell_h: u64 = 20
+    pub graphics: Kitty = Kitty {}
+    pub items: Vec<Stored> = []
+    at: Map<str, u64> = Map.new()
+    /// Loads for the loop to hand to the image workers.
+    pub jobs: Vec<ImageLoad> = []
+    /// An image arrived or was freed: open views lay out again.
+    pub changed: bool = false
 }
 
-priv fn is_space_byte(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
-
-/// `![alt](url "title")` starting at `at`.
-priv fn md_image(body: str, at: u64) -> Option<ImageRef> {
-    let b: [u8] = body
-    let close: u64 = find_byte(b, at + 2, ']')
-    if close + 1 >= b.len || b[close + 1] != '(' { return .None }
-    let i: u64 = close + 2
-    while i < b.len && is_space_byte(b[i]) { i += 1 }
-    if i < b.len && b[i] == '<' { i += 1 }
-    let from: u64 = i
-    while i < b.len && !is_space_byte(b[i]) && b[i] != ')' && b[i] != '>' { i += 1 }
-    if i == from { return .None }
-    let to: u64 = i
-    if i < b.len && b[i] == '>' { i += 1 }
-    while i < b.len && is_space_byte(b[i]) { i += 1 }
-    if i < b.len && b[i] == '"' {
-        i = find_byte(b, i + 1, '"') + 1
-        while i < b.len && is_space_byte(b[i]) { i += 1 }
-    }
-    if i >= b.len || b[i] != ')' { return .None }
-    .Some(ImageRef { start: at, end: i + 1, url: body[from..to].clone(), alt: body[at + 2..close].clone() })
+pub fn Images.find(s: Images, key: str) -> Option<u64> {
+    let i: u64 = s.at.get(key) ?? s.items.len()
+    if i < s.items.len() { .Some(i) } else { .None }
 }
 
-/// The quoted value of attribute `name` in an HTML tag.
-priv fn attribute(tag: str, name: str) -> Option<str> {
-    let low: str = tag.lower()
-    let from: u64 = 0
-    let n: u64 = name.len()
-    let t: [u8] = low
-    while from + n < t.len {
-        if t[from..from + n].eq(name) && from > 0 && is_space_byte(t[from - 1]) {
-            let i: u64 = from + n
-            while i < t.len && is_space_byte(t[i]) { i += 1 }
-            if i < t.len && t[i] == '=' {
-                i += 1
-                while i < t.len && is_space_byte(t[i]) { i += 1 }
-                if i < t.len && (t[i] == '"' || t[i] == '\'') {
-                    let end: u64 = find_byte(t, i + 1, t[i])
-                    if end < t.len { return .Some(tag[i + 1..end].clone()) }
-                } else {
-                    let end: u64 = i
-                    while end < t.len && !is_space_byte(t[end]) && t[end] != '>' && t[end] != '/' { end += 1 }
-                    return .Some(tag[i..end].clone())
-                }
-            }
-        }
-        from += 1
-    }
+pub fn Images.status(s: Images, key: str) -> Option<u64> {
+    if s.find(key) is .Some(i) { return .Some(s.items[i].state) }
     .None
 }
 
-/// Markdown and HTML images, in order.
-pub fn find_images(body: str) -> Vec<ImageRef> {
-    let out: Vec<ImageRef> = []
-    let b: [u8] = body
-    let i: u64 = 0
-    while i + 3 < b.len {
-        if b[i] == '!' && b[i + 1] == '[' {
-            if md_image(body, i) is .Some(r) {
-                i = r.end
-                out.push(r)
-                continue
-            }
-        } else if b[i] == '<' && (b[i + 1] == 'i' || b[i + 1] == 'I') && (b[i + 2] == 'm' || b[i + 2] == 'M') && (b[i + 3] == 'g' || b[i + 3] == 'G') {
-            let end: u64 = find_byte(b, i, '>')
-            if end < b.len {
-                let tag: str = body[i..end + 1].clone()
-                let src: str = attribute(tag, "src") ?? ""
-                if !src.is_empty() {
-                    let alt: str = attribute(tag, "alt") ?? ""
-                    let w: str = attribute(tag, "width") ?? ""
-                    let width_: u64 = std.num.parse_u64(w) ?? 0
-                    out.push(ImageRef { start: i, end: end + 1, url: src, alt, width: width_ })
-                }
-                i = end + 1
-                continue
+priv fn Images.slot(mut s: Images, key: str, source: str) -> u64 {
+    let i: u64 = s.find(key) ?? s.items.len()
+    if i == s.items.len() {
+        s.items.push(Stored { key: key.clone() })
+        let _ = s.at.insert(key.clone(), i)
+    }
+    s.items[i].state = IMAGE_LOADING
+    s.items[i].source = source.clone()
+    i
+}
+
+/// The URL to open or download for the image shown as `key`.
+pub fn Images.source_url(s: Images, key: str) -> str {
+    let plain: str = if key.starts_with(FULL_PREFIX) { key[FULL_PREFIX.len()..key.len()].clone() } else { key.clone() }
+    if s.find(plain) is .Some(i) { return s.items[i].source.clone() }
+    plain
+}
+
+pub fn Images.loaded(mut s: Images, key: str, ok: bool, move picture: Picture) {
+    let .Some(i) = s.find(key) else { return }
+    s.items[i].state = if ok { IMAGE_READY } else { IMAGE_FAILED }
+    s.items[i].picture = move picture
+    s.changed = true
+}
+
+/// A `width="50%"` attribute is not a width in CSS pixels, though its digits parse as one.
+priv fn percent_width(tag: str) -> bool {
+    let low: str = tag.lower()
+    let b: [u8] = low
+    let i: u64 = 1
+    while i + 5 < b.len {
+        if b[i..i + 5].eq("width") && !is_word(b[i - 1]) {
+            let j: u64 = i + 5
+            while j < b.len && is_space_byte(b[j]) { j += 1 }
+            if j < b.len && b[j] == '=' {
+                j += 1
+                while j < b.len && is_space_byte(b[j]) { j += 1 }
+                if j < b.len && (b[j] == '"' || b[j] == '\'') { j += 1 }
+                let digits: u64 = j
+                while j < b.len && b[j] >= '0' && b[j] <= '9' { j += 1 }
+                if j > digits && j < b.len && b[j] == '%' { return true }
             }
         }
         i += 1
     }
+    false
+}
+
+priv fn is_word(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' }
+
+priv fn is_space_byte(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
+
+priv fn Images.queue_body(mut s: Images, body: str, html: str, retry: bool) {
+    let text: str = sup.images.clean_body(body)
+    let refs: Vec<sup.images.ImageRef> = sup.images.find_images(text)
+    if refs.is_empty() { return }
+    let srcs: Vec<str> = sup.images.html_image_srcs(html)
+    for i in 0..refs.len() {
+        match s.status(refs[i].url) {
+            .Some(state) => { if !(state == IMAGE_FAILED && retry) { continue } }
+            .None => {}
+        }
+        // Signed copies from GitHub's HTML stand in for private images.
+        let url: str = if srcs.len() == refs.len() { srcs[i].clone() } else { refs[i].url.clone() }
+        let at: u64 = s.slot(refs[i].url, url)
+        let width_: u64 = 0
+        if refs[i].width is .Some(w) {
+            if !percent_width(text[refs[i].start..refs[i].end].clone()) { width_ = w.to_u64() }
+        }
+        s.jobs.push(ImageLoad { store_key: s.items[at].key.clone(), key: refs[i].url.clone(), url, width: width_, kitty: s.graphics.on })
+    }
+}
+
+/// Jobs for every image in the PR not yet loaded; `retry` is for fresh data, whose signed
+/// URLs are new.
+pub fn Images.queue(mut s: Images, d: sup.model.PrDetail, retry: bool) {
+    s.queue_body(d.body, d.body_html, retry)
+    for c in d.comments.nodes { s.queue_body(c.body, c.body_html, retry) }
+    for r in d.reviews.nodes { s.queue_body(r.body, r.body_html, retry) }
+    for t in d.review_threads.nodes {
+        for c in t.comments.nodes { s.queue_body(c.body, c.body_html, retry) }
+    }
+}
+
+priv fn add_refs(mut out: Vec<sup.images.ImageRef>, mut seen: Vec<str>, body: str) {
+    for r in sup.images.find_images(sup.images.clean_body(body)) {
+        let had: bool = false
+        for u in seen { if u == r.url { had = true } }
+        if had { continue }
+        seen.push(r.url.clone())
+        out.push(sup.images.ImageRef { url: r.url.clone(), alt: r.alt.clone(), width: r.width })
+    }
+}
+
+/// Every image in the PR once, in the order the conversation loads them.
+pub fn pr_images(d: sup.model.PrDetail) -> Vec<sup.images.ImageRef> {
+    let out: Vec<sup.images.ImageRef> = []
+    let seen: Vec<str> = []
+    add_refs(mut out, mut seen, d.body)
+    for c in d.comments.nodes { add_refs(mut out, mut seen, c.body) }
+    for r in d.reviews.nodes { add_refs(mut out, mut seen, r.body) }
+    for t in d.review_threads.nodes {
+        for c in t.comments.nodes { add_refs(mut out, mut seen, c.body) }
+    }
     out
 }
 
-/// Pixels for `url`: the demo set only until downloads land.
-priv fn load(url: str) -> Option<image.Image> {
-    if !url.starts_with("demo:") { return .None }
-    let name: str = url[5..url.len()].clone()
-    let bytes: Vec<u8> = sup.demo.demo_image_bytes(name) ?? []
-    if bytes.is_empty() { return .None }
-    try {
-        .Some(image.decode(bytes, image.Caps.default())?)
-    } catch {
-        _ => .None
+/// Queues the gallery's natural-size copy, unless it's loaded or on its way.
+pub fn Images.queue_full(mut s: Images, url: str) {
+    let key: str = "$FULL_PREFIX$url"
+    if s.status(key) is .Some(state) {
+        if state != IMAGE_FAILED { return }
     }
+    let source: str = s.source_url(url)
+    let _ = s.slot(key, source)
+    s.jobs.push(ImageLoad { store_key: key, key: url.clone(), url: source, full: true, kitty: s.graphics.on })
+}
+
+pub fn Images.over_budget(s: Images) -> bool {
+    let total: u64 = 0
+    for it in s.items {
+        total += it.picture.pixels.len() + it.picture.png.len()
+        for f in it.picture.frames { total += f.png.len() }
+    }
+    total > IMAGE_MEMORY
+}
+
+/// Forgets decoded images once they pass the budget, except those of the PRs on screen. They
+/// reload from disk when next shown.
+pub fn Images.free(mut s: Images, shown: Vec<str>) {
+    let items: Vec<Stored> = std.mem.replace(mut s.items, [])
+    s.at = Map.new()
+    for it in items {
+        let plain: str = if it.key.starts_with(FULL_PREFIX) { it.key[FULL_PREFIX.len()..it.key.len()].clone() } else { it.key.clone() }
+        let keep: bool = it.state != IMAGE_READY
+        for u in shown { if u == plain { keep = true } }
+        if keep {
+            let _ = s.at.insert(it.key.clone(), s.items.len())
+            s.items.push(it.clone())
+        }
+    }
+}
+
+// --- loading, on a worker ---
+
+/// How wide GitHub draws an image: its width attribute, else its own, never wider than the column.
+priv fn css_width(attr: u64, natural: u64) -> u64 {
+    let w: u64 = if attr > 0 { attr } else { natural }
+    if w > BODY_WIDTH { BODY_WIDTH } else { w }
 }
 
 priv fn span(i: u64, len: u64, n: u64) -> (u64, u64) {
@@ -131,10 +245,8 @@ priv fn span(i: u64, len: u64, n: u64) -> (u64, u64) {
     (from, if to > from + 1 { to } else { from + 1 })
 }
 
-/// Box-filters `img` down to `w` x `h` (never up).
-priv fn resample(img: image.Image, w: u64, h: u64) -> Picture {
-    let sw: u64 = img.w.to_u64()
-    let sh: u64 = img.h.to_u64()
+/// Box-filters RGBA `src` down to `w` x `h` (never up).
+priv fn resample(src: [u8], sw: u64, sh: u64, w: u64, h: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(w * h * 4)
     for i in 0..w * h {
         let (x0, x1) = span(i % w, sw, w)
@@ -150,8 +262,8 @@ priv fn resample(img: image.Image, w: u64, h: u64) -> Picture {
             let x: u64 = x0
             while x < x1 {
                 let at: u64 = (y * sw + x) * 4
-                let a: u64 = img.pixels[at + 3].to_u64()
-                for c in 0u64..3 { sum[c] += img.pixels[at + c].to_u64() * a }
+                let a: u64 = src[at + 3].to_u64()
+                for c in 0u64..3 { sum[c] += src[at + c].to_u64() * a }
                 alpha += a
                 n += 1
                 x += sx
@@ -166,16 +278,13 @@ priv fn resample(img: image.Image, w: u64, h: u64) -> Picture {
             for _ in 0u64..4 { out.push(0) }
         }
     }
-    Picture { w, h, pixels: out }
+    out
 }
 
-/// Pixels worth keeping: twice the CSS width, never upscaled, at most 1600 a side.
-priv fn shrink_picture(img: image.Image, css_w: u64) -> Picture {
-    let w: u64 = img.w.to_u64()
-    let h: u64 = img.h.to_u64()
-    if w == 0 || h == 0 { return Picture {} }
-    let tw: u64 = if w < 2 * css_w { w } else { 2 * css_w }
-    let th: u64 = h * tw / w
+/// Pixels worth keeping: `scale` times the CSS width, never upscaled, at most 1600 a side.
+priv fn payload_size(w: u64, h: u64, css_w: u64, scale: u64) -> (u64, u64) {
+    let tw: u64 = if w < scale * css_w { w } else { scale * css_w }
+    let th: u64 = if w > 0 { h * tw / w } else { h }
     if th < 1 { th = 1 }
     let side: u64 = if tw > th { tw } else { th }
     if side > MAX_SIDE {
@@ -184,24 +293,243 @@ priv fn shrink_picture(img: image.Image, css_w: u64) -> Picture {
         if tw < 1 { tw = 1 }
         if th < 1 { th = 1 }
     }
-    if tw >= w && th >= h {
-        let pixels: Vec<u8> = img.pixels.clone()
-        Picture { w, h, pixels }
-    } else {
-        resample(img, tw, th)
+    (tw, th)
+}
+
+priv fn png_base64(w: u64, h: u64, pixels: Vec<u8>) -> str {
+    let copy: Vec<u8> = pixels.clone()
+    try {
+        let png: Vec<u8> = image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: copy })?
+        std.enc.base64_str(png, .Standard)
+    } catch {
+        _ => ""
     }
 }
 
-/// Area-averages `img` into rows of ▀ cells; cells are twice as tall as wide, so this keeps
-/// the aspect. Transparent pixels blend onto `page`.
-priv fn half_blocks(mut out: Doc, img: Picture, max_cols: u64, page: u32) {
+priv fn color_table(flags: u8) -> u64 {
+    if flags & 0x80 != 0 { 3u64 << ((flags & 7) + 1).to_u64() } else { 0 }
+}
+
+/// Past the sub-blocks starting at `at`, or `data.len()` if they are cut short.
+priv fn skip_subblocks(data: [u8], from: u64) -> u64 {
+    let at: u64 = from
+    while at < data.len {
+        let n: u64 = data[at].to_u64()
+        at += n + 1
+        if n == 0 { return at }
+    }
+    data.len
+}
+
+/// Each frame's delay in centiseconds, read from the block structure without decoding pixels.
+priv fn gif_delays(data: [u8]) -> Vec<u64> {
+    let delays: Vec<u64> = []
+    let none: Vec<u64> = []
+    if data.len < 13 || !data[0..4].eq("GIF8") { return none }
+    let at: u64 = 13 + color_table(data[10])
+    let next: u64 = 0
+    while at < data.len {
+        let b: u8 = data[at]
+        if b == 0x21 {
+            if at + 5 < data.len && data[at + 1] == 0xf9 {
+                next = data[at + 4].to_u64() + data[at + 5].to_u64() * 256
+            }
+            at = skip_subblocks(data, at + 2)
+        } else if b == 0x2c {
+            if at + 9 >= data.len { return none }
+            // Descriptor, optional color table, then the LZW code size byte.
+            at = skip_subblocks(data, at + 11 + color_table(data[at + 9]))
+            delays.push(std.mem.replace(mut next, 0))
+        } else if b == 0x3b {
+            return delays
+        } else {
+            return none
+        }
+    }
+    none
+}
+
+/// The smallest `(x, y, w, h)` holding every pixel that differs between two same-size images.
+priv fn changed_rect(a: [u8], b: [u8], w: u64, h: u64) -> Option<(u64, u64, u64, u64)> {
+    let x0: u64 = w
+    let x1: u64 = 0
+    let y0: u64 = h
+    let y1: u64 = 0
+    let stride: u64 = w * 4
+    for y in 0..h {
+        let row: u64 = y * stride
+        if a[row..row + stride].eq(b[row..row + stride]) { continue }
+        for x in 0..w {
+            let at: u64 = row + x * 4
+            if !a[at..at + 4].eq(b[at..at + 4]) {
+                if x < x0 { x0 = x }
+                if x + 1 > x1 { x1 = x + 1 }
+            }
+        }
+        if y < y0 { y0 = y }
+        y1 = y + 1
+    }
+    if y1 == 0 { return .None }
+    .Some((x0, y0, x1 - x0, y1 - y0))
+}
+
+/// The frames after the first as changed regions at the picture's size, and the first delay.
+priv fn gif_frames(data: [u8], delays: Vec<u64>, mut pic: Picture) {
+    let count: u64 = if delays.len() > MAX_GIF_FRAMES { MAX_GIF_FRAMES } else { delays.len() }
+    let w: u64 = pic.w
+    let h: u64 = pic.h
+    try {
+        let reader = image.gif_open(data, image.Caps.default())?
+        let total: u64 = 0
+        for i in 0..count {
+            let ms: u64 = delays[i] * 10
+            total += if ms > 20 { ms } else { 20 }
+        }
+        let fit: u64 = GIF_MEMORY / (w * h * 4)
+        if fit < 2 { fit = 2 }
+        let gap: u64 = if total / fit > MIN_GIF_FRAME_MS { total / fit } else { MIN_GIF_FRAME_MS }
+        let shown: Vec<u8> = []
+        let first: u64 = if delays[0] * 10 > 20 { delays[0] * 10 } else { 20 }
+        let out: Vec<GifPart> = []
+        let decoded: u64 = 0
+        for i in 0..count {
+            if image.gif_next(data, mut reader)? is .None { break }
+            let fw: u64 = reader.frame.w.to_u64()
+            let fh: u64 = reader.frame.h.to_u64()
+            decoded += fw * fh
+            if decoded > MAX_GIF_PIXELS { return }
+            let ms: u64 = if delays[i] * 10 > 20 { delays[i] * 10 } else { 20 }
+            if i == 0 {
+                shown = if fw == w && fh == h { reader.frame.pixels.clone() } else { resample(reader.frame.pixels, fw, fh, w, h) }
+                continue
+            }
+            let n: u64 = out.len()
+            let last: u64 = if n == 0 { first } else { out[n - 1].delay }
+            if last < gap {
+                if n == 0 { first += ms } else { out[n - 1].delay += ms }
+                continue
+            }
+            let cur: Vec<u8> = if fw == w && fh == h { reader.frame.pixels.clone() } else { resample(reader.frame.pixels, fw, fh, w, h) }
+            // Frames that change nothing extend the previous one.
+            let .Some((x, y, rw, rh)) = changed_rect(shown, cur, w, h) else {
+                if n == 0 { first += ms } else { out[n - 1].delay += ms }
+                continue
+            }
+            let part: Vec<u8> = Vec.with_capacity(rw * rh * 4)
+            for row in y..y + rh {
+                let from: u64 = (row * w + x) * 4
+                part.push_bytes(cur[from..from + rw * 4])
+            }
+            out.push(GifPart { png: png_base64(rw, rh, part), x, y, delay: ms })
+            shown = move cur
+        }
+        pic.frames = move out
+        pic.delay = first
+    } catch {
+        _ => {}
+    }
+}
+
+/// Decodes and scales an image; decompression bombs fail instead of taking the memory.
+priv fn decode_picture(data: [u8], job: ImageLoad) -> Option<Picture> {
+    let caps = image.Caps { max_pixels: 64_000_000 }
+    if image.probe(data, caps) is .Some(head) {
+        if head.w > 8000 || head.h > 8000 { return .None }
+    }
+    try {
+        let img: image.Image = image.decode(data, caps)?
+        let w: u64 = img.w.to_u64()
+        let h: u64 = img.h.to_u64()
+        if w == 0 || h == 0 { return .None }
+        let delays: Vec<u64> = if job.kitty { gif_delays(data) } else { [] }
+        let css_w: u64 = css_width(job.width, w)
+        // The terminal keeps every GIF frame decoded, so no Retina scale for those.
+        let scale: u64 = if delays.len() > 1 { 1 } else { 2 }
+        if job.full {
+            css_w = w
+            scale = 1
+        }
+        let (tw, th) = payload_size(w, h, css_w, scale)
+        let pixels: Vec<u8> = if tw >= w && th >= h { img.pixels.clone() } else { resample(img.pixels, w, h, tw, th) }
+        let pw: u64 = if tw >= w && th >= h { w } else { tw }
+        let ph: u64 = if tw >= w && th >= h { h } else { th }
+        let pic = Picture { w: pw, h: ph, pixels: move pixels, css_w }
+        if job.kitty { pic.png = png_base64(pic.w, pic.h, pic.pixels) }
+        if delays.len() > 1 { gif_frames(data, delays, mut pic) }
+        .Some(move pic)
+    } catch {
+        _ => .None
+    }
+}
+
+/// Reads or downloads, decodes and scales one image; blocks, so call from a worker.
+pub fn load_picture(job: ImageLoad) -> Option<Picture> needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try {
+        let got: sup.github.ImageBytes = sup.github.load_image_bytes(job.key, job.url)?
+        let pic: Option<Picture> = decode_picture(got.bytes, job)
+        if pic.is_none() && got.cached {
+            sup.github.evict_image(job.key)
+            let again: sup.github.ImageBytes = sup.github.load_image_bytes(job.key, job.url)?
+            pic = decode_picture(again.bytes, job)
+            if pic.is_some() && again.downloaded { sup.github.store_image(job.key, again.bytes) }
+        } else if pic.is_some() && got.downloaded {
+            // Only what decodes is kept, so a broken reply is never cached.
+            sup.github.store_image(job.key, got.bytes)
+        }
+        move pic
+    } catch {
+        sup.github.Error { .. } => .None
+    }
+}
+
+// --- drawing ---
+
+/// Cells wide GitHub's size for the image is, at most `max_cols`.
+pub fn Images.cols_for(s: Images, pic: Picture, max_cols: u64) -> u64 {
+    let w: u64 = if pic.css_w > 0 { pic.css_w } else { pic.w }
+    let cols: u64 = (w + s.cell_w - 1) / s.cell_w
+    if cols < 1 { cols = 1 }
+    let top: u64 = if max_cols < 1 { 1 } else { max_cols }
+    if cols > top { top } else { cols }
+}
+
+/// Pixels snap to the terminal's own palette before drawing on 16 and 256 colors.
+priv fn palette_style(c: u32, profile: Profile) -> u32 {
+    if profile == .TrueColor { return rgb(c) }
+    let from: u32 = if profile == .Ansi16 { 0 } else { 16 }
+    let to: u32 = if profile == .Ansi16 { 15 } else { 255 }
+    let best: u32 = from
+    let score: u32 = 0xffff_ffff
+    for i in from..=to {
+        let p: u32 = palette_rgb(i)
+        let dr: u32 = far(c >> 16, p >> 16)
+        let dg: u32 = far(c >> 8, p >> 8)
+        let db: u32 = far(c, p)
+        let d: u32 = 2 * dr * dr + 4 * dg * dg + 3 * db * db
+        if d < score {
+            score = d
+            best = i
+        }
+    }
+    idx(best)
+}
+
+priv fn far(a: u32, b: u32) -> u32 {
+    let x: u32 = a & 255
+    let y: u32 = b & 255
+    if x > y { x - y } else { y - x }
+}
+
+/// Area-averages the picture into rows of ▀ cells; cells are twice as tall as wide, so this
+/// keeps the aspect. Transparent pixels blend onto `page`.
+priv fn half_blocks(mut out: Doc, img: Picture, max_cols: u64, max_rows: u64, page: u32, profile: Profile) {
     let w: u64 = img.w
     let h: u64 = img.h
     if w == 0 || h == 0 { return }
     let cols: u64 = if max_cols < 1 { 1 } else if max_cols > w { w } else { max_cols }
     let rows: u64 = (h * cols / w + 1) / 2
-    if rows > MAX_IMAGE_ROWS {
-        rows = MAX_IMAGE_ROWS
+    if rows > max_rows {
+        rows = max_rows
         cols = w * rows * 2 / h
         if cols < 1 { cols = 1 }
     }
@@ -239,83 +567,122 @@ priv fn half_blocks(mut out: Doc, img: Picture, max_cols: u64, page: u32) {
     for row in 0..rows {
         out.line()
         for x in 0..cols {
-            out.put("▀", sty(rgb(px[row * 2 * cols + x]), rgb(px[(row * 2 + 1) * cols + x]), false))
+            out.put("▀", sty(palette_style(px[row * 2 * cols + x], profile), palette_style(px[(row * 2 + 1) * cols + x], profile), false))
         }
     }
 }
 
-/// The image's name for its placeholder: the alt text, or the file name in its URL.
-priv fn image_name(r: ImageRef) -> str {
-    let name: str = r.alt.clone()
-    if name.is_empty() {
-        let path: str = r.url.clone()
-        let end: u64 = 0
-        while end < path.len() && path.byte(end) != '?' && path.byte(end) != '#' { end += 1 }
-        let start: u64 = end
-        while start > 0 && path.byte(start - 1) != '/' && path.byte(start - 1) != ':' { start -= 1 }
-        name = path[start..end].clone()
-        if name.is_empty() { name = "." }
-    }
-    name
+priv fn hex_digit(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    if c >= 'a' && c <= 'f' { return .Some(c - 'a' + 10) }
+    if c >= 'A' && c <= 'F' { return .Some(c - 'A' + 10) }
+    .None
 }
 
-/// One image at most `width_` cells wide, or a one-line placeholder.
-pub fn image_lines(mut out: Doc, r: ImageRef, width_: u64, th: Theme) {
-    if load(r.url) is .Some(img) {
-        let w: u64 = if r.width > 0 { r.width } else { img.w.to_u64() }
-        if w > BODY_WIDTH { w = BODY_WIDTH }
-        // Cells are taken as 10 pixels wide until the terminal's size reaches here.
-        let cols: u64 = (w + 9) / 10
-        if cols < 1 { cols = 1 }
-        if cols > width_ { cols = width_ }
-        half_blocks(mut out, shrink_picture(img, w), cols, th.page)
-        return
-    }
-    let name: str = image_name(r)
-    let room: u64 = if width_ > 25 { width_ - 24 } else { 1 }
-    let shown: str = ellipsis(name, room)
-    out.line()
-    out.put(ellipsis("▣ $shown · image unavailable", width_), fg(th.muted))
-}
-
-/// Images side by side in equal columns, or stacked if too narrow.
-priv fn image_row(mut out: Doc, refs: Vec<ImageRef>, width_: u64, th: Theme) {
-    let n: u64 = refs.len()
-    let gaps: u64 = 2 * (n - 1)
-    let col: u64 = if width_ > gaps { (width_ - gaps) / n } else { 0 }
-    if n == 1 || col < 12 {
-        for i in 0..n {
-            if i > 0 { out.line() }
-            image_lines(mut out, refs[i], width_, th)
+/// Percent escapes and multi-line alt text must not put control characters on screen.
+priv fn printable(s: str) -> str {
+    let out: str = ""
+    let b: [u8] = s
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < b.len {
+        // C0, DEL and the C1 range (C2 80..9F).
+        let n: u64 = if b[i] < 32 || b[i] == 127 { 1 } else if b[i] == 0xc2 && i + 1 < b.len && b[i + 1] < 0xa0 { 2 } else { 0 }
+        if n == 0 {
+            i += 1
+            continue
         }
-        return
+        out.push(s[from..i])
+        out.push(" ")
+        i += n
+        from = i
     }
-    let cols: Vec<Doc> = []
-    let height: u64 = 0
-    for r in refs {
-        let d = Doc {}
-        image_lines(mut d, r, col, th)
-        if d.len() > height { height = d.len() }
-        cols.push(d)
+    out.push(s[from..s.len()])
+    out
+}
+
+/// The file name an image URL ends in.
+pub fn image_label(url: str) -> str {
+    let b: [u8] = url
+    let end: u64 = 0
+    while end < b.len && b[end] != '?' && b[end] != '#' { end += 1 }
+    let path: str = url[0..end].clone()
+    if path.contains("://") {
+        let host: u64 = 0
+        let p: [u8] = path
+        while host + 2 < p.len && !p[host..host + 3].eq("://") { host += 1 }
+        let at: u64 = host + 3
+        while at < p.len && p[at] != '/' { at += 1 }
+        path = if at < p.len { path[at + 1..path.len()].clone() } else { "" }
+    } else if path.starts_with("demo:") {
+        path = path[5..path.len()].clone()
     }
-    for y in 0..height {
+    let q: [u8] = path
+    let stop: u64 = q.len
+    while stop > 0 && q[stop - 1] == '/' { stop -= 1 }
+    let start: u64 = stop
+    while start > 0 && q[start - 1] != '/' { start -= 1 }
+    let out: Vec<u8> = []
+    let i: u64 = start
+    while i < stop {
+        if q[i] == '%' && i + 2 < stop {
+            if hex_digit(q[i + 1]) is .Some(hi) {
+                if hex_digit(q[i + 2]) is .Some(lo) {
+                    out.push(hi * 16 + lo)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        out.push(q[i])
+        i += 1
+    }
+    if out.is_empty() { return "." }
+    printable(std.text.from_utf8_lossy(out))
+}
+
+/// An image at most `width_` x `max_rows` cells, or a one-line placeholder.
+pub fn image_lines(mut out: Doc, mut imgs: Images, r: sup.images.ImageRef, width_: u64, max_rows: u64, th: Theme) {
+    let name: str = if r.alt.is_empty() {
+        image_label(if r.url.starts_with(FULL_PREFIX) { r.url[FULL_PREFIX.len()..r.url.len()].clone() } else { r.url.clone() })
+    } else {
+        printable(r.alt)
+    }
+    let found: u64 = imgs.find(r.url) ?? imgs.items.len()
+    let state: u64 = if found < imgs.items.len() { imgs.items[found].state } else { IMAGE_LOADING }
+    let note: str = if state == IMAGE_LOADING { " · loading…" } else if state == IMAGE_FAILED { " · image unavailable" } else if !imgs.graphics.on && imgs.profile == .Plain { "" } else { "-" }
+    if note != "-" {
+        // The name keeps at least its "…", so the note never reads as nameless.
+        let taken: u64 = if state == IMAGE_LOADING { 13 } else if state == IMAGE_FAILED { 24 } else { 2 }
+        let room: u64 = if width_ > taken + 1 { width_ - taken } else { 1 }
+        let shown: str = ellipsis(name, room)
         out.line()
-        for i in 0..n {
-            if i > 0 { out.spaces(2) }
-            out.join_fit(cols[i], y, col)
-        }
+        out.put(ellipsis("▣ $shown$note", width_), fg(th.muted))
+        return
+    }
+    if imgs.graphics.on {
+        kitty_lines(mut out, mut imgs, found, width_, max_rows)
+    } else {
+        let cols: u64 = imgs.cols_for(imgs.items[found].picture, width_)
+        half_blocks(mut out, imgs.items[found].picture, cols, max_rows, th.page, imgs.profile)
     }
 }
 
-/// Markdown with each image on its own lines.
-pub fn rich_body(mut out: Doc, body: str, width_: u64, th: Theme) {
-    let text: str = clean_body(body)
-    let refs: Vec<ImageRef> = find_images(text)
-    if refs.is_empty() {
-        markdown(mut out, text, width_, th)
-        return
+/// Appends every line of `o`.
+pub fn append_doc(mut out: Doc, o: Doc) {
+    for y in 0..o.len() {
+        out.line()
+        out.join(o, y)
     }
-    let start: u64 = out.len()
+}
+
+priv fn copy_ref(r: sup.images.ImageRef) -> sup.images.ImageRef {
+    sup.images.ImageRef { start: r.start, end: r.end, url: r.url.clone(), alt: r.alt.clone(), width: r.width }
+}
+
+/// Markdown with images inline between text runs.
+priv fn inline_images(mut out: Doc, mut imgs: Images, text: str, width_: u64, th: Theme) {
+    let refs: Vec<sup.images.ImageRef> = sup.images.find_images(text)
     let pos: u64 = 0
     let i: u64 = 0
     while i < refs.len() {
@@ -327,20 +694,43 @@ pub fn rich_body(mut out: Doc, body: str, width_: u64, th: Theme) {
         markdown(mut out, text[pos..refs[i].start].clone(), width_, th)
         if out.len() > before { out.line() }
         // Images separated only by spaces or one newline sit side by side, as on GitHub.
-        let row: Vec<ImageRef> = []
+        let row: Vec<sup.images.ImageRef> = []
         pos = refs[i].end
-        row.push(ImageRef { start: refs[i].start, end: refs[i].end, url: refs[i].url.clone(), alt: refs[i].alt.clone(), width: refs[i].width })
+        row.push(copy_ref(refs[i]))
         i += 1
         while i < refs.len() && refs[i].start >= pos {
             let gap: str = text[pos..refs[i].start].clone()
             if sup.text.start_of_text(gap) != gap.len() || gap.contains("\n\n") { break }
             pos = refs[i].end
-            row.push(ImageRef { start: refs[i].start, end: refs[i].end, url: refs[i].url.clone(), alt: refs[i].alt.clone(), width: refs[i].width })
+            row.push(copy_ref(refs[i]))
             i += 1
         }
-        image_row(mut out, row, width_, th)
+        image_row(mut out, mut imgs, row, width_, th)
         out.line()
     }
     markdown(mut out, text[pos..text.len()].clone(), width_, th)
-    while out.len() > start && out.width_at(out.len() - 1) == 0 { out.pop_line() }
+}
+
+/// Markdown with images inline, and image tables laid out as GitHub shows them.
+pub fn rich_body(mut out: Doc, mut imgs: Images, body: str, width_: u64, th: Theme) {
+    let text: str = sup.images.clean_body(body)
+    if sup.images.find_images(text).is_empty() {
+        markdown(mut out, text, width_, th)
+        return
+    }
+    let chunks: Vec<Chunk> = split_image_tables(text)
+    let any: bool = false
+    for chunk in chunks {
+        let part = Doc {}
+        if chunk.table.is_empty() {
+            inline_images(mut part, mut imgs, chunk.text, width_, th)
+            while part.len() > 0 && part.width_at(part.len() - 1) == 0 { part.pop_line() }
+        } else {
+            image_table(mut part, mut imgs, chunk.table, width_, th)
+        }
+        if part.len() == 0 { continue }
+        if any { out.line() }
+        append_doc(mut out, part)
+        any = true
+    }
 }

@@ -168,7 +168,7 @@ priv fn compact_sidebar(mut out: Doc, d: sup.model.PrDetail, width_: u64, th: Th
     out.right_align(parts, Doc.of("r to edit", fg(th.muted)), width_)
 }
 
-priv fn comment_card(mut out: Doc, d: sup.model.PrDetail, author: str, at: Option<std.time.Timestamp>, body: str, width_: u64, description: bool, th: Theme) needs { std.sys.Clock } {
+priv fn comment_card(mut out: Doc, mut pics: Images, d: sup.model.PrDetail, author: str, at: Option<std.time.Timestamp>, body: str, width_: u64, description: bool, th: Theme) needs { std.sys.Clock } {
     let muted: Style = fg(th.muted)
     let left = Doc.of(author, bold(th.text))
     let when: str = rel_time(at)
@@ -179,14 +179,14 @@ priv fn comment_card(mut out: Doc, d: sup.model.PrDetail, author: str, at: Optio
         right.put("Author", muted)
     }
     let text = Doc {}
-    rich_body(mut text, body, width_ - 4, th)
+    rich_body(mut text, mut pics, body, width_ - 4, th)
     if text.len() == 0 && description {
         line_of(mut text, "No description provided.", Style { fg: th.muted, attr: ITALIC })
     }
     out.card(left, right, text, width_, th.border)
 }
 
-priv fn review_lines(mut out: Doc, r: sup.model.Review, width_: u64, th: Theme) needs { std.sys.Clock } {
+priv fn review_lines(mut out: Doc, mut pics: Images, r: sup.model.Review, width_: u64, th: Theme) needs { std.sys.Clock } {
     let icon: str = "●"
     let verb: str = "reviewed"
     let color: u32 = th.muted
@@ -217,7 +217,7 @@ priv fn review_lines(mut out: Doc, r: sup.model.Review, width_: u64, th: Theme) 
     left.put(who, bold(th.text))
     left.put(" $verb $when", fg(th.muted))
     let text = Doc {}
-    rich_body(mut text, r.body, width_ - 4, th)
+    rich_body(mut text, mut pics, r.body, width_ - 4, th)
     out.card(left, Doc {}, text, width_, color)
 }
 
@@ -241,7 +241,7 @@ priv fn thread_snippet(mut out: Doc, t: sup.model.ReviewThread, width_: u64, th:
 }
 
 /// GitHub's review thread box: file header, code context, then each comment.
-priv fn thread_card(mut out: Doc, t: sup.model.ReviewThread, width_: u64, th: Theme) needs { std.sys.Clock } {
+priv fn thread_card(mut out: Doc, mut pics: Images, t: sup.model.ReviewThread, width_: u64, th: Theme) needs { std.sys.Clock } {
     let muted: Style = fg(th.muted)
     let right = Doc {}
     if t.is_outdated {
@@ -259,7 +259,7 @@ priv fn thread_card(mut out: Doc, t: sup.model.ReviewThread, width_: u64, th: Th
         body.put(sup.model.login(c.author).clone(), bold(th.text))
         let when: str = rel_time(c.created_at)
         body.put(" $when", muted)
-        rich_body(mut body, c.body, width_ - 4, th)
+        rich_body(mut body, mut pics, c.body, width_ - 4, th)
     }
     let left = Doc.of(thread_location(t), fg(th.branch_fg))
     out.card(left, right, body, width_, th.thread_border)
@@ -460,7 +460,7 @@ priv fn nanos(t: Option<std.time.Timestamp>) -> i64 {
 }
 
 /// Lays the conversation out into `p`. Cards are `cw` wide behind a one-column margin.
-pub fn conversation_tab(mut p: Pane, d: sup.model.PrDetail, cw: u64, compact: bool, th: Theme) needs { std.sys.Clock } {
+pub fn conversation_tab(mut p: Pane, mut pics: Images, d: sup.model.PrDetail, cw: u64, compact: bool, th: Theme) needs { std.sys.Clock } {
     let out = Doc {}
     if compact {
         compact_sidebar(mut out, d, cw, th)
@@ -469,7 +469,7 @@ pub fn conversation_tab(mut p: Pane, d: sup.model.PrDetail, cw: u64, compact: bo
 
     // GitHub shows the description as the author's opening comment.
     p.marks.push(out.len())
-    comment_card(mut out, d, sup.model.login(d.author).clone(), d.created_at, d.body, cw, true, th)
+    comment_card(mut out, mut pics, d, sup.model.login(d.author).clone(), d.created_at, d.body, cw, true, th)
 
     let at: Vec<i64> = []
     let kind: Vec<u64> = []
@@ -520,9 +520,9 @@ pub fn conversation_tab(mut p: Pane, d: sup.model.PrDetail, cw: u64, compact: bo
         let k: u64 = kind[order[i]]
         if k == ITEM_COMMENT {
             let c: sup.model.Comment = d.comments.nodes[sorted[i]].clone()
-            comment_card(mut out, d, sup.model.login(c.author).clone(), c.created_at, c.body, cw, false, th)
+            comment_card(mut out, mut pics, d, sup.model.login(c.author).clone(), c.created_at, c.body, cw, false, th)
         } else if k == ITEM_REVIEW {
-            review_lines(mut out, d.reviews.nodes[sorted[i]], cw, th)
+            review_lines(mut out, mut pics, d.reviews.nodes[sorted[i]], cw, th)
         } else if k == ITEM_THREAD {
             let j: u64 = sorted[i]
             if d.review_threads.nodes[j].is_resolved {
@@ -538,7 +538,7 @@ pub fn conversation_tab(mut p: Pane, d: sup.model.PrDetail, cw: u64, compact: bo
                 out.line()
                 out.join_ellipsis(line, 0, cw)
             } else {
-                thread_card(mut out, d.review_threads.nodes[j], cw, th)
+                thread_card(mut out, mut pics, d.review_threads.nodes[j], cw, th)
             }
         } else {
             // Consecutive commits collapse into one "added N commits" event.

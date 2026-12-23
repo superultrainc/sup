@@ -1,0 +1,332 @@
+/// Tables of images, and images written side by side, laid out as GitHub shows them.
+namespace sup.tui
+
+const IMAGE_GAP: u64 = 2
+/// " │ "
+const SEP_WIDTH: u64 = 3
+const MIN_COL: u64 = 12
+
+/// Plain Markdown, or a table's rows of cells (row 1 is the separator).
+pub struct Chunk {
+    pub text: str = ""
+    pub table: Vec<Vec<str>> = []
+}
+
+priv fn trimmed(s: str) -> str { sup.text.trim(s).to_owned() }
+
+/// `^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$`
+priv fn is_table_separator(line: str) -> bool {
+    let b: [u8] = line
+    let i: u64 = 0
+    let cells: u64 = 0
+    if i < b.len && b[i] == '|' { i += 1 }
+    while i < b.len {
+        while i < b.len && (b[i] == ' ' || b[i] == '\t') { i += 1 }
+        if i >= b.len { break }
+        if b[i] == ':' { i += 1 }
+        let dashes: u64 = i
+        while i < b.len && b[i] == '-' { i += 1 }
+        if i == dashes { return false }
+        if i < b.len && b[i] == ':' { i += 1 }
+        while i < b.len && (b[i] == ' ' || b[i] == '\t') { i += 1 }
+        cells += 1
+        if i >= b.len { break }
+        if b[i] != '|' { return false }
+        i += 1
+    }
+    cells > 0
+}
+
+priv fn table_cells(line: str) -> Vec<str> {
+    let t: str = trimmed(line)
+    let from: u64 = if t.starts_with("|") { 1 } else { 0 }
+    let to: u64 = t.len()
+    if to > from && t.byte(to - 1) == '|' { to -= 1 }
+    let out: Vec<str> = []
+    for c in t[from..to].clone().split("|") { out.push(trimmed(c)) }
+    out
+}
+
+/// Pulls out pipe tables that contain images; tables without stay Markdown. Only tables whose
+/// rows start with "|" are found, which is how PR templates write them.
+pub fn split_image_tables(body: str) -> Vec<Chunk> {
+    let lines: Vec<str> = []
+    for l in body.split("\n") { lines.push(l.clone()) }
+    let out: Vec<Chunk> = []
+    let text: str = ""
+    let have: bool = false
+    let fence: bool = false
+    let i: u64 = 0
+    while i < lines.len() {
+        let t: str = trimmed(lines[i])
+        if t.starts_with("```") { fence = !fence }
+        let table: bool = !fence && t.starts_with("|") && i + 1 < lines.len() && is_table_separator(trimmed(lines[i + 1]))
+        let j: u64 = i + 1
+        if table {
+            j = i + 2
+            while j < lines.len() && trimmed(lines[j]).starts_with("|") { j += 1 }
+            let joined: str = ""
+            for k in i..j {
+                joined.push(lines[k])
+                joined.push("\n")
+            }
+            if !sup.images.find_images(joined).is_empty() {
+                if have { out.push(Chunk { text: std.mem.replace(mut text, "") }) }
+                have = false
+                let rows: Vec<Vec<str>> = []
+                for k in i..j { rows.push(table_cells(lines[k])) }
+                out.push(Chunk { table: move rows })
+                i = j
+                continue
+            }
+        }
+        for k in i..j {
+            if have { text.push("\n") }
+            text.push(lines[k])
+            have = true
+        }
+        i = j
+    }
+    if have { out.push(Chunk { text }) }
+    out
+}
+
+/// `cell` without its images, and the images.
+priv fn split_cell(cell: str, mut refs: Vec<sup.images.ImageRef>) -> str {
+    let text: str = ""
+    let pos: u64 = 0
+    for r in sup.images.find_images(cell) {
+        // An image nested in another's text would slice backwards.
+        if r.start < pos { continue }
+        text.push(cell[pos..r.start])
+        pos = r.end
+        refs.push(sup.images.ImageRef { start: r.start, end: r.end, url: r.url.clone(), alt: r.alt.clone(), width: r.width })
+    }
+    text.push(cell[pos..cell.len()])
+    text
+}
+
+/// The end of a `<br>`, `<br/>` or `<br />` starting at `i`, or `i`.
+priv fn br_end(b: [u8], i: u64) -> u64 {
+    if i + 3 >= b.len || b[i] != '<' || b[i + 1] != 'b' || b[i + 2] != 'r' { return i }
+    let j: u64 = i + 3
+    while j < b.len && (b[j] == ' ' || b[j] == '\t') { j += 1 }
+    if j < b.len && b[j] == '/' { j += 1 }
+    if j < b.len && b[j] == '>' { j + 1 } else { i }
+}
+
+/// Line breaks for `<br>`, and links down to their text: a long URL would fill a narrow cell.
+priv fn cell_text(s: str) -> str {
+    let out: str = ""
+    let b: [u8] = s
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < b.len {
+        let br: u64 = br_end(b, i)
+        if br > i {
+            out.push(s[from..i])
+            out.push("\n")
+            i = br
+            from = i
+            continue
+        }
+        if b[i] == '[' {
+            let close: u64 = i + 1
+            while close < b.len && b[close] != ']' { close += 1 }
+            if close > i + 1 && close + 1 < b.len && b[close + 1] == '(' {
+                let end: u64 = close + 2
+                while end < b.len && b[end] != ')' { end += 1 }
+                if end < b.len && end > close + 2 {
+                    out.push(s[from..i])
+                    out.push(s[i + 1..close])
+                    i = end + 1
+                    from = i
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    out.push(s[from..b.len])
+    out
+}
+
+/// A cell's text without images or simple markup.
+priv fn plain_cell(cell: str) -> str {
+    let refs: Vec<sup.images.ImageRef> = []
+    let text: str = split_cell(cell, mut refs)
+    let out: str = ""
+    let b: [u8] = text
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < b.len {
+        let end: u64 = br_end(b, i)
+        if end == i && (b[i] == '*' || b[i] == '_' || b[i] == '`') { end = i + 1 }
+        if end == i {
+            i += 1
+            continue
+        }
+        out.push(text[from..i])
+        out.push(" ")
+        i = end
+        from = i
+    }
+    out.push(text[from..b.len])
+    trimmed(out)
+}
+
+priv fn blank_row(d: Doc, i: u64) -> bool {
+    if d.width_at(i) == 0 { return true }
+    let line = Doc {}
+    line.line()
+    line.join(d, i)
+    sup.text.trim(line.text).to_owned().is_empty()
+}
+
+/// One table cell: its text as Markdown, then its images stacked.
+priv fn cell_lines(mut out: Doc, mut imgs: Images, cell: str, width_: u64, th: Theme) {
+    let refs: Vec<sup.images.ImageRef> = []
+    let text: str = split_cell(cell, mut refs)
+    let md = Doc {}
+    markdown(mut md, cell_text(trimmed(text)), width_, th)
+    let first: u64 = 0
+    while first < md.len() && blank_row(md, first) { first += 1 }
+    let last: u64 = md.len()
+    while last > first && blank_row(md, last - 1) { last -= 1 }
+    for y in first..last {
+        out.line()
+        out.join(md, y)
+    }
+    for r in refs {
+        if out.len() > 0 { out.line() }
+        image_lines(mut out, mut imgs, r, width_, MAX_TABLE_ROWS, th)
+    }
+}
+
+const MAX_TABLE_ROWS: u64 = 40
+
+/// Appends the columns side by side, padded to their widths and split by " │ ".
+priv fn join_columns(mut out: Doc, cols: Vec<Doc>, widths: Vec<u64>, sep: Style) {
+    let height: u64 = 0
+    for c in cols { if c.len() > height { height = c.len() } }
+    for y in 0..height {
+        out.line()
+        for i in 0..cols.len() {
+            if i > 0 { out.put(" │ ", sep) }
+            out.join_fit(cols[i], y, widths[i])
+        }
+    }
+}
+
+priv fn table_rule(mut out: Doc, widths: Vec<u64>, st: Style) {
+    out.line()
+    for i in 0..widths.len() {
+        if i > 0 { out.put("─┼─", st) }
+        out.repeat("─", widths[i], st)
+    }
+}
+
+/// Text columns take what they need (up to a third), image columns share the rest.
+pub fn image_table(mut out: Doc, mut imgs: Images, rows: Vec<Vec<str>>, width_: u64, th: Theme) {
+    let ncol: u64 = rows[0].len()
+    for k in 2..rows.len() { if rows[k].len() > ncol { ncol = rows[k].len() } }
+    let widths: Vec<u64> = []
+    let pictures: Vec<bool> = []
+    let used: u64 = SEP_WIDTH * (if ncol > 0 { ncol - 1 } else { 0 })
+    let image_cols: u64 = 0
+    for c in 0..ncol {
+        let has: bool = false
+        let w: u64 = 0
+        for k in 0..rows.len() {
+            if k == 1 || c >= rows[k].len() { continue }
+            if !sup.images.find_images(rows[k][c]).is_empty() { has = true }
+        }
+        if !has {
+            for k in 0..rows.len() {
+                if k == 1 || c >= rows[k].len() { continue }
+                let n: u64 = width(plain_cell(rows[k][c]))
+                if n > w { w = n }
+            }
+            if w > width_ / 3 { w = width_ / 3 }
+            used += w
+        } else {
+            image_cols += 1
+        }
+        widths.push(w)
+        pictures.push(has)
+    }
+    let image_w: u64 = (if width_ > used { width_ - used } else { 0 }) / (if image_cols > 0 { image_cols } else { 1 })
+    if image_w < MIN_COL {
+        // Too narrow for a grid: one cell after another.
+        for k in 0..rows.len() {
+            if k == 1 { continue }
+            for c in 0..rows[k].len() {
+                let part = Doc {}
+                cell_lines(mut part, mut imgs, rows[k][c], width_, th)
+                append_doc(mut out, part)
+            }
+        }
+        return
+    }
+    for c in 0..ncol { if pictures[c] { widths[c] = image_w } }
+
+    let divider: Style = fg(th.divider)
+    let header: bool = false
+    for c in rows[0] { if !c.is_empty() { header = true } }
+    if header {
+        let cols: Vec<Doc> = []
+        for c in 0..ncol {
+            let cell: str = if c < rows[0].len() { rows[0][c].clone() } else { "" }
+            let d = Doc {}
+            if sup.images.find_images(cell).is_empty() {
+                d.line()
+                d.put(ellipsis(plain_cell(cell), widths[c]), bold(th.text))
+            } else {
+                cell_lines(mut d, mut imgs, cell, widths[c], th)
+            }
+            cols.push(d)
+        }
+        join_columns(mut out, cols, widths, divider)
+        table_rule(mut out, widths, divider)
+    }
+    for k in 2..rows.len() {
+        if k > 2 { table_rule(mut out, widths, divider) }
+        let cols: Vec<Doc> = []
+        for c in 0..ncol {
+            let cell: str = if c < rows[k].len() { rows[k][c].clone() } else { "" }
+            let d = Doc {}
+            cell_lines(mut d, mut imgs, cell, widths[c], th)
+            cols.push(d)
+        }
+        join_columns(mut out, cols, widths, divider)
+    }
+}
+
+/// Images side by side in equal columns, or stacked if too narrow.
+pub fn image_row(mut out: Doc, mut imgs: Images, refs: Vec<sup.images.ImageRef>, width_: u64, th: Theme) {
+    let n: u64 = refs.len()
+    let gaps: u64 = IMAGE_GAP * (n - 1)
+    let col: u64 = if width_ > gaps { (width_ - gaps) / n } else { 0 }
+    if n == 1 || col < MIN_COL {
+        for i in 0..n {
+            if i > 0 { out.line() }
+            image_lines(mut out, mut imgs, refs[i], width_, MAX_TABLE_ROWS, th)
+        }
+        return
+    }
+    let cols: Vec<Doc> = []
+    let height: u64 = 0
+    for r in refs {
+        let d = Doc {}
+        image_lines(mut d, mut imgs, r, col, MAX_TABLE_ROWS, th)
+        if d.len() > height { height = d.len() }
+        cols.push(d)
+    }
+    for y in 0..height {
+        out.line()
+        for i in 0..n {
+            if i > 0 { out.spaces(IMAGE_GAP) }
+            out.join_fit(cols[i], y, col)
+        }
+    }
+}

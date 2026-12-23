@@ -251,7 +251,9 @@ const WORKERS: u64 = 4
 
 /// Hands the workers what the last event asked for; writes have their own, so a queue of
 /// loads never holds one back.
-priv fn dispatch(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>) {
+priv fn dispatch(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>) {
+    let loads: Vec<ImageLoad> = std.mem.replace(mut app.pics.jobs, [])
+    for load in loads { let _ = pics.try_send(Job.Image { load: load.clone() }) }
     if app.live.out.is_empty() { return }
     let out: Vec<Job> = std.mem.replace(mut app.live.out, [])
     for j in out {
@@ -302,74 +304,95 @@ pub fn run(mut app: App) -> () needs { std.sys.ProcSys, std.sys.Clock, std.sys.E
     let waker: terminal.Waker = wake.waker()
     let reads: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let writes: std.sync.Channel<Job> = std.sync.Channel.new(0)
+    let pics: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let done: std.sync.Channel<Done> = std.sync.Channel.new(0)
     let control: InstallState = install_state()
+    app.pics.profile = profile
+    app.pics.graphics.on = caps.kitty
+    app.pics.cell_w = caps.cell_w.to_u64()
+    app.pics.cell_h = caps.cell_h.to_u64()
+    // Registered with the exit cleanup, so a signal frees the terminal's images too.
+    if caps.kitty { let _ = std.os.ExitCleanup.step(b"", b"\x1b_Ga=d,d=A,q=2\x1b\\") }
     app.now_ns = now_ns()
     app.open_pending()
     if app.live.on { app.start_live() }
+    app.settle()
     // The first frame goes out before any thread starts.
     app.view(mut canvas)
+    out.push_str(app.pics.graphics.pending)
+    app.pics.graphics.pending.clear()
     canvas.encode(mut out, profile)
     let alive: bool = h.write(out.view_of())
-    if !app.live.on {
-        ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, done, control, profile, mut alive)
-        let _ = h.close()
-        terminal.WakeChannel.close(move wake)
-        release(move reads, move writes, move done)
-        control.drop_state()
-        return
-    }
     scope {
         let c0: InstallState = control.share()
         let c1: InstallState = control.share()
         let c2: InstallState = control.share()
         let c3: InstallState = control.share()
         let c4: InstallState = control.share()
+        let c5: InstallState = control.share()
+        let c6: InstallState = control.share()
         let w0 = fork { work(reads, done, waker, c0) }
         let w1 = fork { work(reads, done, waker, c1) }
         let w2 = fork { work(reads, done, waker, c2) }
         let w3 = fork { work(reads, done, waker, c3) }
         let writer = fork { work(writes, done, waker, c4) }
-        ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, done, control, profile, mut alive)
+        // Images have their own, so a slow download never holds back a PR.
+        let p0 = fork { work(pics, done, waker, c5) }
+        let p1 = fork { work(pics, done, waker, c6) }
+        ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, pics, done, control, profile, mut alive)
+        if app.pics.graphics.next_id > 1 {
+            let _ = h.write(std.bytes.of_str("\u{1b}_Ga=d,d=A,q=2\u{1b}\\").view_of())
+        }
         let _ = h.close()
         finish_install(app, control)
-        finish(mut app, reads, writes, done)
+        finish(mut app, reads, writes, pics, done)
         // Reads still in flight aren't worth waiting for.
         std.os.exit(after_ui(app))
         std.sync.Channel.close(reads)
         std.sync.Channel.close(writes)
+        std.sync.Channel.close(pics)
         let _ = std.tasks.Task.join(move w0)
         let _ = std.tasks.Task.join(move w1)
         let _ = std.tasks.Task.join(move w2)
         let _ = std.tasks.Task.join(move w3)
         let _ = std.tasks.Task.join(move writer)
+        let _ = std.tasks.Task.join(move p0)
+        let _ = std.tasks.Task.join(move p1)
         c0.drop_state()
         c1.drop_state()
         c2.drop_state()
         c3.drop_state()
         c4.drop_state()
+        c5.drop_state()
+        c6.drop_state()
     }
     terminal.WakeChannel.close(move wake)
-    release(move reads, move writes, move done)
+    release(move reads, move writes, move pics, move done)
     control.drop_state()
 }
 
-priv fn release(move reads: std.sync.Channel<Job>, move writes: std.sync.Channel<Job>, move done: std.sync.Channel<Done>) {
+priv fn release(move reads: std.sync.Channel<Job>, move writes: std.sync.Channel<Job>, move pics: std.sync.Channel<Job>, move done: std.sync.Channel<Done>) {
     std.sync.Channel.release(move reads)
     std.sync.Channel.release(move writes)
+    std.sync.Channel.release(move pics)
     std.sync.Channel.release(move done)
 }
 
-priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut buf: Vec<u8>, mut input: terminal.InputStream, wake: terminal.WakeChannel, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, done: std.sync.Channel<Done>, control: InstallState, profile: Profile, mut alive: bool) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut buf: Vec<u8>, mut input: terminal.InputStream, wake: terminal.WakeChannel, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>, done: std.sync.Channel<Done>, control: InstallState, profile: Profile, mut alive: bool) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     while alive && !app.quitting {
         // Before the dispatch, so a new install starts from a clean state.
         install_step(mut app, control)
-        dispatch(mut app, reads, writes)
+        dispatch(mut app, reads, writes, pics)
         app.now_ns = now_ns()
         app.tick_live()
-        dispatch(mut app, reads, writes)
+        dispatch(mut app, reads, writes, pics)
+        app.settle()
+        dispatch(mut app, reads, writes, pics)
         app.view(mut canvas)
         out.clear()
+        // Images go out before the frame whose cells show them.
+        out.push_str(app.pics.graphics.pending)
+        app.pics.graphics.pending.clear()
         canvas.encode(mut out, profile)
         if !out.is_empty() { alive = h.write(out.view_of()) }
         if !alive { break }
@@ -455,9 +478,9 @@ priv fn after_ui(app: App) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proces
 
 /// Waits for reviews, merges and the like sent just before quitting, and says so if one
 /// failed. Ctrl+C skips the wait, now that the terminal is back to normal.
-priv fn finish(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Stdio, std.tasks.Tasks } {
+priv fn finish(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Stdio, std.tasks.Tasks } {
     if !app.live.on { return }
-    dispatch(mut app, reads, writes)
+    dispatch(mut app, reads, writes, pics)
     if app.live.writes > 0 { say("Finishing up on GitHub…") }
     let deadline: u64 = now_ns() + 60_000_000_000
     while app.live.writes > 0 {
@@ -468,7 +491,7 @@ priv fn finish(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Chan
                 app.receive(move d)
                 if app.live.writes < before && app.status.starts_with("Error") { say(app.status) }
                 // A finished merge may still have its branch to delete.
-                dispatch(mut app, reads, writes)
+                dispatch(mut app, reads, writes, pics)
             },
             Result.Err(_) => {
                 if now_ns() > deadline {

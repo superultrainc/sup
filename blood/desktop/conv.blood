@@ -148,15 +148,17 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
             }
             .CodeBlock { lang, code } => {
                 let lines = code.split("\n")
-                let head: f32 = if lang.is_empty() { 0.0 } else { 23.0 }
-                let h = head + lines.len().to_f32() * 18.0 + 22.0
+                // The baseline's language bar is a 25 point band and its own divider inside the border.
+                let head: f32 = if lang.is_empty() { 0.0 } else { 27.0 }
+                let h = head + lines.len().to_f32() * 18.0 + if head > 0.0 { 21.0 } else { 22.0 }
                 p.frame(x, at, w, h, t.bg, t.border, 0.0)
                 if head > 0.0 {
-                    p.rect(x + 1.0, at + 1.0, w - 2.0, head - 1.0, t.surface_alt, 0.0)
-                    p.label(x + 12.0, at + 4.0, w - 24.0, 15.0, lang, 10.5, supd.metrics.CODE_FACE, t.muted)
+                    p.rect(x + 1.0, at + 1.0, w - 2.0, 25.0, t.surface_alt, 0.0)
+                    p.rect(x + 1.0, at + 26.0, w - 2.0, 1.0, t.divider, 0.0)
+                    p.label(x + 12.0, at + 5.0, w - 24.0, 15.0, lang, 10.5, supd.metrics.CODE_FACE, t.muted)
                 }
                 for k in 0..lines.len() {
-                    p.label(x + 12.0, at + head + 11.0 + k.to_f32() * 18.0, w - 24.0, 17.0, lines[k], 12.0, supd.metrics.CODE_FACE, t.text)
+                    p.label(x + 12.0, at + head + if head > 0.0 { 10.0 } else { 11.0 } + k.to_f32() * 18.0, w - 24.0, 17.0, lines[k], 12.0, supd.metrics.CODE_FACE, t.text)
                 }
                 at += h
             }

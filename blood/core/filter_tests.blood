@@ -145,3 +145,13 @@ test "sync keeps or clears the pinned repo" {
     fs2.sync_repo_list([test_pr("acme-ios", "alice", 1, false, "", [])])
     assert fs2.repo_filter_index.is_none()
 }
+
+test "an ASCII query matches as lower-casing the whole field would" {
+    let fields: Vec<str> = ["İstanbul", "300 \u{212a}elvin", "Été fix", "naïve FIX", "ascii Fix"]
+    let needles: Vec<str> = ["i", "k", "fix", "te fix", "stan", "zz"]
+    for f in fields {
+        for n in needles {
+            assert contains_ignore_case(f, n) == std.text.lower(f).contains(n)
+        }
+    }
+}

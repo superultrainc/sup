@@ -33,11 +33,24 @@ priv fn eq_ignore_case(a: str, b_lower: str) -> bool {
     }
 }
 
+/// Whether lower-casing `h` could create ASCII out of non-ASCII: only U+0130
+/// (to `i` and a dot) and U+212A, the Kelvin sign (to `k`), do. Without them an
+/// ASCII needle can be searched for byte by byte, with nothing lowered.
+priv fn lowers_into_ascii(h: [u8]) -> bool {
+    if std.bytes.is_ascii(h) { return false }
+    let n: u64 = h.len()
+    for i in 0..n {
+        if h[i] == 0xc4 && i + 1 < n && h[i + 1] == 0xb0 { return true }
+        if h[i] == 0xe2 && i + 2 < n && h[i + 1] == 0x84 && h[i + 2] == 0xaa { return true }
+    }
+    false
+}
+
 priv fn contains_ignore_case(haystack: str, needle_lower: str) -> bool {
     if needle_lower.is_empty() { return true }
     let h: [u8] = haystack
     let n: [u8] = needle_lower
-    if !both_ascii(h, n) {
+    if !std.bytes.is_ascii(n) || lowers_into_ascii(h) {
         return std.text.lower(haystack).contains(needle_lower)
     }
     if n.len() > h.len() { return false }

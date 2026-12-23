@@ -416,6 +416,8 @@ const MAX_WORD_TOKENS: u64 = 400
 /// A word, a run of space, or one other character.
 @derive(Copy)
 priv struct Token {
+    /// The first eight bytes, so most comparisons never touch the text.
+    head: u64
     start: u32
     end: u32
     class: u8
@@ -432,53 +434,64 @@ pub struct WordScratch {
     pub b: Vec<Span> = []
 }
 
-priv fn class_ascii(c: u8) -> u8 {
-    if c == '_' || std.text.is_ascii_alnum(c) { 1 }
-    else if c == ' ' || (c >= 9 && c <= 13) { 2 }
-    else { 0 }
-}
-
 priv fn class_wide(c: std.text.Char) -> u8 {
     if std.text.is_alphanumeric(c) { 1 }
     else if std.text.is_whitespace(c) { 2 }
     else { 0 }
 }
 
+/// For each ASCII byte: 1 word, 2 space, 0 anything else.
+const ASCII_CLASS: [u8; 128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]
+
+/// The first eight bytes of `b[from..to]`, zero padded.
+@overflow(wrap)
+priv fn head_of(b: [u8], from: u64, to: u64) -> u64 {
+    let len: u64 = to - from
+    if from + 8 <= b.len() {
+        let all = std.bytes.load_u64_le(b, from)
+        return if len >= 8 { all } else { all & ((1 << (8 * len)) - 1) }
+    }
+    let head: u64 = 0
+    for k in 0..std.num.min(len, 8) {
+        head = head | (b[from + k].to_u64() << (8 * k))
+    }
+    head
+}
+
+/// The class and byte length of the character at `i`.
+@inline(always)
+priv fn class_at(s: str, b: [u8], i: u64) -> (u8, u64) {
+    if b[i] < 128 { return (ASCII_CLASS[b[i].to_u64()], 1) }
+    let d = std.text.decode_char(s, i)
+    (class_wide(d.c), d.len)
+}
+
 priv fn tokenize(s: str, mut toks: Vec<Token>) {
     toks.clear()
     let b: [u8] = s
     let n: u64 = b.len()
-    let start: u64 = 0
-    let prev: u8 = 3
     let i: u64 = 0
     while i < n {
-        let len: u64 = 1
-        let class: u8 = if b[i] < 128 {
-            class_ascii(b[i])
-        } else {
-            let d = std.text.decode_char(s, i)
-            len = d.len
-            class_wide(d.c)
-        }
-        if i > start && (prev != class || class == 0) {
-            toks.push(Token { start: start.to_u32(), end: i.to_u32(), class: prev })
-            start = i
-        }
-        prev = class
+        let start: u64 = i
+        let (class, len) = class_at(s, b, i)
         i += len
+        // Words and runs of space take every character of their class; others stand alone.
+        if class != 0 {
+            while i < n {
+                let (next, more) = class_at(s, b, i)
+                if next != class { break }
+                i += more
+            }
+        }
+        toks.push(Token { head: head_of(b, start, i), start: start.to_u32(), end: i.to_u32(), class })
     }
-    if start < n { toks.push(Token { start: start.to_u32(), end: n.to_u32(), class: prev }) }
 }
 
 priv fn token_eq(a: [u8], x: Token, b: [u8], y: Token) -> bool {
-    if x.end - x.start != y.end - y.start { return false }
+    if x.head != y.head || x.end - x.start != y.end - y.start { return false }
     let n: u64 = (x.end - x.start).to_u64()
-    let i = x.start.to_u64()
-    let j = y.start.to_u64()
-    for k in 0..n {
-        if a[i + k] != b[j + k] { return false }
-    }
-    true
+    if n <= 8 { return true }
+    a[x.start.to_u64() + 8..x.end.to_u64()] == b[y.start.to_u64() + 8..y.end.to_u64()]
 }
 
 priv fn keep(mut s: WordScratch, i: u64, j: u64, mut common: u64) {
@@ -532,12 +545,16 @@ pub fn word_diff_into(a: str, b: str, mut s: WordScratch) {
     s.dp.clear()
     for _ in 0..(an + 1) * w { s.dp.push(0) }
     for i in 1..=an {
+        let x = s.ta[pre + i - 1]
+        let row: u64 = i * w
+        let above: u64 = row - w
+        let diagonal: u16 = 0
+        let left: u16 = 0
         for j in 1..=bn {
-            s.dp[i * w + j] = if token_eq(ab, s.ta[pre + i - 1], bb, s.tb[pre + j - 1]) {
-                s.dp[(i - 1) * w + j - 1] + 1
-            } else {
-                std.num.max(s.dp[(i - 1) * w + j], s.dp[i * w + j - 1])
-            }
+            let up = s.dp[above + j]
+            left = if token_eq(ab, x, bb, s.tb[pre + j - 1]) { diagonal + 1 } else { std.num.max(up, left) }
+            s.dp[row + j] = left
+            diagonal = up
         }
     }
     let i = an

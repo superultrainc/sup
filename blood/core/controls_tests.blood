@@ -19,3 +19,54 @@ test "control search across blocks" {
 test "raw control bytes other than DEL and C1 stay in JSON" {
     assert std.text.from_utf8_lossy(strip_json_controls(r"a\\u001b\u009Fb\u00e9\")) == r"a\\u001bb\u00e9\"
 }
+
+/// The byte-at-a-time rule the block scan must reproduce.
+fn strip_slowly(b: [u8]) -> Vec<u8> {
+    let n: u64 = b.len()
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        if c == '\\' && i + 1 < n {
+            if b[i + 1] == 'u' && i + 6 <= n && is_control(escape_code(b[i + 2..i + 6])) {
+                i += 6
+                continue
+            }
+            out.push(c)
+            out.push(b[i + 1])
+            i += 2
+        } else if c == 127 {
+            i += 1
+        } else if c == 194 && i + 1 < n && b[i + 1] >= 128 && b[i + 1] <= 159 {
+            i += 2
+        } else {
+            out.push(c)
+            i += 1
+        }
+    }
+    out
+}
+
+@overflow(wrap)
+fn next_random(mut s: u64) -> u64 {
+    s = s ^ (s << 13)
+    s = s ^ (s >> 7)
+    s = s ^ (s << 17)
+    s
+}
+
+test "the block scan strips what the byte loop strips" {
+    let pieces: Vec<str> = ["\\", "u", "0", "0", "1", "b", "a", "n", "\"", "+", "\u{7f}", "\u{9b}", "é", "\u{a0}", "u001", "xyzxyzxyzxyz"]
+    let state: u64 = 12345
+    for _ in 0..20000 {
+        state = next_random(mut state)
+        let len: u64 = state % 40
+        let text: str = ""
+        for _ in 0..len {
+            state = next_random(mut state)
+            text.push(pieces[state % pieces.len()])
+        }
+        let b: [u8] = text
+        assert strip_json_controls(b) == strip_slowly(b)
+    }
+}

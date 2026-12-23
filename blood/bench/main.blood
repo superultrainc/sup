@@ -141,9 +141,12 @@ priv fn time_highlight(text: str) -> u64 needs { std.tasks.Tasks } {
 
 priv fn word_diffs(lines: Vec<str>) -> Vec<(Vec<sup.diff.Span>, Vec<sup.diff.Span>)> {
     let out: Vec<(Vec<sup.diff.Span>, Vec<sup.diff.Span>)> = []
+    out.reserve(lines.len() / 2)
+    let scratch = sup.diff.WordScratch {}
     let i: u64 = 0
     while i + 1 < lines.len() {
-        out.push(sup.diff.word_diff(lines[i], lines[i + 1]))
+        sup.diff.word_diff_into(lines[i], lines[i + 1], mut scratch)
+        out.push((scratch.a.clone(), scratch.b.clone()))
         i += 2
     }
     out

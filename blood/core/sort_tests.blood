@@ -51,3 +51,19 @@ test "sort header toggle" {
     s.pick(.Repo)
     assert s.header_label("REPO") == "REPO ↑"
 }
+
+test "sorting indices matches comparing rows, non-ASCII included" {
+    let titles: Vec<str> = ["Été", "éclair", "Zebra", "", "apple", "İstanbul", "ΟΔΟΣ", "οδος", "istanbul", "éclair"]
+    let prs: Vec<sup.model.PR> = []
+    for i in 0..titles.len() {
+        prs.push(sup.model.PR { number: i.to_i64(), title: titles[i].clone() })
+    }
+    for reverse in [false, true] {
+        let state = SortState { by: .Title, reverse }
+        let idx: Vec<u64> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        sort_indices(prs, mut idx, state)
+        for i in 1..idx.len() {
+            assert compare_prs(prs[idx[i - 1]], prs[idx[i]], state) is .Less
+        }
+    }
+}

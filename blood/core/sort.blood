@@ -133,7 +133,11 @@ pub fn compare_prs(a: sup.model.PR, b: sup.model.PR, state: SortState) -> Orderi
     if state.by is .RecentlyUpdated && a.is_draft != b.is_draft {
         return bool_key(a.is_draft).cmp(bool_key(b.is_draft))
     }
-    let r = state.by.compare(a, b)
+    finish_order(state.by.compare(a, b), a, b, state)
+}
+
+/// The column's verdict `r`, reversed if asked, then the tie breakers.
+priv fn finish_order(r: Ordering, a: sup.model.PR, b: sup.model.PR, state: SortState) -> Ordering {
     if !(r is .Equal) {
         return if state.reverse { r.reverse() } else { r }
     }
@@ -148,7 +152,56 @@ pub fn compare_prs(a: sup.model.PR, b: sup.model.PR, state: SortState) -> Orderi
 
 /// Sorts row indices into `prs`, leaving the rows where they are.
 pub fn sort_indices(prs: [sup.model.PR], mut idx: Vec<u64>, state: SortState) {
-    idx.sort_by { a, b => compare_prs(prs[a], prs[b], state) }
+    // Lower-case non-ASCII keys once per row, not once per comparison.
+    let lowered: Vec<str> = []
+    if is_text(state.by) {
+        lowered.reserve(prs.len())
+        for pr in prs {
+            let key: view str = text_key(state.by, pr)
+            if std.bytes.is_ascii(key) { lowered.push("") } else { lowered.push(std.text.lower(key)) }
+        }
+    }
+    if lowered.is_empty() {
+        idx.sort_by { a, b => compare_prs(prs[a], prs[b], state) }
+        return
+    }
+    idx.sort_by { a, b =>
+        let x: view str = if lowered[a].is_empty() { text_key(state.by, prs[a]) } else { lowered[a] }
+        let y: view str = if lowered[b].is_empty() { text_key(state.by, prs[b]) } else { lowered[b] }
+        // cmp_text never lowers ASCII, and a lowered key compares the same either way.
+        let r = if lowered[a].is_empty() && lowered[b].is_empty() { cmp_text(x, y) } else { cmp_lowered(x, y) }
+        finish_order(r, prs[a], prs[b], state)
+    }
+}
+
+priv fn is_text(c: SortColumn) -> bool {
+    c is .Repo | .Title | .Author | .Reviewer | .Branch
+}
+
+priv fn text_key(c: SortColumn, pr: sup.model.PR) -> view str from { pr } {
+    match c {
+        .Repo => pr.repository.name,
+        .Title => pr.title,
+        .Author => pr.author_login(),
+        .Reviewer => sup.model.get_reviewer(pr),
+        _ => pr.head_ref_name,
+    }
+}
+
+/// [[cmp_text]] for keys where at least one side is already lower case.
+priv fn cmp_lowered(a: str, b: str) -> Ordering {
+    if a.is_empty() != b.is_empty() {
+        return if a.is_empty() { .Greater } else { .Less }
+    }
+    let x: [u8] = a
+    let y: [u8] = b
+    let n: u64 = std.num.min(x.len(), y.len())
+    for i in 0..n {
+        let l = std.text.ascii_lower(x[i])
+        let r = std.text.ascii_lower(y[i])
+        if l != r { return l.cmp(r) }
+    }
+    x.len().cmp(y.len())
 }
 
 pub fn sort_prs(mut prs: Vec<sup.model.PR>, state: SortState) {

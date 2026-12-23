@@ -181,6 +181,8 @@ fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, do
             let _ = Mac.install()
             r.invalidate(.Main)
             ready = true
+            // Now, not after the first event: an idle window can sleep for a minute.
+            system(mut r, mut a, mut l, jobs)
         }
         if ready {
             drain(mut r, mut a, mut l, jobs, done)

@@ -2,10 +2,12 @@
 //   clang -fobjc-arc -dynamiclib -framework AppKit -framework QuartzCore tools/drive.m -o drive.dylib
 //   DYLD_INSERT_LIBRARIES=drive.dylib SUP_DRIVE='wait:2000;key:cmd-k;state:palette' Sup
 // Steps: wait:ms key:[cmd-|shift-]name type:text click:x,y menu:Title dock:Title resize:WxH
-// fullscreen url:sup://... state:label icon:path quit. SUP_DRIVE_LOG takes the report.
+// fullscreen url:sup://... state:label tree:path icon:path quit. SUP_DRIVE_EARLY_URL=sup://...
+// sends that link before the app has finished launching, as a cold open would. SUP_DRIVE_LOG takes the report.
 // No screen capture: it raises macOS permission prompts.
 // The window is shown without activating unless SUP_DRIVE_ACTIVATE=1.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
 static NSArray<NSString *> *g_steps;
@@ -23,7 +25,7 @@ static void note(NSString *line) {
 static NSWindow *main_window(void) {
     for (NSWindow *w in NSApp.windows)
         for (NSView *v in w.contentView.subviews)
-            if ([NSStringFromClass(v.class) containsString:@"UiMetalView"]) return w;
+            if ([NSStringFromClass(v.class) containsString:@"UiMetalView"] || [NSStringFromClass(v.class) containsString:@"GPUIView"]) return w;
     return NSApp.windows.firstObject;
 }
 
@@ -97,11 +99,84 @@ static void report(NSString *label) {
         (w.styleMask & NSWindowStyleMaskFullScreen) != 0, w.opaque, g_front, front, NSStringFromClass(w.firstResponder.class), views, w.contentView.safeAreaInsets.top]);
 }
 
+// The window and its view and layer tree as text, so two builds can be diffed.
+static NSString *color(CGColorRef c) {
+    if (!c) return @"nil";
+    NSColor *n = [[NSColor colorWithCGColor:c] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return n ? [NSString stringWithFormat:@"%.3f,%.3f,%.3f,%.3f", n.redComponent, n.greenComponent, n.blueComponent, n.alphaComponent] : @"pattern";
+}
+
+static NSString *rect(NSRect r) {
+    return [NSString stringWithFormat:@"%.0f,%.0f,%.0fx%.0f", r.origin.x, r.origin.y, r.size.width, r.size.height];
+}
+
+static NSString *value(id o, NSString *key) {
+    return [o respondsToSelector:NSSelectorFromString(key)] ? [NSString stringWithFormat:@"%@", [o valueForKey:key]] : @"-";
+}
+
+static void dump_layer(CALayer *l, int depth, NSMutableString *out) {
+    [out appendFormat:@"%*slayer %@ %@ opaque=%d opacity=%.2f hidden=%d radius=%.1f curve=%@ bg=%@ masks=%d shadow=%.2f filters=%lu",
+        depth * 2, "", NSStringFromClass(l.class), rect(l.frame), l.opaque, l.opacity, l.hidden, l.cornerRadius, l.cornerCurve,
+        color(l.backgroundColor), l.masksToBounds, l.shadowOpacity, l.filters.count];
+    if ([l isKindOfClass:CAMetalLayer.class]) {
+        CAMetalLayer *m = (CAMetalLayer *)l;
+        NSString *space = m.colorspace ? CFBridgingRelease(CGColorSpaceCopyName(m.colorspace)) : @"nil";
+        [out appendFormat:@" metal format=%lu drawables=%lu colorspace=%@ scale=%.0f", (unsigned long)m.pixelFormat, (unsigned long)m.maximumDrawableCount, space, m.contentsScale];
+    }
+    [out appendString:@"\n"];
+}
+
+static void dump_view(NSView *v, int depth, NSMutableString *out) {
+    [out appendFormat:@"%*s%@ id=%@ %@ hidden=%d alpha=%.2f", depth * 2, "", NSStringFromClass(v.class), v.identifier ?: @"-", rect(v.frame), v.hidden, v.alphaValue];
+    if ([v isKindOfClass:NSVisualEffectView.class]) {
+        NSVisualEffectView *e = (NSVisualEffectView *)v;
+        [out appendFormat:@" material=%ld blending=%ld state=%ld emphasized=%d appearance=%@ mask=%d", (long)e.material, (long)e.blendingMode, (long)e.state, e.emphasized, e.effectiveAppearance.name, e.maskImage != nil];
+    }
+    if ([NSStringFromClass(v.class) containsString:@"Glass"])
+        [out appendFormat:@" style=%@ tint=%@ corner=%@", value(v, @"style"), value(v, @"tintColor"), value(v, @"cornerRadius")];
+    [out appendString:@"\n"];
+    if (v.layer) dump_layer(v.layer, depth + 1, out);
+    // An effect view's insides are AppKit's own and follow from its settings.
+    if ([v isKindOfClass:NSVisualEffectView.class]) return;
+    for (NSView *sub in v.subviews) dump_view(sub, depth + 1, out);
+}
+
+static void dump_tree(NSString *path) {
+    NSWindow *w = main_window();
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"window %@ frame=%@ content=%@ screen=%@ safe_top=%.0f\n", NSStringFromClass(w.class), rect(w.frame), rect(w.contentView.frame),
+        rect(w.screen.frame), w.contentView.safeAreaInsets.top];
+    [out appendFormat:@"window opaque=%d bg=%@ shadow=%d appearance=%@ app_appearance=%@ level=%ld behavior=%lu colorspace=%@\n", w.opaque, color(w.backgroundColor.CGColor),
+        w.hasShadow, w.effectiveAppearance.name, NSApp.appearance.name, (long)w.level, (unsigned long)w.collectionBehavior, w.colorSpace.localizedName];
+    [out appendFormat:@"window mask=%lu titlebarTransparent=%d titleVisibility=%ld separator=%ld toolbar=%d movable=%d movableByBg=%d min=%.0fx%.0f\n",
+        (unsigned long)w.styleMask, w.titlebarAppearsTransparent, (long)w.titleVisibility, (long)w.titlebarSeparatorStyle, w.toolbar != nil, w.movable,
+        w.movableByWindowBackground, w.contentMinSize.width, w.contentMinSize.height];
+    for (NSNumber *b in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
+        NSButton *button = [w standardWindowButton:b.unsignedIntegerValue];
+        [out appendFormat:@"button%@ %@ in_window=%@\n", b, rect(button.frame), rect([button convertRect:button.bounds toView:nil])];
+    }
+    dump_view(w.contentView, 0, out);
+    for (NSWindow *other in NSApp.windows)
+        if (other != w) [out appendFormat:@"other window %@ %@ visible=%d\n", NSStringFromClass(other.class), rect(other.frame), other.visible];
+    [out writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 static void next_step(void);
 
 static void after(double ms) {
     NSTimer *t = [NSTimer timerWithTimeInterval:ms / 1000 repeats:NO block:^(NSTimer *unused) { next_step(); }];
     [NSRunLoop.mainRunLoop addTimer:t forMode:NSRunLoopCommonModes];
+}
+
+// A real GetURL Apple event addressed to this process only; nothing is registered with the system.
+static void send_url(NSString *url) {
+    NSAppleEventDescriptor *e = [NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
+        targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:getpid()]
+        returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    [e setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:url] forKeyword:keyDirectObject];
+    NSError *err = nil;
+    [e sendEventWithOptions:NSAppleEventSendNoReply timeout:2 error:&err];
+    note([NSString stringWithFormat:@"url sent %@ %@ window_yet=%d", url, err ? err.localizedDescription : @"ok", NSApp.windows.count > 0]);
 }
 
 static void next_step(void) {
@@ -130,15 +205,9 @@ static void next_step(void) {
     } else if ([verb isEqual:@"fullscreen"]) {
         [main_window() toggleFullScreen:nil];
     } else if ([verb isEqual:@"url"]) {
-        // A real GetURL Apple event addressed to this process only; nothing is registered with the system.
-        NSAppleEventDescriptor *e = [NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
-            targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:getpid()]
-            returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
-        [e setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:arg] forKeyword:keyDirectObject];
-        NSError *err = nil;
-        [e sendEventWithOptions:NSAppleEventSendNoReply timeout:2 error:&err];
-        note([NSString stringWithFormat:@"url sent %@ %@", arg, err ? err.localizedDescription : @"ok"]);
+        send_url(arg);
     } else if ([verb isEqual:@"state"]) report(arg);
+    else if ([verb isEqual:@"tree"]) dump_tree(arg);
     else if ([verb isEqual:@"icon"]) {
         NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:NSApp.applicationIconImage.TIFFRepresentation];
         [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:arg atomically:YES];
@@ -163,6 +232,10 @@ __attribute__((constructor)) static void drive(void) {
             Method a = class_getInstanceMethod(NSApplication.class, NSSelectorFromString(sel));
             if (a) method_setImplementation(a, imp_implementationWithBlock(^(id app) {}));
         }
+        Method r = class_getInstanceMethod(NSRunningApplication.class, @selector(activateWithOptions:));
+        method_setImplementation(r, imp_implementationWithBlock(^BOOL(id app, NSUInteger options) { return NO; }));
     }
+    const char *early = getenv("SUP_DRIVE_EARLY_URL");
+    if (early) send_url(@(early));
     after(1500);
 }

@@ -1,6 +1,7 @@
 // Menus, dock menu, sup:// Apple events, app activation and the Dock icon. Events queue here and
 // Blood drains them between frames.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <stdio.h>
 
@@ -232,6 +233,40 @@ static NSWindow *main_window(void) {
     return nil;
 }
 
+// The baseline's traffic lights sit at x 16, y 18 from the top; AppKit puts them back on every
+// layout, so they are moved again after a resize or leaving full screen.
+static void place_lights(NSWindow *w) {
+    NSButton *close = [w standardWindowButton:NSWindowCloseButton];
+    NSView *bar = close.superview.superview;
+    if (!bar || (w.styleMask & NSWindowStyleMaskFullScreen)) return;
+    CGFloat size = close.frame.size.height, gap = [w standardWindowButton:NSWindowMiniaturizeButton].frame.origin.x - close.frame.origin.x;
+    if (gap <= 0) return;
+    NSRect frame = bar.frame;
+    frame.size.height = size + 36;
+    frame.origin.y = w.frame.size.height - frame.size.height;
+    bar.frame = frame;
+    int i = 0;
+    for (NSNumber *b in @[ @(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton) ]) {
+        [[w standardWindowButton:b.unsignedIntegerValue] setFrameOrigin:NSMakePoint(16 + gap * i++, 18)];
+    }
+}
+
+static void keep_lights(NSWindow *w) {
+    static BOOL watching;
+    place_lights(w);
+    if (watching) return;
+    watching = YES;
+    // Centred where the baseline opens: half the screen's spare height, plus the menu bar.
+    NSRect screen = w.screen.frame, frame = w.frame;
+    CGFloat bar = NSMaxY(screen) - NSMaxY(w.screen.visibleFrame);
+    [w setFrameOrigin:NSMakePoint(NSMidX(screen) - frame.size.width / 2, NSMinY(screen) + (screen.size.height - frame.size.height) / 2 + bar)];
+    for (NSNotificationName name in @[ NSWindowDidResizeNotification, NSWindowDidExitFullScreenNotification,
+                                       NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification ]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:w queue:nil
+                                                    usingBlock:^(NSNotification *note) { place_lights(note.object); }];
+    }
+}
+
 // Glass puts a behind-window blur under the app's translucent frame, in place of the toolkit's
 // opaque backing (which the toolkit leaves alone while we never ask it for its own glass).
 uint64_t sup_mac_material(uint64_t glass, uint64_t dark) {
@@ -247,10 +282,23 @@ uint64_t sup_mac_material(uint64_t glass, uint64_t dark) {
         }
     }
     for (NSView *v in root.subviews) {
-        if ([v.identifier isEqualToString:@"sup-backing"]) v.hidden = glass != 0;
+        if ([v.identifier isEqualToString:@"sup-backing"]) v.hidden = YES;
     }
+    // As the baseline: the app's appearance follows the theme, not the system.
+    NSApp.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    w.appearance = nil;
     w.opaque = glass == 0;
-    w.backgroundColor = glass ? NSColor.clearColor : NSColor.windowBackgroundColor;
+    // Not quite clear, which would lose the window shadow.
+    w.backgroundColor = [NSColor colorWithSRGBRed:0 green:0 blue:0 alpha:glass ? 0.0001 : 1];
+    w.collectionBehavior = NSWindowCollectionBehaviorDefault;
+    for (NSView *v in root.subviews) {
+        // Two drawables, as the baseline tunes it.
+        if ([v.layer isKindOfClass:CAMetalLayer.class]) {
+            ((CAMetalLayer *)v.layer).maximumDrawableCount = 2;
+            v.layer.opaque = glass == 0;
+        }
+    }
+    keep_lights(w);
     if (!glass) {
         [blur removeFromSuperview];
         return 1;
@@ -264,7 +312,6 @@ uint64_t sup_mac_material(uint64_t glass, uint64_t dark) {
         blur.state = NSVisualEffectStateFollowsWindowActiveState;
         [root addSubview:blur positioned:NSWindowBelow relativeTo:nil];
     }
-    blur.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameVibrantDark : NSAppearanceNameVibrantLight];
     [w invalidateShadow];
     return 1;
 }

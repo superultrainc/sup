@@ -1447,11 +1447,8 @@ fn render_conversation_tab(
             .justify_center()
             .text_sm()
             .text_color(current_theme().amber)
-            .child(if loading {
-                "Loading conversation…"
-            } else {
-                "No details loaded"
-            })
+            // Blank while loading: text here only flickers in and out.
+            .when(!loading, |el| el.child("No details loaded"))
             .into_any_element();
     };
 

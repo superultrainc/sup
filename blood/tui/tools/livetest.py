@@ -601,13 +601,20 @@ def hostile_write_errors():
     for delay in ("0", "2"):
         s = Session(["--hostile", "--delay", delay, "--fail", "/merge ", "--fail", "addPullRequestReview", "--fail", "/issues", "--fail", "/reviews"])
         try:
-            s.wait("PRs"); s.wait("up to date")
+            # A leak can wreck the screen being waited on, so look for one before giving up.
+            try:
+                s.wait("PRs"); s.wait("up to date")
+                stuck = None
+            except AssertionError as e:
+                stuck = e
             press(s, "A"); press(s, "y", 0.3 if delay == "0" else 0.05)
             press(s, "m"); press(s, "y", 0.3 if delay == "0" else 0.05)
             s.settle(0.5)
             press(s, "q")
             s.settle(1.0, 10.0)
             clean(s, "writes, delay " + delay)
+            if stuck:
+                raise stuck
         finally:
             s.close()
 

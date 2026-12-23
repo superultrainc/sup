@@ -5,8 +5,9 @@ fn ink(mut v: ui.View<supd.Msg>, size: f32, face: u8, color: ui.Color) -> ui.Sty
     supd.prview.ink(mut v, size, face, color)
 }
 
+/// pkg/ui blends in linear light and the baseline in sRGB, so these alphas are raised from 0.56 / 0.26.
 pub fn backdrop_color(is_dark: bool) -> ui.Color {
-    if is_dark { ui.Color.srgb(5, 5, 8, 0.56) } else { ui.Color.srgb(15, 18, 26, 0.26) }
+    if is_dark { ui.Color.srgb(5, 5, 8, 0.78) } else { ui.Color.srgb(15, 18, 26, 0.465) }
 }
 
 fn card_style(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, radius: f32) -> ui.StyleId {

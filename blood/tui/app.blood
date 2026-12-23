@@ -1,0 +1,160 @@
+/// App state and what changes it. The list is `order`, indices into `prs`, so filtering and
+/// sorting never copy a row.
+namespace sup.tui
+
+pub struct App {
+    pub demo: bool = false
+    pub demo_data: sup.demo.DemoData = sup.demo.DemoData {}
+    pub mine: bool = false
+    pub current_user: str = ""
+    pub prs: Vec<sup.model.PR> = []
+    pub order: Vec<u64> = []
+    pub cursor: u64 = 0
+    pub filter: sup.filter.FilterState = sup.filter.FilterState {}
+    pub sort: sup.sort.SortState = sup.sort.SortState {}
+    pub filter_mode: bool = false
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub err: Option<str> = .None
+    pub loading: bool = true
+    pub refreshing: bool = false
+    pub quitting: bool = false
+    pub status: str = ""
+    pub update_hint: str = ""
+    pub spinner: u64 = 0
+    pub signed_out: bool = false
+    pub preview_on: bool = false
+    /// `std.perf.now_ns` of the last refresh that reached every search; 0 before it.
+    pub last_refresh: u64 = 0
+    pub now_ns: u64 = 0
+    /// Column widths, measured again after the list changes.
+    pub cols: Columns = Columns {}
+}
+
+pub fn App.set_prs(mut app: App, move prs: Vec<sup.model.PR>) {
+    app.prs = prs
+    sup.sort.sort_prs(mut app.prs, app.sort)
+    app.filter = sup.filter.FilterState.new(app.prs)
+    app.cursor = 0
+    app.filter.apply_into(app.prs, mut app.order)
+    app.measure()
+}
+
+/// Filters again and moves to the top.
+pub fn App.apply_filter(mut app: App) {
+    app.filter.apply_into(app.prs, mut app.order)
+    app.cursor = 0
+    app.measure()
+}
+
+pub fn App.move_cursor(mut app: App, to: u64) {
+    app.cursor = to
+}
+
+/// The index into `prs` that actions target: the row at the cursor.
+pub fn App.current(app: App) -> Option<u64> {
+    if app.cursor < app.order.len() { .Some(app.order[app.cursor]) } else { .None }
+}
+
+pub fn App.handle_key(mut app: App, k: Key) {
+    if k.name == "ctrl+c" {
+        app.quitting = true
+    } else if app.filter_mode {
+        app.handle_filter_key(k)
+    } else {
+        app.handle_list_key(k)
+    }
+}
+
+priv fn App.handle_filter_key(mut app: App, k: Key) {
+    if k.name == "esc" {
+        app.filter_mode = false
+        app.filter.filter_text.clear()
+    } else if k.name == "enter" {
+        app.filter_mode = false
+        return
+    } else if k.name == "ctrl+u" {
+        app.filter.filter_text.clear()
+    } else if k.name == "backspace" || k.name == "ctrl+h" || k.name == "delete" {
+        pop_char(mut app.filter.filter_text)
+    } else if k.text.is_empty() {
+        return
+    } else {
+        push_line(mut app.filter.filter_text, k.text)
+    }
+    // Editing away a typed status name lifts the filter it set.
+    if app.filter.status_filter_index.is_some() {
+        app.filter.status_filter_index = .None
+    }
+    app.apply_filter()
+}
+
+/// Removes the last scalar.
+pub fn pop_char(mut s: str) {
+    if s.is_empty() { return }
+    let at: u64 = s.floor_char_boundary(s.len() - 1)
+    let head: str = s[0..at].clone()
+    s = head
+}
+
+/// Appends typed text on one line, for single-line fields.
+pub fn push_line(mut s: str, text: str) {
+    if text.contains("\n") || text.contains("\t") {
+        s.push(text.replace("\n", " ").replace("\t", " "))
+    } else {
+        s.push(text)
+    }
+}
+
+priv fn App.handle_list_key(mut app: App, k: Key) {
+    let name: view str = k.name
+    // These keep the last action's result on screen.
+    if name == "s" || name == "S" {
+        app.filter.cycle_status(if name == "s" { 1 } else { -1 })
+        app.apply_filter()
+        return
+    }
+    if name == "p" || name == "P" {
+        app.filter.cycle_repo(if name == "p" { 1 } else { -1 })
+        app.apply_filter()
+        return
+    }
+    app.status.clear()
+    let n: u64 = app.order.len()
+    let last: u64 = if n == 0 { 0 } else { n - 1 }
+    if name == "q" {
+        app.quitting = true
+    } else if name == "esc" {
+        // Clears filters first; quits only when there are none.
+        if app.filter.is_active() {
+            app.filter.clear_all()
+            app.apply_filter()
+        } else {
+            app.quitting = true
+        }
+    } else if name == "up" || name == "k" {
+        app.move_cursor(if app.cursor == 0 { 0 } else { app.cursor - 1 })
+    } else if name == "down" || name == "j" {
+        app.move_cursor(if app.cursor + 1 > last { last } else { app.cursor + 1 })
+    } else if name == "g" || name == "home" {
+        app.move_cursor(0)
+    } else if name == "G" || name == "end" {
+        app.move_cursor(last)
+    } else if name == "a" {
+        app.filter.toggle_my_prs(app.current_user)
+        app.apply_filter()
+    } else if name == "r" {
+        app.filter.toggle_my_reviews(app.current_user)
+        app.apply_filter()
+    } else if name == "/" {
+        app.filter_mode = true
+        app.filter.filter_text.clear()
+        app.apply_filter()
+    }
+}
+
+/// Draws the whole screen.
+pub fn App.view(app: App, mut c: Canvas, th: Theme) {
+    c.clear()
+    app.list_view(mut c, th, app.width, false)
+}

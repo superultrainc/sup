@@ -1,0 +1,52 @@
+/// GitHub's light and dark palettes, pre-blended onto the page background.
+namespace sup.tui
+
+@derive(Copy)
+pub struct Theme {
+    pub light: bool
+    pub add_bg: u32
+    pub add_emph: u32
+    pub add_bar: u32
+    pub add_num: u32
+    pub del_bg: u32
+    pub del_emph: u32
+    pub del_bar: u32
+    pub del_num: u32
+    pub sep_bg: u32
+    pub sep_fg: u32
+    pub num_fg: u32
+    pub empty_bg: u32
+    pub divider: u32
+    pub border: u32
+    pub thread_border: u32
+    pub text: u32
+    pub muted: u32
+    pub chip_bg: u32
+    pub branch_fg: u32
+    pub branch_bg: u32
+    pub sel_bg: u32
+    pub accent: u32
+    pub page: u32
+}
+
+pub fn theme(light: bool) -> Theme {
+    if light {
+        Theme {
+            light, add_bg: rgb(0xe6ffec), add_emph: rgb(0xabf2bc), add_bar: rgb(0x1a7f37), add_num: rgb(0x1a7f37),
+            del_bg: rgb(0xffebe9), del_emph: rgb(0xffc1bf), del_bar: rgb(0xcf222e), del_num: rgb(0xcf222e),
+            sep_bg: rgb(0xf6f8fa), sep_fg: rgb(0x57606a), num_fg: rgb(0x8c959f), empty_bg: rgb(0xf6f8fa),
+            divider: rgb(0xd0d7de), border: rgb(0xd0d7de), thread_border: rgb(0xbf8700), text: rgb(0x1f2328),
+            muted: rgb(0x59636e), chip_bg: rgb(0xd1d9e0), branch_fg: rgb(0x0969da), branch_bg: rgb(0xddf4ff),
+            sel_bg: rgb(0xf6f8fa), accent: rgb(0xfd8c73), page: 0xffffff,
+        }
+    } else {
+        Theme {
+            light, add_bg: rgb(0x12261e), add_emph: rgb(0x1f5a32), add_bar: rgb(0x3fb950), add_num: rgb(0x7ee2a8),
+            del_bg: rgb(0x2a1418), del_emph: rgb(0x6e2229), del_bar: rgb(0xf85149), del_num: rgb(0xffa198),
+            sep_bg: rgb(0x161b22), sep_fg: rgb(0x8b949e), num_fg: rgb(0x6e7681), empty_bg: rgb(0x14181f),
+            divider: rgb(0x30363d), border: rgb(0x3d444d), thread_border: rgb(0xd29922), text: rgb(0xe6edf3),
+            muted: rgb(0x8b949e), chip_bg: rgb(0x30363d), branch_fg: rgb(0x58a6ff), branch_bg: rgb(0x121d2f),
+            sel_bg: rgb(0x161b22), accent: rgb(0xf78166), page: 0x0d1117,
+        }
+    }
+}

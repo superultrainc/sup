@@ -1,0 +1,219 @@
+/// The cell grid every view draws into, and the encoder that writes only the cells that changed.
+/// A warm frame allocates nothing: both grids and the output buffer are reused.
+namespace sup.tui
+
+/// A cell's `ch` is a scalar, `CONT` for the second half of a wide cluster, or
+/// `POOLED | i` for a cluster of several scalars held in `Canvas.pool`.
+pub const CONT: u32 = 0
+const POOLED: u32 = 0x8000_0000
+
+@derive(Copy, Eq)
+pub struct Cell {
+    pub ch: u32 = 32
+    pub fg: u32 = 0
+    pub bg: u32 = 0
+    pub attr: u32 = 0
+}
+
+pub struct Canvas {
+    pub w: u64 = 0
+    pub h: u64 = 0
+    pub cells: Vec<Cell> = []
+    priv shown: Vec<Cell> = []
+    priv pool: Vec<str> = []
+    /// The next frame clears the terminal and draws everything.
+    pub repaint: bool = true
+}
+
+pub fn Canvas.new(w: u64, h: u64) -> Canvas {
+    let c = Canvas {}
+    c.resize(w, h)
+    c
+}
+
+pub fn Canvas.resize(mut c: Canvas, w: u64, h: u64) {
+    c.w = w
+    c.h = h
+    let n: u64 = w * h
+    c.cells.clear()
+    c.shown.clear()
+    for _ in 0..n {
+        c.cells.push(Cell {})
+        c.shown.push(Cell {})
+    }
+    c.repaint = true
+}
+
+pub fn Canvas.clear(mut c: Canvas) {
+    for cell in mut c.cells { cell = Cell {} }
+}
+
+/// Draws the cluster `ch` of width `cw` at `(x, y)`, repairing wide neighbors it cuts.
+priv fn Canvas.set(mut c: Canvas, x: u64, y: u64, ch: u32, cw: u64, st: Style) {
+    let row: u64 = y * c.w
+    let i: u64 = row + x
+    if c.cells[i].ch == CONT && x > 0 { c.cells[i - 1].ch = 32 }
+    let after: u64 = x + cw
+    if after < c.w && c.cells[row + after].ch == CONT { c.cells[row + after].ch = 32 }
+    c.cells[i] = Cell { ch, fg: st.fg, bg: st.bg, attr: st.attr }
+    if cw == 2 { c.cells[i + 1] = Cell { ch: CONT, fg: st.fg, bg: st.bg, attr: st.attr } }
+}
+
+/// Writes `s` from column `x`, stopping before the first cluster that would pass `end`.
+/// Control characters take no cell, so nothing from GitHub can reach the terminal as one.
+/// Returns the column after the last cell written.
+pub fn Canvas.put(mut c: Canvas, x: u64, y: u64, end: u64, s: str, st: Style) -> u64 {
+    let stop: u64 = if end < c.w { end } else { c.w }
+    if y >= c.h { return x }
+    let b: [u8] = s
+    let n: u64 = b.len
+    let row: u64 = y * c.w
+    loop (i: u64 = 0, col: u64 = x) {
+        if i >= n { break col }
+        let lead: u8 = b[i]
+        if lead < 128 && (i + 1 >= n || b[i + 1] < 128) {
+            if lead < 32 || lead == 127 {
+                // Line breaks and tabs inside one line read as a space.
+                if lead == '\n' || lead == '\r' || lead == '\t' {
+                    if col >= stop { break col }
+                    c.set(col, y, 32, 1, st)
+                    continue(i + 1, col + 1)
+                }
+                continue(i + 1, col)
+            }
+            if col >= stop { break col }
+            let at: u64 = row + col
+            if c.cells[at].ch == CONT || (col + 1 < c.w && c.cells[at + 1].ch == CONT) {
+                c.set(col, y, lead.to_u32(), 1, st)
+            } else {
+                c.cells[at] = Cell { ch: lead.to_u32(), fg: st.fg, bg: st.bg, attr: st.attr }
+            }
+            continue(i + 1, col + 1)
+        }
+        let next: u64 = std.text.next_grapheme(s, i)
+        let cluster: str = s[i..next].clone()
+        let cw: u64 = cluster_width(cluster)
+        if cw == 0 { continue(next, col) }
+        if col + cw > stop { break col }
+        let d = std.text.decode_char(s, i)
+        let ch: u32 = if i + d.len == next { d.c } else { c.intern(move cluster) }
+        c.set(col, y, ch, cw, st)
+        continue(next, col + cw)
+    }
+}
+
+priv fn Canvas.intern(mut c: Canvas, move cluster: str) -> u32 {
+    for i in 0..c.pool.len() {
+        if c.pool[i] == cluster { return POOLED | i.to_u32() }
+    }
+    c.pool.push(move cluster)
+    POOLED | (c.pool.len() - 1).to_u32()
+}
+
+/// `s` cut to `end - x` cells, ending in an ellipsis when shortened.
+pub fn Canvas.put_cut(mut c: Canvas, x: u64, y: u64, end: u64, s: str, st: Style) -> u64 {
+    if end <= x { return x }
+    if width(s) <= end - x { return c.put(x, y, end, s, st) }
+    let at: u64 = c.put(x, y, end - 1, s, st)
+    c.put(at, y, end, "…", st)
+}
+
+/// `s` right-aligned so it ends at `end`; longer text runs past from `x`.
+pub fn Canvas.put_right(mut c: Canvas, x: u64, y: u64, end: u64, s: str, st: Style) -> u64 {
+    let w: u64 = width(s)
+    let from: u64 = if x + w >= end { x } else { end - w }
+    c.put(from, y, c.w, s, st)
+}
+
+pub fn Canvas.fill(mut c: Canvas, x: u64, y: u64, end: u64, ch: str, st: Style) {
+    loop (col: u64 = x) {
+        if col >= end || col >= c.w { break }
+        continue(c.put(col, y, end, ch, st))
+    }
+}
+
+/// Everything already drawn turns plain and dim, behind a dialog.
+pub fn Canvas.dim(mut c: Canvas, color: u32) {
+    for cell in mut c.cells {
+        if cell.ch == 0x10_EEEE { cell.ch = 32 }
+        cell.fg = color
+        cell.bg = 0
+        cell.attr = 0
+    }
+}
+
+priv fn push_scalar(mut out: std.bytes.Bytes, u: u32) {
+    if u < 0x80 {
+        out.push_byte(u.to_u8())
+    } else if u < 0x800 {
+        out.push_byte((0xc0 | (u >> 6)).to_u8())
+        out.push_byte((0x80 | (u & 63)).to_u8())
+    } else if u < 0x10000 {
+        out.push_byte((0xe0 | (u >> 12)).to_u8())
+        out.push_byte((0x80 | ((u >> 6) & 63)).to_u8())
+        out.push_byte((0x80 | (u & 63)).to_u8())
+    } else {
+        out.push_byte((0xf0 | (u >> 18)).to_u8())
+        out.push_byte((0x80 | ((u >> 12) & 63)).to_u8())
+        out.push_byte((0x80 | ((u >> 6) & 63)).to_u8())
+        out.push_byte((0x80 | (u & 63)).to_u8())
+    }
+}
+
+/// Appends what turns the terminal's screen into `cells`, inside one synchronized update.
+/// Appends nothing when nothing changed.
+pub fn Canvas.encode(mut c: Canvas, mut out: std.bytes.Bytes, profile: Profile) {
+    let start: u64 = out.len()
+    out.push_str("\u{1b}[?2026h")
+    let head: u64 = out.len()
+    if c.repaint {
+        out.push_str("\u{1b}[0m\u{1b}[2J")
+        for cell in mut c.shown { cell = Cell {} }
+        c.repaint = false
+    }
+    let pen = Style {}
+    let pen_known = false
+    for y in 0..c.h {
+        let row: u64 = y * c.w
+        // The column the terminal's cursor is known to be at; `c.w` when unknown.
+        let cursor: u64 = c.w
+        for x in 0..c.w {
+            let i: u64 = row + x
+            let cell: Cell = c.cells[i]
+            if cell == c.shown[i] { continue }
+            c.shown[i] = cell
+            // A changed second half is drawn by its first.
+            let lead: u64 = if cell.ch == CONT && x > 0 { x - 1 } else { x }
+            let l: Cell = c.cells[row + lead]
+            if lead < x && cursor > x { continue }
+            if cursor != lead {
+                out.push_str("\u{1b}[")
+                out.push_u64(y + 1)
+                out.push_byte(';')
+                out.push_u64(lead + 1)
+                out.push_byte('H')
+            }
+            let st = Style { fg: l.fg, bg: l.bg, attr: l.attr }
+            if !pen_known || st != pen {
+                push_sgr(mut out, st, profile)
+                pen = st
+                pen_known = true
+            }
+            let wide: bool = lead + 1 < c.w && c.cells[row + lead + 1].ch == CONT
+            if wide { c.shown[row + lead + 1] = c.cells[row + lead + 1] }
+            if l.ch & POOLED != 0 {
+                out.push_str(c.pool[(l.ch & ~POOLED).to_u64()])
+                // Terminals disagree about long clusters, so reposition after one.
+                cursor = c.w
+            } else {
+                push_scalar(mut out, l.ch)
+                cursor = lead + if wide { 2 } else { 1 }
+            }
+        }
+    }
+    if out.len() == head {
+        out.truncate(start)
+    } else {
+        out.push_str("\u{1b}[0m\u{1b}[?2026l")
+    }
+}

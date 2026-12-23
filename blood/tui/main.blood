@@ -1,0 +1,54 @@
+/// `sup`: your GitHub pull requests in the terminal.
+namespace sup.tui
+
+pub const VERSION: str = "1.1.0"
+
+const USAGE: str = "Usage: sup [options] [PR]
+
+  PR                 #123, a PR URL, owner/repo#123, or repo 123
+  -m, --mine         only PRs that involve you
+  --demo             sample data, no GitHub access
+  --zsh-completion   print the zsh completion script
+  -v, --version      print the version
+  -h, --help         show this help
+
+Commands:
+  sup update         install the latest release
+"
+
+priv fn out(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str(s).view_of()) catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+        let args = std.os.args()
+        if args.len() == 1 {
+            if args[0] == "--version" || args[0] == "-v" {
+                out("sup $VERSION\n")
+                return 0
+            }
+            if args[0] == "--help" || args[0] == "-h" {
+                out(USAGE)
+                return 0
+            }
+        }
+        let demo = false
+        let mine = false
+        for a in args {
+            if a == "--demo" {
+                demo = true
+            } else if a == "--mine" || a == "-m" {
+                mine = true
+            } else if a.starts_with("-") {
+                std.sys.Stdio.eprintln("Error: unknown option $a\n\n$USAGE")
+                return 1
+            }
+        }
+        let app = App { demo, mine }
+        app.now_ns = std.perf.now_ns()
+        app.open_demo()
+        run(mut app)
+        0
+    }
+}

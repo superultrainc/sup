@@ -1,0 +1,13 @@
+/// The terminal app: `sup` on `pkg/terminal`'s host and input decoder, with its own cell renderer.
+Package {
+    name: "suptui"
+    version: "0.1.0"
+    entry: "sup.tui.main"
+    deps: [
+        Dep { name: "supcore" }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    // No C symbols of its own; `std.os.Libc` and the terminal host are FFI layers.
+    ffi: Ffi {}
+}

@@ -1,0 +1,74 @@
+/// Cell widths and truncation, measured as the baseline's unicode-width does.
+namespace sup.tui
+
+/// Cells one grapheme cluster takes; never more than two.
+pub fn cluster_width(g: str) -> u64 {
+    if g.len() == 1 {
+        let b: u8 = g.byte(0)
+        return if b >= 32 && b < 127 { 1 } else { 0 }
+    }
+    let w: u64 = std.text.grapheme_width(g)
+    if w > 2 { 2 } else { w }
+}
+
+pub fn width(s: str) -> u64 {
+    let b: [u8] = s
+    let n: u64 = b.len
+    let plain = 0u64
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        let c: u8 = b[i]
+        if c < 32 || c >= 127 { break }
+        plain += 1
+        continue(i + 1)
+    }
+    if plain == n { return n }
+    loop (i: u64 = 0, w: u64 = 0) {
+        if i >= n { break w }
+        let next: u64 = std.text.next_grapheme(s, i)
+        continue(next, w + cluster_width(s[i..next]))
+    }
+}
+
+/// The end of the longest prefix of clusters taking at most `max` cells.
+pub fn prefix_end(s: str, max: u64) -> u64 {
+    loop (i: u64 = 0, w: u64 = 0) {
+        if i >= s.len() { break i }
+        let next: u64 = std.text.next_grapheme(s, i)
+        let cw: u64 = cluster_width(s[i..next])
+        if w + cw > max { break i }
+        continue(next, w + cw)
+    }
+}
+
+/// Plain text cut to `max` cells with no ellipsis.
+pub fn clip(s: str, max: u64) -> str {
+    let end: u64 = prefix_end(s, max)
+    s[0..end].clone()
+}
+
+/// Plain text cut to `max` cells, ending in an ellipsis when shortened.
+pub fn ellipsis(s: str, max: u64) -> str {
+    if width(s) <= max { return s.clone() }
+    if max == 0 { return "" }
+    let out: str = clip(s, max - 1)
+    out.push("…")
+    out
+}
+
+/// Drops the first `n` cells; a wide character cut in half becomes spaces.
+pub fn drop_left(s: str, n: u64) -> str {
+    let out: str = ""
+    loop (i: u64 = 0, w: u64 = 0) {
+        if i >= s.len() { break }
+        let next: u64 = std.text.next_grapheme(s, i)
+        let cw: u64 = cluster_width(s[i..next])
+        if w >= n {
+            out.push(s[i..next])
+        } else if w + cw > n {
+            for _ in 0..w + cw - n { out.push(" ") }
+        }
+        continue(next, w + cw)
+    }
+    out
+}

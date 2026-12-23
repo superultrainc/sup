@@ -1,0 +1,332 @@
+/// The PR list: columns, filter line and footer.
+namespace sup.tui
+
+/// Rows above the first PR: blank, filter, header, rule.
+pub const FIRST_ROW: u64 = 4
+const GAP: u64 = 2
+const COMPACT_STATUS: u64 = 13
+const COMPACT_NUM: u64 = 7
+
+/// Column widths including the gap after each; 0 hides a column.
+@derive(Copy)
+pub struct Columns {
+    pub status: u64 = 0
+    pub num: u64 = 0
+    pub repo: u64 = 0
+    pub title: u64 = 0
+    pub author: u64 = 0
+    pub reviewer: u64 = 0
+    pub branch: u64 = 0
+    pub adds: u64 = 0
+    pub dels: u64 = 0
+}
+
+priv struct Badge {
+    label: str
+    color: u32
+    selected: u32
+}
+
+priv fn badge(kind: sup.model.StatusKind) -> Badge {
+    match kind {
+        .Draft => Badge { label: "[Draft]", color: 241, selected: 250 },
+        .Approved => Badge { label: "[Approved]", color: 78, selected: 114 },
+        .Denied => Badge { label: "[Denied]", color: 196, selected: 203 },
+        .Commented => Badge { label: "[Commented]", color: 117, selected: 159 },
+        .Review => Badge { label: "[Review]", color: 214, selected: 221 },
+        .Open => Badge { label: "[Open]", color: 39, selected: 81 },
+        .Pending => Badge { label: "[…]", color: 238, selected: 244 },
+        .Merging => Badge { label: "[Merging]", color: 141, selected: 183 },
+    }
+}
+
+priv fn digits(n: i64) -> u64 {
+    loop (v: i64 = n / 10, d: u64 = 1) {
+        if v == 0 { break d }
+        continue(v / 10, d + 1)
+    }
+}
+
+priv fn grow(mut col: u64, w: u64) {
+    if w > col { col = w }
+}
+
+priv fn less(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+priv fn more(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+
+/// Sizes columns to the widest value in the filtered list, not just the visible rows, so they
+/// don't shift while scrolling.
+pub fn App.measure(mut app: App) {
+    // Header widths plus a sort arrow.
+    let c = Columns { status: 8, num: 3, repo: 6, title: 5, author: 8, reviewer: 10, branch: 8, adds: 1, dels: 1 }
+    for i in app.order {
+        let pr = app.prs[i]
+        let b = badge(sup.model.status_kind(pr))
+        grow(mut c.status, width(b.label))
+        grow(mut c.num, digits(pr.number) + 1)
+        grow(mut c.repo, width(pr.repository.name))
+        grow(mut c.title, width(pr.title))
+        grow(mut c.author, width(pr.author_login()))
+        grow(mut c.reviewer, width(sup.model.get_reviewer(pr)))
+        grow(mut c.branch, width(pr.head_ref_name))
+        if !pr.partial {
+            grow(mut c.adds, digits(pr.additions) + 1)
+            grow(mut c.dels, digits(pr.deletions) + 1)
+        }
+    }
+    c.status += GAP
+    c.num += GAP
+    c.repo = less(c.repo, 24) + GAP
+    c.author = less(c.author, 16) + GAP
+    c.reviewer = less(c.reviewer, 16) + GAP
+    c.branch = less(c.branch, 32) + GAP
+    app.cols = c
+}
+
+/// Drops and shrinks columns until the title gets about 45% of the row: branch, reviewer and
+/// repo shrink first, then branch, reviewer and author drop out.
+priv fn fitted(cols: Columns, screen: u64) -> Columns {
+    let c = cols
+    let fixed: u64 = 2 + c.status + c.num + c.adds + 1 + c.dels
+    let others: u64 = c.repo + c.author + c.reviewer + c.branch
+    let avail: i64 = screen.to_i64() - (fixed + others).to_i64()
+    let want: i64 = less(c.title + GAP, more(screen * 45 / 100, 30)).to_i64()
+    shrink(mut c.branch, mut avail, want, 18)
+    shrink(mut c.reviewer, mut avail, want, 12)
+    shrink(mut c.repo, mut avail, want, 16)
+    shrink(mut c.branch, mut avail, want, 0)
+    shrink(mut c.reviewer, mut avail, want, 0)
+    shrink(mut c.author, mut avail, want, 0)
+    shrink(mut c.repo, mut avail, want, 12)
+    let title: i64 = (c.title + GAP).to_i64()
+    let t: i64 = if title < avail { title } else { avail }
+    c.title = if t > 20 { t.to_u64() } else { 20 }
+    c
+}
+
+priv fn shrink(mut col: u64, mut avail: i64, want: i64, min: u64) {
+    if avail >= want || col <= min { return }
+    let next: u64 = if min == 0 {
+        0
+    } else {
+        let n: i64 = col.to_i64() - (want - avail)
+        if n > min.to_i64() { n.to_u64() } else { min }
+    }
+    avail += (col - next).to_i64()
+    col = next
+}
+
+/// PRs that fit on screen.
+pub fn App.visible_rows(app: App) -> u64 {
+    let n: u64 = if app.height > 8 { app.height - 8 } else { 0 }
+    if n >= 5 { return n }
+    let room: u64 = if app.height > FIRST_ROW + 4 { app.height - FIRST_ROW - 4 } else { 0 }
+    less(15, more(room, 1))
+}
+
+/// Index of the first visible PR.
+pub fn App.list_start(app: App) -> u64 {
+    let v: u64 = app.visible_rows()
+    if app.cursor + 1 > v { app.cursor + 1 - v } else { 0 }
+}
+
+priv fn label(app: App, header: str) -> str {
+    app.sort.header_label(header)
+}
+
+/// One column: cut to its width less the gap. Returns the next column's start.
+priv fn column(mut c: Canvas, x: u64, y: u64, end: u64, text: str, w: u64, st: Style) -> u64 {
+    if w == 0 { return x }
+    let stop: u64 = less(x + w - GAP, end)
+    let _ = c.put_cut(x, y, stop, text, st)
+    x + w
+}
+
+/// Writes `sign` and `n` ending at column `stop`.
+priv fn number(mut c: Canvas, mut buf: str, x: u64, y: u64, end: u64, sign: str, n: i64, w: u64, st: Style) -> u64 {
+    buf.clear()
+    buf.push(sign)
+    std.text.push_i64(mut buf, n)
+    let len: u64 = buf.len()
+    let from: u64 = if len < w { x + w - len } else { x }
+    let _ = c.put(from, y, end, buf, st)
+    more(x + w, x + len)
+}
+
+/// The list at `screen` columns; `compact` is the narrow form beside the preview.
+pub fn App.list_view(app: App, mut c: Canvas, th: Theme, screen: u64, compact: bool) {
+    let dim = fg(idx(240))
+    let inner: u64 = if screen > 2 { screen - 2 } else { 0 }
+    let row_w: u64 = if compact { inner } else { more(inner, 60) }
+    let end: u64 = less(screen, c.w)
+    let cols: Columns = fitted(app.cols, screen)
+    if app.filter_mode {
+        let x: u64 = c.put(0, 1, end, "  / ", bold(idx(220)))
+        let y: u64 = c.put(x, 1, end, app.filter.filter_text, bold(idx(220)))
+        let _ = c.put(y, 1, end, "█", bold(idx(220)))
+    } else {
+        let parts = app.filter.active_labels()
+        if !parts.is_empty() {
+            let x: u64 = c.put(0, 1, end, "  Filter:", bold(idx(220)))
+            for p in parts {
+                let y: u64 = c.put(x, 1, end, " ", bold(idx(220)))
+                x = c.put(y, 1, end, p, bold(idx(220)))
+            }
+        }
+    }
+    if compact {
+        let x: u64 = c.put(2, 2, end, label(app, "STATUS"), dim)
+        let _ = c.put(more(x, 2 + COMPACT_STATUS), 2, end, label(app, "#"), dim)
+        let _ = c.put(2 + COMPACT_STATUS + COMPACT_NUM, 2, end, label(app, "TITLE"), dim)
+    } else {
+        let x: u64 = 2
+        x = heading(mut c, x, end, label(app, "STATUS"), cols.status, dim)
+        x = heading(mut c, x, end, label(app, "#"), cols.num, dim)
+        x = heading(mut c, x, end, label(app, "REPO"), cols.repo, dim)
+        x = heading(mut c, x, end, label(app, "TITLE"), cols.title, dim)
+        x = heading(mut c, x, end, label(app, "AUTHOR"), cols.author, dim)
+        x = heading(mut c, x, end, label(app, "REVIEWER"), cols.reviewer, dim)
+        x = heading(mut c, x, end, label(app, "BRANCH"), cols.branch, dim)
+        let _ = c.put(x, 2, end, label(app, "+/-"), dim)
+    }
+    c.fill(2, 3, less(2 + row_w, end), "─", dim)
+
+    if app.err is .Some(e) {
+        let x: u64 = c.put(0, 5, end, "  Error: ", Style {})
+        let _ = c.put_cut(x, 5, less(x + if row_w > 7 { row_w - 7 } else { 0 }, end), e, Style {})
+        let hint: str = if app.signed_out { "  Press R to sign in, q to quit." } else { "  Press R to retry, q to quit." }
+        let _ = c.put(0, 7, end, hint, fg(idx(241)))
+        return
+    }
+    if app.loading {
+        let x: u64 = c.put(0, 4, end, "  ", fg(idx(214)))
+        let y: u64 = c.put(x, 4, end, spinner_frame(app.spinner), fg(idx(214)))
+        let _ = c.put(y, 4, end, " Loading...", fg(idx(214)))
+        return
+    }
+    let y: u64 = FIRST_ROW
+    if app.order.is_empty() {
+        let _ = c.put(0, y, end, "  No PRs found.", Style {})
+        y += 1
+    }
+    let start: u64 = app.list_start()
+    let stop: u64 = less(start + app.visible_rows(), app.order.len())
+    let buf: str = ""
+    for i in start..stop {
+        let pr = app.prs[app.order[i]]
+        let selected: bool = i == app.cursor
+        if compact {
+            compact_row(mut c, mut buf, pr, selected, y, end, row_w)
+        } else {
+            full_row(mut c, mut buf, pr, selected, y, end, cols)
+        }
+        y += 1
+    }
+    y += 1
+    app.list_footer(mut c, y, end, row_w)
+    let hints: str = if compact {
+        "  space: close · ctrl+d/u: scroll · v: open"
+    } else {
+        "  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help"
+    }
+    let _ = c.put(0, y + 1, less(row_w, end), hints, fg(idx(241)))
+}
+
+priv fn heading(mut c: Canvas, x: u64, end: u64, text: str, w: u64, st: Style) -> u64 {
+    if w == 0 { return x }
+    let _ = c.put(x, 2, end, text, st)
+    x + more(w, width(text))
+}
+
+priv fn full_row(mut c: Canvas, mut buf: str, pr: sup.model.PR, selected: bool, y: u64, end: u64, cols: Columns) {
+    let b = badge(sup.model.status_kind(pr))
+    let main: Style = if selected { bold(idx(15)) } else { fg(idx(252)) }
+    if selected {
+        let _ = c.put(0, y, end, "» ", bold(idx(33)))
+    }
+    let _ = c.put(2, y, end, b.label, if selected { bold(idx(b.selected)) } else { fg(idx(b.color)) })
+    let x: u64 = 2 + more(cols.status, width(b.label))
+    buf.clear()
+    buf.push("#")
+    std.text.push_i64(mut buf, pr.number)
+    let _ = c.put(x, y, end, buf, main)
+    x += more(cols.num, buf.len())
+    x = column(mut c, x, y, end, pr.repository.name, cols.repo, main)
+    x = column(mut c, x, y, end, pr.title, cols.title, main)
+    x = column(mut c, x, y, end, pr.author_login(), cols.author, if selected { bold(NONE) } else { fg(idx(240)) })
+    x = column(mut c, x, y, end, sup.model.get_reviewer(pr), cols.reviewer, if selected { bold(idx(221)) } else { fg(idx(214)) })
+    x = column(mut c, x, y, end, pr.head_ref_name, cols.branch, if selected { bold(idx(183)) } else { fg(idx(141)) })
+    if pr.partial { return }
+    x = number(mut c, mut buf, x, y, end, "+", pr.additions, cols.adds, if selected { bold(idx(114)) } else { fg(idx(78)) })
+    let _ = number(mut c, mut buf, x + 1, y, end, "-", pr.deletions, cols.dels, if selected { bold(idx(203)) } else { fg(idx(196)) })
+}
+
+/// Status, number and title.
+priv fn compact_row(mut c: Canvas, mut buf: str, pr: sup.model.PR, selected: bool, y: u64, end: u64, row_w: u64) {
+    let b = badge(sup.model.status_kind(pr))
+    if selected {
+        let _ = c.put(0, y, end, "» ", bold(idx(33)))
+    }
+    let _ = c.put(2, y, end, b.label, if selected { bold(idx(b.selected)) } else { fg(idx(b.color)) })
+    let x: u64 = 2 + more(COMPACT_STATUS, width(b.label))
+    buf.clear()
+    buf.push("#")
+    std.text.push_i64(mut buf, pr.number)
+    let _ = c.put(x, y, end, buf, if selected { bold(idx(15)) } else { fg(idx(240)) })
+    x += more(COMPACT_NUM, buf.len())
+    let used: u64 = COMPACT_STATUS + COMPACT_NUM
+    let room: u64 = more(if row_w > used { row_w - used } else { 0 }, 4)
+    let _ = c.put_cut(x, y, less(x + room, end), pr.title, if selected { bold(idx(15)) } else { fg(idx(252)) })
+}
+
+priv fn App.list_footer(app: App, mut c: Canvas, y: u64, end: u64, row_w: u64) {
+    let shown: u64 = app.order.len()
+    let all: u64 = app.prs.len()
+    let line: str = if shown == all { "  $all PRs" } else { "  $shown of $all PRs" }
+    let x: u64 = c.put(0, y, end, line, Style {})
+    if !app.status.is_empty() {
+        let used: u64 = x + 4
+        let room: u64 = if row_w > used { row_w - used } else { 0 }
+        let text: str = ellipsis(app.status, room)
+        let _ = banner(mut c, x + 2, y, end, text)
+        return
+    }
+    let orange = fg(idx(214))
+    if app.refreshing {
+        let a: u64 = c.put(x, y, end, "  ", orange)
+        let b: u64 = c.put(a, y, end, spinner_frame(app.spinner), orange)
+        let _ = c.put(b, y, end, " Refreshing", orange)
+        return
+    }
+    let quiet: str = app.freshness()
+    if !app.update_hint.is_empty() {
+        let both: str = if quiet.is_empty() { app.update_hint.clone() } else { "$quiet · ${app.update_hint}" }
+        if x + 2 + width(both) <= row_w { quiet = both }
+    }
+    if !quiet.is_empty() {
+        let _ = c.put(x + 2, y, end, quiet, fg(idx(240)))
+    }
+}
+
+/// The footer's quiet refresh status.
+pub fn App.freshness(app: App) -> str {
+    if app.last_refresh == 0 { return "" }
+    let mins: u64 = (app.now_ns - app.last_refresh) / 60_000_000_000
+    if mins < 1 { return "✓ up to date" }
+    let ago: str = if mins < 60 { "${mins}m" } else { "${mins / 60}h" }
+    "updated $ago ago"
+}
+
+/// An action's result as a colored pill.
+pub fn banner(mut c: Canvas, x: u64, y: u64, end: u64, s: str) -> u64 {
+    let st: Style = if s.starts_with("Error") { sty(idx(15), idx(160), true) } else { sty(idx(16), idx(35), true) }
+    let a: u64 = c.put(x, y, end, " ", st)
+    let b: u64 = c.put(a, y, end, s, st)
+    c.put(b, y, end, " ", st)
+}
+
+const SPINNER: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+pub fn spinner_frame(i: u64) -> str {
+    SPINNER[i % 10].clone()
+}

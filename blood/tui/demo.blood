@@ -1,0 +1,19 @@
+/// The sample session behind `--demo`, moved up to now so "2h ago" stays true.
+namespace sup.tui
+
+pub const DEMO_USER: str = "mchen-dev"
+pub const DEMO_ORG: str = "kestrel-labs"
+
+pub fn App.open_demo(mut app: App) {
+    app.demo = true
+    app.current_user = DEMO_USER.clone()
+    let data = sup.demo.load_demo()
+    let prs: Vec<sup.model.PR> = []
+    for e in data.prs {
+        prs.push(e.pr.clone())
+    }
+    app.set_prs(move prs)
+    app.demo_data = move data
+    app.loading = false
+    app.last_refresh = app.now_ns
+}

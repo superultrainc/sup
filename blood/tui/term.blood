@@ -1,0 +1,296 @@
+/// The terminal: startup queries, key names, and the event loop over `terminal.Host`.
+namespace sup.tui
+
+/// A key press, named like "ctrl+k", "shift+tab", "enter" or the typed character.
+pub struct Key {
+    pub name: str = ""
+    /// What the key types into a text field, if anything.
+    pub text: str = ""
+}
+
+pub fn Key.named(name: str) -> Key { Key { name: name.clone() } }
+
+pub fn Key.typed(c: str) -> Key { Key { name: c.clone(), text: c.clone() } }
+
+/// Pasted text goes into text fields but never matches a shortcut, and keeps no control
+/// characters but line breaks and tabs.
+pub fn Key.paste(text: [u8]) -> Key {
+    let out = std.bytes.Bytes.with_capacity(text.len)
+    let i: u64 = 0
+    while i < text.len {
+        let b: u8 = text[i]
+        if b == '\r' {
+            if !(i + 1 < text.len && text[i + 1] == '\n') { out.push_byte('\n') }
+        } else if b == '\n' || b == '\t' || (b >= 32 && b != 127) {
+            // C1 controls are 0xC2 0x80..0x9F.
+            if b == 0xc2 && i + 1 < text.len && text[i + 1] < 0xa0 {
+                i += 1
+            } else {
+                out.push_byte(b)
+            }
+        }
+        i += 1
+    }
+    Key { name: "[paste]", text: out.to_str() ?? "" }
+}
+
+priv fn scalar_str(c: u32) -> str {
+    let out = std.bytes.Bytes.with_capacity(4)
+    push_scalar(mut out, c)
+    out.to_str() ?? ""
+}
+
+priv fn special(code: u32) -> str {
+    if code == terminal.KEY_ENTER { "enter" }
+    else if code == terminal.KEY_ESCAPE { "esc" }
+    else if code == terminal.KEY_TAB { "tab" }
+    else if code == terminal.KEY_BACKSPACE { "backspace" }
+    else if code == terminal.KEY_DELETE { "delete" }
+    else if code == terminal.KEY_UP { "up" }
+    else if code == terminal.KEY_DOWN { "down" }
+    else if code == terminal.KEY_LEFT { "left" }
+    else if code == terminal.KEY_RIGHT { "right" }
+    else if code == terminal.KEY_HOME { "home" }
+    else if code == terminal.KEY_END { "end" }
+    else if code == terminal.KEY_PAGE_UP { "pgup" }
+    else if code == terminal.KEY_PAGE_DOWN { "pgdown" }
+    else { "" }
+}
+
+/// The baseline's name for a key press, or `.None` for keys it ignores.
+pub fn key_from(code: u32, mods: u8, kind: u8) -> Option<Key> {
+    if kind == terminal.KEY_RELEASE { return .None }
+    let ctrl: bool = mods & terminal.MOD_CTRL != 0
+    let alt: bool = mods & terminal.MOD_ALT != 0
+    let shift: bool = mods & terminal.MOD_SHIFT != 0
+    let base: str = special(code)
+    if base.is_empty() {
+        // Other function keys live in the private use area.
+        if code >= 0xe000 && code <= 0xf8ff { return .None }
+        if code < 32 { return .None }
+        if ctrl {
+            let c: str = scalar_str(if code >= 'A' && code <= 'Z' { code + 32 } else { code })
+            return .Some(Key { name: if alt { "alt+ctrl+$c" } else { "ctrl+$c" } })
+        }
+        let c: str = scalar_str(code)
+        if alt { return .Some(Key { name: "alt+$c" }) }
+        return .Some(Key.typed(c))
+    }
+    if base == "tab" && shift { return .Some(Key.named("shift+tab")) }
+    let name: str = ""
+    if alt { name.push("alt+") }
+    if ctrl { name.push("ctrl+") }
+    if shift { name.push("shift+") }
+    name.push(base)
+    .Some(Key { name })
+}
+
+/// What the terminal said about itself before the UI took over.
+@derive(Copy)
+pub struct Caps {
+    pub kitty: bool = false
+    pub cell_w: u32 = 10
+    pub cell_h: u32 = 20
+    pub light: bool = false
+    /// Grapheme clustering (mode 2027) exists but is off, so we switch it on.
+    pub grapheme_mode: bool = false
+}
+
+priv fn index_of(b: [u8], needle: str, from: u64) -> Option<u64> {
+    let n: [u8] = needle
+    if n.len > b.len { return .None }
+    for i in from..=b.len - n.len {
+        if b[i..i + n.len].eq(n) { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether the device attributes reply, which every terminal sends, has arrived.
+pub fn has_da1(b: [u8]) -> bool {
+    let from: u64 = 0
+    loop {
+        let .Some(i) = index_of(b, "\u{1b}[?", from) else { break false }
+        from = i + 3
+        let j: u64 = from
+        while j < b.len && ((b[j] >= '0' && b[j] <= '9') || b[j] == ';') { j += 1 }
+        if j < b.len && b[j] == 'c' { break true }
+    }
+}
+
+priv fn hex_fraction(b: [u8], mut at: u64) -> f64 {
+    let v: u64 = 0
+    let max: u64 = 1
+    let digits: u64 = 0
+    while at < b.len && digits < 4 {
+        let c: u8 = b[at]
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' }
+            else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+            else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
+            else { break }
+        v = v * 16 + d.to_u64()
+        max *= 16
+        digits += 1
+        at += 1
+    }
+    if digits == 0 { return 0.0 }
+    v.to_f64() / (max - 1).to_f64()
+}
+
+priv fn decimal(b: [u8], mut at: u64) -> u32 {
+    let v: u32 = 0
+    while at < b.len && b[at] >= '0' && b[at] <= '9' && v < 10000 {
+        v = v * 10 + (b[at] - '0').to_u32()
+        at += 1
+    }
+    v
+}
+
+pub fn parse_caps(reply: [u8], colorfgbg: str) -> Caps {
+    let caps = Caps { cell_w: 0, cell_h: 0 }
+    if index_of(reply, "]11;rgb:", 0) is .Some(i) {
+        let at: u64 = i + 8
+        let r: f64 = hex_fraction(reply, mut at)
+        at += 1
+        let g: f64 = hex_fraction(reply, mut at)
+        at += 1
+        let b: f64 = hex_fraction(reply, mut at)
+        let hi: f64 = if r > g { if r > b { r } else { b } } else { if g > b { g } else { b } }
+        let lo: f64 = if r < g { if r < b { r } else { b } } else { if g < b { g } else { b } }
+        caps.light = (hi + lo) / 2.0 >= 0.5
+    } else {
+        // rxvt-style "foreground;background" palette indexes.
+        let parts = colorfgbg.split(";")
+        let last: str = if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
+        let n: u64 = std.num.parse_u64(last) ?? 0
+        caps.light = !last.is_empty() && (n == 7 || (n >= 9 && n <= 15))
+    }
+    if index_of(reply, "\u{1b}[6;", 0) is .Some(i) {
+        let at: u64 = i + 4
+        let h: u32 = decimal(reply, mut at)
+        at += 1
+        let w: u32 = decimal(reply, mut at)
+        if w > 0 && h > 0 {
+            caps.cell_w = w
+            caps.cell_h = h
+        }
+    }
+    caps.kitty = index_of(reply, "_Gi=31;OK", 0).is_some()
+    caps.grapheme_mode = index_of(reply, "\u{1b}[?2027;2$$y", 0).is_some()
+    caps
+}
+
+const QUERY: str = "\u{1b}]11;?\u{1b}\\\u{1b}_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\u{1b}\\\u{1b}[16t\u{1b}[?2027$$p\u{1b}[c"
+
+priv fn ask(mut h: terminal.Host, mut rx: std.bytes.Bytes) needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let _ = h.write(std.bytes.of_str(QUERY).view_of())
+    let deadline: u64 = std.perf.now_ns() + 1_000_000_000
+    let buf: Vec<u8> = zeros(1024)
+    while !has_da1(rx.view_of()) {
+        let n: i64 = h.read(deadline, mut buf)
+        if n <= 0 { break }
+        if h.last_read_was_report() { continue }
+        rx.push_bytes(buf[0..n.to_u64()])
+    }
+}
+
+priv fn env(name: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? ""
+}
+
+priv fn zeros(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity(n)
+    for _ in 0..n { v.push(0) }
+    v
+}
+
+priv fn now_ns() -> u64 { std.perf.now_ns() }
+
+priv fn query_caps(mut h: terminal.Host) -> Caps needs { std.sys.Env, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let rx = std.bytes.Bytes.with_capacity(256)
+    if env("TERM") != "dumb" && h.is_tty() { ask(mut h, mut rx) }
+    let caps: Caps = parse_caps(rx.view_of(), env("COLORFGBG"))
+    if caps.cell_w == 0 {
+        let s = h.size()
+        if s.ws_col > 0 && s.ws_xpixel >= s.ws_col && s.ws_row > 0 && s.ws_ypixel >= s.ws_row {
+            caps.cell_w = (s.ws_xpixel / s.ws_col).to_u32()
+            caps.cell_h = (s.ws_ypixel / s.ws_row).to_u32()
+        } else {
+            caps.cell_w = 10
+            caps.cell_h = 20
+        }
+    }
+    let images: str = env("SUP_IMAGES")
+    if images == "kitty" {
+        caps.kitty = true
+    } else if images == "blocks" || ascii_lower(env("TERM_PROGRAM")) == "wezterm" {
+        // WezTerm answers the graphics query but doesn't support placeholders.
+        caps.kitty = false
+    }
+    caps
+}
+
+priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) {
+    match ev {
+        .Key { code, mods, kind, .. } => {
+            if key_from(code, mods, kind) is .Some(k) { app.handle_key(k) }
+        },
+        .Paste { span } => app.handle_key(Key.paste(raw[span.off..span.off + span.len])),
+        _ => {},
+    }
+}
+
+/// Opens the terminal and runs `app` until it quits.
+pub fn run(mut app: App) -> () needs { std.sys.Env, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let h = terminal.Host.open_options(terminal.HostOptions { kitty: false, probes: false })
+    if !h.is_tty() {
+        let _ = terminal.Host.close(move h)
+        return
+    }
+    // Press, release and drag only: hover reports would wake the app for nothing.
+    let _ = h.write(std.bytes.of_str("\u{1b}[?1002h").view_of())
+    let caps: Caps = query_caps(mut h)
+    if caps.grapheme_mode { let _ = h.write(std.bytes.of_str("\u{1b}[?2027h").view_of()) }
+    let profile: Profile = detect_profile(env("NO_COLOR"), env("GOOGLE_CLOUD_SHELL"), env("TERM"), env("COLORTERM"), env("TERM_PROGRAM"))
+    let th: Theme = theme(caps.light)
+    let size = h.size()
+    app.width = size.ws_col.to_u64()
+    app.height = size.ws_row.to_u64()
+    let canvas: Canvas = Canvas.new(app.width, app.height)
+    let out = std.bytes.Bytes.with_capacity(64 * 1024)
+    let rx = std.bytes.Bytes.with_capacity(8192)
+    let buf: Vec<u8> = zeros(4096)
+    let input = terminal.input_stream()
+    let alive: bool = true
+    while alive && !app.quitting {
+        app.now_ns = now_ns()
+        app.view(mut canvas, th)
+        out.clear()
+        canvas.encode(mut out, profile)
+        if !out.is_empty() { alive = h.write(out.view_of()) }
+        if !alive { break }
+        let deadline: u64 = input.wait_deadline(0)
+        let n: i64 = h.read(deadline, mut buf)
+        if n < 0 { break }
+        let report: bool = h.last_read_was_report()
+        if n > 0 { rx.push_bytes(buf[0..n.to_u64()]) }
+        loop {
+            let ev: terminal.Event = if report {
+                terminal.decode_host_report(mut input, rx.view_of(), now_ns())
+            } else {
+                terminal.decode(mut input, rx.view_of(), now_ns())
+            }
+            if ev is .None { break }
+            if ev is .Resize { cols, rows, .. } {
+                app.width = cols.to_u64()
+                app.height = rows.to_u64()
+                canvas.resize(app.width, app.height)
+            } else {
+                apply_event(mut app, ev, rx.view_of())
+            }
+            if app.quitting { break }
+        }
+        terminal.compact_input(mut input, mut rx)
+    }
+    if caps.grapheme_mode { let _ = h.write(std.bytes.of_str("\u{1b}[?2027l").view_of()) }
+    let _ = h.close()
+}

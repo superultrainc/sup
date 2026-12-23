@@ -67,8 +67,9 @@ priv fn send_one(request: Request) -> Reply needs { Http, std.sys.Env, std.sys.F
 
 priv fn lossy(data: Vec<u8>) -> str {
     let out: str = ""
-    let text = sup.controls.strip_controls(std.text.from_utf8_lossy(data))
-    out.push(sup.text.trim(text))
+    // Trimmed first, as the baseline trims before its app strips.
+    let text = std.text.from_utf8_lossy(data)
+    out.push(sup.controls.strip_controls(sup.text.trim(text)))
     out
 }
 

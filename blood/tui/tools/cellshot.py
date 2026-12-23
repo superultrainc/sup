@@ -224,6 +224,9 @@ def run(binary, w, h, steps, env_extra=None, args=("--demo",), kitty=False):
     env = {"PATH": "/usr/bin:/bin", "HOME": home, "XDG_CACHE_HOME": home + "/cache",
            "XDG_CONFIG_HOME": home + "/config", "TERM": "xterm-256color", "COLORTERM": "truecolor",
            "LANG": "en_US.UTF-8", "TZ": os.environ.get("TZ", "America/Toronto"), "SUP_IMAGES": "blocks"}
+    # RULES.md "Tokens": nothing a run can reach holds a real login.
+    os.makedirs(home + "/gh", exist_ok=True)
+    env.update(GH_TOKEN="sup-bench-no-token", GITHUB_TOKEN="sup-bench-no-token", GH_CONFIG_DIR=home + "/gh")
     env.update(env_extra or {})
     pid, fd = pty.fork()
     if pid == 0:

@@ -46,6 +46,9 @@ class Session:
         e.update(TERM="xterm-256color", COLORTERM="truecolor", SUP_IMAGES="blocks", HOME=self.tmp,
                  XDG_CACHE_HOME=os.path.join(self.tmp, "cache"), XDG_CONFIG_HOME=os.path.join(self.tmp, "config"),
                  SUP_API_BASE=base, PATH=stubs + ":/usr/bin:/bin")
+        # RULES.md "Tokens": nothing a run can reach holds a real login.
+        os.makedirs(os.path.join(self.tmp, "gh"))
+        e.update(GH_TOKEN="sup-bench-no-token", GITHUB_TOKEN="sup-bench-no-token", GH_CONFIG_DIR=os.path.join(self.tmp, "gh"))
         if cache:
             shutil.copytree(cache, e["XDG_CACHE_HOME"])
         e.update(env or {})

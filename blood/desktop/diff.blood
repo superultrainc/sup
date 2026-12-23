@@ -106,19 +106,79 @@ pub fn units_of(s: str) -> u64 {
     used
 }
 
-/// End byte of the visual line starting at `from`: up to `cols` cells, breaking after a space.
+// UAX 14 line break classes, as far as code needs them.
+const AL: u32 = 0
+const NU: u32 = 1
+const SP: u32 = 2
+const OP: u32 = 3
+const CL: u32 = 4
+const CP: u32 = 5
+const QU: u32 = 6
+const EX: u32 = 7
+const SY: u32 = 8
+const IS: u32 = 9
+const PR: u32 = 10
+const PO: u32 = 11
+const HY: u32 = 12
+const BA: u32 = 13
+const ID: u32 = 14
+const CM: u32 = 15
+
+fn class_of(c: u32) -> u32 {
+    if c < 128 {
+        if c >= 0x61 && c <= 0x7A { return AL }
+        if c == 0x20 { return SP }
+        if c >= 0x30 && c <= 0x39 { return NU }
+        if c == 0x28 || c == 0x5B || c == 0x7B { return OP }
+        if c == 0x29 || c == 0x5D { return CP }
+        if c == 0x7D { return CL }
+        if c == 0x22 || c == 0x27 { return QU }
+        if c == 0x21 || c == 0x3F { return EX }
+        if c == 0x2F { return SY }
+        if c == 0x2C || c == 0x2E || c == 0x3A || c == 0x3B { return IS }
+        if c == 0x24 || c == 0x2B || c == 0x5C { return PR }
+        if c == 0x25 { return PO }
+        if c == 0x2D { return HY }
+        if c == 0x7C || c == 0x09 { return BA }
+        return AL
+    }
+    if (c >= 0x300 && c <= 0x36F) || c == 0x200D || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0x1F3FB && c <= 0x1F3FF) { return CM }
+    if c >= 0x3001 && c <= 0x3002 { return CL }
+    if (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFF60) || c >= 0x1F000 { return ID }
+    AL
+}
+
+/// Whether a line may break between class `a` and class `b`. `lead` is the class before `a`.
+fn breaks(lead: u32, a: u32, b: u32) -> bool {
+    if b == SP || b == CM || b == CL || b == CP || b == EX || b == SY || b == IS { return false }
+    if a == SP { return lead != OP }
+    if a == OP || a == QU || b == QU || b == HY || b == BA { return false }
+    if a == ID || b == ID { return a != PR && b != PO }
+    let word = a == AL || a == NU
+    if word && (b == AL || b == NU || b == OP || b == PR || b == PO) { return false }
+    if (a == PR || a == PO) && (b == AL || b == NU || b == OP) { return false }
+    if (a == IS || a == CP) && (b == AL || b == NU) { return false }
+    if b == NU && (a == HY || a == SY) { return false }
+    // A hyphen that starts a word stays with it.
+    if a == HY && b == AL && lead == SP { return false }
+    true
+}
+
+/// End byte of the visual line starting at `from`: up to `cols` cells, broken where gpui breaks.
 pub fn wrap_at(s: str, from: u64, cols: u64) -> u64 {
     let n = s.len()
     let i = from
     let room = cols * 100
     let used: u64 = 0
-    let space: u64 = 0
+    let candidate = from
     let prev: u32 = 0
+    let last: u32 = SP
+    let lead: u32 = SP
     while i < n {
         let b = s.byte(i)
         let w: u64 = 100
         let step: u64 = 1
-        let c: u32 = 0
+        let c: u32 = b.to_u32()
         if b >= 128 {
             let d = std.text.decode_char(s, i)
             let scalar: u32 = d.c
@@ -128,14 +188,22 @@ pub fn wrap_at(s: str, from: u64, cols: u64) -> u64 {
         } else if prev == 0x200du32 {
             w = 0
         }
-        if used + w > room {
-            if b == ' ' { return i + 1 }
-            return if space > from { space } else if i > from { i } else { i + step }
+        let class = class_of(c)
+        if i > from && prev != 0x200du32 && breaks(lead, last, class) { candidate = i }
+        if used + w > room && i > from {
+            return if candidate > from { candidate } else { i }
         }
         used += w
         prev = c
+        // Spaces and marks keep the class before them in view.
+        if class == SP {
+            if last != SP { lead = last }
+            last = SP
+        } else if class != CM {
+            lead = last
+            last = class
+        }
         i += step
-        if b == ' ' { space = i }
     }
     n
 }

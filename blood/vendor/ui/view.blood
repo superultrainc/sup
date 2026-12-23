@@ -2715,6 +2715,7 @@ pub struct Mark {
     decorative: bool = false
     draggable: bool = false
     input_handler: bool = false
+    cursor: u8 = 0u8
     flags: u8
     value_at: u32
     value_len: u32
@@ -2845,4 +2846,32 @@ pub fn Theme.light() -> ui.Theme {
         subtle: ui.Color.from_rgb(0x71717au32, 1.0)
         accent: ui.Color.from_rgb(0xdc2626u32, 1.0)
     }
+}
+
+namespace ui
+
+/// Gives the node just closed a pointer shape (`ui.PointerCursor.raw`); descendants inherit it.
+pub fn View.cursor<Msg>(mut v: ui.View<Msg>, kind: u8) {
+    if v.last_closed == ui.NO_NODE { return }
+    let node = v.last_closed
+    let at = v.decl.marks.len()
+    while at > 0 && v.decl.marks[at - 1].node > node { at -= 1 }
+    v.decl.marks.insert(at, ui.engine.Mark { node, cursor: kind, flags: 0u8, value_at: 0u32, value_len: 0u32 })
+}
+
+/// The pointer shape over the hovered control: the nearest marked node, else a pointer over
+/// anything that sends a message when clicked.
+pub fn cursor_at(d: ui.engine.Decl, hover: ui.Id) -> u8 {
+    if hover.is_none() { return 0u8 }
+    let .Some(node) = d.find(hover) else { return 0u8 }
+    let n = d.len()
+    let cur: u64 = node.to_u64()
+    loop {
+        for m in d.marks { if m.node.to_u64() == cur && m.cursor != 0u8 { return m.cursor } }
+        if d.msg[cur] is .Some(_) { return 1u8 }
+        let p = d.parent[cur]
+        if p == ui.NO_NODE || p.to_u64() >= cur || p.to_u64() >= n { break () }
+        cur = p.to_u64()
+    }
+    0u8
 }

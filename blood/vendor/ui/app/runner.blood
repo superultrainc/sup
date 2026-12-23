@@ -32,6 +32,7 @@ pub struct WindowSlot<WinId, Msg> {
     priv has_change: bool = false
     priv last_info: Option<ui.WindowInfo> = .None
     priv hidden_by_user: bool = false
+    priv cursor: u8 = 0u8
 }
 
 priv struct LiveFd {
@@ -1001,6 +1002,17 @@ pub fn Runner.after_step_draw<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> u
     r.cur_slot += 1u64
     r.phase = .Stepping
     advance_step(mut r)
+}
+
+/// Sets each window's pointer to suit what it hovers; call after a turn.
+pub fn Runner.sync_cursors<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost } {
+    for i in 0..r.live.len() {
+        let hover = r.live[i].session.scene.hovered()
+        let want = ui.cursor_at(r.live[i].session.scene.slab.v.decl, hover)
+        if want == r.live[i].cursor { continue }
+        r.live[i].cursor = want
+        if ui.PointerCursor.from_raw(want) is .Some(shape) { let _ = r.live[i].sh.set_cursor(shape) }
+    }
 }
 
 /// Internal turn-machine step 4: checks `Cmds.quit()` and `QuitPolicy` after stepping.

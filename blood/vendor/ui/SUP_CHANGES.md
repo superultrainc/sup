@@ -30,3 +30,6 @@ test files are left out, and `package.blood` paths and sources are rewritten so 
   an app can load fallback fonts before the main thread needs them.
 - `mac/metal_mac.m`: the glyph atlas starts at 1024 and doubles to 2048 when full (old texels copied on the
   GPU, glyphs keep their positions, no eviction), instead of a fixed 2048.
+
+- `view.blood` `View.cursor` + `ui.cursor_at`, `app/runner.blood` `Runner.sync_cursors`: pointer and
+  text cursors over controls (a node with a click message gets the pointing hand).

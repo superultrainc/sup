@@ -1,6 +1,7 @@
 //! Root GPUI application state, input dispatch, async GitHub refresh, PR view, and modal routing.
 
 pub mod diff_view;
+pub mod images_on_screen;
 pub mod list_view;
 pub mod modals;
 pub mod pr_view;
@@ -166,6 +167,11 @@ pub struct SupApp {
     pub image_cache_order: VecDeque<String>,
     pub image_cache_bytes: usize,
     pub image_queue: VecDeque<ImageJob>,
+    /// How to load each image again, and how big it was, so an evicted one keeps its box.
+    pub image_jobs: HashMap<String, ImageJob>,
+    pub image_sizes: HashMap<String, (u32, u32, f32)>,
+    /// Images the last frame put on screen. They are never evicted.
+    pub images_on_screen: images_on_screen::Shown,
     pub images_in_flight: usize,
     pub dropped_images: Vec<Arc<gpui::RenderImage>>,
     pub preview_on: bool,
@@ -316,6 +322,9 @@ impl SupApp {
             image_cache_order: VecDeque::new(),
             image_cache_bytes: 0,
             image_queue: VecDeque::new(),
+            image_jobs: HashMap::new(),
+            image_sizes: HashMap::new(),
+            images_on_screen: Default::default(),
             images_in_flight: 0,
             dropped_images: Vec::new(),
             preview_on: cfg.initial_preview,
@@ -1241,17 +1250,9 @@ impl SupApp {
 
         // Trim decoded images down to 4 MB when returning to the PR list, freeing both
         // Malloc Large pixel buffers and GPUI Metal atlas textures on next paint.
-        while self.image_cache_bytes > Self::IDLE_IMAGE_CACHE_BYTES {
-            let Some(oldest) = self.image_cache_order.pop_front() else {
-                break;
-            };
-            if let Some(evicted) = self.image_cache.remove(&oldest)
-                && let ImageEntry::Ready(loaded) = evicted
-            {
-                self.image_cache_bytes = self.image_cache_bytes.saturating_sub(loaded.pixel_bytes);
-                self.dropped_images.push(loaded.render);
-            }
-        }
+        // Nothing of the closed page counts as on screen any more.
+        self.images_on_screen.urls.borrow_mut().clear();
+        self.evict_images(Self::IDLE_IMAGE_CACHE_BYTES, None);
         // Also clear accumulated failed-image tombstones so dead URLs don't linger forever.
         self.image_cache
             .retain(|_, v| !matches!(v, ImageEntry::Failed(_)));
@@ -1263,31 +1264,54 @@ impl SupApp {
             self.image_cache_bytes = self.image_cache_bytes.saturating_sub(old.pixel_bytes);
             self.dropped_images.push(old.render.clone());
         }
-        if let ImageEntry::Ready(ref loaded) = entry {
-            self.image_cache_bytes = self.image_cache_bytes.saturating_add(loaded.pixel_bytes);
-            Self::touch_lru(&mut self.image_cache_order, &key);
+        match &entry {
+            ImageEntry::Ready(loaded) => {
+                self.image_cache_bytes = self.image_cache_bytes.saturating_add(loaded.pixel_bytes);
+                Self::touch_lru(&mut self.image_cache_order, &key);
+                let size = (loaded.width, loaded.height, loaded.scale);
+                self.image_sizes.insert(key.clone(), size);
+            }
+            ImageEntry::Failed(_) => {
+                self.image_sizes.remove(&key);
+            }
+            ImageEntry::Loading => {}
         }
         self.image_cache.insert(key.clone(), entry);
+        self.evict_images(Self::MAX_IMAGE_CACHE_BYTES, Some(&key));
+    }
 
-        // Evict oldest images once total decoded pixel memory exceeds 32 MB.
-        // Keep at least the just-inserted image so large images aren't immediately self-evicted.
-        while self.image_cache_bytes > Self::MAX_IMAGE_CACHE_BYTES
-            && self.image_cache_order.len() > 1
-        {
-            let Some(oldest) = self.image_cache_order.pop_front() else {
-                break;
-            };
-            if oldest == key {
-                self.image_cache_order.push_back(oldest);
-                break;
-            }
-            if let Some(evicted) = self.image_cache.remove(&oldest)
-                && let ImageEntry::Ready(loaded) = evicted
-            {
-                self.image_cache_bytes = self.image_cache_bytes.saturating_sub(loaded.pixel_bytes);
-                self.dropped_images.push(loaded.render);
-            }
+    /// Drops the least recently used images over `budget`, but none that is on screen.
+    fn evict_images(&mut self, budget: usize, just_added: Option<&str>) {
+        let shown = self.images_on_screen.urls.borrow();
+        let cache = &mut self.image_cache;
+        let dropped = &mut self.dropped_images;
+        images_on_screen::evict(
+            &mut self.image_cache_order,
+            &mut self.image_cache_bytes,
+            budget,
+            |key| just_added == Some(key) || shown.contains(key),
+            |key| match cache.remove(key) {
+                Some(ImageEntry::Ready(loaded)) => {
+                    dropped.push(loaded.render);
+                    loaded.pixel_bytes
+                }
+                _ => 0,
+            },
+        );
+    }
+
+    /// Loads an evicted image again, ahead of the images nobody is looking at.
+    pub fn request_image(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.image_cache.contains_key(key) {
+            return;
         }
+        let Some(job) = self.image_jobs.get(key).cloned() else {
+            return;
+        };
+        self.image_cache
+            .insert(job.key.clone(), ImageEntry::Loading);
+        self.image_queue.push_front(job);
+        self.pump_image_queue(cx);
     }
 
     pub fn open_detail(&mut self, pr: PR, tab: PrTab, cx: &mut Context<Self>) {
@@ -2277,6 +2301,7 @@ impl SupApp {
         cx: &mut Context<Self>,
     ) {
         for job in jobs {
+            self.image_jobs.insert(job.key.clone(), job.clone());
             if let Some(entry) = self.image_cache.get(&job.key) {
                 match entry {
                     ImageEntry::Ready(_) => {
@@ -5660,6 +5685,9 @@ impl Render for SupApp {
             self.on_window_power_state_changed(window, cx);
         }
 
+        // Refilled as this frame prepaints.
+        self.images_on_screen.urls.borrow_mut().clear();
+        self.images_on_screen.app = Some(cx.weak_entity());
         let stage = self.step_stage_spring(window);
         self.step_star_bursts(window);
         let main_view = if stage >= 1.999 && self.detail_open && self.detail.is_some() {

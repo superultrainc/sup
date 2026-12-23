@@ -146,6 +146,8 @@ fn keep(mut out: Vec<Item>, move from: Vec<Item>, q: str) {
     }
 }
 
+/// The gap above the first heading, inside the list.
+pub const PALETTE_TOP: f32 = 7.0
 pub const PALETTE_ROW_H: f32 = 34.0
 pub const PALETTE_HEAD_H: f32 = 26.0
 
@@ -160,7 +162,7 @@ fn App.build_palette_list(mut a: App) {
         hs.push(ui.engine.units(h))
         heads.push(false)
     }
-    a.modal_list = ui.VList.from(n + 1, 0, hs, heads, palette_list_h(a.win_h) - 8.0, PALETTE_ROW_H)
+    a.modal_list = ui.VList.from(n + 1, 0, hs, heads, palette_list_h(a.win_h) - PALETTE_TOP, PALETTE_ROW_H)
 }
 
 pub fn App.refresh_palette(mut a: App) {
@@ -185,7 +187,7 @@ fn App.palette_select(mut a: App, i: u64) {
         top += ui.engine.units(if a.items[k].head { PALETTE_HEAD_H + PALETTE_ROW_H } else { PALETTE_ROW_H })
     }
     let bottom = top + ui.engine.units(if a.items[a.modal_cursor].head { PALETTE_HEAD_H + PALETTE_ROW_H } else { PALETTE_ROW_H })
-    let view = ui.engine.units(palette_list_h(a.win_h) - 8.0)
+    let view = ui.engine.units(palette_list_h(a.win_h) - PALETTE_TOP)
     let off = a.modal_list.offset()
     if top < off {
         let _ = a.modal_list.scroll_to(top)

@@ -16,7 +16,10 @@ fn card_style(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, radius: f32) -> ui.
 
 fn keycap(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, s: str, h: f32, size: f32) {
     let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.keycap_line()), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: h }, style: kc, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+    // gpui's three keycaps: palette row 22x19, help 18x18, foot 17x17 minimum.
+    let min_w: f32 = if h >= 19.0 { 22.0 } else { h }
+    let side: f32 = if h >= 18.0 { 5.0 } else { 4.5 }
+    v.row(key, ui.Box { w: .Hug, min_w, h: .Fixed { pt: h }, style: kc, align: .Center, justify: .Center, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
         let st = ink(mut v, size, ui.FACE_MEDIUM, t.muted)
         v.text("k", s, st)
     }
@@ -76,7 +79,7 @@ fn palette(a: supd.App, mut v: ui.View<supd.Msg>) {
     let list_h = supd.palette_list_h(a.win_h)
     let card = card_style(mut v, t, 22.0)
     v.col("card", ui.Box { w: .Fixed { pt: 580.0 }, h: .Hug, style: card, pad: ui.Insets.all(1.0) }) { mut v =>
-        v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 45.0 }, gap: 8.0, align: .Center, pad: ui.Insets { left: 19.0, top: 4.0, right: 15.0, bottom: 0.0 } }) { mut v =>
+        v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 8.0, align: .Center, pad: ui.Insets { left: 19.0, top: 3.0, right: 15.0, bottom: 0.0 } }) { mut v =>
             v.row("input", ui.Box { w: .Fixed { pt: 448.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
                 supd.field.show(mut v, t, a.modal_input, "Search commands, repositories, or sort…", 14.0)
             }
@@ -86,7 +89,8 @@ fn palette(a: supd.App, mut v: ui.View<supd.Msg>) {
                 v.text("n", "$n commands", st)
             }
         }
-        v.col("list", ui.Box { w: .Fill, h: .Fixed { pt: list_h }, pad: ui.Insets { left: 10.0, top: 4.0, right: 10.0, bottom: 4.0 } }) { mut v =>
+        // One more than gpui's 424: its list ends a point lower, under the card's border.
+        v.col("list", ui.Box { w: .Fill, h: .Fixed { pt: list_h + 1.0 }, pad: ui.Insets { left: 10.0, top: supd.PALETTE_TOP, right: 10.0, bottom: 0.0 } }) { mut v =>
             if a.items.is_empty() {
                 v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: 68.0 }, align: .Center, justify: .Center }) { mut v =>
                     let st = ink(mut v, 14.0, ui.FACE_REGULAR, t.muted)
@@ -100,7 +104,7 @@ fn palette(a: supd.App, mut v: ui.View<supd.Msg>) {
                 }
             }
         }
-        v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 15.0, top: 0.0, right: 15.0, bottom: 4.0 } }) { mut v =>
+        v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 35.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 15.0, top: 0.0, right: 15.0, bottom: 3.0 } }) { mut v =>
             v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 16.0, align: .Center }) { mut v =>
                 hint(mut v, t, "select", "Select", "↑↓")
                 hint(mut v, t, "run", "Run", "↩")
@@ -126,7 +130,7 @@ fn palette_row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
     let on = i == a.modal_cursor
     v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
         if head {
-            v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: supd.PALETTE_HEAD_H }, align: .End, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: supd.PALETTE_HEAD_H }, align: .End, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 5.5 } }) { mut v =>
                 let st = ink(mut v, 10.5, ui.FACE_SEMIBOLD, t.faint)
                 v.text("s", a.sections_upper[i], st)
             }

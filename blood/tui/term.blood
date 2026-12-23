@@ -329,6 +329,8 @@ pub fn run(mut app: App) -> () needs { std.sys.ProcSys, std.sys.Clock, std.sys.E
     app.pics.graphics.pending.clear()
     canvas.encode(mut out, profile)
     let alive: bool = h.write(out.view_of())
+    // The C library reads the zone file at the first local date; better now than on a key.
+    let _ = date_text(std.sys.Clock.wall())
     scope {
         let c0: InstallState = control.share()
         let c1: InstallState = control.share()

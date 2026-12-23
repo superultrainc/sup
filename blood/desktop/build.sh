@@ -34,7 +34,7 @@ release "$tmp/bench-app"
 {
     sed '/^pub const P_FRAMES/,$d' desktop/bench.blood
     grep '^pub fn run_bench' desktop/bench.blood
-    printf '    std.sys.Stdio.eprintln("sup-blood: built without the bench driver")\n    1\n}\n'
+    printf '    1\n}\n'
 } >"$tmp/stub.blood"
 mv "$tmp/stub.blood" desktop/bench.blood
 {

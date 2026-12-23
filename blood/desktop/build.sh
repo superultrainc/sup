@@ -1,0 +1,29 @@
+#!/bin/bash
+# Release build of the desktop app from a clean export of a revision, with ThinLTO and PGO:
+# build.sh OUT [REV]. Training is a tour of the embedded demo data, never of bench fixtures.
+# The tour opens a window (bench mode: shown without taking focus).
+set -euo pipefail
+out=${1:?output binary}
+repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+rev=$(git -C "$repo" rev-parse --short "${2:-HEAD}")
+export PATH="$HOME/.blood/bin:$PATH"
+share="$repo/../bench/share.sh"
+flags=(--release --opt 3 --lto thin)
+tmp=$(mktemp -d /tmp/sup-build.XXXXXX)
+trap 'rm -rf "${tmp:?}"' EXIT
+# The build and the tour may never reach a real token.
+mkdir -p "$tmp/gh" "$tmp/cache" "$tmp/config"
+export GH_TOKEN=sup-bench-no-token GITHUB_TOKEN=sup-bench-no-token GH_CONFIG_DIR="$tmp/gh"
+export XDG_CACHE_HOME="$tmp/cache" XDG_CONFIG_HOME="$tmp/config" SUP_NO_UPDATE_CHECK=1
+git -C "$repo" archive "$rev" blood | tar -x -C "$tmp"
+cd "$tmp/blood"
+blood pkg fetch >"$tmp/fetch.log" 2>&1
+printf '%s\n' wait_idle "key j" "key j" "key k" "open_pr 1428" "key tab" "scroll 60 8" "key tab" "key tab" "key tab" \
+    "key escape" "key space" "key j" "key space" "key /" "type fix" "key escape" "key escape" "key cmd-k" "type the" \
+    "key escape" "key ?" "key escape" "open_pr 1426" "key tab" "scroll 200 6" "scroll -200 6" "key escape" quit >"$tmp/tour"
+"$share" blood build supd.main -o "$tmp/train" "${flags[@]}" --pgo "generate=$tmp/raw" >"$tmp/train.log" 2>&1
+for _ in 1 2; do SUP_BENCH="$tmp/tour" SUP_BENCH_OUT="$tmp/tour.json" "$tmp/train" --demo; done
+"$(xcrun -f llvm-profdata)" merge -o "$tmp/all.profdata" "$tmp/raw"/*.profraw
+"$share" blood build supd.main -o "$tmp/app" "${flags[@]}" --pgo "use=$tmp/all.profdata" >"$tmp/use.log" 2>&1 || { tail -20 "$tmp/use.log"; exit 1; }
+cp "$tmp/app" "$out"
+echo "$rev"

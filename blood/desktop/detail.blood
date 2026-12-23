@@ -121,7 +121,7 @@ pub fn App.load_diff(mut a: App) needs { std.tasks.Tasks } {
         a.file_dels.push(if n > 0 { "−$n" } else { "" })
     }
     // Prefer the parsed totals when the patch covers every changed file, as the baseline does.
-    if files.len() == std.num.max(a.details[at].changed_files.to_u64(), a.details[at].files.nodes.len()) && !files.is_empty() {
+    if files.len() == std.num.max(std.num.max(a.details[at].changed_files, 0).to_u64(), a.details[at].files.nodes.len()) && !files.is_empty() {
         let adds: u64 = 0
         let dels: u64 = 0
         for x in files {
@@ -170,7 +170,7 @@ fn App.load_head(mut a: App) {
     h.dels = "−$dels"
     let (passed, failed, pending) = count_checks(a.details[ix])
     let conv = a.details[ix].comments.nodes.len() + a.details[ix].review_threads.nodes.len()
-    let changed = a.details[ix].changed_files.to_u64()
+    let changed = std.num.max(a.details[ix].changed_files, 0).to_u64()
     let listed = a.details[ix].files.nodes.len()
     let files = std.num.max(changed, listed)
     let commits = a.details[ix].all_commits.nodes.len()

@@ -29,6 +29,11 @@ pub enum Ev {
     MergeHold,
     MergeLand,
     OpenMerge,
+    /// The header chevron, a method in its dropdown, and the actions under them.
+    MergeMenu,
+    MergePick { ix: u64 },
+    MergeAct { row: u64 },
+    CloseMergeMenu,
     ApproveRuns,
     Gallery { step: i64 },
     ExtensionCopy { path: bool },
@@ -54,6 +59,8 @@ pub struct Dialogs {
     pub approving: bool = false,
     // merge
     pub method: str = "",
+    /// The method last picked from the header dropdown, for the open PR.
+    pub preferred: str = "",
     pub delete_branch: bool = true,
     pub auto: bool = false,
     pub admin: bool = false,
@@ -191,8 +198,9 @@ pub fn App.open_merge(mut a: App) {
         a.status = "#$n is already merging"
         return
     }
+    a.merge_menu = false
     a.dlg.pr = ix
-    a.dlg.method = ""
+    a.dlg.method = if a.detail_open { a.dlg.preferred.clone() } else { "" }
     a.dlg.delete_branch = true
     a.dlg.admin = false
     let blocked = a.details[ix].merge_state_status == "BLOCKED"
@@ -856,6 +864,17 @@ pub fn App.dialog_event(mut a: App, move ev: Ev, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .OpenMerge => a.open_merge(),
+        .MergeMenu => a.merge_menu = !a.merge_menu,
+        .CloseMergeMenu => a.merge_menu = false,
+        .MergePick { ix } => {
+            a.dlg.preferred = owned(METHOD_IDS[ix])
+            a.load_head()
+            a.open_merge()
+        }
+        .MergeAct { row } => {
+            a.merge_menu = false
+            let _ = a.action_text(if row == 0 { "M" } else if row == 1 { "W" } else { "X" })
+        }
         .Gallery { step } => a.step_shot(step),
         .ExtensionCopy { path } => a.extension_copy(path),
         .ExtensionReveal => a.extension_reveal(),
@@ -1052,6 +1071,7 @@ pub fn App.dialog_paste(mut a: App, text: str) -> bool {
 
 /// The single-letter PR actions of the list and PR screens. True if `text` was one.
 pub fn App.action_text(mut a: App, text: str) -> bool {
+    a.merge_menu = false
     match text {
         "M" => a.open_comment(false),
         "D" => a.open_comment(true),

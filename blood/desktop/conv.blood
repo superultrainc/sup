@@ -38,13 +38,15 @@ pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Ve
         // One run per line fragment: words are only measured to find the breaks.
         let run: str = ""
         let rw: f32 = 0.0
-        let words = text.split(" ")
+        let words = pieces(text)
         for k in 0..words.len() {
-            let word = if k + 1 < words.len() { "${words[k]} " } else { words[k].clone() }
+            let word = words[k].clone()
             if word.is_empty() { continue }
             let ww = measure(sh, word, s.size, face)
-            // gpui wraps a word whose trailing space overflows.
-            if cx + rw + ww > w && cx + rw > 0.0 {
+            // gpui wraps a word whose trailing space overflows, by the width of the shaped line.
+            let near = std.f32.abs(cx + rw + ww - w) < 4.0 && !run.is_empty()
+            let end = if near { measure(sh, "$run$word", s.size, face) } else { rw + ww }
+            if cx + end > w && cx + rw > 0.0 {
                 if !run.is_empty() {
                     emit(mut p, t, run, x + cx, y + cy, rw, s, face, color, style)
                     run = ""
@@ -72,6 +74,25 @@ pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Ve
     }
     cy + s.line
 }
+
+/// Words with their spaces; a line may also end after a "/" that a letter follows.
+pub fn pieces(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let n = text.len()
+    for i in 0..n {
+        let b = text.byte(i)
+        let cut = b == 32u8 || (b == 47u8 && i > 0 && text.byte(i - 1) != 32u8 && i + 1 < n && is_letter(text.byte(i + 1)))
+        if cut {
+            out.push(owned(text[from..i + 1]))
+            from = i + 1
+        }
+    }
+    if from < n { out.push(owned(text[from..n])) }
+    out
+}
+
+fn is_letter(b: u8) -> bool { (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) }
 
 /// Shifts the ops of one finished line into place.
 fn align(mut p: supd.page.Page, from: u64, spare: f32, how: u8) {

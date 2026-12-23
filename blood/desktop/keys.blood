@@ -444,6 +444,7 @@ fn next_tab(t: Tab, back: bool) -> Tab {
 }
 
 fn App.detail_key(mut a: App, name: str, mods: ui.Mods) {
+    if a.merge_menu && name == "escape" { a.merge_menu = false; return }
     if name == "escape" || name == "backspace" || name == "left" { a.close_detail(); return }
     if name == "tab" { a.tab = next_tab(a.tab, mods.shift); return }
     if mods.ctrl {

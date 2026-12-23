@@ -89,6 +89,8 @@ pub fn App.open_detail(mut a: App, tab: Tab) {
     if a.cursor >= a.shown.len() { return }
     let at = a.shown[a.cursor]
     a.open_ix = at
+    a.merge_menu = false
+    a.dlg.preferred = ""
     a.preview_for = 0
     a.detail_open = true
     a.tab = tab
@@ -143,6 +145,7 @@ pub fn App.load_diff(mut a: App) needs { std.tasks.Tasks } {
 
 pub fn App.close_detail(mut a: App) {
     a.close_tab_search()
+    a.merge_menu = false
     a.from_detail = true
     a.detail_open = false
 }
@@ -187,8 +190,11 @@ fn App.load_head(mut a: App) {
     let badge = if failed > 0 { h.checks_tone = 1; failed } else if passed > 0 && pending == 0 { h.checks_tone = 2; passed } else { checks }
     h.counts = ["$conv", "$files", "$commits", "$badge"]
     let settings = a.details[ix].repository
-    let preferred: view str = settings.viewer_default_merge_method
-    h.merge_label = if preferred == "MERGE" { "Merge pull request" } else if preferred == "REBASE" { "Rebase and merge" } else { "Squash and merge" }
+    let preferred: view str = if a.dlg.preferred.is_empty() { settings.viewer_default_merge_method } else { a.dlg.preferred }
+    let allowed = allowed_methods(a.details[ix])
+    let chosen: u64 = if allowed.is_empty() { 0 } else { allowed[0] }
+    for m in allowed { if METHOD_IDS[m] == preferred { chosen = m } }
+    h.merge_label = METHOD_LABELS[chosen]
     let merge_state: view str = a.details[ix].merge_state_status
     let decision = if a.details[ix].review_decision is .Some(d) { d == "CHANGES_REQUESTED" } else { false }
     let merging = a.merging.contains(a.prs[ix].key())

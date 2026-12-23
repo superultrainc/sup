@@ -2,7 +2,7 @@
 namespace supd.icon
 
 @derive(Copy, Eq)
-pub enum Kind { Search, ChevronDown, ChevronUp, XMark, CheckMark, SortArrows, Comment, SlashKey, ArrowLeft, Refresh, Github, Expand }
+pub enum Kind { Search, ChevronDown, ChevronUp, XMark, CheckMark, SortArrows, Comment, SlashKey, ArrowLeft, Refresh, Github, Expand, Ring }
 
 fn seg(mut c: ui.canvas.Ctx, k: f32, x0: f32, y0: f32, x1: f32, y1: f32, st: ui.canvas.StrokeStyle) {
     c.line(ui.canvas.Pt.new(x0 * k, y0 * k), ui.canvas.Pt.new(x1 * k, y1 * k), st)
@@ -13,6 +13,7 @@ pub fn paint(mut c: ui.canvas.Ctx, kind: Kind, size: f32, ink: ui.Color) {
     let w: f32 = match kind { .Search => 1.4, .ChevronDown | .ChevronUp => 1.6, .SlashKey => 1.25, .Comment | .Refresh => 1.35, _ => 1.5 }
     let st = ui.canvas.StrokeStyle { width: w * k, ink, caps: ui.CAP_ROUND }
     match kind {
+        .Ring => c.arc(ui.canvas.Pt.new(8.0 * k, 8.0 * k), 5.0 * k, 0.0, 6.2831855, st),
         .Search => {
             c.arc(ui.canvas.Pt.new(7.25 * k, 7.25 * k), 4.75 * k, 0.0, 6.2831855, st)
             seg(mut c, k, 10.8, 10.8, 13.75, 13.75, st)

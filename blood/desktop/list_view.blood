@@ -83,6 +83,7 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
                     footer(a, mut v)
                 }
             }
+            if a.detail_open && a.merge_menu { supd.merge_menu.draw(a, mut v) }
             supd.modal_view.draw(a, mut v)
             supd.star_overlay(a, mut v)
         }
@@ -490,7 +491,7 @@ fn cells(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, r: u64, selected: bool,
 
 fn stats(a: supd.App, mut v: ui.View<supd.Msg>, r: u64, selected: bool) {
     let t = a.theme
-    v.row("size", ui.Box { w: .Fixed { pt: COL_SIZE }, h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
+    v.row("size", ui.Box { w: .Fixed { pt: COL_SIZE }, h: .Fixed { pt: 20.0 }, gap: 4.0, align: .Center, justify: .End }) { mut v =>
         if a.rows[r].partial {
             let st = right(mut v, 12.0, ui.FACE_REGULAR, t.faint)
             cell(mut v, "dash", "—", COL_SIZE, st)
@@ -501,7 +502,7 @@ fn stats(a: supd.App, mut v: ui.View<supd.Msg>, r: u64, selected: bool) {
             let st = right(mut v, 12.0, ui.FACE_TABULAR_MONO, add)
             cell(mut v, "add", a.rows[r].additions, 48.0, st)
             let st = right(mut v, 12.0, ui.FACE_TABULAR_MONO, del)
-            cell(mut v, "del", a.rows[r].deletions, 44.0, st)
+            cell(mut v, "del", a.rows[r].deletions, 46.0, st)
         }
     }
 }

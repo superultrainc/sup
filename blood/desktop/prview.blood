@@ -39,7 +39,6 @@ pub fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
                 let pill = v.style(ui.Style { gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true }), border_w: 1.0, border: .Some(edge), radius: 9.0, squircle: true, shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if t.is_dark { 0.22 } else { 0.10 }, pad: ui.Insets.zero() })
                 if a.head.settled.is_empty() {
                     v.row("merge", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, style: pill, align: .Center }) { mut v => merge_parts(a, mut v, true) }
-                    supd.dialog_view.click(mut v, .OpenMerge)
                 } else {
                     // The parts are hidden, not removed, so the header doesn't shift.
                     v.stack("merge", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 } }) { mut v =>
@@ -67,9 +66,11 @@ fn merge_parts(a: supd.App, mut v: ui.View<supd.Msg>, shown: bool) {
         let st = ink(mut v, 12.0, ui.FACE_MEDIUM, ink_color)
         v.text("label", a.head.merge_label, st)
     }
+    if shown { supd.dialog_view.click(mut v, .OpenMerge) }
     v.row("menu", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
         supd.icon.show(mut v, "chev", .ChevronDown, 11.0, ink_color)
     }
+    if shown { supd.dialog_view.click(mut v, .MergeMenu) }
 }
 
 fn title_block(a: supd.App, mut v: ui.View<supd.Msg>, side: f32) {

@@ -1,0 +1,91 @@
+/// The merge button's dropdown: the allowed methods, then comment, draft and close.
+namespace supd.merge_menu
+
+/// The descriptions, broken where gpui breaks them at this width.
+const ABOUT: [str; 3] = ["Combine all commits into one commit on the", "All commits will be added via a merge", "Rebase and add all commits onto the base"]
+const ABOUT_END: [str; 3] = ["base branch", "commit", "branch"]
+
+pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let right: f32 = if t.glass { 48.0 } else { 60.0 }
+    let methods = supd.allowed_methods(a.details[a.open_ix])
+    let want: view str = if a.dlg.preferred.is_empty() { a.details[a.open_ix].repository.viewer_default_merge_method } else { a.dlg.preferred }
+    let active: u64 = if methods.is_empty() { 0 } else { methods[0] }
+    for m in methods { if supd.METHOD_IDS[m] == want { active = m } }
+    let is_draft = a.details[a.open_ix].is_draft
+    let count = methods.len()
+    let height = 6.0 + count.to_f32() * 69.0 + 11.0 + 3.0 * 54.0 + 4.0
+    let card = v.style(ui.Style { bg: .Some(t.modal_surface), border_w: 1.0, border: .Some(t.border_strong), radius: 16.0, squircle: true, shadow_blur: 18.0, shadow_dy: 8.0, shadow_alpha: if t.is_dark { 0.4 } else { 0.15 }, pad: ui.Insets.zero() })
+    v.col("merge-menu", ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { left: 0.0, top: 46.0, right, bottom: 0.0 } }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed { pt: 292.0 }, h: .Fixed { pt: height }, style: card, pad: ui.Insets.all(6.0) }) { mut v =>
+            for i in 0..methods.len() {
+                let m = methods[i]
+                let bg = if m == active { t.surface_alt } else { ui.Color.clear() }
+                let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(t.surface_hover), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
+                v.row_ix(m, ui.Box { w: .Fill, h: .Fixed { pt: 67.0 }, style: st, gap: 8.0, pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 8.0 } }) { mut v =>
+                    v.col("mark", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 16.0 }, align: .Center, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        if m == active { supd.icon.show(mut v, "on", .CheckMark, 12.0, t.accent) }
+                    }
+                    v.col("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        line(mut v, "title", supd.METHOD_LABELS[m], 12.0, ui.FACE_SEMIBOLD, t.text_bright, 21.0)
+                        line(mut v, "a", ABOUT[m], 11.0, ui.FACE_REGULAR, t.muted, 15.0)
+                        line(mut v, "b", ABOUT_END[m], 11.0, ui.FACE_REGULAR, t.muted, 15.0)
+                    }
+                }
+                supd.dialog_view.click(mut v, .MergePick { ix: m })
+                v.row_ix(m + 10, ui.Box { w: .Fill, h: .Fixed { pt: 2.0 } }) { _ => {} }
+            }
+            v.col("rule", ui.Box { w: .Fill, h: .Fixed { pt: 11.0 }, pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                let st = v.style(ui.Style { bg: .Some(t.border) })
+                v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
+            }
+            action(a, mut v, 0, .Comment, t.muted, "Comment", "M", "Leave a comment on this pull request", t.text_bright)
+            let title = if is_draft { "Mark ready for review" } else { "Convert to draft" }
+            let about = if is_draft { "Move draft PR out of draft status" } else { "Switch PR back to draft status" }
+            action(a, mut v, 1, .Ring, t.muted, title, "W", about, t.text_bright)
+            action(a, mut v, 2, .XMark, t.red, "Close pull request", "X", "Close without merging", t.red)
+        }
+        // Clicks on the card stay on it.
+        v.on_input { move e =>
+            match e.kind {
+                .Down { .. } => .Take,
+                _ => .Pass,
+            }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { .. } => .Send(supd.Msg.Dialog { ev: .CloseMergeMenu }),
+            .Wheel { .. } => .Take,
+            _ => .Pass,
+        }
+    }
+}
+
+fn line(mut v: ui.View<supd.Msg>, key: str, s: str, size: f32, face: u8, color: ui.Color, h: f32) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: h }, align: .Center }) { mut v =>
+        let st = supd.prview.ink(mut v, size, face, color)
+        v.text("t", s, st)
+    }
+}
+
+fn action(a: supd.App, mut v: ui.View<supd.Msg>, row: u64, icon: supd.icon.Kind, mark: ui.Color, title: str, key: str, about: str, color: ui.Color) {
+    let t = a.theme
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
+    v.row_ix(20 + row, ui.Box { w: .Fill, h: .Fixed { pt: 52.0 }, style: st, gap: 8.0, pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 8.0 } }) { mut v =>
+        v.col("mark", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 16.0 }, align: .Center, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            supd.icon.show(mut v, "i", icon, 12.5, mark)
+        }
+        v.col("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 21.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+                let st = supd.prview.ink(mut v, 12.0, ui.FACE_SEMIBOLD, color)
+                v.text("title", title, st)
+                let st = supd.prview.ink(mut v, 10.5, supd.metrics.CODE_FACE, t.faint)
+                v.text("key", key, st)
+            }
+            line(mut v, "about", about, 11.0, ui.FACE_REGULAR, t.muted, 15.0)
+        }
+    }
+    supd.dialog_view.click(mut v, .MergeAct { row })
+    if row < 2 { v.row_ix(30 + row, ui.Box { w: .Fill, h: .Fixed { pt: 2.0 } }) { _ => {} } }
+}

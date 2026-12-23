@@ -129,6 +129,8 @@ pub struct App {
     pub search: supd.search.TabSearch = supd.search.TabSearch {},
     pub filter_input: supd.edit.Field = supd.edit.Field {},
     pub modal: Modal = Modal.None,
+    /// The header's merge method dropdown.
+    pub merge_menu: bool = false,
     pub modal_input: supd.edit.Field = supd.edit.Field {},
     pub modal_cursor: u64 = 0,
     /// The theme picker's filter box has focus.

@@ -32,6 +32,7 @@ SCENARIOS = {
     "detailactions": [("open", ENTER), ("approve", "A"), ("ay", "y"), ("merge", "m"), ("my", "y"), ("back", ESC)],
     "picker": [("open", ENTER), ("rev", "r"), ("down", DOWN), ("toggle", " "), ("typed", "a"), ("sp", " "), ("bs", "\x7f"), ("esc", ESC),
                ("rev2", "r"), ("enter", ENTER), ("rev3", "r"), ("t3", " "), ("d3", DOWN), ("t4", " "), ("e3", ENTER), ("back", ESC)],
+    "mouse": [("wd", "\x1b[<65;6;9M"), ("wd2", "\x1b[<65;6;9M"), ("wu", "\x1b[<64;6;9M"), ("click", "\x1b[<0;6;8M"), ("click2", "\x1b[<0;6;8M"), ("dw", "\x1b[<65;11;13M"), ("dw2", "\x1b[<65;11;13M"), ("tab", "\x1b[<0;23;3M"), ("tab3", "\x1b[<0;37;4M"), ("back", ESC), ("on", " "), ("pw", "\x1b[<65;91;11M"), ("pclick", "\x1b[<0;91;11M"), ("back2", ESC), ("help", "\x1b[<0;2;2M")],
     "feedback": [("open", "!"), ("typed", "it works"), ("esc", ESC)],
 }
 
@@ -211,9 +212,8 @@ class Screen:
             cells = []
             for ch, (fg, bg, at) in row:
                 if ch == " ":
-                    # A blank shows only its background (and underline/reverse).
+                    # As strict as bench/vt.py: a blank's foreground is invisible, its attributes count.
                     fg = fg if "7" in at else "d"
-                    at = "".join(x for x in at if x in "479")
                 cells.append((ch, fg, bg, at))
             out.append(cells)
         return out

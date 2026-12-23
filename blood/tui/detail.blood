@@ -332,7 +332,7 @@ priv fn diff_boxes(mut d: Doc, adds: i64, dels: i64, th: Theme) {
     d.repeat("■", 5 - green, fg(th.del_bar))
 }
 
-priv fn DetailView.tab_counts(v: DetailView) -> [u64; 4] {
+pub fn DetailView.tab_counts(v: DetailView) -> [u64; 4] {
     let talk: u64 = v.detail.comments.nodes.len() + v.detail.review_threads.nodes.len()
     for r in v.detail.reviews.nodes {
         if !clean_body(r.body).is_empty() { talk += 1 }
@@ -429,7 +429,7 @@ priv fn DetailView.build_header(mut v: DetailView, screen: u64, th: Theme) {
 
 // --- keys ---
 
-priv fn DetailView.set_tab(mut v: DetailView, tab: u64, screen: u64, th: Theme) needs { std.sys.Clock } {
+pub fn DetailView.set_tab(mut v: DetailView, tab: u64, screen: u64, th: Theme) needs { std.sys.Clock } {
     v.tab = tab
     v.build_header(screen, th)
     v.ensure(th)

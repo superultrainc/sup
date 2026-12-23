@@ -234,6 +234,13 @@ priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) needs { std.sys
         .Key { code, mods, kind, .. } => {
             if key_from(code, mods, kind) is .Some(k) { app.handle_key(k) }
         },
+        .Mouse { kind, button, col, row, .. } => {
+            let what: Option<u64> = if kind == terminal.MOUSE_SCROLL_UP { .Some(WHEEL_UP) }
+                else if kind == terminal.MOUSE_SCROLL_DOWN { .Some(WHEEL_DOWN) }
+                else if kind == terminal.MOUSE_PRESS && button == 0 { .Some(LEFT_PRESS) }
+                else { .None }
+            if what is .Some(w) { app.handle_mouse(w, col.to_u64(), row.to_u64()) }
+        },
         .Paste { span } => app.handle_key(Key.paste(raw[span.off..span.off + span.len])),
         _ => {},
     }

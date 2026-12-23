@@ -1,0 +1,36 @@
+namespace sup.tui
+
+fn count_controls(b: [u8]) -> u64 {
+    let n: u64 = 0
+    for i in 0..b.len {
+        if b[i] == 7 || b[i] == 8 || b[i] == 11 || b[i] == 12 || b[i] == 127 || b[i] == 10 || b[i] == 13 { n += 1 }
+        // C1 controls are 0xC2 0x80..0x9F.
+        if b[i] == 0xc2 && i + 1 < b.len && b[i + 1] < 0xa0 { n += 1 }
+    }
+    n
+}
+
+test "text from GitHub can't put control characters on the terminal" {
+    // ESC before ASCII, before a combining mark and before a wide scalar; C1 CSI and OSC.
+    let hostile: str = "a\u{1b}[2Jb\u{1b}\u{301}c\u{1b}漢\u{9b}31m\u{9d}0;x\u{7}\u{8}\r\n\u{7f}\u{85}é\u{90}z"
+    let c: Canvas = Canvas.new(60, 1)
+    let _ = c.put(0, 0, 60, hostile, Style {})
+    c.repaint = false
+    let out = std.bytes.Bytes.with_capacity(512)
+    c.encode(mut out, Profile.Plain)
+    let b: [u8] = out.view_of()
+    assert count_controls(b) == 0
+    // Every ESC left is one the renderer wrote: `ESC [` plus digits, `;` or `?`, then H, m, h or l.
+    let i: u64 = 0
+    while i < b.len {
+        if b[i] == 27 {
+            assert b[i + 1] == '['
+            let j: u64 = i + 2
+            while (b[j] >= '0' && b[j] <= '9') || b[j] == ';' || b[j] == '?' { j += 1 }
+            assert b[j] == 'H' || b[j] == 'm' || b[j] == 'h' || b[j] == 'l'
+            assert b[i + 2] != '2' || b[j] != 'J'
+            i = j
+        }
+        i += 1
+    }
+}

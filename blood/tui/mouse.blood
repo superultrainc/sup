@@ -1,0 +1,83 @@
+/// Wheel and clicks.
+namespace sup.tui
+
+const WHEEL_STEP: u64 = 3
+
+pub const WHEEL_UP: u64 = 0
+pub const WHEEL_DOWN: u64 = 1
+pub const LEFT_PRESS: u64 = 2
+
+priv fn scrolled(at: u64, kind: u64) -> u64 {
+    if kind == WHEEL_DOWN { at + WHEEL_STEP } else if at > WHEEL_STEP { at - WHEEL_STEP } else { 0 }
+}
+
+/// The tab whose title is at column `x`.
+priv fn DetailView.tab_at(v: DetailView, x: u64) -> Option<u64> {
+    let counts: [u64; 4] = v.tab_counts()
+    let start: u64 = 1
+    for t in 0u64..4 {
+        let name: str = tab_name(t)
+        let n: u64 = counts[t]
+        let digits: str = "$n"
+        let w: u64 = name.len() + digits.len() + 3
+        if x >= start && x < start + w { return .Some(t) }
+        start += w + 3
+    }
+    .None
+}
+
+priv fn App.detail_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { std.sys.Clock } {
+    let top: u64 = app.detail.header.len()
+    let t: u64 = app.detail.tab
+    if kind != LEFT_PRESS {
+        app.detail.panes[t].scroll = scrolled(app.detail.panes[t].scroll, kind)
+    } else if y + 2 == top {
+        if app.detail.tab_at(x) is .Some(to) { app.detail.set_tab(to, app.width, app.th) }
+    } else if t == TAB_FILES && x < app.detail.tree_width() && y >= top {
+        let row: u64 = y - top
+        if row < app.detail.tree_rows.len() {
+            let file: u64 = app.detail.tree_rows[row]
+            if file < app.detail.panes[t].marks.len() { app.detail.panes[t].scroll = app.detail.panes[t].marks[file] }
+        }
+    }
+    app.detail.clamp_scroll(app.height)
+    app.detail.sync(app.height, app.th)
+}
+
+pub fn App.handle_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { std.sys.Clock } {
+    if app.help && !app.palette.open {
+        if kind != LEFT_PRESS { app.scroll_help(kind == WHEEL_DOWN, WHEEL_STEP) }
+        return
+    }
+    if app.palette.open || app.confirm.what != CONFIRM_NONE || app.merge.open || app.comment.open { return }
+    if app.detail.open {
+        if !app.picker.open { app.detail_mouse(kind, x, y) }
+        return
+    }
+    if app.filter_mode { return }
+    if app.preview_active() && x > app.preview_list_width() {
+        if !app.preview.open { return }
+        if kind == LEFT_PRESS {
+            app.open_detail(TAB_CONVERSATION)
+        } else {
+            let t: u64 = app.preview.tab
+            app.preview.panes[t].scroll = scrolled(app.preview.panes[t].scroll, kind)
+            app.preview.clamp_scroll(app.height)
+        }
+        return
+    }
+    let last: u64 = if app.order.is_empty() { 0 } else { app.order.len() - 1 }
+    if kind == WHEEL_UP {
+        app.move_cursor(if app.cursor == 0 { 0 } else { app.cursor - 1 })
+    } else if kind == WHEEL_DOWN {
+        app.move_cursor(if app.cursor + 1 > last { last } else { app.cursor + 1 })
+    } else if y >= FIRST_ROW {
+        let row: u64 = y - FIRST_ROW
+        let i: u64 = app.list_start() + row
+        // Rows below the last visible PR belong to the footer.
+        if i >= app.order.len() || app.height < FIRST_ROW + 4 || row >= app.height - FIRST_ROW - 4 { return }
+        // The first click selects; clicking the selected row opens it.
+        if i == app.cursor { app.open_detail(TAB_CONVERSATION) } else { app.move_cursor(i) }
+    }
+    app.sync_preview()
+}

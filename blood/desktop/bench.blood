@@ -9,6 +9,7 @@ pub extern service Probe {
     fn spread(k: u64) -> u64 = "sup_probe_spread"
     fn read(field: u64) -> u64 = "sup_probe_read"
     fn mouse(kind: u64, x: u64, y: u64, arg: u64) -> u64 = "sup_probe_mouse"
+    fn burst(on: u64) -> u64 = "sup_probe_burst"
 }
 
 pub const P_FRAMES: u64 = 0
@@ -28,6 +29,10 @@ pub const P_THREAD_CPU: u64 = 12
 pub const P_INS_FIRST: u64 = 13
 pub const P_INS_LAST: u64 = 14
 pub const P_THREAD_INS: u64 = 15
+pub const P_BURST_FRAMES: u64 = 16
+pub const P_BURST_SHOWN: u64 = 17
+pub const P_BURST_GAP: u64 = 18
+pub const P_BURST_WAIT: u64 = 19
 
 struct Step {
     cmd: str,
@@ -106,6 +111,45 @@ fn Bench.wait_idle(mut b: Bench, mut a: App) needs { std.tasks.Tasks, ui.WindowH
             quiet = Probe.now()
         }
     }
+}
+
+/// v1.15 `hold <key> <count> <ms>` and `wheel <dy> <count> <ms>`: inputs on a fixed clock that never
+/// waits for a frame. Returns the burst's JSON, empty for a malformed line.
+fn Bench.burst(mut b: Bench, mut a: App, line: str) -> str needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
+    let out: str = ""
+    let parts = line.split(" ")
+    if parts.len() < 4 { return out }
+    let wheel = parts[0] == "wheel"
+    let what: str = ""
+    what.push(parts[1])
+    let count = std.num.parse_u64(parts[2]) ?? 0
+    let every = std.num.parse_u64(parts[3]) ?? 0
+    let neg = what.starts_with("-")
+    let mag = std.num.parse_u64(if neg { what[1..what.len()] } else { what[0..what.len()] }) ?? 0
+    let dy = if neg { 0.0 - mag.to_f32() } else { mag.to_f32() }
+    b.wait_idle(mut a)
+    let _ = Probe.burst(1)
+    let t0 = Probe.now()
+    b.r.set_idle_wait_ms(1)
+    for i in 0..count {
+        while Probe.now() < t0 + i * every * 1_000_000 { let _ = b.turn(mut a) }
+        let _ = b.r.with_window(.Main) { mut sh =>
+            if wheel {
+                let _ = sh.post_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_PRECISE, 0i32, (0.0 - dy * 16.0).to_i32())
+            } else {
+                post_key(sh, what)
+            }
+        }
+    }
+    let last = Probe.now()
+    b.wait_idle(mut a)
+    let _ = Probe.burst(0)
+    let frames = Probe.read(P_BURST_FRAMES)
+    let shown = Probe.read(P_BURST_SHOWN)
+    let gap = Probe.read(P_BURST_GAP)
+    let wait = Probe.read(P_BURST_WAIT)
+    out.push("{\"cmd\":\"$line\",\"t_first_input\":$t0,\"t_last_input\":$last,\"frames_committed\":$frames,\"frames_shown\":$shown,\"max_gap\":$gap,\"max_drawable_wait\":$wait}")
+    out
 }
 
 fn busy_until(from: u64, submit: u64) -> u64 needs { Probe } {
@@ -204,7 +248,7 @@ fn json_u64(mut out: str, key: str, v: u64) {
     if v == 0 { out.push("null,") } else { out.push("$v,") }
 }
 
-fn report(steps: [Step], material: str, t_main: u64, submit: u64, gpu: u64) -> str {
+fn report(steps: [Step], bursts: [str], material: str, t_main: u64, submit: u64, gpu: u64) -> str {
     let out: str = ""
     out.push("{\"app\":\"blood\",\"scale\":2.0,\"window_w\":1360,\"window_h\":860,\"material\":\"$material\",")
     json_u64(mut out, "t_main", t_main)
@@ -230,6 +274,11 @@ fn report(steps: [Step], material: str, t_main: u64, submit: u64, gpu: u64) -> s
         json_u64(mut out, "thread_ins_total", steps[i].thread_ins_total)
         out.push("\"frames\":${steps[i].frames},\"cpu_total\":${steps[i].cpu_total}}")
     }
+    out.push("],\"bursts\":[")
+    for i in 0..bursts.len() {
+        if i > 0 { out.push(",") }
+        out.push("\n${bursts[i]}")
+    }
     out.push("]}\n")
     out
 }
@@ -254,6 +303,7 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
     b.r.set_idle_wait_ms(10)
     let _ = b.r.with_window(.Main) { mut sh => let _ = sh.post_event(ui.engine.EV_MOVE, 0u32, 680i32 * 16, 500i32 * 16) }
     let steps: Vec<Step> = []
+    let bursts: Vec<str> = []
     for raw in text.split("\n") {
         let line = sup.text.trim(raw)
         if line.is_empty() || line.starts_with("#") { continue }
@@ -274,6 +324,9 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
                 let _ = b.turn(mut a)
             }
             b.r.set_idle_wait_ms(10)
+        } else if verb == "hold" || verb == "wheel" {
+            let one = b.burst(mut a, line)
+            if !one.is_empty() { bursts.push(move one) }
         } else if verb == "key" {
             steps.push(b.step(mut a, line, .None, rest, 0.0, true))
             b.wait_idle(mut a)
@@ -309,7 +362,7 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
         let _ = b.r.with_window(.Main) { mut sh => let _ = sh.screenshot(path) }
     }
     let material = if a.material == supd.theme.OPAQUE { "opaque" } else { "liquid-glass" }
-    let json = report(steps, material, t_main, first, first_gpu)
+    let json = report(steps, bursts, material, t_main, first, first_gpu)
     let bytes: Vec<u8> = []
     for i in 0..json.len() { bytes.push(json.byte(i)) }
     std.sys.Fs.write(out, bytes) catch { std.sys.IoError { .. } => return 3 }

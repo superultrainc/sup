@@ -100,7 +100,7 @@ fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: 
 fn colors(t: supd.theme.Theme, k: sup.diff.DiffLineKind) -> (ui.Color, ui.Color, ui.Color, str) {
     match k {
         .Add => (t.add_bg, t.add_emph, t.add_num, "+"),
-        .Del => (t.del_bg, t.del_emph, t.del_num, "−"),
+        .Del => (t.del_bg, t.del_emph, t.del_num, "-"),
         .Context => (t.canvas(), ui.Color.clear(), t.faint, " "),
     }
 }

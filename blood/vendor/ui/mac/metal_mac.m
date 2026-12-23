@@ -5844,7 +5844,8 @@ void ui_metal_test_reset_icon_atlas_idle(UiMetal *m) {
 // "x\ty\twidth\ttext" rows, one per drawn line. Unset in every measured run.
 static void sup_dump_line(FILE *f, float x, float y, double w, NSString *s) {
     s = [[s componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\t\r\n"]] componentsJoinedByString:@" "];
-    if ([s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length == 0) return;
+    // A run of only spaces stays: it has no text of its own, but it joins what is on both sides.
+    if (s.length == 0) return;
     fprintf(f, "%.1f\t%.1f\t%.1f\t%s\n", x, y, w, s.UTF8String);
 }
 
@@ -5919,10 +5920,11 @@ static void sup_dump_text(UiMetal *m, const TextRun *runs, uint32_t run_count, c
                     }
                     CFRelease(tok);
                 }
-                // Centred and right-aligned runs start inside their box.
-                uint8_t al = tr->align & 0x03u;
-                float lx = al == 1u ? x + (tr->rect[2] - (float)w) * 0.5f : al == 2u ? x + tr->rect[2] - (float)w : x;
-                sup_dump_line(f, lx, y, w, shown);
+                // Where the line box lands in the run's rect, as it is drawn.
+                float ox = 0.0f, by = 0.0f, asc = (float)CTFontGetAscent(font);
+                single_line_origin(tr, (tr->align & UI_RUN_TRIM_CAP) != 0u, tr->align & 0x03u, w, asc,
+                                   (float)CTFontGetDescent(font), (float)CTFontGetCapHeight(font), &ox, &by);
+                sup_dump_line(f, ox + tr->shift[0], by - asc + tr->shift[1], w, shown);
                 CFRelease(line);
             }
             #undef SUP_SHOWN

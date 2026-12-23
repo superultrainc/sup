@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -23,6 +24,31 @@ int thread_selfcounts(uint32_t kind, void *buf, size_t len);
 static uint64_t thread_ins(void) {
     uint64_t counts[2] = {0, 0};
     return thread_selfcounts(1, counts, sizeof(counts)) == 0 ? counts[0] : 0;
+}
+
+// v1.15: every frame of a paced burst: how many, when each reached the screen, the longest drawable wait.
+#define BURST_CAP 4096
+static _Atomic uint64_t g_burst, g_burst_frames, g_burst_wait, g_burst_n;
+static _Atomic uint64_t g_burst_shown[BURST_CAP];
+
+static int by_time(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+// Distinct presented times, and the longest step between consecutive ones.
+static uint64_t burst_shown(uint64_t *max_gap) {
+    static uint64_t t[BURST_CAP];
+    uint64_t n = atomic_load(&g_burst_n), shown = 0, gap = 0;
+    if (n > BURST_CAP) n = BURST_CAP;
+    for (uint64_t i = 0; i < n; i++) t[i] = atomic_load(&g_burst_shown[i]);
+    qsort(t, n, sizeof(t[0]), by_time);
+    for (uint64_t i = 0; i < n; i++) {
+        if (!t[i] || (shown && t[i] == t[shown - 1])) continue;
+        if (shown && t[i] - t[shown - 1] > gap) gap = t[i] - t[shown - 1];
+        t[shown++] = t[i];
+    }
+    if (max_gap) *max_gap = gap;
+    return shown;
 }
 
 static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
@@ -64,6 +90,12 @@ uint64_t sup_probe_install(void) {
                            && !atomic_compare_exchange_weak(&g_present, &seen, at)) {}
                 }];
             }
+            if (atomic_load(&g_burst)) {
+                [(id<MTLDrawable>)drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+                    uint64_t i = atomic_fetch_add(&g_burst_n, 1);
+                    if (i < BURST_CAP) atomic_store(&g_burst_shown[i], (uint64_t)(shown.presentedTime * 1e9));
+                }];
+            }
             ((void (*)(id, SEL, id))present)(self_, @selector(presentDrawable:), drawable);
         });
         commit = swap(cb, @selector(commit), ^void(id self_) {
@@ -79,6 +111,10 @@ uint64_t sup_probe_install(void) {
             }
             ((void (*)(id, SEL))commit)(self_, @selector(commit));
             if (!frame) return;
+            if (atomic_load(&g_burst)) {
+                atomic_fetch_add(&g_burst_frames, 1);
+                if (g_pending_wait > atomic_load(&g_burst_wait)) atomic_store(&g_burst_wait, g_pending_wait);
+            }
             uint64_t spent = thread_ns(), ran = thread_ins();
             if (atomic_load(&g_frames) == 0) atomic_store(&g_ins_first, ran);
             atomic_store(&g_ins_last, ran);
@@ -144,6 +180,17 @@ uint64_t sup_probe_arm(void) {
     return 1;
 }
 
+// Starts (on = 1) or ends a burst's recording; the figures stay readable until the next start.
+uint64_t sup_probe_burst(uint64_t on) {
+    if (on) {
+        atomic_store(&g_burst_frames, 0);
+        atomic_store(&g_burst_wait, 0);
+        atomic_store(&g_burst_n, 0);
+    }
+    atomic_store(&g_burst, on);
+    return 1;
+}
+
 uint64_t sup_probe_read(uint64_t field) {
     switch (field) {
         case 0: return atomic_load(&g_frames);
@@ -162,6 +209,10 @@ uint64_t sup_probe_read(uint64_t field) {
         case 13: return atomic_load(&g_ins_first);
         case 14: return atomic_load(&g_ins_last);
         case 15: return thread_ins();
+        case 16: return atomic_load(&g_burst_frames);
+        case 17: return burst_shown(NULL);
+        case 18: { uint64_t gap; burst_shown(&gap); return gap; }
+        case 19: return atomic_load(&g_burst_wait);
         default: return 0;
     }
 }

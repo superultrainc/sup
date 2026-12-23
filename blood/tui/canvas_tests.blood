@@ -93,3 +93,30 @@ test "text that goes away is erased to the end of the row, in the default style"
     c.encode(mut out, Profile.Plain)
     assert out.is_empty()
 }
+
+priv fn erases(b: [u8]) -> u64 {
+    let n: u64 = 0
+    for i in 0..b.len {
+        if i + 2 < b.len && b[i] == 27 && b[i + 1] == '[' && b[i + 2] == 'K' { n += 1 }
+    }
+    n
+}
+
+test "no erase into a coloured tail, or for the last few columns" {
+    let c: Canvas = Canvas.new(20, 1)
+    let out = std.bytes.Bytes.with_capacity(512)
+    let _ = c.put(0, 0, 20, "abcdefghijklmnopqrst", Style {})
+    c.encode(mut out, Profile.Plain)
+    // Only the last three cells go blank.
+    c.clear()
+    let _ = c.put(0, 0, 20, "abcdefghijklmnopq", Style {})
+    out.clear()
+    c.encode(mut out, Profile.Plain)
+    assert erases(out.view_of()) == 0
+    // A background at the right edge keeps the whole row from counting as empty.
+    c.clear()
+    let _ = c.put(19, 0, 20, " ", Style { bg: idx(4) })
+    out.clear()
+    c.encode(mut out, Profile.Plain)
+    assert erases(out.view_of()) == 0
+}

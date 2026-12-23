@@ -530,8 +530,12 @@ def workflows():
 
 
 # What the renderer itself writes: cursor moves, resets and styles, clears, modes and the
-# start-up questions. Anything else in the stream came from the data.
-OURS = re.compile(rb"\x1b\[\d+;\d+H|\x1b\[0(;\d+)*m|\x1b\[2[JK]|\x1b\[K|\x1b\[[?<>=][\d;]*(\$p|[hlu])|\x1b\[16t|\x1b\[c|\x1b\]11;\?\x1b\\|\x1b_Gi=31,[^\x1b]*\x1b\\|\x1b\]8;;\x1b\\|\x1b\[r")
+# start-up questions. Anything else in the stream came from the data. An erase counts only
+# where the renderer puts one: a full clear and a row clear after their reset, and the
+# erase to the end of a row only with the next move or reset right behind it.
+OURS = re.compile(rb"\x1b\[0m\x1b\[2J|\x1b\[0m\x1b\[\d+;1H\x1b\[2K|\x1b\[K(?=\x1b\[\d+;\d+H|\x1b\[0(;\d+)*m)|"
+                  rb"\x1b\[\d+;\d+H|\x1b\[0(;\d+)*m|\x1b\[[?<>=][\d;]*(\$p|[hlu])|\x1b\[16t|\x1b\[c|\x1b\]11;\?\x1b\\|"
+                  rb"\x1b_Gi=31,[^\x1b]*\x1b\\|\x1b\]8;;\x1b\\|\x1b\[r")
 
 
 def leaks(raw):
@@ -606,6 +610,61 @@ def hostile_write_errors():
             clean(s, "writes, delay " + delay)
         finally:
             s.close()
+
+
+def repaint(s, w, h):
+    """The whole screen drawn again, so two runs can be compared whatever order things loaded in."""
+    for rows in (h - 1, h):
+        s.settle(0.4)
+        mark = len(s.raw)
+        fcntl.ioctl(s.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, w, w * 10, rows * 20))
+        end = time.time() + 5
+        while b"\x1b[2J" not in s.raw[mark:] and time.time() < end:
+            s.pump()
+        s.settle(0.4)
+    frame = s.raw[s.raw.rindex(b"\x1b[0m\x1b[2J"):]
+    return frame[:frame.index(b"\x1b[?2026l")]
+
+
+def walk(server):
+    """The frames of a tour through everything that shows GitHub text, and the marks seen."""
+    w, h = 200, 55
+    s = Session(server, size=(w, h))
+    try:
+        s.wait("PRs"); s.wait("up to date")
+        frames, seen = [], set()
+
+        def shot():
+            frames.append(repaint(s, w, h))
+            seen.update(re.findall(r"mq\d\d", s.text()))
+
+        shot()
+        s.send(" "); shot()
+        s.send(" ")
+        s.send(ENTER); s.wait("Conversation"); s.settle(1.0); shot()
+        for keys in ("G", "g", "2", "G", "g", "3", "4", "G"):
+            s.send(keys); shot()
+        s.send("q"); shot()
+        s.send("q")
+        assert s.exit() == 0
+        clean(s, "injected")
+        return frames, seen
+    finally:
+        s.close()
+
+
+@case
+def hostile_erase():
+    """Erase sequences in GitHub text, which look just like the renderer's: every screen must come
+    out byte for byte as it does when the data never held them."""
+    for extra in (("--json", "lower"), ("--json", "upper"), ("--json", "utf8"), ("--fail", "/pulls/")):
+        got, seen = walk(["--inject", "raw", *extra])
+        want, _ = walk(["--inject", "clean", *extra])
+        assert len(seen) >= 8, ("the injected text never showed", sorted(seen))
+        assert len(got) == len(want) == 12, (len(got), len(want))
+        for n, (a, b) in enumerate(zip(got, want)):
+            at = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+            assert a == b, (extra, "screen", n, a[max(0, at - 60):at + 60], b[max(0, at - 60):at + 60])
 
 
 @case

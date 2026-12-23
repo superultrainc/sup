@@ -20,6 +20,8 @@ ap.add_argument("--port-file")
 ap.add_argument("--release", help="directory holding latest.json and assets")
 ap.add_argument("--device", default="authorized", help="device flow outcome")
 ap.add_argument("--expired", action="store_true", help="answer every graphql request with 401")
+ap.add_argument("--inject", choices=("raw", "clean"), help="erase sequences in the sample data; clean is the same text without their control characters")
+ap.add_argument("--json", default="lower", choices=("lower", "upper", "utf8"), help="how the replies spell those characters")
 ap.add_argument("--images", action="store_true", help="PR 1428 gets pictures and a binary file")
 args = ap.parse_args()
 
@@ -76,8 +78,64 @@ if args.images:
         details[key] = d
         patches[key] += "diff --git a/art/logo.bin b/art/logo.bin\nindex 1111111..2222222 100644\nBinary files a/art/logo.bin and b/art/logo.bin differ\n"
 
+# What a renderer of our own also writes, so a leaked one would look like its own.
+ERASES = ("\x1b[K", "\x1b[0K", "\x1b[1K", "\x1b[2K", "\x1b[J", "\x9bK", "\x1b[2J", "\x1b[31m", "\x1b[5;5H")
+
+
+def injected(text, n):
+    """`text` ending in an erase, with another one in front of a marker nothing else has."""
+    out = "%s %smq%02d%s" % (text, ERASES[n % len(ERASES)], n, ERASES[(n + 1) % len(ERASES)])
+    return out if args.inject == "raw" else out.replace("\x1b", "").replace("\x9b", "")
+
+
+count = [0]
+
+
+def inject(text):
+    count[0] += 1
+    return injected(text, count[0])
+
+
+def inject_into(v):
+    """Every piece of prose in a reply, at the end of each of its lines."""
+    if isinstance(v, list):
+        return [inject_into(x) for x in v]
+    if not isinstance(v, dict):
+        return v
+    out = {}
+    for k, x in v.items():
+        if isinstance(x, str) and k in ("title", "messageHeadline", "headRefName", "baseRefName", "context", "diffHunk"):
+            out[k] = inject(x)
+        elif isinstance(x, str) and k == "body":
+            out[k] = "\n".join(inject(l) if l.strip() and not l.startswith("```") else l for l in x.split("\n"))
+        elif isinstance(x, str) and k == "name" and ("status" in v or "conclusion" in v):
+            out[k] = inject(x)
+        else:
+            out[k] = inject_into(x)
+    return out
+
+
+def inject_patch(patch):
+    out = []
+    for i, l in enumerate(patch.split("\n")):
+        if l.startswith(("+++", "---", "diff --git", "index ")) or not l:
+            out.append(l)
+        elif l.startswith("@@"):
+            out.append(inject(l))
+        else:
+            out.append(inject(l) if i % 3 == 0 else l)
+    return "\n".join(out)
+
+
+if args.inject:
+    rows = inject_into(rows)
+    details = {k: inject_into(v) for k, v in details.items()}
+    patches = {k: inject_patch(v) for k, v in patches.items()}
+
 # Every kind of byte that could take over a terminal.
-NASTY = "boom \x1b]0;pwn\x07\x1b[2J\x1b[31m\x9b31m\x9d0;x\x9c\x08\x0c\x0b\x7f\rover\nline\x1bP1;2q\x1b\\ end"
+NASTY = "boom\x1b[K\x1b[0K\x1b[1K\x1b[2K\x1b[J\x9bK \x1b]0;pwn\x07\x1b[2J\x1b[31m\x9b31m\x9d0;x\x9c\x08\x0c\x0b\x7f\rover\nline\x1bP1;2q\x1b\\ end"
+if args.inject:
+    NASTY = injected("boom", 0)
 
 by_key = {(p["repository"]["owner"]["login"], p["repository"]["name"], p["number"]): p for p in rows}
 ORG = "kestrel-labs"
@@ -123,7 +181,10 @@ class H(BaseHTTPRequestHandler):
 
     def reply(self, status, body, ctype="application/json"):
         if not isinstance(body, bytes):
-            body = json.dumps(body).encode()
+            body = json.dumps(body, ensure_ascii=args.json != "utf8")
+            if args.json == "upper":
+                body = body.replace("\\u001b", "\\u001B").replace("\\u009b", "\\u009B")
+            body = body.encode()
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -149,8 +210,11 @@ class H(BaseHTTPRequestHandler):
         with open(args.log, "a") as f:
             f.write(json.dumps(dict(entry, failed=failed)) + "\n")
         if failed:
-            if args.hostile and path == "/graphql" and "gqlerror" in args.fail:
+            if (args.hostile or args.inject) and path == "/graphql" and "gqlerror" in args.fail:
                 return self.reply(200, {"errors": [{"message": NASTY}]})
+            if args.inject:
+                # Not JSON: the error shows the body as it came, so this carries the bytes themselves.
+                return self.reply(500, NASTY.encode(), "text/plain")
             return self.reply(500, {"message": NASTY if args.hostile else "injected failure"})
         if path == "/graphql":
             if args.expired:

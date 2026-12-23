@@ -456,7 +456,7 @@ fn cells(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, r: u64, selected: bool,
             cell(mut v, "status", a.rows[r].kind.label(), COL_STATUS, st)
             let st = ink(mut v, 12.5, ui.FACE_REGULAR, dim)
             cell(mut v, "repo", a.rows[r].repo, COL_REPO, st)
-            let st = right(mut v, 12.5, ui.FACE_REGULAR, if selected { t.text_secondary } else { t.faint })
+            let st = right(mut v, 12.5, ui.FACE_TABULAR_MONO, if selected { t.text_secondary } else { t.faint })
             cell(mut v, "num", a.rows[r].number, COL_NUM, st)
             let st = ink(mut v, 13.5, ui.FACE_MEDIUM, title_color)
             cell(mut v, "title", a.rows[r].title, c.title_w, st)
@@ -486,9 +486,9 @@ fn stats(a: supd.App, mut v: ui.View<supd.Msg>, r: u64, selected: bool) {
             let draft = a.rows[r].is_draft
             let add = if draft || a.rows[r].add_zero { t.faint } else if selected { t.green_bright } else { supd.theme.mix(t.green_bright, t.muted, 0.22) }
             let del = if draft || a.rows[r].del_zero { t.faint } else if selected { t.red_bright } else { supd.theme.mix(t.red_bright, t.muted, 0.22) }
-            let st = right(mut v, 12.0, ui.FACE_REGULAR, add)
+            let st = right(mut v, 12.0, ui.FACE_TABULAR_MONO, add)
             cell(mut v, "add", a.rows[r].additions, 48.0, st)
-            let st = right(mut v, 12.0, ui.FACE_REGULAR, del)
+            let st = right(mut v, 12.0, ui.FACE_TABULAR_MONO, del)
             cell(mut v, "del", a.rows[r].deletions, 44.0, st)
         }
     }

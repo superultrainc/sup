@@ -40,6 +40,23 @@ CTFontRef CTFontCreateUIFontForLanguage(CTFontUIFontType type, CGFloat size, CFS
     return real(type, size, language);
 }
 
+// The baseline's "medium" text is set in the Regular face (gpui finds no Medium in the system
+// family), so pkg/ui's request for the medium weight trait, 0.23, asks for regular instead.
+typedef CTFontDescriptorRef (*SupDescribe)(CFDictionaryRef);
+
+CTFontDescriptorRef CTFontDescriptorCreateWithAttributes(CFDictionaryRef attributes) {
+    static SupDescribe real;
+    if (!real) real = (SupDescribe)dlsym(RTLD_NEXT, "CTFontDescriptorCreateWithAttributes");
+    if (attributes && CFDictionaryGetCount(attributes) == 1) {
+        CFDictionaryRef traits = CFDictionaryGetValue(attributes, kCTFontTraitsAttribute);
+        CFNumberRef weight = traits && CFDictionaryGetCount(traits) == 1 ? CFDictionaryGetValue(traits, kCTFontWeightTrait) : NULL;
+        double w = 0;
+        if (weight && CFNumberGetValue(weight, kCFNumberDoubleType, &w) && w > 0.22 && w < 0.24)
+            return real((__bridge CFDictionaryRef)@{ (__bridge id)kCTFontTraitsAttribute: @{ (__bridge id)kCTFontWeightTrait: @0.0 } });
+    }
+    return real(attributes);
+}
+
 /// Takes a family name in any case; empty or unknown goes back to the system font.
 uint64_t sup_fonts_set_ui(const uint8_t *name, size_t len) {
     @autoreleasepool {

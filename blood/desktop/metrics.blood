@@ -2,6 +2,8 @@
 namespace supd.metrics
 
 pub const CODE_FACE: u8 = ui.FACE_USER
+/// Semibold code, for the PR number in the header.
+pub const CODE_BOLD: u8 = ui.FACE_USER + 1u8
 
 pub const BODY: u64 = 0
 pub const BODY_BOLD: u64 = 1
@@ -28,7 +30,9 @@ pub fn Metrics.ready(m: Metrics) -> bool { !m.adv.is_empty() }
 pub fn Metrics.load(mut m: Metrics, mut sh: ui.Window) needs { ui.WindowHost } {
     // The baseline prefers an installed SF Mono; without it the slot falls back to the system mono.
     let ok = sh.font(supd.metrics.CODE_FACE, if m.family.is_empty() { "SF Mono" } else { m.family }, 0)
-    if !ok { let _ = sh.font(supd.metrics.CODE_FACE, "/System/Library/Fonts/SFNSMono.ttf", 0) }
+    // The system font file's default instance is Light, so ask for the instance by name.
+    if !ok { let _ = sh.font(supd.metrics.CODE_FACE, ".AppleSystemUIFontMonospaced-Regular", 0) }
+    let _ = sh.font(supd.metrics.CODE_BOLD, ".AppleSystemUIFontMonospaced-Semibold", 0)
     let w = sh.measure_text("0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 13.0, supd.metrics.CODE_FACE, "")
     if w > 0.0 { m.mono = w / 1300.0 }
 

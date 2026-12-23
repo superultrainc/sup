@@ -175,25 +175,29 @@ pub fn expand_tabs(s: str) -> str {
     out
 }
 
-/// The next byte that makes the diff parser strip a line: C0 other than tab and newline, or DEL.
+/// The next byte that makes the diff parser strip a line: C0 other than tab and newline, DEL,
+/// or the lead of a C1 pair, which some terminals obey even as UTF-8. Other 0xC2 text is clean.
 @overflow(wrap)
 priv fn next_dirty(b: [u8], from: u64) -> u64 {
     let n: u64 = b.len()
     let i: u64 = from
-    while i + 32 <= n {
+    while i + 33 <= n {
         let x = std.simd.u8x32.load(b, i)
+        let y = std.simd.u8x32.load(b, i + 1)
+        let c1 = (x == std.simd.u8x32.splat(194)) & (y > std.simd.u8x32.splat(127)) & (y < std.simd.u8x32.splat(160))
         let low = x < std.simd.u8x32.splat(32)
         let tab = x == std.simd.u8x32.splat(9)
         let nl = x == std.simd.u8x32.splat(10)
         let del = x == std.simd.u8x32.splat(127)
         // Tabs and newlines are below space, so xor removes them.
-        let m: u32 = (low | del).bitmask() ^ (tab | nl).bitmask()
+        let m: u32 = (low | del | c1).bitmask() ^ (tab | nl).bitmask()
         if m != 0 { return i + m.trailing_zeros().to_u64() }
         i += 32
     }
     while i < n {
         let c = b[i]
         if (c < 32 && c != '\t' && c != '\n') || c == 127 { return i }
+        if c == 194 && i + 1 < n && b[i + 1] >= 128 && b[i + 1] <= 159 { return i }
         i += 1
     }
     n
@@ -223,7 +227,8 @@ pub fn parse_unified_diff(patch: str) -> Vec<DiffFile> {
         let end = nl
         if end > at && b[end - 1] == '\r' { end -= 1 }
         if dirty < end {
-            let cleaned = sup.controls.strip_controls(patch[at..end])
+            // A carriage return inside a line would overwrite the start of its row.
+            let cleaned = sup.images.replace_all(sup.controls.strip_controls(patch[at..end]), "\r", "")
             open = feed(mut files, mut file, open, mut c, cleaned)
         } else {
             open = feed(mut files, mut file, open, mut c, patch[at..end])

@@ -379,6 +379,21 @@ def without_short_escapes(data):
     return re.sub(rb"\\[\s\S]", lambda m: rb"\u0001" if m[0] in (rb"\b", rb"\f") else m[0], data)
 
 
+def clean_diff_lines(data):
+    """The other intended difference: diff lines also drop C1 and any carriage return that is
+    not the line's CRLF ending. Done to the baseline's input, line by line."""
+    try:
+        data.decode()  # input that is not UTF-8 must stay rejected, not be repaired here
+    except UnicodeDecodeError:
+        return data
+    out = []
+    for line in data.split(b"\n"):
+        end = b"\r" if line.endswith(b"\r") else b""
+        body = line[:len(line) - len(end)]
+        out.append(re.sub(rb"\xc2[\x80-\x9f]", b"", body.replace(b"\r", b"")) + end)
+    return b"\n".join(out)
+
+
 def run(binary, workload, path):
     try:
         p = subprocess.run([binary, workload, path, "1", "--dump"], capture_output=True, timeout=10)
@@ -399,10 +414,15 @@ def one(seed, index, s, only, tmp, out):
     with open(path, "wb") as f:
         f.write(data)
     base_path = path
+    change = None
     if workload in ("list_decode", "filter_sort", "detail_decode", "strip_json"):
+        change = without_short_escapes
+    elif workload in ("diff_parse", "highlight"):
+        change = clean_diff_lines
+    if change:
         base_path = path + ".base"
         with open(base_path, "wb") as f:
-            f.write(without_short_escapes(data))
+            f.write(change(data))
     res = {name: run(b, workload, base_path if name == "base" else path) for name, b in BINS.items()}
     os.unlink(path)
     if base_path != path:

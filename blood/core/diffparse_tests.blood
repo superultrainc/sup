@@ -69,3 +69,23 @@ test "a path holding b/ is split where both halves match" {
     assert files[1].old_path == "p" && files[1].new_path == "q"
     assert files[2].old_path == "a b/ b/" && files[2].new_path == "a b/ b/"
 }
+
+test "diff lines, names and hunk headers drop C1 and inner carriage returns" {
+    let patch = "diff --git a/x\u{85}y b/x\ry\r\n@@ -1,2 +1,2 @@ fn\u{9b}2J\r\n a\tb £\u{a0}\r\r\n-old\rnew\n+end\u{80}"
+    let files = sup.diff.parse_unified_diff(patch)
+    assert files.len() == 1
+    assert files[0].old_path == "xy" && files[0].new_path == "xy"
+    assert files[0].hunks[0].header == "fn2J"
+    assert files[0].line_text(files[0].hunks[0].lines[0]) == "a   b £\u{a0}"
+    assert files[0].line_text(files[0].hunks[0].lines[1]) == "oldnew"
+    assert files[0].line_text(files[0].hunks[0].lines[2]) == "end"
+}
+
+test "the C1 pair is found at every block offset, and other C2 text is left alone" {
+    for pad in 0..70 {
+        let lead: str = ""
+        for _ in 0..pad { lead.push("x") }
+        let files = sup.diff.parse_unified_diff("diff --git a/f b/f\n@@ -1 +1 @@\n+$lead£\u{9b}z and more text to fill a block of the scan\n")
+        assert files[0].line_text(files[0].hunks[0].lines[0]) == "$lead£z and more text to fill a block of the scan"
+    }
+}

@@ -30,14 +30,17 @@ pub struct DemoData {
 static DEMO_CACHE: OnceLock<DemoData> = OnceLock::new();
 
 pub fn load_demo() -> &'static DemoData {
-    DEMO_CACHE.get_or_init(|| {
-        let mut decoder = DeflateDecoder::new(DEMO_JSON_DEFLATE);
-        let mut json = String::new();
-        decoder
-            .read_to_string(&mut json)
-            .expect("embedded demo.json.deflate must decompress");
-        serde_json::from_str(&json).expect("embedded testdata/demo.json must be valid JSON")
-    })
+    DEMO_CACHE.get_or_init(decode_demo)
+}
+
+/// A fresh copy the caller owns, for one that changes it and keeps only that.
+pub fn decode_demo() -> DemoData {
+    let mut decoder = DeflateDecoder::new(DEMO_JSON_DEFLATE);
+    let mut json = String::new();
+    decoder
+        .read_to_string(&mut json)
+        .expect("embedded demo.json.deflate must decompress");
+    serde_json::from_str(&json).expect("embedded testdata/demo.json must be valid JSON")
 }
 
 pub fn demo_prs() -> Vec<PR> {
@@ -65,6 +68,19 @@ pub fn demo_image_bytes(name: &str) -> Option<&'static [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_data_matches_the_file() {
+        let value = |json: &str| serde_json::from_str::<serde_json::Value>(json).unwrap();
+        let mut embedded = String::new();
+        DeflateDecoder::new(DEMO_JSON_DEFLATE)
+            .read_to_string(&mut embedded)
+            .unwrap();
+        assert_eq!(
+            value(&embedded),
+            value(include_str!("../testdata/demo.json"))
+        );
+    }
 
     #[test]
     fn test_demo_json_deserializes() {

@@ -105,11 +105,17 @@ pub fn width(s: &str) -> usize {
     }
 }
 
-/// Bytes of printable ASCII at the start of `b`.
-fn plain_prefix(b: &[u8]) -> usize {
-    b.iter()
-        .position(|b| !(0x20..0x7f).contains(b))
-        .unwrap_or(b.len())
+/// Bytes of printable ASCII at the start of `b`, sixteen at a time while they last.
+pub(crate) fn plain_prefix(b: &[u8]) -> usize {
+    let plain = |x: &u8| x.wrapping_sub(0x20) < 0x5f;
+    let mut run = 0;
+    for chunk in b.as_chunks::<16>().0 {
+        if !chunk.iter().fold(true, |all, x| all & plain(x)) {
+            break;
+        }
+        run += 16;
+    }
+    run + b[run..].iter().take_while(|x| plain(x)).count()
 }
 
 /// `s` without its escape codes.

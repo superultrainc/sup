@@ -11,6 +11,10 @@ pub extern service Probe {
     fn mouse(kind: u64, x: u64, y: u64, arg: u64) -> u64 = "sup_probe_mouse"
     fn burst(on: u64) -> u64 = "sup_probe_burst"
     fn scale() -> u64 = "sup_probe_scale"
+    fn resize_set(w: u64, h: u64) -> u64 = "sup_probe_resize_set"
+    fn resize_start(from: u64, to: u64, steps: u64, ms: u64) -> u64 = "sup_probe_resize_start"
+    fn resize_done() -> u64 = "sup_probe_resize_done"
+    fn resize_json(cmd: [u8], mut out: [u8]) -> u64 = "sup_probe_resize_json"
 }
 
 pub const P_FRAMES: u64 = 0
@@ -74,7 +78,8 @@ struct Bench {
 }
 
 /// One turn of the app's run loop; true if `effects` laid something out, so another frame is due.
-fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families, supd.Mac } {
+fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families, supd.Mac, Pump } {
+    reflow(mut b.r, mut a)
     let _ = b.r.next(mut a,
         { _, mut sh => sh.window(.Main, "Sup", 1360.0, 860.0) },
         { _, s, mut v => supd.ui_list.draw(s, mut v) },
@@ -98,8 +103,37 @@ fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { std.tasks.Tasks, ui.Wind
     laid
 }
 
+/// `resize W0 H0 W1 H1 STEPS MS` (contract v1.19): there and back, pumped as the shipped loop
+/// pumps. The sweep's record goes to the report.
+fn Bench.resize(mut b: Bench, mut a: App, line: str, rest: str) -> str needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac, Pump } {
+    let n: Vec<u64> = []
+    for part in rest.split(" ") { n.push(std.num.parse_u64(part) ?? 0) }
+    if n.len() != 6 { return "" }
+    b.wait_idle(mut a)
+    let _ = Probe.resize_set(n[0], n[1])
+    b.r.set_idle_wait_ms(1)
+    let from = Probe.now()
+    while Probe.now() - from < 100_000_000 { let _ = b.turn(mut a) }
+    b.wait_idle(mut a)
+    b.r.set_idle_wait_ms(4)
+    let host = b.r.window_handle(.Main)
+    if Probe.resize_start((n[0] << 32) | n[1], (n[2] << 32) | n[3], n[4], n[5]) == 0 { return "" }
+    let start = Probe.now()
+    while Probe.resize_done() == 0 && Probe.now() - start < 60_000_000_000 {
+        Pump.pump(host, b.r.sup_wait_ms(), Pump.frame_sym(), 0)
+        let _ = b.turn(mut a)
+    }
+    Pump.pump(0, 0, Pump.frame_sym(), 0)
+    b.r.set_idle_wait_ms(10)
+    b.wait_idle(mut a)
+    let buf: Vec<u8> = Vec.filled(1 << 19, 0u8)
+    let cmd = utf8(line)
+    let len = Probe.resize_json(cmd.view_of(), mut buf)
+    std.text.from_utf8_lossy(buf[0..std.num.min(len, buf.len())])
+}
+
 /// Runs until no frame has been presented for 300 ms.
-fn Bench.wait_idle(mut b: Bench, mut a: App) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
+fn Bench.wait_idle(mut b: Bench, mut a: App) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac, Pump } {
     b.r.set_idle_wait_ms(10)
     let start = Probe.now()
     let quiet = start
@@ -115,7 +149,7 @@ fn Bench.wait_idle(mut b: Bench, mut a: App) needs { std.tasks.Tasks, ui.WindowH
 }
 
 /// `shot <name>` writes <dir>/<name>.png, `dump <name>` the next frame's text rows to <dir>/<name>.txt.
-fn Bench.capture(mut b: Bench, mut a: App, dir: str, verb: str, name: str) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
+fn Bench.capture(mut b: Bench, mut a: App, dir: str, verb: str, name: str) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac, Pump } {
     if verb == "shot" {
         let _ = b.r.with_window(.Main) { mut sh => let _ = sh.screenshot("$dir/$name.png") }
         return
@@ -138,7 +172,7 @@ fn bytes_of(s: str) -> Vec<u8> {
 
 /// Every viewport of the open list, 600 points at a time: <dir>/<name>-pNN.png and .txt, and on the
 /// Files tab the list's content height in <dir>/<name>.height.
-fn Bench.pages(mut b: Bench, mut a: App, dir: str, name: str) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
+fn Bench.pages(mut b: Bench, mut a: App, dir: str, name: str) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac, Pump } {
     let _ = b.r.with_window(.Main) { mut sh => post_pointer(sh, "move@680,500") }
     let last: str = ""
     for page in 0..60u64 {
@@ -169,7 +203,7 @@ fn Bench.pages(mut b: Bench, mut a: App, dir: str, name: str) needs { std.tasks.
 
 /// v1.15 `hold <key> <count> <ms>` and `wheel <dy> <count> <ms>`: inputs on a fixed clock that never
 /// waits for a frame. Returns the burst's JSON, empty for a malformed line.
-fn Bench.burst(mut b: Bench, mut a: App, line: str) -> str needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
+fn Bench.burst(mut b: Bench, mut a: App, line: str) -> str needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac, Pump } {
     let out: str = ""
     let parts = line.split(" ")
     if parts.len() < 4 { return out }
@@ -212,7 +246,7 @@ fn busy_until(from: u64, submit: u64) -> u64 needs { Probe } {
 }
 
 /// Measures one input: handler (and any layout it asked for), then the first complete frame.
-fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, scroll: f32, settle: bool) -> Step needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
+fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, scroll: f32, settle: bool) -> Step needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac, Pump } {
     let label: str = ""
     label.push(cmd)
     let s = Step { cmd: label }
@@ -302,7 +336,7 @@ fn json_u64(mut out: str, key: str, v: u64) {
     if v == 0 { out.push("null,") } else { out.push("$v,") }
 }
 
-fn report(steps: [Step], bursts: [str], material: str, scale: u64, t_main: u64, submit: u64, gpu: u64) -> str {
+fn report(steps: [Step], bursts: [str], resizes: [str], material: str, scale: u64, t_main: u64, submit: u64, gpu: u64) -> str {
     let out: str = ""
     out.push("{\"app\":\"blood\",\"scale\":${scale / 10}.${scale % 10},\"window_w\":1360,\"window_h\":860,\"material\":\"$material\",")
     json_u64(mut out, "t_main", t_main)
@@ -333,11 +367,16 @@ fn report(steps: [Step], bursts: [str], material: str, scale: u64, t_main: u64, 
         if i > 0 { out.push(",") }
         out.push("\n${bursts[i]}")
     }
+    out.push("],\"resizes\":[")
+    for i in 0..resizes.len() {
+        if i > 0 { out.push(",") }
+        out.push("\n${resizes[i]}")
+    }
     out.push("]}\n")
     out
 }
 
-pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
+pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac, Pump } {
     let text = std.sys.Fs.read_text(script) catch { std.sys.IoError { .. } => return 2, std.Malformed => return 2 }
     let _ = Probe.install()
     let _ = Probe.arm()
@@ -359,6 +398,7 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
     let aimed = false
     let steps: Vec<Step> = []
     let bursts: Vec<str> = []
+    let resizes: Vec<str> = []
     for raw in text.split("\n") {
         let line = sup.text.trim(raw)
         if line.is_empty() || line.starts_with("#") { continue }
@@ -416,7 +456,10 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
             let _ = b.r.with_window(.Main) { mut sh => let _ = sh.post_event(ui.engine.EV_MOVE, 0u32, 680i32 * 16, 500i32 * 16) }
             let _ = b.turn(mut a)
         }
-        if verb == "hold" || verb == "wheel" {
+        if verb == "resize" {
+            let one = b.resize(mut a, line, rest)
+            if !one.is_empty() { resizes.push(move one) }
+        } else if verb == "hold" || verb == "wheel" {
             let one = b.burst(mut a, line)
             if !one.is_empty() { bursts.push(move one) }
         } else if verb == "key" {
@@ -454,7 +497,7 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
         let _ = b.r.with_window(.Main) { mut sh => let _ = sh.screenshot(path) }
     }
     let material = if a.material == supd.theme.OPAQUE { "opaque" } else { "liquid-glass" }
-    let json = report(steps, bursts, material, Probe.scale(), t_main, first, first_gpu)
+    let json = report(steps, bursts, resizes, material, Probe.scale(), t_main, first, first_gpu)
     let bytes: Vec<u8> = []
     for i in 0..json.len() { bytes.push(json.byte(i)) }
     std.sys.Fs.write(out, bytes) catch { std.sys.IoError { .. } => return 3 }

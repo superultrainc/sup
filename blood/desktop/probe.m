@@ -63,6 +63,80 @@ static IMP swap(Class c, SEL sel, id block) {
     return old;
 }
 
+// CONTRACT v1.19/v1.20 `resize`: sizes set from a timer, and what each one cost.
+#define RZ_CAP 1024
+typedef struct { uint64_t t, cpu, ins, wait, drawables, built, gpu; double w, h; } RzMark;
+static RzMark g_rz[RZ_CAP];
+static _Atomic uint64_t g_drawables, g_rz_wait, g_rz_at, g_rz_gpu[RZ_CAP];
+static uint64_t g_rz_n, g_rz_i, g_rz_ins_last;
+static bool g_rz_drew;
+static dispatch_source_t g_rz_timer;
+uint64_t sup_mac_built(void);
+
+static NSWindow *rz_window(void) { return NSApp.windows.firstObject; }
+static void rz_mark(uint64_t i) {
+    NSSize s = rz_window().contentView.frame.size;
+    g_rz[i] = (RzMark){ now_ns(), thread_ns(), thread_ins(), atomic_load(&g_rz_wait), atomic_load(&g_drawables), sup_mac_built(), 0, s.width, s.height };
+}
+
+uint64_t sup_probe_resize_set(uint64_t w, uint64_t h) {
+    [rz_window() setContentSize:NSMakeSize((CGFloat)w, (CGFloat)h)];
+    return 1;
+}
+
+// STEPS sizes from (w0,h0) towards (w1,h1) and STEPS back, size i due at t0 + i*ms.
+uint64_t sup_probe_resize_start(uint64_t from, uint64_t to, uint64_t steps, uint64_t ms) {
+    double w0 = from >> 32, h0 = from & 0xffffffffu, w1 = to >> 32, h1 = to & 0xffffffffu;
+    if (!steps || 2 * steps + 1 > RZ_CAP) return 0;
+    g_rz_n = 2 * steps;
+    g_rz_i = 0;
+    for (uint64_t i = 0; i < RZ_CAP; i++) atomic_store(&g_rz_gpu[i], 0);
+    atomic_store(&g_rz_at, 0);
+    g_rz_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(g_rz_timer, DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC, 0);
+    dispatch_source_set_event_handler(g_rz_timer, ^{
+        uint64_t i = g_rz_i;
+        if (i > g_rz_n) return;
+        rz_mark(i);
+        g_rz_i = i + 1;
+        if (i == g_rz_n) { dispatch_source_cancel(g_rz_timer); return; }
+        atomic_store(&g_rz_at, i);
+        uint64_t k = i < steps ? i + 1 : 2 * steps - 1 - i;
+        double f = (double)k / (double)steps;
+        sup_probe_resize_set((uint64_t)llround(w0 + (w1 - w0) * f), (uint64_t)llround(h0 + (h1 - h0) * f));
+    });
+    dispatch_resume(g_rz_timer);
+    return 1;
+}
+
+uint64_t sup_probe_resize_done(void) { return g_rz_i > g_rz_n; }
+
+// The record for the report, after the app went idle. Returns the length written.
+uint64_t sup_probe_resize_json(const uint8_t *cmd, size_t cmd_len, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSMutableArray *sizes = [NSMutableArray new];
+        uint64_t drawn = 0;
+        for (uint64_t i = 0; i < g_rz_n; i++) {
+            RzMark a = g_rz[i], b = g_rz[i + 1];
+            drawn += b.built - a.built;
+            [sizes addObject:@{ @"w": @(b.w), @"h": @(b.h), @"t_set": @(a.t), @"thread_cpu": @(b.cpu - a.cpu),
+                @"thread_ins": @(b.ins - a.ins), @"layout": NSNull.null, @"draw": NSNull.null,
+                @"gpu": @(atomic_load(&g_rz_gpu[i])), @"drawable_wait": @(b.wait - a.wait), @"frames": @(b.built - a.built) }];
+        }
+        // Frames after the last interval belong to the sweep too.
+        drawn += sup_mac_built() - g_rz[g_rz_n].built;
+        uint64_t ins_end = g_rz_ins_last > g_rz[g_rz_n].ins ? g_rz_ins_last : g_rz[g_rz_n].ins;
+        NSDictionary *r = @{ @"cmd": [[NSString alloc] initWithBytes:cmd length:cmd_len encoding:NSUTF8StringEncoding],
+            @"t_first": @(g_rz[0].t), @"t_last": @(g_rz[g_rz_n].t),
+            @"frames_committed": @(atomic_load(&g_drawables) - g_rz[0].drawables), @"frames_drawn": @(drawn),
+            @"instructions": @(ins_end - g_rz[0].ins), @"sizes": sizes };
+        NSData *d = [NSJSONSerialization dataWithJSONObject:r options:0 error:nil];
+        if (!d || d.length > cap) return 0;
+        memcpy(out, d.bytes, d.length);
+        return d.length;
+    }
+}
+
 uint64_t sup_probe_install(void) {
     static bool done;
     if (done) return 1;
@@ -83,7 +157,10 @@ uint64_t sup_probe_install(void) {
         next = swap([CAMetalLayer class], @selector(nextDrawable), ^id(id self_) {
             uint64_t t = now_ns();
             id d = ((id (*)(id, SEL))next)(self_, @selector(nextDrawable));
-            g_pending_wait += now_ns() - t;
+            uint64_t waited = now_ns() - t;
+            g_pending_wait += waited;
+            atomic_fetch_add(&g_rz_wait, waited);
+            if (d) { atomic_fetch_add(&g_drawables, 1); g_rz_drew = true; }
             return d;
         });
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
@@ -118,6 +195,15 @@ uint64_t sup_probe_install(void) {
                     uint64_t end = (uint64_t)(done_cb.GPUEndTime * 1e9);
                     if (first) atomic_store(&g_gpu, end);
                     if (ever) atomic_store(&g_ever_gpu, end);
+                }];
+            }
+            // A frame in step with a resize is presented after scheduling, not by presentDrawable.
+            if (g_rz_drew && g_rz_timer) {
+                g_rz_drew = false;
+                uint64_t at = atomic_load(&g_rz_at);
+                g_rz_ins_last = thread_ins();
+                [(id<MTLCommandBuffer>)self_ addCompletedHandler:^(id<MTLCommandBuffer> done_cb) {
+                    atomic_fetch_add(&g_rz_gpu[at], (uint64_t)((done_cb.GPUEndTime - done_cb.GPUStartTime) * 1e9));
                 }];
             }
             ((void (*)(id, SEL))commit)(self_, @selector(commit));

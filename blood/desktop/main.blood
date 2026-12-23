@@ -315,7 +315,7 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { supd.Mac,
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, sup.github.Http.Curl, std.tasks.PoolTasks, supd.fonts.Families, supd.Mac, Probe } {
+    provide { ui.WindowHost, std.sys.Host, sup.github.Http.Curl, std.tasks.PoolTasks, supd.fonts.Families, supd.Mac, supd.Pump, Probe } {
         let t_main = Probe.now()
         let args = std.os.args()
         let demo = false
@@ -337,7 +337,7 @@ pub fn main() -> u8 {
         if env("SUP_BENCH") is .Some(script) {
             return run_bench(mut a, script, env("SUP_BENCH_OUT") ?? "bench.json", t_main)
         }
-        if !demo { return supd.run_app(mut a, false, env("SUP_SCREENSHOT") ?? "") }
+        if !demo { return supd.run_app(move a, false, env("SUP_SCREENSHOT") ?? "") }
         if env("SUP_SCREENSHOT") is .Some(path) {
             let w = env_size("SUP_WINDOW_W", 1360.0)
             let h = env_size("SUP_WINDOW_H", 860.0)
@@ -347,6 +347,6 @@ pub fn main() -> u8 {
             } else { .Conversation }
             return screenshot(mut a, path, env("SUP_KEYS") ?? "", w, h, open, tab)
         }
-        supd.run_app(mut a, true, "")
+        supd.run_app(move a, true, "")
     }
 }

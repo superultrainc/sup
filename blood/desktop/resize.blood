@@ -1,0 +1,72 @@
+/// Following the window's size, also from inside AppKit's own drag loop: `run_app` keeps the
+/// runner and the app in a box while events are pumped, and `sup_mac_frame` takes them out to
+/// run one whole turn. AppKit calls it from `setFrameSize:`, so the frame lands with the resize.
+namespace supd
+
+@derive(abi.C)
+pub extern service Pump {
+    fn pump(host: u64, wait_ms: u64, frame: std.ffi.CFn<fn(u64) -> u64>, ctx: u64) = "sup_mac_pump"
+    fn window_size(host: u64) -> u64 = "sup_mac_window_size"
+    @c_symbol("sup_mac_frame")
+    fn frame_sym() -> std.ffi.CFn<fn(u64) -> u64>
+}
+
+pub struct Held {
+    r: ui.app.Runner<Win, Msg>,
+    a: App,
+}
+
+/// Gives the app the window's size if it changed, and redoes the layout that hangs on it.
+pub fn reflow(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, Pump } {
+    let size = Pump.window_size(r.window_handle(.Main))
+    let w = (size >> 32).to_f32() / 16.0
+    let h = (size & 0xffff_ffff).to_f32() / 16.0
+    if w <= 0.0 || h <= 0.0 || (w == a.win_w && h == a.win_h) { return }
+    a.resize(w, h)
+    if a.preview_on && !a.detail_open {
+        let _ = r.with_window(.Main) { mut sh => let _ = a.layout_preview(mut sh) }
+    }
+    if a.conv_dirty && a.detail_open {
+        a.conv_dirty = false
+        let _ = r.with_window(.Main) { mut sh => a.layout_conversation(mut sh) }
+    }
+    if a.threads_dirty && a.detail_open {
+        a.threads_dirty = false
+        let _ = r.with_window(.Main) { mut sh => a.layout_threads(mut sh) }
+        a.relayout_detail()
+    }
+    // No invalidate: the resize event queued with this size rebuilds (draw reads the viewport),
+    // and asking here too would draw every size twice.
+}
+
+/// One turn of the runner, at the window's current size.
+pub fn turn(mut r: ui.app.Runner<Win, Msg>, mut a: App, motion: ui.MotionPref) -> bool needs { ui.WindowHost, Pump } {
+    reflow(mut r, mut a)
+    r.next(mut a,
+        { _, mut sh =>
+            let spec = ui.app.WindowSpec.standard(1360.0, 860.0)
+            sh.window_with(.Main, "Sup", ui.app.WindowSpec { motion, ..spec })
+        },
+        { _, s, mut v => supd.ui_list.draw(s, mut v) },
+        { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+}
+
+/// Called by AppKit's drag, menu and title bar loops. Effects, worker answers and timers wait for
+/// the loop's own next turn; only what a size or a tracking tick can change is drawn here.
+@c_fn("sup_mac_frame")
+pub fn sup_frame(ctx: u64) -> u64 needs { ui.WindowHost, Pump } {
+    let held: Vec<Held> = std.hot.box_take<Vec<Held>>(ctx)
+    if held.len() == 1 {
+        r_frame(mut held[0])
+    }
+    std.hot.box_put<Vec<Held>>(ctx, move held)
+    0
+}
+
+fn r_frame(mut h: Held) needs { ui.WindowHost, Pump } {
+    // A turn draws before it reads events: the first routes the new size, the second draws it.
+    // Neither may sleep.
+    h.r.set_idle_wait_ms(0)
+    let _ = turn(mut h.r, mut h.a, .Full)
+    let _ = turn(mut h.r, mut h.a, .Full)
+}

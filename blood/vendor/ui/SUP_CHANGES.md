@@ -33,3 +33,8 @@ test files are left out, and `package.blood` paths and sources are rewritten so 
 
 - `view.blood` `View.cursor` + `ui.cursor_at`, `app/runner.blood` `Runner.sync_cursors`: pointer and
   text cursors over controls (a node with a click message gets the pointing hand).
+
+- `mac/shell_mac.m`, `app/runner.blood`: live redraw while AppKit holds the main thread (edge drag,
+  menu and title-bar tracking). The app pumps with `sup_mac_pump`, passing a C callback that runs one
+  turn; `setFrameSize` calls it inside the resize's transaction, a tracking-mode timer between sizes.
+  `Runner.sup_wait_ms`, `sup_mac_window_size` and `sup_mac_built` support the loop and the resize bench.

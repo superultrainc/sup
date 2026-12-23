@@ -26,7 +26,7 @@ fn idle_ms(a: App, l: Live) -> u64 needs { std.sys.Clock } {
 
 /// Runs `a` in a window. `shot` renders offscreen instead and writes that PNG once the
 /// scripted keys are done and no answers are due.
-pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, supd.fonts.Families, Mac } {
+pub fn run_app(move a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, supd.fonts.Families, Mac, Pump } {
     let l = Live.new(demo)
     l.match_icon = load_icon_pref()
     l.bundle = bundle_path()
@@ -54,9 +54,15 @@ pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, s
                 start_refresh(mut a, mut l, jobs)
                 l.put(jobs, .CheckUpdate { current: l.version.clone(), manual: false })
             }
-            code = if shot.is_empty() { window_loop(mut a, mut l, jobs, done) } else { shot_loop(mut a, mut l, jobs, done, shot) }
+            let kept: Vec<App> = []
+            if shot.is_empty() {
+                kept = window_loop(move a, mut l, jobs, done)
+            } else {
+                code = shot_loop(mut a, mut l, jobs, done, shot)
+                kept.push(move a)
+            }
             // Unstarted reads are dropped; writes already asked for are still sent.
-            let owed = supd.take_owed(mut a, jobs)
+            let owed = supd.take_owed(mut kept[0], jobs)
             if !l.install_dir.is_empty() {
                 // The download's curl would outlive us: the worker sees the marker and kills it.
                 let _ = try { std.sys.Fs.write("${l.install_dir}.cancel", utf8(""))?; true } catch { std.sys.IoError { .. } => false }
@@ -64,7 +70,7 @@ pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, s
                 supd.updater.discard(l.install_dir)
             }
             // Like the baseline, quitting abandons reads in flight. Only a write is waited for.
-            if owed.is_empty() && l.writes_out == 0 && a.dlg.finished.is_empty() { std.sys.Process.exit(code) }
+            if owed.is_empty() && l.writes_out == 0 && kept[0].dlg.finished.is_empty() { std.sys.Process.exit(code) }
             std.sync.Channel.close(jobs)
             let _ = std.tasks.Task.join(move w0)
             let _ = std.tasks.Task.join(move w1)
@@ -72,7 +78,7 @@ pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, s
             let _ = std.tasks.Task.join(move w3)
             let _ = std.tasks.Task.join(move w4)
             let _ = std.tasks.Task.join(move w5)
-            for e in supd.finish_writes(mut a, move owed, done) {
+            for e in supd.finish_writes(mut kept[0], move owed, done) {
                 std.sys.Stdio.eprintln("sup: a write failed while quitting: $e")
             }
         }
@@ -156,47 +162,67 @@ fn drain(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut l: Live, jobs: std.sync
     if changed { r.invalidate(.Main) }
 }
 
-fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) -> u8 needs { std.tasks.Tasks, ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families, Mac } {
-    let r = ui.app.Runner.open<Win, Msg>()
-    defer r.close()
-    let ready = false
-    let focused = false
-    // Without a display link nothing would step a spring, so they land at once (macOS 13).
-    let motion = if Mac.old_os() == 0 { ui.MotionPref.Full } else { ui.MotionPref.Instant }
-    loop {
-        let more = r.next(mut a,
-            { _, mut sh =>
-                let spec = ui.app.WindowSpec.standard(1360.0, 860.0)
-                sh.window_with(.Main, "Sup", ui.app.WindowSpec { motion, ..spec })
-            },
-            { _, s, mut v => supd.ui_list.draw(s, mut v) },
-            { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
-        if !focused && r.is_open(.Main) {
-            r.send(mut a, .Main, .Refocus, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
-            focused = true
-        }
-        if ready { system(mut r, mut a, mut l, jobs) }
-        let _ = effects(mut r, mut a)
-        r.sync_cursors()
-        if !ready && r.is_open(.Main) {
-            let _ = r.with_window(.Main) { mut sh =>
-                upload_logo(mut a, mut sh)
-                a.metrics.load(mut sh)
-            }
-            let _ = Mac.install()
-            r.invalidate(.Main)
-            ready = true
-            // Now, not after the first event: an idle window can sleep for a minute.
-            system(mut r, mut a, mut l, jobs)
-        }
-        if ready {
-            drain(mut r, mut a, mut l, jobs, done)
-            if pump(mut a, mut l, jobs) { r.invalidate(.Main) }
-        }
-        r.set_idle_wait_ms(idle_ms(a, l))
-        if !more || a.net.want_quit { break }
+/// What the loop knows about its window besides what is `Held`.
+struct Loop {
+    ready: bool = false,
+    focused: bool = false,
+    motion: ui.MotionPref,
+}
+
+/// One pass of the window loop; false once it is over.
+fn window_pass(mut h: Held, mut s: Loop, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) -> bool needs { std.tasks.Tasks, ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families, Mac, Pump } {
+    let more = turn(mut h.r, mut h.a, s.motion)
+    if !s.focused && h.r.is_open(.Main) {
+        h.r.send(mut h.a, .Main, .Refocus, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+        s.focused = true
     }
-    0
+    if s.ready { system(mut h.r, mut h.a, mut l, jobs) }
+    let _ = effects(mut h.r, mut h.a)
+    h.r.sync_cursors()
+    if !s.ready && h.r.is_open(.Main) {
+        let _ = h.r.with_window(.Main) { mut sh =>
+            upload_logo(mut h.a, mut sh)
+            h.a.metrics.load(mut sh)
+        }
+        let _ = Mac.install()
+        h.r.invalidate(.Main)
+        s.ready = true
+        // Now, not after the first event: an idle window can sleep for a minute.
+        system(mut h.r, mut h.a, mut l, jobs)
+    }
+    if s.ready {
+        drain(mut h.r, mut h.a, mut l, jobs, done)
+        if pump(mut h.a, mut l, jobs) { h.r.invalidate(.Main) }
+    }
+    h.r.set_idle_wait_ms(idle_ms(h.a, l))
+    more && !h.a.net.want_quit
+}
+
+/// Runs the window until it closes and gives the app back. The runner and the app live in a box:
+/// events are pumped with it closed, so a drag loop's frames can take them (resize.blood).
+fn window_loop(move a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) -> Vec<App> needs { std.tasks.Tasks, ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families, Mac, Pump } {
+    // Without a display link nothing would step a spring, so they land at once (macOS 13).
+    let s = Loop { motion: if Mac.old_os() == 0 { ui.MotionPref.Full } else { ui.MotionPref.Instant } }
+    let first: Vec<Held> = Vec.with_capacity(1)
+    first.push(Held { r: ui.app.Runner.open<Win, Msg>(), a: move a })
+    let cx = std.hot.box_new<Vec<Held>>(move first)
+    loop {
+        let held: Vec<Held> = std.hot.box_take<Vec<Held>>(cx)
+        let more = window_pass(mut held[0], mut s, mut l, jobs, done)
+        let host = held[0].r.window_handle(.Main)
+        let wait = held[0].r.sup_wait_ms()
+        std.hot.box_put<Vec<Held>>(cx, move held)
+        if !more { break }
+        if host != 0 { Pump.pump(host, wait, Pump.frame_sym(), cx) }
+    }
+    let held: Vec<Held> = std.hot.box_take<Vec<Held>>(cx)
+    let out: Vec<App> = []
+    while !held.is_empty() {
+        let h = try { held.remove(0)? } catch { std.NotFound => break }
+        h.r.close()
+        out.push(move h.a)
+    }
+    out
 }
 
 /// The real loop on an offscreen window: replays `SUP_KEYS`, waits for answers, writes a PNG.

@@ -660,6 +660,32 @@ static void inbox_push_quit(MacShell *s) {
     inbox_push_quit_mods(s, 0u);
 }
 
+// SUP: live redraw inside AppKit's own drag and menu loops. A loop that calls sup_mac_pump keeps
+// its state where `frame` can take it, so a whole app turn can run while AppKit holds the thread.
+// Main thread only.
+typedef uint64_t (*SupFrameFn)(uint64_t ctx);
+static struct {
+    SupFrameFn fn;          // set only while sup_mac_pump dispatches events: never during a turn
+    uint64_t ctx;
+    bool external;          // the app pumps through sup_mac_pump, so a plain poll must not dispatch
+    bool pumping;
+    bool in_frame;
+    bool sized;             // this frame is for a size AppKit is applying
+} g_sup_live;
+
+static _Atomic uint64_t g_sup_built;
+uint64_t sup_mac_built(void) { return atomic_load(&g_sup_built); }
+
+static void sup_live_frame(void) {
+    if (!g_sup_live.fn || g_sup_live.in_frame) return;
+    bool pumping = g_sup_live.pumping;
+    g_sup_live.in_frame = true;
+    g_sup_live.pumping = false; // the turn's own poll drains the inbox and returns
+    (void)g_sup_live.fn(g_sup_live.ctx);
+    g_sup_live.pumping = pumping;
+    g_sup_live.in_frame = false;
+}
+
 static bool dispatch_live_modal_event(MacShell **sp, HostEvent ev) {
     MacShell *s = sp ? *sp : NULL;
     if (!s) return false;
@@ -1536,6 +1562,14 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
     if (s) {
         s->in_set_frame_size = prev_in_set;
         if (queued && !s->headless && !tl_live_poll.in_appkit_send) post_wakeup_event();
+    }
+    // SUP: still inside setFrameSize, so the frame joins this resize's transaction.
+    if (s && !s->headless) {
+        end_shell_borrow(s);
+        s = NULL;
+        g_sup_live.sized = true;
+        sup_live_frame();
+        g_sup_live.sized = false;
     }
 }
 
@@ -2912,7 +2946,9 @@ static uint64_t blood_ui_poll_impl(
         .in_callback = false,
     };
 
-    @autoreleasepool {
+    // SUP: under sup_mac_pump only that call dispatches, and it leaves the inboxes to the turn.
+    bool sup_drain_only = g_sup_live.external && !g_sup_live.pumping;
+    if (!sup_drain_only) @autoreleasepool {
         NSDate *until = (has_pending || wait_ms == 0uLL)
             ? [NSDate distantPast]
             : [NSDate dateWithTimeIntervalSinceNow:(double)wait_ms / 1000.0];
@@ -3222,6 +3258,7 @@ static uint64_t blood_ui_poll_impl(
     }
 
     tl_live_poll = prev_scope;
+    if (g_sup_live.pumping) return 0u; // SUP
 
     BORROW_SHELL(s_out, host);
     if (!s_out) return 0u;
@@ -3232,6 +3269,39 @@ static uint64_t blood_ui_poll_impl(
     pthread_mutex_unlock(&s_out->mu);
     if (more_fd) flush_fd_overflow(host, s_out);
     return written;
+}
+
+// SUP: wait for and dispatch events. While AppKit holds the thread in a resize, menu or title
+// bar loop, `fn` runs one app turn per new size and per tracking tick. Events stay queued for
+// the caller's next turn.
+void sup_mac_pump(uint64_t host, uint64_t wait_ms, SupFrameFn fn, uint64_t ctx) {
+    static bool timer_added;
+    if (!timer_added && [NSThread isMainThread]) {
+        timer_added = true;
+        // Fires only in the tracking mode, so an idle app gets no wakeups from it.
+        CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent(), 1.0 / 60.0, 0, 0,
+            ^(CFRunLoopTimerRef t) { (void)t; sup_live_frame(); });
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, (__bridge CFStringRef)NSEventTrackingRunLoopMode);
+        CFRelease(timer);
+    }
+    // A bench pumps with no context, and ends with host 0 to give polling back to the runner.
+    if (host == 0u) { g_sup_live.external = false; return; }
+    if (ctx == 0u) fn = NULL;
+    HostEvent unused[1];
+    g_sup_live.fn = fn;
+    g_sup_live.ctx = ctx;
+    g_sup_live.external = true;
+    g_sup_live.pumping = true;
+    (void)blood_ui_poll_impl(host, wait_ms, unused, 1u, NULL, 0u);
+    g_sup_live.pumping = false;
+    g_sup_live.fn = NULL;
+}
+
+// SUP: the window's latest content size in points, 16ths: width << 32 | height; 0 before one.
+uint64_t sup_mac_window_size(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s) return 0u;
+    return ((uint64_t)(uint32_t)s->ev_w_16 << 32) | (uint32_t)s->ev_h_16;
 }
 
 uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, uint64_t ev_cap) {
@@ -3321,6 +3391,8 @@ uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) {
         SupGate *g = sup_gate_for(s->metal, host);
         // The first frame is drawn before the window is shown, so only a window that has one can be held.
         if (g && atomic_load(&g->latest) > 0 && (s->window.miniaturized || !s->window.visible)) return 2;
+        // A frame for a size AppKit is applying now cannot be put off; it may wait for a drawable.
+        if (g_sup_live.sized) return 0;
         return sup_drawables_full(g) ? 1 : 0;
     }
     return s ? ui_metal_gpu_fence(s->metal, token) : 0;
@@ -3491,6 +3563,8 @@ uint64_t blood_ui_present_frame(
     tl_test_last_present_sync_tx = sync_tx;
     tl_test_present_seq++;
 #endif
+    // SUP: frames carrying a newly laid out or built scene, for the resize bench.
+    if (kind_bits >= 4uLL && !offscreen_only) atomic_fetch_add(&g_sup_built, 1);
     uint64_t mus = ui_metal_render_frame(
         s->metal,
         quads, qn,

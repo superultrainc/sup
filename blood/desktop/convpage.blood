@@ -150,16 +150,21 @@ fn App.compact_row(mut a: App, sh: ui.Window, x: f32, w: f32) needs { ui.WindowH
         }
         at += 6.0
     }
+    let line: f32 = 0.0
     for i in 0..a.details[ix].labels.nodes.len() {
         let name = a.details[ix].labels.nodes[i].name.clone()
         let (bg, fg) = label_tint(a.details[ix].labels.nodes[i].color, t)
         let lw = sh.measure_text(name, 11.0, ui.FACE_SEMIBOLD, "") + 20.0
-        if at + lw > x + w { break }
-        a.conv_page.rect(at, 0.0, lw, 21.0, bg, 10.5)
-        a.conv_page.label(at + 10.0, 3.0, lw - 8.0, 15.0, name, 11.0, ui.FACE_SEMIBOLD, fg)
+        // Wraps like the baseline's flex row, 12 points between lines.
+        if at > x && at + lw > x + w {
+            at = x
+            line += 34.0
+        }
+        a.conv_page.rect(at, line, lw, 21.0, bg, 10.5)
+        a.conv_page.label(at + 10.0, line + 3.0, lw - 8.0, 15.0, name, 11.0, ui.FACE_SEMIBOLD, fg)
         at += lw + 12.0
     }
-    a.conv_page.end(38.0)
+    a.conv_page.end(38.0 + line)
 }
 
 fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar: bool, preview: bool, view: f32) needs { ui.WindowHost } {
@@ -299,7 +304,8 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
     a.merge_box(left, w)
     // gpui ends the timeline with a 32pt spacer inside 32pt of bottom padding.
     a.conv_page.end(64.0)
-    if sidebar { a.layout_sidebar(sh, left + w + 32.0) }
+    // A window narrowed past the sidebar must not keep the wide layout's one.
+    if sidebar { a.layout_sidebar(sh, left + w + 32.0) } else { a.side_page.clear() }
     a.conv_page.seal(view)
 }
 

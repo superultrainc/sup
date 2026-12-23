@@ -27,6 +27,12 @@ fn number(mut v: ui.View<supd.Msg>, n: u64, x: f32, y: f32, w: f32, color: ui.Co
     }
 }
 
+/// One cell per byte: most code, measured by its length.
+fn ascii(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) >= 128 { return false } }
+    true
+}
+
 /// Whether `s` holds anything from a script or symbol block the mono grid cannot place.
 fn odd(s: str) -> bool {
     for i in 0..s.len() {
@@ -88,8 +94,9 @@ fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: 
             let part: view str = text[at..end]
             // Wide and right-to-left glyphs fall back to other fonts, so only CoreText knows where
             // the next run starts; plain code stays on the grid.
-            let units = supd.diff.units_of(part)
-            let w = if odd(part) { v.measure_text(part, ui.Font.sized(supd.diff.CODE, face)) } else { units.to_f32() * adv / 100.0 }
+            let w = if ascii(part) { part.len().to_f32() * adv }
+                else if odd(part) { v.measure_text(part, ui.Font.sized(supd.diff.CODE, face)) }
+                else { supd.diff.units_of(part).to_f32() * adv / 100.0 }
             paint_text(mut v, part, cx, y + 1.0, w + 24.0, supd.diff.CODE, face, color)
             cx += w
             at = end

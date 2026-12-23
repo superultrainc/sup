@@ -30,3 +30,14 @@ test "checksum lines and signatures" {
     let unsigned = try { check_signature("", "Identifier=com.superultra.sup\nTeamIdentifier=not set\n")?; false } catch { Error { .. } => true }
     assert unsigned
 }
+
+test "the test-only signer check wants the same certificate and id" {
+    let a = "Identifier=com.superultra.sup-test\nAuthority=Signer A\nTeamIdentifier=not set\n"
+    try { check_same_signer(a, a)? } catch { Error { .. } => assert false }
+    for bad in ["Identifier=com.superultra.sup-test\nAuthority=Signer B\n", "Identifier=other\nAuthority=Signer A\n", "Identifier=com.superultra.sup-test\nSignature=adhoc\n"] {
+        let refused = try { check_same_signer(a, bad)?; false } catch { Error { .. } => true }
+        assert refused
+    }
+    let adhoc = try { check_same_signer("Signature=adhoc\n", "Signature=adhoc\n")?; false } catch { Error { .. } => true }
+    assert adhoc
+}

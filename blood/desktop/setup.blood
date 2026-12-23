@@ -29,6 +29,9 @@ pub struct Net {
     pub update_size: str = "",
     pub update_notes: Vec<str> = [],
     pub update_error: str = "",
+    /// Bytes of the archive on disk, and its size, while installing.
+    pub update_got: u64 = 0,
+    pub update_total: u64 = 0,
     pub update_hidden: bool = false,
     pub want_quit: bool = false,
     /// A sign-in saved by this app, which "Sign out" removes.

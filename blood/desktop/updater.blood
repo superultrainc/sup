@@ -6,7 +6,6 @@ namespace supd.updater
 pub const TEAM_ID: str = "XDP69BYUP9"
 pub const BUNDLE_ID: str = "com.superultra.sup"
 const RELEASES: str = "https://api.github.com/repos/superultrainc/sup/releases?per_page=30"
-const MAX_ARCHIVE: u64 = 262_144_000
 const DAY_NS: i64 = 86_400_000_000_000
 
 pub struct Release {
@@ -257,37 +256,93 @@ pub fn current_version(bundle: str) -> str needs { std.sys.Fs } {
     let out: str = ""
     if !bundle.is_empty() {
         let plist = std.sys.Fs.read_text("$bundle/Contents/Info.plist") catch { _ => "" }
-        let key = "<key>CFBundleShortVersionString</key><string>"
+        // The value is the next <string>, however the plist is laid out.
+        let key = "<key>CFBundleShortVersionString</key>"
         let at = plist.find(key) ?? plist.len()
         if at < plist.len() {
             let rest = plist[(at + key.len())..plist.len()]
-            out.push(rest[0..(rest.find("<") ?? 0)])
+            let open = rest.find("<string>") ?? rest.len()
+            if open < rest.len() {
+                let value = rest[(open + 8)..rest.len()]
+                out.push(value[0..(value.find("<") ?? 0)])
+            }
         }
     }
     if out.is_empty() { out.push(supd.VERSION) }
     out
 }
 
+/// Test runs only: with no Team Identifier to compare, the same signing certificate and id.
+pub fn check_same_signer(running: str, staged: str) -> () fails { Error } {
+    let cert = field(running, "Authority=")
+    if cert.is_empty() || field(staged, "Authority=") != cert { fail fail_with("code signature signer mismatch; aborting update") }
+    let id = field(running, "Identifier=")
+    if field(staged, "Identifier=") != id { fail fail_with("bundle identifier mismatch (expected $id, got ${field(staged, "Identifier=")}); aborting update") }
+}
+
+/// The test path needs a fake server on loopback and a running app that is not the shipped one.
+fn testing(ours: str) -> bool needs { std.sys.Env } {
+    let id = field(ours, "Identifier=")
+    !supd.api_base().is_empty() && field(ours, "TeamIdentifier=").is_empty() && !id.is_empty() && id != BUNDLE_ID
+}
+
+/// Streams the archive to `dest` with curl (no token), giving up as soon as `cancel` exists.
+fn download(url: str, dest: str, cancel: str) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let base = supd.api_base()
+    if !base.is_empty() && !url.starts_with("$base/") { fail fail_with("test downloads stay on the fake server") }
+    let proto: str = if base.is_empty() { "=https" } else { "=http" }
+    let cmd = std.sys.command("/usr/bin/curl")
+    for a in ["-q", "-sS", "--fail", "--location", "--max-time", "180", "--max-filesize", "262144000"] { cmd.args.push(a.clone()) }
+    cmd.args.push("--proto")
+    cmd.args.push(proto.clone())
+    cmd.args.push("--proto-redir")
+    cmd.args.push(proto.clone())
+    cmd.args.push("-o")
+    cmd.args.push(dest.clone())
+    cmd.args.push(url.clone())
+    let cancelled = false
+    let failed: str = ""
+    try {
+        let child = std.sys.spawn_stdin(cmd)?
+        child.close_stdin()
+        // curl writes to the file, so stdout only ends: a timed out read means it is still going.
+        let buf = std.bytes.Bytes.new()
+        loop {
+            if std.sys.Fs.exists(cancel) catch { _ => false } { cancelled = true; break }
+            let ended = try { child.read_within(mut buf, 100_000_000)? == 0 } catch { std.sys.IoError { kind, .. } => !(kind is .TimedOut) }
+            if ended { break }
+        }
+        if cancelled {
+            std.sys.PipeChild.abort(move child)
+        } else {
+            let out = std.sys.PipeChild.close(move child)?
+            let ok = match out.status { .Code { code } => code == 0, _ => false }
+            if !ok { failed.push("download failed: ${sup.text.trim(out.stderr)}") }
+        }
+    } catch { std.sys.IoError { .. } => fail fail_with("could not run curl") }
+    if cancelled { fail fail_with("Update cancelled") }
+    if !failed.is_empty() { fail fail_with(failed) }
+}
+
 /// Downloads, checks and unpacks `r` beside `bundle`; returns the staged app, not yet swapped in.
-pub fn stage(r: Release, bundle: str, dir: str) -> str needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+pub fn stage(r: Release, bundle: str, dir: str, cancel: str) -> str needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
     if bundle.is_empty() { fail fail_with("Self-update requires running from Sup.app. Download Sup.app from GitHub Releases to install.") }
     if bundle.contains("/AppTranslocation/") { fail fail_with("Sup is running from a read-only translocated path. Move Sup.app to /Applications and relaunch to enable self-update.") }
     let sums = std.text.from_utf8_lossy(fetch(r.sums_url, "", 1_048_576)?)
     let .Some(want) = sum_for(sums, r.zip_name) else { fail fail_with("SHA256SUMS.txt has no entry for ${r.zip_name}") }
-    let zip = fetch(r.zip_url, "", MAX_ARCHIVE)?
-    let got = hex(std.crypto.sha256(zip))
-    if got != want { fail fail_with("SHA-256 checksum mismatch (expected ${want[0..12]}…, got ${got[0..12]}…)") }
-    try {
-        std.sys.Fs.create_dir(dir)?
-        std.sys.Fs.write("$dir/update.zip", zip)?
-    } catch {
+    try { std.sys.Fs.create_dir(dir)? } catch {
         std.sys.IoError { .. } => fail fail_with("Cannot write next to Sup.app. Download the release manually or move Sup.app to ~/Applications."),
     }
+    download(r.zip_url, "$dir/update.zip", cancel)?
+    let sum = run("/usr/bin/shasum", ["-a", "256", "$dir/update.zip"])?
+    let got: str = ""
+    if sum.len() >= 64 { got.push(sum[0..64]) }
+    if got != want { fail fail_with("SHA-256 checksum mismatch (expected ${want[0..12]}…, got ${got[0..std.num.min(12u64, got.len())]}…)") }
     let _ = run("/usr/bin/ditto", ["-xk", "$dir/update.zip", "$dir/unpacked"])?
     let staged = "$dir/unpacked/Sup.app"
     let _ = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.clone()])?
     let theirs = run("/usr/bin/codesign", ["-dv", "--verbose=4", staged.clone()])?
     let ours: str = try { run("/usr/bin/codesign", ["-dv", "--verbose=4", bundle.clone()])? } catch { Error { .. } => "" }
-    check_signature(ours, theirs)?
+    if testing(ours) { check_same_signer(ours, theirs)? } else { check_signature(ours, theirs)? }
     staged
 }

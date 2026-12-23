@@ -617,6 +617,17 @@ fn wrap(mut v: ui.View<supd.Msg>, s: str, width: f32, size: f32) -> Vec<str> {
     out
 }
 
+fn megabytes(n: u64) -> str {
+    let tenths = (n * 10 + 524_288) / 1_048_576
+    "${tenths / 10}.${tenths % 10} MB"
+}
+
+fn installing_line(got: u64, total: u64) -> str {
+    if total > 0 && got >= total { return "Verifying and installing…" }
+    if got == 0 || total == 0 { return "Downloading…" }
+    "${megabytes(got)} of ${megabytes(total)} · ${got * 100 / total}%"
+}
+
 fn update(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let version = supd.VERSION
@@ -627,12 +638,23 @@ fn update(a: supd.App, mut v: ui.View<supd.Msg>) {
         let newest: str = if found { a.net.update_version.clone() } else { "0.6.0" }
         let size: str = if found { a.net.update_size.clone() } else { "6.05 MB" }
         let title: str = match a.dlg.update { .Checking => "Checking for Updates…", .UpToDate => "Sup is Up to Date", .Available => "Sup $newest is available", .Installing => "Updating to Sup $newest", .Failed => "Couldn't Complete Update" }
-        let sub: str = match a.dlg.update { .Checking => "Current version $version", .UpToDate => "Version $version is the latest macOS release", .Available => "You're on $version · $size", .Installing => "Downloading and verifying…", .Failed => a.net.update_error.clone() }
+        let sub: str = match a.dlg.update { .Checking => "Current version $version", .UpToDate => "Version $version is the latest macOS release", .Available => "You're on $version · $size", .Installing => installing_line(a.net.update_got, a.net.update_total), .Failed => a.net.update_error.clone() }
         v.col("titles", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
             let st = ink(mut v, 15.0, ui.FACE_SEMIBOLD, t.text_bright)
             v.row("title", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v => v.text("t", title, st) }
             let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
-            v.row("sub", ui.Box { w: .Hug, h: .Fixed { pt: 19.0 }, align: .Center }) { mut v => v.text("t", sub, st) }
+            let lines = wrap(mut v, sub, 312.0, 12.0)
+            for i in 0..lines.len() {
+                v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 19.0 }, align: .Center }) { mut v => v.text("t", lines[i], st) }
+            }
+        }
+        if a.dlg.update == .Installing && a.net.update_total > 0 {
+            let frac = std.num.min(a.net.update_got.to_f32() / a.net.update_total.to_f32(), 1.0)
+            let track = v.style(ui.Style { bg: .Some(t.surface_alt), radius: 3.0, pad: ui.Insets.zero() })
+            let fill = v.style(ui.Style { bg: .Some(t.accent), radius: 3.0, pad: ui.Insets.zero() })
+            v.row("progress", ui.Box { w: .Fixed { pt: 312.0 }, h: .Fixed { pt: 6.0 }, style: track }) { mut v =>
+                v.row("done", ui.Box { w: .Fixed { pt: 312.0 * frac }, h: .Fixed { pt: 6.0 }, style: fill }) { _ => }
+            }
         }
         if a.dlg.update == .Available {
             // The baseline's recessed well; its alphas are mixed here because pkg/ui blends in linear light.
@@ -759,7 +781,7 @@ fn gallery(a: supd.App, mut v: ui.View<supd.Msg>) {
         }
         let well = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.zero() })
         v.col("well", ui.Box { w: .Fill, h: .Hug, style: well, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
-            if img.w > 0.0 {
+            if img.w > 0.0 && !img.gone {
                 v.image("img", ui.Size { w, h }, img.id)
             } else {
                 let st = ink(mut v, 14.0, ui.FACE_REGULAR, t.amber)

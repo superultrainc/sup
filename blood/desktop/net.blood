@@ -23,9 +23,9 @@ pub enum Job {
     Icon { png: Vec<u8>, tones: supd.icon.Tones },
     PlainIcon { png: Vec<u8> },
     CheckUpdate { current: str, manual: bool },
-    InstallUpdate { release: supd.updater.Release, bundle: str },
+    InstallUpdate { release: supd.updater.Release, bundle: str, dir: str },
     DismissUpdate { version: str },
-    /// Removes a staging folder this run made, then opens `relaunch` when it is not empty.
+    /// Removes a staging folder this run made, then reopens `relaunch` once we have quit, if given.
     Cleanup { dir: str, relaunch: str },
     /// The "match icon to theme" choice, kept beside the baseline's.
     SaveIconPref { on: bool },
@@ -51,6 +51,8 @@ pub enum Done {
     Update { manual: bool, release: Option<supd.updater.Release>, err: str },
     /// A checked app waiting at `staged` to be swapped in, or `err`.
     Installed { staged: str, dir: str, bundle: str, err: str },
+    /// The helper that reopens the new app is running: time to quit.
+    Relaunching,
     Acted { done: supd.Done },
 }
 
@@ -60,7 +62,21 @@ pub fn icon_dir() -> str needs { std.sys.Env } {
     "${if std.sys.Env.var("HOME") is .Some(h) { h.clone() } else { "." }}/.cache/sup"
 }
 
-fn parent_of(path: str) -> str {
+/// A detached shell waits for this process to go, then opens the new app, as the baseline does.
+/// Against a fake server `open` would give it launchd's environment (and the real token), so the
+/// binary is run directly, headless, with ours.
+fn relaunch_after_quit(app: str) needs { std.sys.Env, std.sys.Process } {
+    let start: str = if supd.api_base().is_empty() { "/usr/bin/open \"$$2\"" } else { "SUP_SCREENSHOT=\"$$2.relaunched.png\" \"$$2/Contents/MacOS/Sup\" >\"$$2.relaunched.log\" 2>&1" }
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args.push("-c")
+    cmd.args.push("(i=0; while kill -0 \"$$1\" 2>/dev/null && [ $$i -lt 100 ]; do sleep 0.1; i=$$((i+1)); done; $start) >/dev/null 2>&1 &")
+    cmd.args.push("sh")
+    cmd.args.push("${std.sys.Process.pid()}")
+    cmd.args.push(app.clone())
+    let _ = try { std.sys.Process.run(cmd)?; true } catch { _ => false }
+}
+
+pub fn parent_of(path: str) -> str {
     let b: [u8] = path
     let at = b.len()
     while at > 0 && b[at - 1] != '/' { at -= 1 }
@@ -118,10 +134,9 @@ fn run(move job: Job, done: std.sync.Channel<Done>) needs { sup.github.Http, std
             }
             send(done, Done.Update { manual, release: move release, err: move err })
         }
-        .InstallUpdate { release, bundle } => {
+        .InstallUpdate { release, bundle, dir } => {
             let err: str = ""
-            let dir = "${parent_of(bundle)}/.sup-update-${std.sys.Clock.now()}"
-            let staged: str = try { supd.updater.stage(release, bundle, dir)? } catch {
+            let staged: str = try { supd.updater.stage(release, bundle, dir, "$dir.cancel")? } catch {
                 supd.updater.Error { message } => { err = move message; "" }
             }
             send(done, Done.Installed { staged: move staged, dir: move dir, bundle: move bundle, err: move err })
@@ -136,15 +151,15 @@ fn run(move job: Job, done: std.sync.Channel<Done>) needs { sup.github.Http, std
                 let cmd = std.sys.command("/bin/rm")
                 cmd.args.push("-rf")
                 cmd.args.push(dir.clone())
+                cmd.args.push("$dir.cancel")
                 let _ = try { std.sys.Process.run(cmd)?; true } catch { _ => false }
             }
-            if !relaunch.is_empty() {
-                let cmd = std.sys.command("/usr/bin/open")
-                cmd.args.push("-n")
-                cmd.args.push(relaunch.clone())
-                let _ = try { std.sys.Process.run(cmd)?; true } catch { _ => false }
+            if relaunch.is_empty() {
+                send(done, .Quiet)
+            } else {
+                relaunch_after_quit(relaunch)
+                send(done, .Relaunching)
             }
-            send(done, .Quiet)
         }
         .SaveIconPref { on } => {
             let dir = icon_dir()

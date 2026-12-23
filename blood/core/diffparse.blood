@@ -199,6 +199,7 @@ priv fn next_dirty(b: [u8], from: u64) -> u64 {
     n
 }
 
+@derive(Copy)
 priv struct Cursor {
     old_no: u64 = 0
     new_no: u64 = 0

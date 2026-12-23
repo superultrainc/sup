@@ -59,7 +59,7 @@ pub fn pill(a: supd.App, mut v: ui.View<supd.Msg>) {
     if !a.search.open { return }
     let t = a.theme
     let typing = a.search.typing
-    let st = v.style(ui.Style { bg: .Some(if typing { t.surface } else { t.surface_alt }), border_w: 1.0, border: .Some(t.border), radius: 12.0, squircle: true, pad: ui.Insets.xy(12.0, 0.0) })
+    let st = v.style(ui.Style { bg: .Some(if typing { t.surface } else { t.surface_alt }), border_w: 1.0, border: .Some(t.border), radius: 8.0, squircle: true, pad: ui.Insets.xy(12.0, 0.0) })
     v.row("tab-search", ui.Box { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 24.0 }, style: st, align: .Center, gap: 6.0 }) { mut v =>
         let slash = supd.prview.ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
         v.text("slash", "/", slash)

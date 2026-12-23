@@ -372,7 +372,8 @@ uint64_t sup_mac_old_os(void) {
 
 // A press on the empty title bar, which the baseline's own top bar handles the same way.
 uint64_t sup_mac_window_drag(uint32_t clicks) {
-    NSWindow *w = NSApp.keyWindow ?: NSApp.mainWindow;
+    // A press in a window that is not key yet still has to land on it.
+    NSWindow *w = NSApp.keyWindow ?: NSApp.mainWindow ?: NSApp.windows.firstObject;
     if (!w) return 0;
     if (clicks >= 2) {
         NSString *what = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];

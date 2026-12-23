@@ -170,12 +170,13 @@ pub fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
 pub fn conversation(a: supd.App, mut v: ui.View<supd.Msg>) {
     let at = a.conv_page.list.shown()
     v.col("conv", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        // Nothing fetched yet: the message takes the pane, as in the baseline.
+        // Nothing fetched yet: the pane stays blank, since a loading line would only flicker.
         if a.net.live && a.detail_open && a.details[a.open_ix].title.is_empty() {
-            let failed = !a.net.detail_error.is_empty()
-            let st = ink(mut v, 13.0, ui.FACE_REGULAR, if failed { a.theme.red_bright } else { a.theme.amber })
-            v.row("net", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                v.text("msg", if failed { "Failed to load pull request: ${a.net.detail_error}" } else { "Loading conversation…" }, st)
+            if !a.net.detail_error.is_empty() {
+                let st = ink(mut v, 13.0, ui.FACE_REGULAR, a.theme.red_bright)
+                v.row("net", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.text("msg", "Failed to load pull request: ${a.net.detail_error}", st)
+                }
             }
         } else {
         v.list("items", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>

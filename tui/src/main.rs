@@ -281,6 +281,7 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
 
     let mut timers: BinaryHeap<Reverse<Timer>> = BinaryHeap::new();
     let mut seq = 0;
+    let mut changed = true;
     let result = loop {
         for cmd in std::mem::take(&mut app.cmds) {
             match cmd {
@@ -302,7 +303,9 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
                 }
             }
         }
-        if let Err(e) = screen.draw(&kitty::take_pending(), app.view()) {
+        if std::mem::take(&mut changed)
+            && let Err(e) = screen.draw(&kitty::take_pending(), app.view())
+        {
             break Err(e);
         }
         // Wait for something to happen, then take everything already waiting,
@@ -326,6 +329,7 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
             if let Msg::Resize(w, h) = msg {
                 screen.resize(w, h);
             }
+            changed |= !app.is_superseded(&msg);
             app.update(msg);
             next = if app.quitting || Instant::now() > burst_ends {
                 None
@@ -335,6 +339,7 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
         }
         while timers.peek().is_some_and(|t| t.0.0 <= Instant::now()) {
             if let Some(Reverse(Timer(_, _, msg))) = timers.pop() {
+                changed |= !app.is_superseded(&msg);
                 app.update(msg);
             }
         }

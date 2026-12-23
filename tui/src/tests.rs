@@ -1691,3 +1691,19 @@ fn every_new_dialog_fits_small_screens() {
         s.shows("ABCD-1234");
     }
 }
+
+#[test]
+fn a_rest_timer_left_behind_needs_no_frame() {
+    let mut s = demo_list(120, 40);
+    s.cmds.clear();
+    s.press(&["j", "j"]);
+    let timers: Vec<bool> = s
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::After(_, msg @ Msg::Hover(..)) => Some(s.is_superseded(msg)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(timers, [true, false]);
+}

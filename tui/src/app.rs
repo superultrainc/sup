@@ -1141,6 +1141,11 @@ impl App {
         });
     }
 
+    /// A rest timer the cursor has since left behind: nothing to do, or to redraw.
+    pub fn is_superseded(&self, msg: &Msg) -> bool {
+        matches!(msg, Msg::Hover(seq, _) if *seq != self.hover_seq || self.detail.is_some())
+    }
+
     /// Prefetches the cursor's PR once it rests there briefly.
     pub fn schedule_prefetch(&mut self) {
         let Some(pr) = self.current_pr().cloned() else {

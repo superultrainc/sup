@@ -48,6 +48,7 @@ pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, s
             let w5 = fork { supd.net.work(jobs, done) }
             if !demo {
                 l.put(jobs, .Prune)
+                l.put(jobs, .Sweep { bundle: l.bundle.clone() })
                 start_refresh(mut a, mut l, jobs)
                 l.put(jobs, .CheckUpdate { current: l.version.clone(), manual: false })
             }
@@ -58,6 +59,7 @@ pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, s
                 // The download's curl would outlive us: the worker sees the marker and kills it.
                 let _ = try { std.sys.Fs.write("${l.install_dir}.cancel", utf8(""))?; true } catch { std.sys.IoError { .. } => false }
                 std.time.sleep(std.time.millis(250))
+                supd.updater.discard(l.install_dir)
             }
             // Like the baseline, quitting abandons reads in flight. Only a write is waited for.
             if owed.is_empty() && l.writes_out == 0 && a.dlg.finished.is_empty() { std.sys.Process.exit(code) }

@@ -542,7 +542,7 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
 }
 
 /// What the screen asked for, what is selected now, and the timers. True when the view changed.
-pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bool needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bool needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let changed = false
     let now = std.sys.Clock.now()
     if a.net.want_check {
@@ -553,7 +553,7 @@ pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bo
     if a.net.want_install {
         a.net.want_install = false
         changed = true
-        l.install_dir = "${supd.net.parent_of(l.bundle)}/.sup-update-$now"
+        l.install_dir = "${supd.net.parent_of(l.bundle)}/.sup-update-${std.sys.Process.pid()}-$now"
         a.net.update_got = 0
         a.net.update_total = l.release.zip_size
         l.put(jobs, .InstallUpdate { release: l.release.dup(), bundle: l.bundle.clone(), dir: l.install_dir.clone() })

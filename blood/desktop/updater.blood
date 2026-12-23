@@ -272,6 +272,59 @@ pub fn current_version(bundle: str) -> str needs { std.sys.Fs } {
     out
 }
 
+const PREFIX: str = ".sup-update-"
+const MARK: str = "sup-updater"
+
+fn remove_tree(path: str) needs { std.sys.Process } {
+    let _ = try { let _ = run("/bin/rm", ["-rf", path.clone()])?; true } catch { Error { .. } => false }
+}
+
+/// The pid in `.sup-update-<pid>-<time>`, when the name is one of ours.
+pub fn staging_owner(name: str) -> Option<u64> {
+    if !name.starts_with(PREFIX) { return .None }
+    let rest = name[PREFIX.len()..name.len()]
+    let dash = rest.find("-") ?? rest.len()
+    if dash == rest.len() { return .None }
+    let stamp = std.num.parse_u64(rest[(dash + 1)..rest.len()]) ?? 0
+    if stamp == 0 { return .None }
+    let pid = std.num.parse_u64(rest[0..dash]) ?? 0
+    if pid == 0 { return .None }
+    .Some(pid)
+}
+
+fn alive(pid: u64) -> bool needs { std.sys.Process } {
+    try { std.sys.Process.kill(pid, 0)?; true } catch { std.os.Errno { .. } => false }
+}
+
+/// Removes `dir`, a staging folder this process made, and its cancel marker.
+pub fn discard(dir: str) needs { std.sys.Process } {
+    if !dir.contains("/$PREFIX") { return }
+    remove_tree(dir)
+    remove_tree("$dir.cancel")
+}
+
+/// Removes staging folders left beside `bundle` by runs that are gone. A folder needs both our
+/// name and our marker file; the baseline's share the prefix and are left alone.
+pub fn sweep(bundle: str) needs { std.sys.Fs, std.sys.Process } {
+    if bundle.is_empty() { return }
+    let parent = supd.net.parent_of(bundle)
+    let entries = std.sys.Fs.list(parent) catch { std.sys.IoError { .. } => return }
+    for e in entries {
+        let marker = e.name.ends_with(".cancel")
+        let end: u64 = if marker { e.name.len() - 7 } else { e.name.len() }
+        let name: str = ""
+        name.push(e.name[0..end])
+        let .Some(pid) = staging_owner(name) else { continue }
+        if alive(pid) { continue }
+        let path = "$parent/${e.name}"
+        if marker {
+            if e.kind is .File { remove_tree(path) }
+        } else if e.kind is .Dir && (std.sys.Fs.exists("$path/$MARK") catch { _ => false }) {
+            remove_tree(path)
+        }
+    }
+}
+
 /// Test runs only: with no Team Identifier to compare, the same signing certificate and id.
 pub fn check_same_signer(running: str, staged: str) -> () fails { Error } {
     let cert = field(running, "Authority=")
@@ -333,6 +386,8 @@ pub fn stage(r: Release, bundle: str, dir: str, cancel: str) -> str needs { sup.
     try { std.sys.Fs.create_dir(dir)? } catch {
         std.sys.IoError { .. } => fail fail_with("Cannot write next to Sup.app. Download the release manually or move Sup.app to ~/Applications."),
     }
+    // Marks the folder as ours, so a later start may delete it.
+    let _ = try { std.sys.Fs.write("$dir/$MARK", supd.utf8(""))?; true } catch { std.sys.IoError { .. } => false }
     download(r.zip_url, "$dir/update.zip", cancel)?
     let sum = run("/usr/bin/shasum", ["-a", "256", "$dir/update.zip"])?
     let got: str = ""

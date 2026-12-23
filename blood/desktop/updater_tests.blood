@@ -41,3 +41,10 @@ test "the test-only signer check wants the same certificate and id" {
     let adhoc = try { check_same_signer("Signature=adhoc\n", "Signature=adhoc\n")?; false } catch { Error { .. } => true }
     assert adhoc
 }
+
+test "only our staging names are swept" {
+    assert staging_owner(".sup-update-123-456") is .Some(_)
+    for name in [".sup-update-", ".sup-update-123", ".sup-update-x-1", ".sup-update-1-x", "Sup.app", "sup-update-1-2"] {
+        assert staging_owner(name) is .None
+    }
+}

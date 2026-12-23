@@ -18,6 +18,8 @@ pub enum Job {
     SignIn { session: u64 },
     Poll { session: u64, code: str },
     Prune,
+    /// Removes what an update that never finished left beside `bundle`.
+    Sweep { bundle: str },
     /// One row's stats and review state, for a PR a link opened.
     Row { pr: sup.model.PR },
     Icon { png: Vec<u8>, tones: supd.icon.Tones },
@@ -196,6 +198,7 @@ fn run(move job: Job, done: std.sync.Channel<Done>) needs { sup.github.Http, std
             send(done, Done.Polled { session, state, interval, err: move err })
         }
         .Prune => { sup.cache.prune_disk_caches(); send(done, .Quiet) }
+        .Sweep { bundle } => { supd.updater.sweep(bundle); send(done, .Quiet) }
     }
 }
 

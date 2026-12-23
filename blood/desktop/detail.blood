@@ -188,6 +188,7 @@ fn App.load_head(mut a: App) {
 /// Lays the diff out again after a width, layout or collapse change.
 pub fn App.relayout_detail(mut a: App) {
     let view = pane_height(a.win_h) - 40.0
+    a.diff.art = supd.imgdiff.of(a)
     a.diff.layout(a.win_w, view)
     if !a.diff.threads.is_empty() && a.diff.cards_w != a.diff.main_w { a.threads_dirty = true }
     a.layout_tree()

@@ -18,6 +18,12 @@ pub enum Job {
     SignIn { session: u64 },
     Poll { session: u64, code: str },
     Prune,
+    /// One row's stats and review state, for a PR a link opened.
+    Row { pr: sup.model.PR },
+    Icon { png: Vec<u8>, tones: supd.icon.Tones },
+    PlainIcon { png: Vec<u8> },
+    /// The "match icon to theme" choice, kept beside the baseline's.
+    SaveIconPref { on: bool },
     /// A GitHub write or other action a dialog asked for.
     Act { job: supd.Job },
 }
@@ -35,7 +41,15 @@ pub enum Done {
     Polled { session: u64, state: u8, interval: u64, err: str },
     /// Fire-and-forget jobs, so the pending count stays right.
     Quiet,
+    Rows { prs: Vec<sup.model.PR> },
+    Icon { w: u64, h: u64, rgba: Vec<u8> },
     Acted { done: supd.Done },
+}
+
+/// `$XDG_CACHE_HOME/sup`, where the baseline keeps its icon choice.
+pub fn icon_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CACHE_HOME") is .Some(x) && !x.is_empty() { return "$x/sup" }
+    "${if std.sys.Env.var("HOME") is .Some(h) { h.clone() } else { "." }}/.cache/sup"
 }
 
 pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
@@ -62,6 +76,30 @@ fn run(move job: Job, done: std.sync.Channel<Done>) needs { sup.github.Http, std
             send(done, Done.Batch { gen, prs: move got, err: move err })
         }
         .Load { pr, show } => load(pr, show, done),
+        .Row { pr } => {
+            let got: Vec<sup.model.PR> = try { sup.github.fetch_pr_batch([pr.clone()])? } catch { sup.github.Error { .. } => Vec.new() }
+            send(done, Done.Rows { prs: move got })
+        }
+        .Icon { png, tones } => {
+            let w: u64 = 0
+            let h: u64 = 0
+            let rgba: Vec<u8> = []
+            if decode(png, mut w, mut h, mut rgba) { supd.icon.grade(mut rgba, tones) }
+            send(done, Done.Icon { w, h, rgba: move rgba })
+        }
+        .PlainIcon { png } => {
+            let w: u64 = 0
+            let h: u64 = 0
+            let rgba: Vec<u8> = []
+            let _ = decode(png, mut w, mut h, mut rgba)
+            send(done, Done.Icon { w, h, rgba: move rgba })
+        }
+        .SaveIconPref { on } => {
+            let dir = icon_dir()
+            let _ = try { std.sys.Fs.create_dir(dir)?; true } catch { std.sys.IoError { .. } => false }
+            let _ = try { std.sys.Fs.write("$dir/match-icon-theme", supd.utf8(if on { "1" } else { "0" }))?; true } catch { std.sys.IoError { .. } => false }
+            send(done, .Quiet)
+        }
         .Save { prs } => { sup.cache.save_cached_prs(prs); send(done, .Quiet) }
         .SaveMeta { orgs, me } => {
             sup.cache.save_cached_meta(sup.cache.MetaCache { orgs: orgs.clone(), current_user: me.clone() })

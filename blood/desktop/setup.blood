@@ -19,11 +19,12 @@ pub struct Net {
     pub want_refresh: bool = false,
     pub want_signin: bool = false,
     pub want_cancel: bool = false,
+    pub want_icon_toggle: bool = false,
     pub want_signout: bool = false,
 }
 
 @derive(Copy, Eq)
-pub enum NetAct { Refresh, SignIn, CancelSignIn, CopyCode, OpenVerify, SignOut }
+pub enum NetAct { Refresh, SignIn, CancelSignIn, CopyCode, OpenVerify, SignOut, OpenImage { file: u64, left: bool } }
 
 pub fn App.net_act(mut a: App, act: NetAct) {
     match act {
@@ -33,6 +34,7 @@ pub fn App.net_act(mut a: App, act: NetAct) {
         .CopyCode => { a.copy_out = .Some(a.net.user_code.clone()); a.net.copied = true }
         .OpenVerify => a.open_urls.push(a.net.uri.clone()),
         .SignOut => a.net.want_signout = true,
+        .OpenImage { file, left } => a.open_diff_image(file, left),
     }
 }
 
@@ -148,4 +150,25 @@ fn setup(a: App, mut v: ui.View<Msg>) {
             v.on_click(Msg.Net { act: .Refresh })
         }
     }
+}
+
+/// Opens the gallery on the pictures of the diff, at the one clicked.
+fn App.open_diff_image(mut a: App, file: u64, left: bool) {
+    let shots: Vec<Shot> = []
+    let at: u64 = 0
+    for i in 0..a.diff.art.len() {
+        let path = a.diff.files[i].path()
+        for side in [true, false] {
+            let url: str = if side { a.diff.art[i].before.url.clone() } else { a.diff.art[i].after.url.clone() }
+            if url.is_empty() { continue }
+            if i == file && side == left { at = shots.len() }
+            let alt: str = "$path (${if side { "Before" } else { "After" }})"
+            shots.push(Shot { url: move url, alt: move alt })
+        }
+    }
+    if shots.is_empty() { return }
+    a.dlg.shots = move shots
+    a.dlg.shot = at
+    a.dlg.want_shots = true
+    a.modal = .Gallery
 }

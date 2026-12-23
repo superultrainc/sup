@@ -77,6 +77,8 @@ pub struct Dialogs {
     pub seq: u64 = 0,
     pub starred: bool = false,
     // fonts
+    /// The interface font id the faces were last built for.
+    pub ui_drawn: str = "system",
     pub fonts: supd.fonts.Fonts = supd.fonts.Fonts {},
     // extension
     pub home: str = "",
@@ -1054,6 +1056,7 @@ pub fn App.run_action(mut a: App, act: Act) {
         .CodeFont => a.open_fonts(false),
         .UiFont => a.open_fonts(true),
         .Extension => a.open_extension(),
+        .MatchIcon => a.net.want_icon_toggle = true,
         .Update => a.open_update(),
         _ => a.status = "Not available in this build yet",
     }

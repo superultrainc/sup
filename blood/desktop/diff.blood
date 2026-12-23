@@ -9,7 +9,7 @@ pub const LINE_H: f32 = 21.0
 pub const MONO_ADV: f32 = 0.6182
 
 @derive(Copy, Eq)
-pub enum RowKind { Header, Notice, Sep, Unified, Split, Spacer, Thread }
+pub enum RowKind { Header, Notice, Sep, Unified, Split, Spacer, Thread, Image }
 
 @derive(Copy)
 pub struct Row {
@@ -39,6 +39,8 @@ pub struct View {
     pub mono: f32 = MONO_ADV,
     pub main_w: f32 = 1116.0,
     pub list: ui.VList,
+    /// Picture previews, per file.
+    pub art: Vec<supd.imgdiff.Art> = [],
 }
 
 pub fn View.empty() -> View { View { list: ui.VList.from(1, 0, [], [], 0.0, 0.0) } }
@@ -134,6 +136,10 @@ pub fn View.layout(mut d: View, win_w: f32, view: f32) {
         if fi > 0 { d.rows.push(Row { kind: .Spacer, h: 14.0 }) }
         d.file_marks.push(d.rows.len())
         d.rows.push(Row { kind: .Header, file: fi, h: 32.0 })
+        if fi < d.art.len() && d.art[fi].on && !d.collapsed[fi] {
+            d.rows.push(Row { kind: .Image, file: fi, h: supd.imgdiff.height(d.art[fi], d.main_w) })
+            if d.files[fi].binary || d.files[fi].hunks.is_empty() { continue }
+        }
         if d.files[fi].binary || d.files[fi].hunks.is_empty() || d.collapsed[fi] {
             d.rows.push(Row { kind: .Notice, file: fi, h: 40.0 })
             continue

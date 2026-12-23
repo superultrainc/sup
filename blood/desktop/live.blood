@@ -41,6 +41,9 @@ pub struct Live {
     pub polling: bool = false,
     pub next_refresh: u64 = 0,
     pub next_clock: u64 = 0,
+    pub match_icon: bool = true,
+    /// Theme and choice the Dock icon was last painted for.
+    pub icon_key: str = "",
 }
 
 pub fn Live.new(demo: bool) -> Live { Live { demo, asked: Map.new(), asked_images: Set.new() } }
@@ -279,10 +282,11 @@ fn got_picture(mut a: App, mut l: Live, mut sh: ui.Window, url: str, w: u64, h: 
     }
     a.conv_dirty = true
     a.preview_for = 0
+    if a.detail_open { a.relayout_detail() }
 }
 
 /// One answer from a worker. True when something visible may have changed.
-pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut sh: ui.Window, move d: supd.net.Done) -> bool needs { ui.WindowHost, std.sys.Clock } {
+pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut sh: ui.Window, move d: supd.net.Done) -> bool needs { ui.WindowHost, std.sys.Clock, Mac } {
     match move d {
         .Quiet => { l.pending -= 1; return false }
         .Acted { done } => { l.pending -= 1; a.dlg.finished.push(done) }
@@ -361,9 +365,30 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
                 a.net.detail_error = move err
             }
         }
+        .Rows { prs } => {
+            l.pending -= 1
+            let open = a.open_key()
+            let changed_open = false
+            for p in prs {
+                if p.key() == open { changed_open = true }
+            }
+            updated_rows(mut a, prs)
+            if changed_open { a.reload_open() }
+        }
+        .Icon { w, h, rgba } => {
+            l.pending -= 1
+            if w > 0 { let _ = Mac.set_icon(rgba, w, h) }
+            return false
+        }
         .Image { url, w, h, rgba, err } => {
             l.pending -= 1
-            if err.is_empty() && w > 0 { got_picture(mut a, mut l, mut sh, url, w, h, rgba) }
+            if err.is_empty() && w > 0 {
+                got_picture(mut a, mut l, mut sh, url, w, h, rgba)
+            } else {
+                // A zero size marks the failure, so its card says so.
+                a.images.push(supd.images.Loaded { url: url.clone(), id: ui.ImageId.none(), w: 0.0, h: 0.0 })
+                if a.detail_open { a.relayout_detail() }
+            }
         }
         .Device { session, user_code, uri, code, interval, expires, err } => {
             l.pending -= 1
@@ -479,10 +504,20 @@ pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bo
         let stamp = "${if a.prs[i].updated_at is .Some(t) { t.ns } else { 0 }}/${a.prs[i].head_ref_oid}"
         if l.asked.lookup(key) != .Some(stamp.clone()) {
             l.asked.insert(key.clone(), move stamp)
+            if a.prs[i].partial && a.detail_open && !a.net.refreshing { l.put(jobs, .Row { pr: a.prs[i].clone() }) }
             if a.detail_open { a.net.detail_loading = a.details[i].title.is_empty(); a.net.detail_error = "" }
             l.put(jobs, .Load { pr: a.prs[i].clone(), show: true })
             if !a.details[i].title.is_empty() { queue_images(mut a, mut l, jobs, i) }
             changed = true
+        }
+    }
+    if a.detail_open && a.tab == .Files && a.open_ix < a.prs.len() {
+        for art in a.diff.art {
+            for url in [art.before.url.clone(), art.after.url.clone()] {
+                if url.is_empty() || l.asked_images.contains(url) { continue }
+                let _ = l.asked_images.insert(url.clone())
+                l.put(jobs, .Image { url: url.clone(), download: url.clone() })
+            }
         }
     }
     while l.warming < WARM_CONCURRENCY && !l.warm.is_empty() {

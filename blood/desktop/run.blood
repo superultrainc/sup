@@ -2,14 +2,23 @@
 namespace supd
 
 const WORKERS: u64 = 6
+const FOCUS_STALE_NS: u64 = 30_000_000_000
+
+fn load_icon_pref() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = supd.net.icon_dir()
+    let text = std.sys.Fs.read_text("$dir/match-icon-theme") catch { _ => return true }
+    let v = sup.text.trim(text)
+    v != "0" && v != "false" && v != "off" && v != "no"
+}
 
 /// How long the loop may sleep: short while answers are due, long when nothing is.
 fn idle_ms(l: Live) -> u64 { if l.pending > 0 || l.polling { 8 } else { 500 } }
 
 /// Runs `a` in a window. `shot` renders offscreen instead and writes that PNG once the
 /// scripted keys are done and no answers are due.
-pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, supd.fonts.Families } {
+pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, supd.fonts.Families, Mac } {
     let l = Live.new(demo)
+    l.match_icon = load_icon_pref()
     l.mine = env("SUP_MINE").is_some()
     l.quiet = !shot.is_empty() || !api_base().is_empty()
     if demo { a.net.live = false } else { load_cached(mut a, mut l) }
@@ -51,8 +60,54 @@ pub fn run_app(mut a: App, demo: bool, shot: str) -> u8 needs { ui.WindowHost, s
     code
 }
 
+fn dump_menus(path: str) needs { Mac, std.sys.Fs } {
+    let _ = Mac.install()
+    let buf: Vec<u8> = Vec.filled(16384, 0u8)
+    let n = Mac.describe(mut buf)
+    std.sys.Fs.write(path, utf8(std.text.from_utf8_lossy(buf[0..std.num.min(n, buf.len())]))) catch { _ => {} }
+}
+
+/// Menu clicks and links that arrived, a repainted Dock icon after a theme change, and the
+/// mark that keeps the browser extension from bouncing our own links back.
+fn system(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) needs { ui.WindowHost, std.sys.Env, std.sys.Clock, supd.fonts.Families, Mac } {
+    loop {
+        let event = mac_event()
+        if event.is_empty() { break }
+        if event == "active" {
+            // Back after a while away: the list is probably stale.
+            if a.net.live && l.next_refresh != 0 && !a.net.refreshing && std.sys.Clock.now() + AUTO_REFRESH_NS > l.next_refresh + FOCUS_STALE_NS {
+                start_refresh(mut a, mut l, jobs)
+                r.invalidate(.Main)
+            }
+        } else {
+            run_mac_event(mut r, mut a, event)
+        }
+    }
+    if a.net.want_icon_toggle {
+        a.net.want_icon_toggle = false
+        l.match_icon = !l.match_icon
+        a.status = if l.match_icon { "App icon matches the theme" } else { "App icon set to Machined Titanium" }
+        l.put(jobs, .SaveIconPref { on: l.match_icon })
+        r.invalidate(.Main)
+    }
+    let key = "${a.theme.spec}/${l.match_icon}"
+    if l.icon_key != key {
+        l.icon_key = key.clone()
+        let png = icon_bytes()
+        if l.match_icon {
+            l.put(jobs, .Icon { png: move png, tones: tones(a.theme) })
+        } else {
+            l.put(jobs, .PlainIcon { png: move png })
+        }
+    }
+    for i in 0..a.open_urls.len() {
+        let marked = supd.link.with_bypass(a.open_urls[i])
+        a.open_urls[i] = move marked
+    }
+}
+
 /// Applies everything the workers have answered so far.
-fn drain(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) needs { ui.WindowHost, std.sys.Clock, supd.fonts.Families } {
+fn drain(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) needs { ui.WindowHost, std.sys.Clock, supd.fonts.Families, Mac } {
     let changed = false
     loop {
         match done.try_recv() {
@@ -65,7 +120,7 @@ fn drain(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut l: Live, jobs: std.sync
     if changed { r.invalidate(.Main) }
 }
 
-fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) -> u8 needs { std.tasks.Tasks, ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families } {
+fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) -> u8 needs { std.tasks.Tasks, ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families, Mac } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let ready = false
@@ -79,12 +134,14 @@ fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, do
             r.send(mut a, .Main, .Refocus, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
             focused = true
         }
+        if ready { system(mut r, mut a, mut l, jobs) }
         let _ = effects(mut r, mut a)
         if !ready && r.is_open(.Main) {
             let _ = r.with_window(.Main) { mut sh =>
                 upload_logo(mut a, mut sh)
                 a.metrics.load(mut sh)
             }
+            let _ = Mac.install()
             r.invalidate(.Main)
             ready = true
         }
@@ -100,7 +157,7 @@ fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, do
 
 /// The real loop on an offscreen window: replays `SUP_KEYS`, waits for answers, writes a PNG.
 /// `SUP_SHOT_WAIT_MS` bounds each wait for answers (default 6000); `SUP_SHOT_MIN_MS` holds the last frame.
-fn shot_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>, path: str) -> u8 needs { std.tasks.Tasks, ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families } {
+fn shot_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>, path: str) -> u8 needs { std.tasks.Tasks, ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families, Mac } {
     let r = ui.app.Runner.open_headless<Win, Msg>()
     defer r.close()
     let w = env_size("SUP_WINDOW_W", 1360.0)
@@ -141,10 +198,17 @@ fn shot_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done
                 a.open_detail(tab)
                 a.reveal()
             }
+            // Test hooks for what a real Apple event and menu click would do.
+            if env("SUP_OPEN_URL") is .Some(u) { let _ = Mac.test_url(u) }
+            if env("SUP_MENU_DUMP") is .Some(out) { dump_menus(out) }
+            if env("SUP_MENU") is .Some(names) {
+                for name in names.split(" ") { run_mac_event(mut r, mut a, "menu:$name") }
+            }
             r.invalidate(.Main)
             ready = true
             continue
         }
+        system(mut r, mut a, mut l, jobs)
         let _ = effects(mut r, mut a)
         drain(mut r, mut a, mut l, jobs, done)
         if pump(mut a, mut l, jobs) { r.invalidate(.Main) }

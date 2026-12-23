@@ -276,7 +276,7 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { std.tasks
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, sup.github.Http.Curl, std.tasks.PoolTasks, supd.fonts.Families, Probe } {
+    provide { ui.WindowHost, std.sys.Host, sup.github.Http.Curl, std.tasks.PoolTasks, supd.fonts.Families, supd.Mac, Probe } {
         let t_main = Probe.now()
         let args = std.os.args()
         let demo = false

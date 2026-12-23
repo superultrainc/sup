@@ -1,0 +1,138 @@
+/// Before and after pictures for image files in a diff: a port of baseline diff_view.rs
+/// `render_diff_image_preview`.
+namespace supd.imgdiff
+
+const FOOTER_H: f32 = 29.0
+
+pub struct Card {
+    pub url: str = "",
+    pub id: ui.ImageId,
+    /// 0 loading, 1 ready, 2 failed.
+    pub state: u8 = 0,
+    /// Displayed picture size.
+    pub w: f32 = 0.0,
+    pub h: f32 = 0.0,
+    pub dims: str = "",
+}
+
+pub struct Art {
+    pub on: bool = false,
+    pub before: Card,
+    pub after: Card,
+}
+
+pub fn blank() -> Card { Card { id: ui.ImageId.none() } }
+
+pub fn none() -> Art { Art { before: blank(), after: blank() } }
+
+pub fn card(all: Vec<supd.images.Loaded>, url: str, two: bool) -> Card {
+    let c = blank()
+    c.url.push(url)
+    if url.is_empty() { return c }
+    for x in all {
+        if x.url != url { continue }
+        if x.w <= 0.0 { c.state = 2; return c }
+        let max_w: f32 = if two { 440.0 } else { 640.0 }
+        let max_h: f32 = if two { 340.0 } else { 400.0 }
+        let k = std.f32.min(std.f32.min(max_w / x.w, max_h / x.h), 1.0)
+        c.id = x.id
+        c.state = 1
+        c.w = std.f32.max(x.w * k, 24.0)
+        c.h = std.f32.max(x.h * k, 24.0)
+        c.dims = "${x.w.to_u64()} × ${x.h.to_u64()}"
+        return c
+    }
+    c
+}
+
+fn outer(c: Card) -> (f32, f32) {
+    match c.state {
+        1 => (std.f32.max(c.w + 24.0, 220.0) + 2.0, c.h + 24.0 + FOOTER_H + 2.0),
+        2 => (360.0, 34.0),
+        _ => (220.0, 120.0),
+    }
+}
+
+/// Side by side when both fit, else stacked, as the baseline's wrapping row does.
+fn stacked(a: Art, main_w: f32) -> bool {
+    if a.before.url.is_empty() || a.after.url.is_empty() { return false }
+    let (lw, _) = outer(a.before)
+    let (rw, _) = outer(a.after)
+    lw + rw + 16.0 + 40.0 > main_w
+}
+
+pub fn height(a: Art, main_w: f32) -> f32 {
+    let lh: f32 = if a.before.url.is_empty() { 0.0 } else { let (_, h) = outer(a.before); h }
+    let rh: f32 = if a.after.url.is_empty() { 0.0 } else { let (_, h) = outer(a.after); h }
+    32.0 + 1.0 + if stacked(a, main_w) { lh + rh + 16.0 } else { std.f32.max(lh, rh) }
+}
+
+fn text(mut v: ui.View<supd.Msg>, key: str, s: str, size: f32, face: u8, color: ui.Color) {
+    let st = supd.prview.ink(mut v, size, face, color)
+    v.text(key, s, st)
+}
+
+fn paint_card(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, c: Card, key: str, label: str, fg: ui.Color, edge: ui.Color, x: f32, y: f32, file: u64, left: bool) {
+    let (w, h) = outer(c)
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let border = v.style(ui.Style { bg: .Some(if c.state == 2 { t.border } else { edge }), radius: 10.0, pad: ui.Insets.zero() })
+        v.col("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: border, pad: ui.Insets.all(1.0) }) { mut v =>
+            let back = v.style(ui.Style { bg: .Some(t.surface_alt), radius: 9.0, pad: ui.Insets.zero() })
+            v.col("card", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+                if c.state == 1 {
+                    v.on_click(supd.Msg.Net { act: .OpenImage { file, left } })
+                    v.row("stage", ui.Box { w: .Fill, h: .Fixed { pt: c.h + 24.0 }, align: .Center, justify: .Center }) { mut v =>
+                        v.image("img", ui.Size { w: c.w, h: c.h }, c.id)
+                    }
+                    let rule = v.style(ui.Style { bg: .Some(t.divider), pad: ui.Insets.zero() })
+                    v.row("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule }) { mut v => }
+                    v.row("foot", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        text(mut v, "label", label, 11.0, ui.FACE_SEMIBOLD, fg)
+                        text(mut v, "dims", c.dims, 11.0, supd.metrics.CODE_FACE, t.muted)
+                        v.row("expand", ui.Box { w: .Fill, h: .Hug, justify: .End, align: .Center, gap: 4.0 }) { mut v =>
+                            supd.icon.show(mut v, "icon", .Expand, 10.5, t.muted)
+                            text(mut v, "word", "Expand", 10.5, ui.FACE_REGULAR, t.muted)
+                        }
+                    }
+                } else {
+                    v.row("wait", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        let msg: str = if c.state == 2 { "$label: image preview unavailable" } else { "Loading $label…" }
+                        text(mut v, "msg", msg, 12.0, ui.FACE_REGULAR, t.muted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn paint(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, a: Art, main_w: f32, h: f32, file: u64) {
+    let two = !a.before.url.is_empty() && !a.after.url.is_empty()
+    let back = v.style(ui.Style { bg: .Some(t.surface_alt), pad: ui.Insets.zero() })
+    v.stack("images", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: back }) { mut v =>
+        let x: f32 = 20.0
+        let y: f32 = 16.0
+        if !a.before.url.is_empty() {
+            let edge = supd.theme.mix(t.surface_alt, t.red, 0.34)
+            paint_card(mut v, t, a.before, "before", if two { "Before" } else { "Deleted" }, t.red_bright, edge, x, y, file, true)
+            let (w, ch) = outer(a.before)
+            if stacked(a, main_w) { y += ch + 16.0 } else { x += w + 16.0 }
+        }
+        if !a.after.url.is_empty() {
+            let edge = supd.theme.mix(t.surface_alt, t.green, 0.34)
+            paint_card(mut v, t, a.after, "after", if two { "After" } else { "Added" }, t.green_bright, edge, x, y, file, false)
+        }
+    }
+}
+
+/// One entry per diff file of the open PR.
+pub fn of(a: supd.App) -> Vec<Art> {
+    let out: Vec<Art> = []
+    if !a.net.live || a.open_ix >= a.prs.len() { return out }
+    let (base, head) = sup.images.resolve_diff_refs(a.prs[a.open_ix], a.details[a.open_ix])
+    for f in a.diff.files {
+        let (before, after) = sup.images.diff_file_image_urls(a.prs[a.open_ix], base, head, f, false)
+        let two = !before.is_empty() && !after.is_empty()
+        out.push(Art { on: !before.is_empty() || !after.is_empty(), before: card(a.images, before, two), after: card(a.images, after, two) })
+    }
+    out
+}

@@ -127,6 +127,7 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
     v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: r.h } }) { mut v =>
         if r.kind == .Header || r.kind == .Notice { v.on_click(supd.Msg.ToggleFile { file: r.file }) }
         match r.kind {
+            .Image => supd.imgdiff.paint(mut v, t, a.diff.art[r.file], d_main, r.h, r.file),
             .Spacer => fill(mut v, 0.0, r.h - 1.0, d_main, 1.0, t.border),
             .Header => {
                 fill(mut v, 0.0, 0.0, d_main, 32.0, t.surface)

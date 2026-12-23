@@ -658,7 +658,12 @@ fn pieces(row: &str) -> impl Iterator<Item = Piece<'_>> {
         let (mut at, mut width, mut certain) = (0, 0, true);
         while at < b.len() {
             match b[at] {
-                0x20..0x7f => width += 1,
+                0x20..0x7f => {
+                    let run = 1 + ansi::plain_prefix(&b[at + 1..]);
+                    width += run;
+                    at += run;
+                    continue;
+                }
                 0x1b if b[at..].starts_with(RESET.as_bytes()) && at > 0 => break,
                 0x1b if b.get(at + 1) == Some(&b'[') => {
                     at += 2;

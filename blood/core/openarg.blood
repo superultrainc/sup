@@ -20,7 +20,7 @@ priv fn bad_pr(args: Vec<str>) -> ArgError {
 
 priv fn trim_hashes(s: str) -> str {
     let at: u64 = 0
-    while at < s.len() && s[at..at + 1] == "#" {
+    while at < s.len() && s.byte(at) == '#' {
         at += 1
     }
     let out: str = ""

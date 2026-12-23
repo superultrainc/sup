@@ -1,0 +1,264 @@
+//! The baseline side of main.blood.in. Runs against a copy of baseline/core whose API root
+//! comes from FUZZ_API_ROOT, served by a thread here; nothing leaves 127.0.0.1.
+use std::fmt::Write as _;
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
+
+use sup_core::github::{self, strip_json_controls};
+use sup_core::model::{Actor, Comment, PR, PrDetail, Time};
+use sup_core::diffparse::Span;
+use sup_core::{cache, openarg};
+
+#[derive(Default, Clone)]
+struct Case {
+    status: u16,
+    a: Vec<u8>,
+    b: Vec<u8>,
+    c: Vec<u8>,
+    calls: u64,
+}
+
+fn serve(case: Arc<Mutex<Case>>) -> String {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let root = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut s = stream.unwrap();
+            let case = case.clone();
+            std::thread::spawn(move || {
+                let mut got = Vec::new();
+                let mut buf = [0u8; 65536];
+                let body = loop {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).into_owned();
+                    if let Some(at) = text.find("\r\n\r\n") {
+                        let want = text[..at]
+                            .lines()
+                            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                            .unwrap_or(0);
+                        if got.len() >= at + 4 + want {
+                            break text[at + 4..].to_string();
+                        }
+                    }
+                };
+                let (status, reply) = {
+                    let mut c = case.lock().unwrap();
+                    c.calls += 1;
+                    if c.calls > 20 {
+                        (500, Vec::new())
+                    } else if body.contains("search(query") {
+                        let pick = if !body.contains("after: null") {
+                            &c.c
+                        } else if body.contains("sort:created-asc") {
+                            &c.b
+                        } else {
+                            &c.a
+                        };
+                        (c.status, pick.clone())
+                    } else if body.contains("organization(login") {
+                        (c.status, c.b.clone())
+                    } else {
+                        (c.status, c.a.clone())
+                    }
+                };
+                let head = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reply.len());
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(&reply);
+            });
+        }
+    });
+    root
+}
+
+fn pr_of(n: i64) -> PR {
+    let mut pr = PR::default();
+    pr.number = n;
+    pr.repository.name = "r".into();
+    pr.repository.owner.login = "o".into();
+    pr
+}
+
+fn network(mode: &str, o: &mut String) -> anyhow::Result<()> {
+    match mode {
+        "detail" => {
+            let (d, raw) = github::fetch_pr_detail(&pr_of(1))?;
+            if String::from_utf8_lossy(&raw).chars().any(github::is_control) {
+                o.push_str("RAW HAS CONTROLS\n");
+            }
+            o.push_str(&dump_detail(&d));
+        }
+        "batch" => o.push_str(&dump_list(&github::fetch_pr_batch(&[pr_of(1), pr_of(2), pr_of(3)])?)),
+        "search" => o.push_str(&dump_list(&github::discover_shard("q")?.iter().map(|s| s.as_pr()).collect())),
+        "viewer" => {
+            let (login, orgs) = github::fetch_viewer()?;
+            let _ = writeln!(o, "viewer {}", q(&login));
+            for g in orgs {
+                let _ = writeln!(o, "org {}", q(&g));
+            }
+        }
+        "people" => {
+            for c in github::fetch_reviewer_candidates(&pr_of(1))? {
+                let _ = writeln!(o, "id {}\nname {}\nteam={} suggested={}", q(&c.id), q(&c.name), c.team, c.suggested);
+            }
+        }
+        "patch" => {
+            let _ = writeln!(o, "patch {}", q(&github::fetch_pr_patch(&pr_of(1))?));
+        }
+        "rest" => {
+            let body = github::github_rest("GET", "/x", None)?;
+            let _ = writeln!(o, "rest {}", q(&String::from_utf8_lossy(&body)));
+        }
+        "graphql" => {
+            let data = github::graphql_post("{}")?;
+            github::graphql_errors(&data)?;
+            o.push_str("ok\n");
+        }
+        "sizes" => {
+            let files: Vec<_> = ["a.png", "b.png"]
+                .iter()
+                .map(|p| (p.to_string(), p.to_string(), p.to_string(), "modified".to_string()))
+                .collect();
+            let sizes = github::fetch_binary_file_sizes(&pr_of(1), "base", "head", &files)?;
+            for p in ["a.png", "b.png"] {
+                if let Some(s) = sizes.get(p) {
+                    let _ = writeln!(o, "size {p} {} {}", opt(s.before), opt(s.after));
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn stamp(o: &mut String, name: &str, t: &Option<Time>) {
+    let _ = writeln!(o, "{name}{}", time(t));
+}
+
+fn caches(mode: &str, data: &[u8], o: &mut String) {
+    let dir = github::cache_dir();
+    let _ = std::fs::create_dir_all(dir.join("prs"));
+    let _ = std::fs::create_dir_all(dir.join("people"));
+    let path = match mode {
+        "cmeta" => cache::meta_cache_path(),
+        "cpeople" => cache::people_cache_path("acme"),
+        "cprs" => cache::prs_cache_path(),
+        _ => cache::pr_disk_cache_path("o/r#1"),
+    };
+    std::fs::write(path, data).unwrap();
+    match mode {
+        "cmeta" => match cache::load_cached_meta() {
+            Some(m) => {
+                let _ = writeln!(o, "user {}", q(&m.current_user));
+                for g in m.orgs {
+                    let _ = writeln!(o, "org {}", q(&g));
+                }
+            }
+            None => o.push_str("none\n"),
+        },
+        "cpeople" => {
+            for c in cache::load_cached_people("acme") {
+                let _ = writeln!(o, "id {}\nname {}\nteam={}", q(&c.id), q(&c.name), c.team);
+            }
+        }
+        "cprs" => match cache::load_cached_prs() {
+            Some(prs) => o.push_str(&dump_list(&prs)),
+            None => o.push_str("none\n"),
+        },
+        _ => {
+            match cache::read_pr_disk_cache("o/r#1") {
+                Some(c) => {
+                    stamp(o, "detailAt ", &c.detail_at);
+                    let _ = writeln!(o, "hasPatch={}\nhead {}", c.has_patch, q(&c.head));
+                    match c.detail {
+                        Some(d) => o.push_str(&dump_detail(&d)),
+                        None => o.push_str("no detail\n"),
+                    }
+                }
+                None => o.push_str("none\n"),
+            }
+            match cache::read_pr_disk_patch("o/r#1") {
+                Some(p) => {
+                    let _ = writeln!(o, "patch {}\nhead {}", q(&p.0), q(&p.1));
+                }
+                None => o.push_str("no patch\n"),
+            }
+            match cache::read_pr_disk_meta("o/r#1") {
+                Some(m) => {
+                    let _ = writeln!(o, "has={} patch={}", m.has_detail, m.has_patch);
+                    stamp(o, "updated ", &m.detail_updated_at);
+                    stamp(o, "detailAt ", &m.detail_at);
+                    let _ = writeln!(o, "head {}", q(&m.head));
+                }
+                None => o.push_str("no meta\n"),
+            }
+        }
+    }
+}
+
+fn args_case(a: &str, b: &[u8], c: &str, o: &mut String) {
+    let args: Vec<String> = a.split('\n').map(String::from).collect();
+    let orgs: Vec<String> = c.split('\n').filter(|x| !x.is_empty()).map(String::from).collect();
+    let prs: Vec<PR> = serde_json::from_slice(&strip_json_controls(b)).unwrap_or_default();
+    match openarg::parse_pr_args(&args, &prs, &orgs) {
+        Ok(pr) => {
+            let _ = writeln!(o, "owner {}\nname {}\nnumber {}", q(&pr.repository.owner.login), q(&pr.repository.name), pr.number);
+        }
+        Err(e) => {
+            let _ = writeln!(o, "ERR {}", q(&format!("{e:#}")));
+        }
+    }
+    for x in openarg::completions(&args[0], &prs, &orgs) {
+        let _ = writeln!(o, "c {}", q(&x));
+    }
+    for x in openarg::completions("", &prs, &orgs) {
+        let _ = writeln!(o, "all {}", q(&x));
+    }
+    match openarg::slug_from_remote(&args[0]) {
+        Ok(s) => {
+            let _ = writeln!(o, "remote {}", q(&s));
+        }
+        Err(e) => {
+            let _ = writeln!(o, "ERR {}", q(&format!("{e:#}")));
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (dir, from, to) = (args[0].clone(), args[1].parse::<u64>().unwrap(), args[2].parse::<u64>().unwrap());
+    let case = Arc::new(Mutex::new(Case::default()));
+    let root = serve(case.clone());
+    // Single-threaded still: the server thread reads no environment.
+    unsafe { std::env::set_var("FUZZ_API_ROOT", root) };
+    for i in from..to {
+        let read = |ext: &str| std::fs::read(format!("{dir}/{i}.{ext}")).unwrap_or_default();
+        let text = |ext: &str| String::from_utf8_lossy(&read(ext)).into_owned();
+        let mode = text("mode");
+        println!("#{i} {mode}");
+        let mut o = String::new();
+        if mode.starts_with('c') {
+            caches(&mode, &read("a"), &mut o);
+        } else if mode == "args" {
+            args_case(&text("a"), &read("b"), &text("c"), &mut o);
+        } else {
+            *case.lock().unwrap() = Case {
+                status: text("status").parse().unwrap_or(200),
+                a: read("a"),
+                b: read("b"),
+                c: read("c"),
+                calls: 0,
+            };
+            if let Err(e) = network(&mode, &mut o) {
+                // As the app's `text_err` shows it.
+                let _ = writeln!(o, "ERR {}", q(&github::strip_controls(&format!("{e:#}"))));
+            }
+        }
+        print!("{o}");
+        let _ = std::io::stdout().flush();
+    }
+}
+

@@ -1,0 +1,230 @@
+/// Feeds canned GitHub replies and cache files to the Blood core; main.rs.in is the baseline side.
+/// `harness <cases-dir> <from> <to>`; a case is `<i>.mode`, `<i>.status`, `<i>.a`, `.b`, `.c`.
+namespace harness
+
+priv fn read(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    sup.cache.read_file(path) ?? Vec.new()
+}
+
+priv fn read_text(path: str) -> str needs { std.sys.Fs } {
+    std.text.from_utf8_lossy(read(path))
+}
+
+priv struct Case {
+    status: u16 = 200
+    a: Vec<u8> = []
+    b: Vec<u8> = []
+    c: Vec<u8> = []
+    calls: u64 = 0
+}
+
+priv fn reply(mut case: Case, r: sup.github.Request) -> sup.github.Reply {
+    case.calls += 1
+    if case.calls > 20 { return sup.github.Reply { status: 500 } }
+    let q = r.body
+    let body: Vec<u8> = if q.contains("search(query") {
+        if !q.contains("after: null") { case.c.clone() }
+        else if q.contains("sort:created-asc") { case.b.clone() }
+        else { case.a.clone() }
+    } else if q.contains("organization(login") {
+        case.b.clone()
+    } else {
+        case.a.clone()
+    }
+    sup.github.Reply { status: case.status, body: move body }
+}
+
+layer Canned(move case: std.sync.Shared<std.sync.Mutex<Case>>): sup.github.Http {
+    let token: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex<str>("")
+
+    fn remembered_token() -> str { "sup-bench-no-token" }
+    fn remember_token(value: str) {}
+    fn send_all(requests: Vec<sup.github.Request>) -> Vec<sup.github.Reply> {
+        let out: Vec<sup.github.Reply> = []
+        std.sync.Shared.with_mutex<Case, ()>(case, |mut c: Case| {
+            for r in requests { out.push(reply(mut c, r)) }
+        })
+        out
+    }
+}
+
+priv fn pr_of(n: i64) -> sup.model.PR {
+    sup.model.PR { number: n, repository: sup.model.Repository { name: "r", owner: sup.model.Owner { login: "o" } } }
+}
+
+priv fn err(mut o: str, message: str) {
+    // As the app shows it: the terminal canvas drops controls.
+    o.push("ERR ")
+    quote(sup.controls.strip_controls(message), mut o)
+    o.push("\n")
+}
+
+priv fn line(mut o: str, tag: str, s: str) {
+    o.push(tag)
+    quote(s, mut o)
+    o.push("\n")
+}
+
+priv fn network(mode: str, mut o: str) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    try {
+        if mode == "detail" {
+            let (detail, raw) = sup.github.fetch_pr_detail(pr_of(1))?
+            let b: [u8] = raw
+            if sup.controls.find_control(b, 0) < b.len() { o.push("RAW HAS CONTROLS\n") }
+            dump_detail(detail, mut o)
+        } else if mode == "batch" {
+            let prs: Vec<sup.model.PR> = [pr_of(1), pr_of(2), pr_of(3)]
+            dump_list(sup.github.fetch_pr_batch(prs)?, mut o)
+        } else if mode == "search" {
+            dump_list(sup.github.discover_shard("q")?, mut o)
+        } else if mode == "viewer" {
+            let (login, orgs) = sup.github.fetch_viewer()?
+            line(mut o, "viewer ", login)
+            for g in orgs { line(mut o, "org ", g) }
+        } else if mode == "people" {
+            for c in sup.github.fetch_reviewer_candidates(pr_of(1))? {
+                line(mut o, "id ", c.id)
+                line(mut o, "name ", c.name)
+                o.push("team=${c.team} suggested=${c.suggested}\n")
+            }
+        } else if mode == "patch" {
+            line(mut o, "patch ", sup.github.fetch_pr_patch(pr_of(1))?)
+        } else if mode == "rest" {
+            let body = sup.github.github_rest("GET", "/x", "")?
+            line(mut o, "rest ", std.text.from_utf8_lossy(body))
+        } else if mode == "graphql" {
+            let data = sup.github.graphql_post("{}")?
+            sup.github.graphql_errors(data)?
+            o.push("ok\n")
+        } else if mode == "sizes" {
+            let files: Vec<sup.github.BinaryFile> = []
+            for p in ["a.png", "b.png"] {
+                files.push(sup.github.BinaryFile { key_path: p.clone(), old_path: p.clone(), new_path: p.clone(), status: "modified" })
+            }
+            let sizes = sup.github.fetch_binary_file_sizes(pr_of(1), "base", "head", files)?
+            for p in ["a.png", "b.png"] {
+                if sizes.contains(p) {
+                    let s = sizes.get(p.clone()) ?? sup.github.FileByteSizes {}
+                    o.push("size $p ")
+                    if s.before is .Some(v) { o.push_u64(v) } else { o.push("~") }
+                    o.push(" ")
+                    if s.after is .Some(v) { o.push_u64(v) } else { o.push("~") }
+                    o.push("\n")
+                }
+            }
+        }
+    } catch {
+        sup.github.Error { message } => err(mut o, message),
+    }
+}
+
+priv fn stamp(mut o: str, name: str, t: Option<std.time.Timestamp>) {
+    o.push(name)
+    if t is .Some(v) { o.push_i64(sup.timeparse.unix_secs(v)) } else { o.push("~") }
+    o.push("\n")
+}
+
+priv fn cache(mode: str, data: Vec<u8>, mut o: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let dir = sup.cache.cache_dir()
+    let _ = sup.cache.make_dirs("$dir/prs")
+    let _ = sup.cache.make_dirs("$dir/people")
+    let path: str = if mode == "cmeta" { sup.cache.meta_cache_path() }
+        else if mode == "cpeople" { sup.cache.people_cache_path("acme") }
+        else if mode == "cprs" { sup.cache.prs_cache_path() }
+        else { sup.cache.pr_disk_cache_path("o/r#1") }
+    try { std.sys.Fs.write(path, data)? } catch { std.sys.IoError { .. } => o.push("WRITE FAILED\n") }
+    if mode == "cmeta" {
+        if sup.cache.load_cached_meta() is .Some(m) {
+            line(mut o, "user ", m.current_user)
+            for g in m.orgs { line(mut o, "org ", g) }
+        } else { o.push("none\n") }
+    } else if mode == "cpeople" {
+        for c in sup.cache.load_cached_people("acme") {
+            line(mut o, "id ", c.id)
+            line(mut o, "name ", c.name)
+            o.push("team=${c.team}\n")
+        }
+    } else if mode == "cprs" {
+        if sup.cache.load_cached_prs() is .Some(prs) { dump_list(prs, mut o) } else { o.push("none\n") }
+    } else {
+        if sup.cache.read_pr_disk_cache("o/r#1") is .Some(c) {
+            stamp(mut o, "detailAt ", c.detail_at)
+            o.push("hasPatch=${c.has_patch}\n")
+            line(mut o, "head ", c.head)
+            if c.detail is .Some(d) { dump_detail(d, mut o) } else { o.push("no detail\n") }
+        } else { o.push("none\n") }
+        if sup.cache.read_pr_disk_patch("o/r#1") is .Some(p) {
+            line(mut o, "patch ", p.0)
+            line(mut o, "head ", p.1)
+        } else { o.push("no patch\n") }
+        if sup.cache.read_pr_disk_meta("o/r#1") is .Some(m) {
+            o.push("has=${m.has_detail} patch=${m.has_patch}\n")
+            stamp(mut o, "updated ", m.detail_updated_at)
+            stamp(mut o, "detailAt ", m.detail_at)
+            line(mut o, "head ", m.head)
+        } else { o.push("no meta\n") }
+    }
+}
+
+/// `a`: one argument per line; `b`: the listed PRs; `c`: one org per line.
+priv fn args_case(a: str, b: Vec<u8>, c: str, mut o: str) needs { std.sys.Process } {
+    let args: Vec<str> = []
+    for x in a.split("\n") { args.push(x.clone()) }
+    let orgs: Vec<str> = []
+    for x in c.split("\n") {
+        if !x.is_empty() { orgs.push(x.clone()) }
+    }
+    let prs: Vec<sup.model.PR> = try { sup.wire.decode_prs_clean(b)? } catch { std.json.Bad { .. } => Vec.new() }
+    try {
+        let pr = sup.openarg.parse_pr_args(args, prs, orgs)?
+        line(mut o, "owner ", pr.repository.owner.login)
+        line(mut o, "name ", pr.repository.name)
+        o.push("number ${pr.number}\n")
+    } catch {
+        sup.openarg.ArgError { message } => err(mut o, message),
+    }
+    for x in sup.openarg.completions(args[0], prs, orgs) { line(mut o, "c ", x) }
+    for x in sup.openarg.completions("", prs, orgs) { line(mut o, "all ", x) }
+    try {
+        line(mut o, "remote ", sup.openarg.slug_from_remote(args[0])?)
+    } catch {
+        sup.openarg.ArgError { message } => err(mut o, message),
+    }
+}
+
+priv fn out(s: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(s)? } catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let dir = args[0].clone()
+        let from: u64 = 0
+        let to: u64 = 0
+        try {
+            from = std.num.parse_u64(args[1])?
+            to = std.num.parse_u64(args[2])?
+        } catch {
+            std.Malformed { .. } | std.Overflow { .. } => return 2,
+        }
+        for i in from..to {
+            let mode = read_text("$dir/$i.mode")
+            out("#$i $mode\n")
+            let o: str = ""
+            if mode.starts_with("c") {
+                cache(mode, read("$dir/$i.a"), mut o)
+            } else if mode == "args" {
+                args_case(read_text("$dir/$i.a"), read("$dir/$i.b"), read_text("$dir/$i.c"), mut o)
+            } else {
+                let status: u16 = try { std.num.parse_u64(read_text("$dir/$i.status"))?.to_u16() } catch { std.Malformed { .. } | std.Overflow { .. } => 200 }
+                let case = std.sync.Shared.new_mutex<Case>(Case { status, a: read("$dir/$i.a"), b: read("$dir/$i.b"), c: read("$dir/$i.c") })
+                provide { Canned(move case) } {
+                    network(mode, mut o)
+                }
+            }
+            out(o)
+        }
+        0
+    }
+}

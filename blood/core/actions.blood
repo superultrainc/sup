@@ -186,7 +186,9 @@ pub fn fetch_reviewer_candidates(pr: sup.model.PR) -> Vec<sup.cache.ReviewerCand
     ]
     let replies = send_authed(mut batch)?
     let users = graphql_data(replies[0])?
-    if sup.wire.json_at(users, []).is_empty() { fail Error { message: "failed to parse reviewers" } }
+    let users: Vec<u8> = try { sup.wire.checked(users, sup.wire.USERS_RESP)? } catch {
+        std.json.Bad { .. } => fail Error { message: "failed to parse reviewers" },
+    }
 
     let out: Vec<sup.cache.ReviewerCandidate> = []
     let seen: Set<str> = Set.new()
@@ -197,7 +199,9 @@ pub fn fetch_reviewer_candidates(pr: sup.model.PR) -> Vec<sup.cache.ReviewerCand
         add_candidate(mut out, mut seen, sup.wire.json_text(u, ["login"]), sup.wire.json_text(u, ["name"]), false, false)
     }
     // A personal repo has no organization: keep what the repository gave.
-    let org: Vec<u8> = try { graphql_data(replies[1])? } catch { Error { .. } => Vec.new() }
+    let org: Vec<u8> = try { sup.wire.checked(graphql_data(replies[1])?, sup.wire.ORG_RESP)? } catch {
+        Error { .. } | std.json.Bad { .. } => Vec.new(),
+    }
     if !org.is_empty() {
         for u in sup.wire.json_items(org, ["data", "organization", "membersWithRole", "nodes"]) {
             add_candidate(mut out, mut seen, sup.wire.json_text(u, ["login"]), sup.wire.json_text(u, ["name"]), false, false)

@@ -66,3 +66,18 @@ test "slugs come out of every remote form" {
         assert slug == "acme/web"
     }
 }
+
+test "a number that starts with a wide character is refused, not split inside it" {
+    provide { std.sys.Process.Test } {
+        let args: Vec<str> = ["acme/api", "é"]
+        let prs: Vec<sup.model.PR> = []
+        let orgs: Vec<str> = []
+        let refused = try {
+            let _ = sup.openarg.parse_pr_args(args, prs, orgs)?
+            false
+        } catch {
+            sup.openarg.ArgError { .. } => true,
+        }
+        assert refused
+    }
+}

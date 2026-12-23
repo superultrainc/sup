@@ -293,3 +293,37 @@ test "saving a token restores 0600 on an existing file" {
         std.sys.Fs.remove_tree(dir)?
     }
 }
+
+priv fn reply_error(status: u16, body: str) -> str needs { Http, Http.Control, std.sys.Env, std.sys.Env.TestControl, std.sys.Fs, std.sys.Process } {
+    sign_in()
+    Http.Control.on("POST /graphql", status, body)
+    try {
+        let _ = fetch_viewer()?
+        "ok"
+    } catch {
+        Error { message } => message,
+    }
+}
+
+test "a reply of the wrong shape fails as serde fails it" {
+    for body in ["", "null", "{}", "{\"data\":{}}", "{\"data\":{\"viewer\":null}}", "{\"data\":{\"viewer\":{\"login\":null}}}",
+        "{\"data\":{\"viewer\":{\"login\":1}}}", "{\"data\":{\"viewer\":{\"login\":\"a\",\"login\":\"b\"}}}",
+        "{\"data\":{\"viewer\":{\"login\":\"a\",\"organizations\":{\"nodes\":[null]}}}}", "{\"data\":{\"viewer\":{\"login\":\"\\ud800\"}}}"] {
+        provide { Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test } {
+            assert reply_error(200, body) == "failed to parse viewer"
+        }
+    }
+    provide { Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test } {
+        assert reply_error(200, "{\"data\":{\"viewer\":{\"login\":\"neo\",\"organizations\":null,\"extra\":[1,{}]}}}") == "ok"
+    }
+}
+
+test "an error message is taken only from a well-formed list, without controls" {
+    provide { Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test } {
+        assert reply_error(200, "{\"errors\":[{\"message\":\"no\\u001b[2Jpe\\u009b\"}]}") == "no[2Jpe"
+    }
+    // `null` for a message makes the whole list unreadable, so the reply is judged without it.
+    provide { Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test } {
+        assert reply_error(200, "{\"errors\":[{\"message\":\"boom\"},{\"message\":null}]}") == "failed to parse viewer"
+    }
+}

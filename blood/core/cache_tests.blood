@@ -97,3 +97,23 @@ test "the fingerprint skips escaped quotes and unclosed strings" {
     assert detail_fingerprint(a) == detail_fingerprint(b)
     assert detail_fingerprint(c) != detail_fingerprint(a)
 }
+
+priv fn read_as(body: str) -> (bool, bool, bool) needs { std.sys.Env, std.sys.Env.TestControl, std.sys.Fs } {
+    std.sys.Env.Test.set("XDG_CACHE_HOME", "/c")
+    let _ = sup.cache.make_dirs("${sup.cache.cache_dir()}/prs")
+    try { std.sys.write_text(sup.cache.pr_disk_cache_path("a/b#1"), body)? } catch { std.sys.IoError { .. } => assert false }
+    (sup.cache.read_pr_disk_cache("a/b#1").is_some(), sup.cache.read_pr_disk_patch("a/b#1").is_some(),
+        sup.cache.read_pr_disk_meta("a/b#1").is_some())
+}
+
+test "each disk-cache reader rejects what its Rust type rejects" {
+    provide { std.sys.Env.Test, std.sys.MemFs() } {
+        assert read_as("{\"head\":\"h\"}") == (true, true, true)
+        assert read_as("{\"head\":\"h\",\"detailAt\":\"soon\"}") == (false, true, false)
+        assert read_as("{\"head\":\"h\",\"patch\":null}") == (true, false, true)
+        assert read_as("{\"head\":\"h\",\"detail\":{\"updatedAt\":1}}") == (true, true, false)
+        assert read_as("{\"head\":\"h\",\"head\":\"h\"}") == (false, false, false)
+        assert read_as("{\"head\":null}") == (false, false, false)
+        assert read_as("{\"head\":\"h\"} x") == (false, false, false)
+    }
+}

@@ -85,3 +85,56 @@ pub fn json_number(data: [u8], path: Vec<str>) -> Option<u64> {
 pub fn json_true(data: [u8], path: Vec<str>) -> bool {
     json_at(data, path) == b"true"
 }
+
+/// Whether the whole text is a value `serde_json::Value` can hold.
+pub fn json_value_ok(data: [u8]) -> bool {
+    try {
+        let p = std.json.Pull.with_surrogates(data, .Reject)
+        walk(mut p, 0)?
+        p.at_end()
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+}
+
+priv fn walk(mut p: std.json.Pull, depth: u64) fails { std.json.Bad } {
+    // serde_json stops at 128 levels.
+    if depth > 127 { fail std.json.Bad { at: 0, field: .None, expected: "less nesting", found: .Other } }
+    match p.peek_kind()? {
+        .Object => {
+            p.enter_object()?
+            while p.next_field_key()?.is_some() { walk(mut p, depth + 1)? }
+        },
+        .Array => {
+            p.enter_array()?
+            while p.next_elem_kind()?.is_some() { walk(mut p, depth + 1)? }
+        },
+        .Str => { let _ = p.read_str()? },
+        .Number => {
+            if !std.f64.is_finite(p.read_f64()?) { fail std.json.Bad { at: 0, field: .None, expected: "a finite number", found: .Other } }
+        },
+        _ => p.skip_value()?,
+    }
+}
+
+/// `json_at` for one key, taking the last of repeats as a map does.
+pub fn json_last(data: [u8], key: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    try {
+        let p = std.json.Pull.new(data)
+        if !(p.peek_kind()? is .Object) { return out }
+        p.enter_object()?
+        while p.next_field_key()? is .Some(k) {
+            if std.bytes.eq(k, key) {
+                let raw = p.read_raw()?
+                out.clear()
+                for c in raw { out.push(c) }
+            } else {
+                p.skip_value()?
+            }
+        }
+    } catch {
+        std.json.Bad { .. } => out.clear(),
+    }
+    out
+}

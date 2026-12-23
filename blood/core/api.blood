@@ -67,7 +67,8 @@ priv fn send_one(request: Request) -> Reply needs { Http, std.sys.Env, std.sys.F
 
 priv fn lossy(data: Vec<u8>) -> str {
     let out: str = ""
-    out.push(sup.text.trim(std.text.from_utf8_lossy(data)))
+    let text = sup.controls.strip_controls(std.text.from_utf8_lossy(data))
+    out.push(sup.text.trim(text))
     out
 }
 
@@ -87,18 +88,36 @@ pub fn graphql_post(query: str) -> Vec<u8> needs { Http, std.sys.Env, std.sys.Fs
     graphql_data(reply)?
 }
 
+priv fn first_error(data: [u8]) -> str {
+    let none: str = ""
+    try {
+        let plain = sup.wire.checked(data, sup.wire.GQL_ERRORS)?
+        let errors = sup.wire.json_items(plain, ["errors"])
+        if errors.is_empty() { none } else { sup.wire.json_text(errors[0], ["message"]) }
+    } catch {
+        std.json.Bad { .. } => none,
+    }
+}
+
 pub fn graphql_errors(data: [u8]) fails { Error } {
-    let errors = sup.wire.json_items(data, ["errors"])
-    if !errors.is_empty() {
-        let message = sup.wire.json_text(errors[0], ["message"])
-        if !message.is_empty() { fail Error { message: move message } }
+    let message = first_error(data)
+    if !message.is_empty() { fail Error { message: move message } }
+}
+
+/// `data` as the Rust type `shape` stands for reads it, or `what` as the failure.
+priv fn typed(data: [u8], shape: u8, what: str) -> Vec<u8> fails { Error } {
+    try {
+        sup.wire.checked(data, shape)?
+    } catch {
+        std.json.Bad { .. } => fail Error { message: what.clone() },
     }
 }
 
 priv fn api_error(status: u16, data: [u8]) -> Error {
-    let message = sup.wire.json_text(data, ["message"])
+    let plain: Vec<u8> = try { sup.wire.checked(data, sup.wire.API_ERROR)? } catch { std.json.Bad { .. } => Vec.new() }
+    let message = sup.wire.json_text(plain, ["message"])
     if message.is_empty() { return Error { message: "GitHub API $status" } }
-    for item in sup.wire.json_items(data, ["errors"]) {
+    for item in sup.wire.json_items(plain, ["errors"]) {
         let detail = sup.wire.json_text(item, ["message"])
         if !detail.is_empty() {
             message.push(": ")
@@ -157,11 +176,12 @@ pub fn repo_path(pr: sup.model.PR) -> str {
 pub fn fetch_viewer() -> (str, Vec<str>) needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
     let out = graphql_post("{ viewer { login organizations(first: 100) { nodes { login } } } }")?
     graphql_errors(out)?
+    let plain = typed(out, sup.wire.VIEWER_RESP, "failed to parse viewer")?
     let orgs: Vec<str> = []
-    for node in sup.wire.json_items(out, ["data", "viewer", "organizations", "nodes"]) {
+    for node in sup.wire.json_items(plain, ["data", "viewer", "organizations", "nodes"]) {
         orgs.push(sup.wire.json_text(node, ["login"]))
     }
-    (sup.wire.json_text(out, ["data", "viewer", "login"]), move orgs)
+    (sup.wire.json_text(plain, ["data", "viewer", "login"]), move orgs)
 }
 
 pub fn search_shards(orgs: Vec<str>, mine_mode: bool) -> Vec<str> {
@@ -194,37 +214,43 @@ priv struct SearchPage {
     has_next: bool = false
 }
 
-priv fn search_page(reply: Reply) -> SearchPage fails { Error } {
+priv fn search_reply(reply: Reply) -> Vec<u8> fails { Error } {
     try {
         let out = graphql_data(reply)?
         graphql_errors(out)?
-        let search = sup.wire.json_at(out, ["data", "search"])
-        if search.is_empty() || search == b"null" {
-            fail Error { message: "no search results in reply" }
-        }
-        let page = SearchPage {
-            issue_count: sup.wire.json_number(search, ["issueCount"]).unwrap_or(0),
-            end_cursor: sup.wire.json_text(search, ["pageInfo", "endCursor"]),
-            has_next: sup.wire.json_true(search, ["pageInfo", "hasNextPage"]),
-        }
-        let nodes = sup.wire.json_at(search, ["nodes"])
-        if !nodes.is_empty() {
-            try {
-                for pr in sup.wire.decode_prs(nodes)? {
-                    if pr.number > 0 {
-                        let stub = pr.clone()
-                        stub.partial = true
-                        page.stubs.push(move stub)
-                    }
-                }
-            } catch {
-                std.json.Bad { .. } => fail Error { message: "failed to parse PRs" },
-            }
-        }
-        page
+        out
     } catch {
         Error { message } => fail Error { message: "failed to fetch PRs: $message" },
     }
+}
+
+priv fn search_page(reply: Reply) -> SearchPage fails { Error } {
+    let out = search_reply(reply)?
+    let plain = typed(out, sup.wire.SEARCH_RESP, "failed to parse PRs")?
+    let search = sup.wire.json_at(plain, ["data", "search"])
+    if search.is_empty() || search == b"null" {
+        fail Error { message: "failed to fetch PRs: no search results in reply" }
+    }
+    let page = SearchPage {
+        issue_count: sup.wire.json_number(search, ["issueCount"]).unwrap_or(0),
+        end_cursor: sup.wire.json_text(search, ["pageInfo", "endCursor"]),
+        has_next: sup.wire.json_true(search, ["pageInfo", "hasNextPage"]),
+    }
+    let nodes = sup.wire.json_at(search, ["nodes"])
+    if !nodes.is_empty() && !(nodes == b"null") {
+        try {
+            for pr in sup.wire.decode_prs(nodes)? {
+                if pr.number > 0 {
+                    let stub = pr.clone()
+                    stub.partial = true
+                    page.stubs.push(move stub)
+                }
+            }
+        } catch {
+            std.json.Bad { .. } => fail Error { message: "failed to parse PRs" },
+        }
+    }
+    page
 }
 
 priv fn push_unique(mut seen: Set<str>, mut stubs: Vec<sup.model.PR>, page: Vec<sup.model.PR>) {
@@ -339,9 +365,9 @@ pub fn fetch_pr_batch(prs: Vec<sup.model.PR>) -> Vec<sup.model.PR> needs { Http,
     q.push("}")
 
     let out = graphql_post(q)?
-    if sup.wire.json_at(out, []).is_empty() { fail Error { message: "failed to parse PRs" } }
+    let plain = typed(out, sup.wire.BATCH_RESP, "failed to parse PRs")?
     for i in 0..prs.len() {
-        let raw = sup.wire.json_at(out, ["data", "p$i", "pullRequest"])
+        let raw = sup.wire.json_at(plain, ["data", "p$i", "pullRequest"])
         if raw.is_empty() || raw == b"null" { continue }
         let one: Vec<u8> = []
         one.reserve(raw.len() + 2)
@@ -372,8 +398,8 @@ pub fn fetch_pr_detail(pr: sup.model.PR) -> (sup.model.PrDetail, str) needs { Ht
     q.push(ACTIONS_APP_ID)
     q.push(DETAIL_TAIL)
     let out = graphql_post(q)?
-    if sup.wire.json_at(out, []).is_empty() { fail Error { message: "failed to parse PR detail" } }
-    let raw = sup.wire.json_at(out, ["data", "repository", "pullRequest"])
+    let plain = typed(out, sup.wire.DETAIL_RESP, "failed to parse PR detail")?
+    let raw = sup.wire.json_at(plain, ["data", "repository", "pullRequest"])
     if raw.is_empty() || raw == b"null" {
         graphql_errors(out)?
         fail Error { message: "PR not found" }
@@ -436,6 +462,10 @@ pub struct BinaryFile {
     pub status: str
 }
 
+priv fn blob_size(repository: Vec<u8>, alias: str) -> Option<u64> {
+    sup.wire.json_number(sup.wire.json_last(sup.wire.json_last(repository, alias), "byteSize"), [])
+}
+
 priv fn blob_field(mut fields: str, alias: str, git_ref: str, path: str) {
     let expr = sup.wire.json_string("$git_ref:$path")
     fields.push(" $alias: object(expression: $expr) { ... on Blob { byteSize } }")
@@ -465,11 +495,13 @@ pub fn fetch_binary_file_sizes(pr: sup.model.PR, base_ref: str, head_ref: str, f
         if !fields.is_empty() {
             let raw = graphql_post("query { repository(owner: $owner, name: $repo) { $fields } }")?
             graphql_errors(raw)?
+            if !sup.wire.json_value_ok(raw) { fail Error { message: "failed to parse file sizes" } }
+            let found = sup.wire.json_last(sup.wire.json_last(raw, "data"), "repository")
             for i in start..end {
                 let at: u64 = i - start
                 let sizes = FileByteSizes {
-                    before: sup.wire.json_number(raw, ["data", "repository", "b$at", "byteSize"]),
-                    after: sup.wire.json_number(raw, ["data", "repository", "h$at", "byteSize"]),
+                    before: blob_size(found, "b$at"),
+                    after: blob_size(found, "h$at"),
                 }
                 if sizes.before.is_some() || sizes.after.is_some() {
                     let _ = out.insert(files[i].key_path.clone(), sizes)

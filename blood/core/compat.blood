@@ -12,12 +12,32 @@ priv enum Shape {
     Record { id: u8 },
     List { id: u8 },
     Texts,
+    // The strict shapes, for replies and cache files nothing else judges.
+    Str,
+    Bool,
+    Uint,
+    Strs,
+    Items { id: u8 },
+    Map { id: u8 },
 }
 
 priv struct Field {
     name: str
     shape: Shape
+    /// May be `null`.
+    nullable: bool = true
+    /// May be left out although it may not be `null`, as `#[serde(default)]` allows.
+    dflt: bool = true
 }
+
+/// `#[serde(default)]`: may be left out, may not be `null`.
+priv fn d(name: str, move shape: Shape) -> Field { Field { name: name.clone(), shape, nullable: false } }
+/// No attribute: must be there.
+priv fn req(name: str, move shape: Shape) -> Field { Field { name: name.clone(), shape, nullable: false, dflt: false } }
+/// `Option<T>`: may be `null` or left out.
+priv fn opt(name: str, move shape: Shape) -> Field { Field { name: name.clone(), shape, dflt: false } }
+/// `default` with `null_as_default`.
+priv fn nad(name: str, move shape: Shape) -> Field { Field { name: name.clone(), shape } }
 
 priv fn t(name: str) -> Field { Field { name: name.clone(), shape: .Text } }
 priv fn n(name: str) -> Field { Field { name: name.clone(), shape: .Int } }
@@ -74,6 +94,42 @@ const DATA: u8 = 45
 const REPO_WRAP: u8 = 46
 /// Ids of the reply wrappers, whose one field may not be left out.
 const FIRST_REQUIRED: u8 = REPLY
+
+// Replies and cache files with no fast decoder of their own.
+const ERR_ITEM: u8 = 50
+pub const GQL_ERRORS: u8 = 51
+pub const API_ERROR: u8 = 52
+pub const DETAIL_RESP: u8 = 53
+const DETAIL_DATA: u8 = 54
+const DETAIL_WRAP: u8 = 55
+pub const BATCH_RESP: u8 = 56
+const BATCH_WRAP: u8 = 57
+pub const SEARCH_RESP: u8 = 58
+const SEARCH_DATA: u8 = 59
+const SEARCH: u8 = 60
+const PAGE_INFO: u8 = 61
+const STUB: u8 = 62
+pub const VIEWER_RESP: u8 = 63
+const VIEWER_DATA: u8 = 64
+const VIEWER: u8 = 65
+const ORGS: u8 = 66
+const ORG_NODE: u8 = 67
+pub const USERS_RESP: u8 = 68
+const USERS_DATA: u8 = 69
+const REPO_DATA: u8 = 70
+const PEOPLE: u8 = 71
+const PERSON: u8 = 72
+const SUGGESTED: u8 = 73
+const SUGGESTIONS: u8 = 74
+pub const ORG_RESP: u8 = 75
+const ORG_WRAP: u8 = 76
+const ORG_DATA: u8 = 77
+const TEAMS: u8 = 78
+const TEAM: u8 = 79
+pub const META: u8 = 80
+pub const CANDIDATE: u8 = 81
+/// From here on duplicates, `null`s and missing fields are judged here.
+const STRICT: u8 = ERR_ITEM
 
 priv fn nodes_of(id: u8) -> Vec<Field> {
     [many("nodes", id)]
@@ -150,6 +206,41 @@ priv fn fields(id: u8) -> Vec<Field> {
         REPLY => [one("data", DATA)],
         DATA => [one("repository", REPO_WRAP)],
         REPO_WRAP => [one("pullRequest", DETAIL)],
+        ERR_ITEM => [d("message", .Str)],
+        GQL_ERRORS => [d("errors", .Items { id: ERR_ITEM })],
+        API_ERROR => [d("message", .Str), d("errors", .Items { id: ERR_ITEM })],
+        DETAIL_RESP => [opt("data", .Record { id: DETAIL_DATA }), d("errors", .Items { id: ERR_ITEM })],
+        DETAIL_DATA => [opt("repository", .Record { id: DETAIL_WRAP })],
+        DETAIL_WRAP => [opt("pullRequest", .Record { id: DETAIL })],
+        BATCH_RESP => [d("data", .Map { id: BATCH_WRAP })],
+        BATCH_WRAP => [opt("pullRequest", .Record { id: PR })],
+        SEARCH_RESP => [req("data", .Record { id: SEARCH_DATA })],
+        SEARCH_DATA => [opt("search", .Record { id: SEARCH })],
+        SEARCH => [d("issueCount", .Uint), req("pageInfo", .Record { id: PAGE_INFO }), nad("nodes", .Items { id: STUB })],
+        PAGE_INFO => [nad("endCursor", .Str), d("hasNextPage", .Bool)],
+        STUB => [
+            n("number"), w("updatedAt"), t("headRefOid"), t("title"), t("headRefName"), f("isDraft"), one("author", ACTOR),
+            one("repository", REPO),
+        ],
+        VIEWER_RESP => [req("data", .Record { id: VIEWER_DATA })],
+        VIEWER_DATA => [req("viewer", .Record { id: VIEWER })],
+        VIEWER => [d("login", .Str), nad("organizations", .Record { id: ORGS })],
+        ORGS => [d("nodes", .Items { id: ORG_NODE })],
+        ORG_NODE => [req("login", .Str)],
+        USERS_RESP => [d("data", .Record { id: USERS_DATA })],
+        USERS_DATA => [nad("repository", .Record { id: REPO_DATA })],
+        REPO_DATA => [d("assignableUsers", .Record { id: PEOPLE }), nad("pullRequest", .Record { id: SUGGESTIONS })],
+        PEOPLE => [nad("nodes", .Items { id: PERSON })],
+        PERSON => [nad("login", .Str), nad("name", .Str)],
+        SUGGESTIONS => [nad("suggestedReviewers", .Items { id: SUGGESTED })],
+        SUGGESTED => [nad("reviewer", .Record { id: PERSON })],
+        ORG_RESP => [d("data", .Record { id: ORG_WRAP })],
+        ORG_WRAP => [nad("organization", .Record { id: ORG_DATA })],
+        ORG_DATA => [d("teams", .Record { id: TEAMS }), d("membersWithRole", .Record { id: PEOPLE })],
+        TEAMS => [nad("nodes", .Items { id: TEAM })],
+        TEAM => [nad("slug", .Str), nad("name", .Str)],
+        META => [d("orgs", .Strs), d("currentUser", .Str)],
+        CANDIDATE => [req("id", .Str), d("name", .Str), d("team", .Bool)],
         _ => [],
     }
 }
@@ -332,6 +423,53 @@ priv fn rewrite(mut s: Source, shape: Shape, mut out: Vec<u8>) fails { std.json.
             copy_value(mut s, mut out)?
         },
         .Raw => copy_value(mut s, mut out)?,
+        .Str => strict_string(mut s, mut out)?,
+        .Bool => {
+            if c != 't' && c != 'f' { fail bad(s.at) }
+            copy_value(mut s, mut out)?
+        },
+        .Uint => {
+            let from = out.len()
+            copy_value(mut s, mut out)?
+            let digits_only = try {
+                let p = std.json.Pull.new(out[from..out.len()])
+                let _ = p.read_u64()?
+                true
+            } catch {
+                std.json.Bad { .. } => false,
+            }
+            if c < '0' || c > '9' || !digits_only { fail bad(s.at) }
+        },
+        .Strs => {
+            take(mut s, '[')?
+            out.push('[')
+            if next(mut s) != ']' {
+                loop {
+                    let _ = next(mut s)
+                    strict_string(mut s, mut out)?
+                    if next(mut s) != ',' { break }
+                    s.at += 1
+                    out.push(',')
+                }
+            }
+            take(mut s, ']')?
+            out.push(']')
+        },
+        .Items { id } => {
+            take(mut s, '[')?
+            out.push('[')
+            if next(mut s) != ']' {
+                loop {
+                    record(mut s, id, mut out)?
+                    if next(mut s) != ',' { break }
+                    s.at += 1
+                    out.push(',')
+                }
+            }
+            take(mut s, ']')?
+            out.push(']')
+        },
+        .Map { id } => map_of(mut s, id, mut out)?,
         .Int => {
             if c == '[' || c == '{' || (c == '-' && s.at + 1 < s.b.len() && s.b[s.at + 1] == '0') { fail bad(s.at) }
             copy_value(mut s, mut out)?
@@ -343,9 +481,58 @@ priv fn rewrite(mut s: Source, shape: Shape, mut out: Vec<u8>) fails { std.json.
     }
 }
 
+priv fn strict_string(mut s: Source, mut out: Vec<u8>) fails { std.json.Bad } {
+    if next(mut s) != '"' { fail bad(s.at) }
+    let start = s.at
+    skip_string(mut s)?
+    let p = std.json.Pull.with_surrogates(s.b[start..s.at], .Reject)
+    let _ = p.read_str()?
+    for i in start..s.at { out.push(s.b[i]) }
+}
+
+/// An object of any keys, each `null` or a record; the last of a repeated key wins.
+priv fn map_of(mut s: Source, id: u8, mut out: Vec<u8>) fails { std.json.Bad } {
+    take(mut s, '{')?
+    let keys: Vec<str> = []
+    let values: Vec<Vec<u8>> = []
+    let at: Map<str, u64> = Map.new()
+    let more = next(mut s) != '}'
+    while more {
+        let name = key_text(mut s)?
+        take(mut s, ':')?
+        let value: Vec<u8> = []
+        if next(mut s) == 'n' {
+            copy_value(mut s, mut value)?
+        } else {
+            record(mut s, id, mut value)?
+        }
+        if at.get_cloned(name) is .Some(i) {
+            values[i] = move value
+        } else {
+            let _ = at.insert(name.clone(), keys.len())
+            keys.push(move name)
+            values.push(move value)
+        }
+        more = next(mut s) == ','
+        if more { s.at += 1 }
+    }
+    take(mut s, '}')?
+    out.push('{')
+    for i in 0..keys.len() {
+        if i > 0 { out.push(',') }
+        let quoted: str = ""
+        put_str(mut quoted, keys[i])
+        push_text(mut out, quoted)
+        out.push(':')
+        for c in values[i] { out.push(c) }
+    }
+    out.push('}')
+}
+
 priv fn record(mut s: Source, id: u8, mut out: Vec<u8>) fails { std.json.Bad } {
     let known = fields(id)
     let written: u64 = 0
+    let seen: u64 = 0
     let c = next(mut s)
     if c == '{' {
         s.at += 1
@@ -364,10 +551,13 @@ priv fn record(mut s: Source, id: u8, mut out: Vec<u8>) fails { std.json.Bad } {
             if found == known.len() {
                 skip_any(mut s)?
             } else {
+                if (seen >> found) & 1 == 1 { fail bad(s.at) }
+                seen |= 1u64 << found
                 if written > 0 { out.push(',') }
                 out.push('"')
                 push_text(mut out, known[found].name)
                 push_text(mut out, "\":")
+                if id >= STRICT && !known[found].nullable && next(mut s) == 'n' { fail bad(s.at) }
                 rewrite(mut s, known[found].shape, mut out)?
                 written += 1
             }
@@ -376,6 +566,11 @@ priv fn record(mut s: Source, id: u8, mut out: Vec<u8>) fails { std.json.Bad } {
         }
         take(mut s, '}')?
         out.push('}')
+        if id >= STRICT {
+            for i in 0..known.len() {
+                if !known[i].nullable && !known[i].dflt && (seen >> i) & 1 == 0 { fail bad(s.at) }
+            }
+        }
     } else if c == '[' {
         // serde reads a struct from an array too, field by field.
         s.at += 1
@@ -387,6 +582,7 @@ priv fn record(mut s: Source, id: u8, mut out: Vec<u8>) fails { std.json.Bad } {
                 out.push('"')
                 push_text(mut out, known[written].name)
                 push_text(mut out, "\":")
+                if id >= STRICT && !known[written].nullable && next(mut s) == 'n' { fail bad(s.at) }
                 rewrite(mut s, known[written].shape, mut out)?
                 written += 1
                 if next(mut s) != ',' { break }
@@ -394,7 +590,12 @@ priv fn record(mut s: Source, id: u8, mut out: Vec<u8>) fails { std.json.Bad } {
             }
         }
         take(mut s, ']')?
-        if id >= FIRST_REQUIRED && written < known.len() { fail bad(s.at) }
+        if id >= FIRST_REQUIRED && id < STRICT && written < known.len() { fail bad(s.at) }
+        if id >= STRICT {
+            for i in written..known.len() {
+                if !known[i].dflt { fail bad(s.at) }
+            }
+        }
         out.push('}')
     } else {
         fail bad(s.at)
@@ -424,4 +625,23 @@ pub fn plain_detail(data: [u8]) -> Vec<u8> fails { std.json.Bad } {
 
 pub fn plain_reply(data: [u8]) -> Vec<u8> fails { std.json.Bad } {
     normalized(data, .Record { id: REPLY })?
+}
+
+/// The plain form keeps only the fields that are read, which serde wants to be UTF-8.
+priv fn utf8(move out: Vec<u8>) -> Vec<u8> fails { std.json.Bad } {
+    try { std.bytes.validate_utf8(out)? } catch { std.Malformed { at } => fail bad(at) }
+    out
+}
+
+/// `data` in plain form, if the Rust type `id` stands for would accept it.
+pub fn checked(data: [u8], id: u8) -> Vec<u8> fails { std.json.Bad } {
+    // `null` is no struct.
+    let top = Source { b: data.to_vec() }
+    if next(mut top) == 'n' { fail bad(top.at) }
+    utf8(normalized(data, .Record { id })?)?
+}
+
+/// `checked` for a top-level array.
+pub fn checked_list(data: [u8], id: u8) -> Vec<u8> fails { std.json.Bad } {
+    utf8(normalized(data, .Items { id })?)?
 }

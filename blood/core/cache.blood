@@ -117,7 +117,7 @@ priv fn parse_meta(data: [u8]) -> MetaCache fails { std.json.Bad } {
 
 pub fn load_cached_meta() -> Option<MetaCache> needs { std.sys.Env, std.sys.Fs } {
     let .Some(data) = read_file(meta_cache_path()) else { return .None }
-    try { .Some(parse_meta(data)?) } catch { std.json.Bad { .. } => .None }
+    try { .Some(parse_meta(sup.wire.checked(data, sup.wire.META)?)?) } catch { std.json.Bad { .. } => .None }
 }
 
 pub fn save_cached_meta(meta: MetaCache) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
@@ -158,7 +158,7 @@ priv fn parse_people(data: [u8]) -> Vec<ReviewerCandidate> fails { std.json.Bad 
 pub fn load_cached_people(owner: str) -> Vec<ReviewerCandidate> needs { std.sys.Env, std.sys.Fs } {
     let none: Vec<ReviewerCandidate> = []
     let .Some(data) = read_file(people_cache_path(owner)) else { return none }
-    try { parse_people(data)? } catch { std.json.Bad { .. } => none }
+    try { parse_people(sup.wire.checked_list(data, sup.wire.CANDIDATE)?)? } catch { std.json.Bad { .. } => none }
 }
 
 pub fn save_cached_people(owner: str, cands: Vec<ReviewerCandidate>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
@@ -300,24 +300,90 @@ priv fn raw_text(mut p: std.json.Pull) -> str fails { std.json.Bad, std.Malforme
     }
 }
 
-priv fn split_entry(data: [u8]) -> DiskEntry fails { std.json.Bad, std.Malformed } {
+/// Which reader is asking: each has its own Rust type, so each rejects different files.
+priv const DETAIL_VIEW: u8 = 0
+priv const PATCH_VIEW: u8 = 1
+priv const META_VIEW: u8 = 2
+
+priv fn not_this_shape() -> std.json.Bad {
+    std.json.Bad { at: 0, field: .None, expected: "a cache file", found: .Other }
+}
+
+/// `null`, or a string holding a time.
+priv fn stamp_value(mut p: std.json.Pull) fails { std.json.Bad, std.Malformed } {
+    if p.peek_kind()? is .Null {
+        p.read_null()?
+    } else {
+        let text = p.read_str()?
+        let _ = sup.timeparse.parse(text)?
+    }
+}
+
+/// What the meta reader takes from `detail`: `updatedAt`, which must be a time.
+priv fn check_summary(detail: str) fails { std.json.Bad, std.Malformed } {
+    if detail.is_empty() { return }
+    let b: [u8] = detail
+    let p = std.json.Pull.new(b)
+    p.enter_object()?
+    let seen = false
+    while p.next_field_key()? is .Some(k) {
+        if k == b"updatedAt" {
+            if seen { fail not_this_shape() }
+            seen = true
+            stamp_value(mut p)?
+        } else {
+            p.skip_value()?
+        }
+    }
+}
+
+priv fn split_entry(data: [u8], view: u8) -> DiskEntry fails { std.json.Bad, std.Malformed } {
     let p = std.json.Pull.new(data)
     let e = DiskEntry {}
+    let seen: u64 = 0
     p.enter_object()?
     while p.next_field_key()? is .Some(k) {
-        if k == b"detail" { e.detail = raw_text(mut p)? }
-        else if k == b"detailAt" { e.detail_at = raw_text(mut p)? }
-        else if k == b"patch" { e.patch = raw_text(mut p)? }
-        else if k == b"head" { e.head = sup.wire.str_value(mut p)? }
-        else { p.skip_value()? }
+        let field: u64 = if k == b"detail" { 1 } else if k == b"detailAt" { 2 } else if k == b"patch" { 4 }
+            else if k == b"head" { 8 } else { 0 }
+        // The patch reader knows only `patch` and `head`; the rest it skips.
+        if field == 0 || (view == PATCH_VIEW && field < 4) {
+            p.skip_value()?
+            continue
+        }
+        if seen & field != 0 { fail not_this_shape() }
+        seen |= field
+        if field == 1 {
+            e.detail = raw_text(mut p)?
+        } else if field == 2 {
+            let raw = p.read_raw()?
+            if !(raw == b"null") {
+                let one = std.json.Pull.new(raw)
+                stamp_value(mut one)?
+                e.detail_at.push(std.bytes.to_str(raw)?)
+            }
+        } else if field == 4 {
+            e.patch = raw_text(mut p)?
+            // The patch reader wants a string; the others only ask whether it is there.
+            if view == PATCH_VIEW {
+                let b: [u8] = e.patch
+                let one = std.json.Pull.with_surrogates(b, .Reject)
+                let _ = one.read_str()?
+            }
+        } else {
+            // serde checks surrogates only in the strings it keeps.
+            let one = std.json.Pull.with_surrogates(p.read_raw()?, .Reject)
+            e.head = one.read_str()?
+        }
     }
+    if !p.at_end() { fail not_this_shape() }
+    if view == META_VIEW { check_summary(e.detail)? }
     e
 }
 
-priv fn read_entry(key: str) -> Option<DiskEntry> needs { std.sys.Env, std.sys.Fs } {
+priv fn read_entry(key: str, view: u8) -> Option<DiskEntry> needs { std.sys.Env, std.sys.Fs } {
     let .Some(data) = read_file(pr_disk_cache_path(key)) else { return .None }
     let clean = clean_bytes(move data)
-    try { .Some(split_entry(clean)?) } catch { std.json.Bad { .. } | std.Malformed { .. } => .None }
+    try { .Some(split_entry(clean, view)?) } catch { std.json.Bad { .. } | std.Malformed { .. } => .None }
 }
 
 priv fn time_of(raw: str) -> Option<std.time.Timestamp> {
@@ -347,7 +413,7 @@ pub struct LoadedDiskCache {
 
 /// Detail and head without unescaping the patch.
 pub fn read_pr_disk_cache(key: str) -> Option<LoadedDiskCache> needs { std.sys.Env, std.sys.Fs } {
-    let .Some(e) = read_entry(key) else { return .None }
+    let .Some(e) = read_entry(key, DETAIL_VIEW) else { return .None }
     let out = LoadedDiskCache {
         detail_at: time_of(e.detail_at),
         has_patch: !e.head.is_empty() || !e.patch.is_empty(),
@@ -364,7 +430,7 @@ pub fn read_pr_disk_cache(key: str) -> Option<LoadedDiskCache> needs { std.sys.E
 
 /// (patch, head, patch hash).
 pub fn read_pr_disk_patch(key: str) -> Option<(str, str, u64)> needs { std.sys.Env, std.sys.Fs } {
-    let .Some(e) = read_entry(key) else { return .None }
+    let .Some(e) = read_entry(key, PATCH_VIEW) else { return .None }
     let patch = string_of(e.patch)
     if patch.is_empty() && e.head.is_empty() { return .None }
     let h = str_hash(patch)
@@ -394,7 +460,7 @@ priv fn updated_at_of(detail: str) -> Option<std.time.Timestamp> fails { std.jso
 }
 
 pub fn read_pr_disk_meta(key: str) -> Option<DiskCacheMeta> needs { std.sys.Env, std.sys.Fs } {
-    let .Some(e) = read_entry(key) else { return .None }
+    let .Some(e) = read_entry(key, META_VIEW) else { return .None }
     let out = DiskCacheMeta {
         has_detail: !e.detail.is_empty(),
         detail_at: time_of(e.detail_at),
@@ -475,7 +541,7 @@ pub fn update_pr_disk_cache(
         let fd: std.os.Fd = std.sys.Fs.open("${cache_dir()}/prs.lock", .ReadWriteCreate)?
         defer std.sys.Fs.close_quiet(move fd)
         std.sys.Fs.lock(fd, .Exclusive)?
-        let keep = read_entry(key) ?? DiskEntry {}
+        let keep = read_entry(key, DETAIL_VIEW) ?? DiskEntry {}
         merge_entry(path, detail_raw, detail_at, patch, head, move keep)
         true
     } catch {

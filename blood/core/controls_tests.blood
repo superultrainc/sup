@@ -16,6 +16,11 @@ test "control search across blocks" {
     assert std.text.from_utf8_lossy(strip_json_controls(long)) == "$s\x07$s$s$s é"
 }
 
+test "backspace and form feed escapes are dropped, a written backslash is kept" {
+    assert std.text.from_utf8_lossy(strip_json_controls(r#"a\bb\fc\nd\re\tf"#)) == r#"abc\nd\re\tf"#
+    assert std.text.from_utf8_lossy(strip_json_controls(r#"C:\\b \\f \\\b\""#)) == r#"C:\\b \\f \\\""#
+}
+
 test "raw control bytes other than DEL and C1 stay in JSON" {
     assert std.text.from_utf8_lossy(strip_json_controls(r"a\\u001b\u009Fb\u00e9\")) == r"a\\u001bb\u00e9\"
 }
@@ -28,6 +33,10 @@ fn strip_slowly(b: [u8]) -> Vec<u8> {
     while i < n {
         let c = b[i]
         if c == '\\' && i + 1 < n {
+            if b[i + 1] == 'b' || b[i + 1] == 'f' {
+                i += 2
+                continue
+            }
             if b[i + 1] == 'u' && i + 6 <= n && is_control(escape_code(b[i + 2..i + 6])) {
                 i += 6
                 continue
@@ -56,7 +65,7 @@ fn next_random(mut s: u64) -> u64 {
 }
 
 test "the block scan strips what the byte loop strips" {
-    let pieces: Vec<str> = ["\\", "u", "0", "0", "1", "b", "a", "n", "\"", "+", "\u{7f}", "\u{9b}", "é", "\u{a0}", "u001", "xyzxyzxyzxyz"]
+    let pieces: Vec<str> = ["\\", "u", "0", "0", "1", "b", "f", "a", "n", "\"", "+", "\u{7f}", "\u{9b}", "é", "\u{a0}", "u001", "xyzxyzxyzxyz"]
     let state: u64 = 12345
     for _ in 0..20000 {
         state = next_random(mut state)

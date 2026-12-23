@@ -14,7 +14,7 @@ ap.add_argument("--show", type=int, default=3)
 opt = ap.parse_args()
 R = random.Random(opt.seed)
 
-CONTROLS = ["\x1b[31m", "\x1b]0;x\x07", "\x07", "\x00", "\x7f", "\u009b2J", "\u0085", "\r", "\t", "\n", "\x08"]
+CONTROLS = ["\x0c", "C:\\b \\f", "\x1b[31m", "\x1b]0;x\x07", "\x07", "\x00", "\x7f", "\u009b2J", "\u0085", "\r", "\t", "\n", "\x08"]
 WORDS = ["fix", "é", "東京", "🚀", "a b", "\"q\"", "\\", "/", "org/repo", "", "MERGED", "OPEN", "\u2028", "&amp;", "<img src=x>"]
 NASTY = [b'"\\ud800"', b'"\\udc00x"', b'"\\u001b[2J"', b'"\\u009b"', b'"\\u007F"', b'"\\u0000"', b'"\xff\xfe"',
          b'"a\x1bb"', b'"\\u001"', b'"\\x"', b'null', b'true', b'0', b'-0', b'-1', b'1.5', b'1e3', b'1e999',
@@ -206,6 +206,35 @@ os.makedirs(f"{top}/bin")
 open(f"{top}/bin/gh", "w").write("#!/bin/sh\nexit 1\n")
 os.chmod(f"{top}/bin/gh", 0o755)
 
+def without_short_escapes(data):
+    """The one intended difference: the frozen baseline keeps the `\\b` and `\\f` escapes. Its
+    input gets a control escape it does drop, in the same place, so nothing else is excused."""
+    return re.sub(rb"\\[\s\S]", lambda m: rb"\u0001" if m[0] in (rb"\b", rb"\f") else m[0], data)
+
+
+def for_baseline(mode, ext, data):
+    """Only where the core strips JSON controls: not patch text, meta or people files or
+    arguments, and only the detail of a per-PR file."""
+    if ext in ("status", "mode"):
+        return data
+    if (mode in NETWORK and mode != "patch") or mode == "cprs" or (mode == "args" and ext == "b"):
+        return without_short_escapes(data)
+    if mode == "cpr":
+        start = data.find(b'"detail":')
+        if start < 0:
+            return data
+        after = re.compile(rb',"(detailAt|patch|head)":').search(data, start)
+        end = after.start() if after else len(data)
+        return data[:start] + without_short_escapes(data[start:end]) + data[end:]
+    return data
+
+base_cases = os.path.join(top, "cases-baseline")
+os.makedirs(base_cases)
+for name in os.listdir(cases):
+    i, ext = name.split(".")
+    with open(f"{cases}/{name}", "rb") as src, open(f"{base_cases}/{name}", "wb") as dst:
+        dst.write(for_baseline(modes[int(i) % len(modes)], ext, src.read()))
+
 def run(name):
     env = {"PATH": f"{top}/bin:/usr/bin:/bin", "GH_TOKEN": "sup-bench-no-token", "GITHUB_TOKEN": "sup-bench-no-token"}
     for var, sub in [("HOME", "home"), ("XDG_CACHE_HOME", "cache"), ("XDG_CONFIG_HOME", "config"), ("GH_CONFIG_DIR", "gh")]:
@@ -214,7 +243,7 @@ def run(name):
     out, at = {}, 0
     while at < opt.cases:
         try:
-            p = subprocess.run([f"{opt.work}/harness-{name}", cases, str(at), str(opt.cases)], env=env, capture_output=True, timeout=120)
+            p = subprocess.run([f"{opt.work}/harness-{name}", base_cases if name == "rust" else cases, str(at), str(opt.cases)], env=env, capture_output=True, timeout=120)
             stdout, why = p.stdout, "" if p.returncode == 0 else f"EXIT {p.returncode} " + p.stderr.decode("utf8", "replace")[:600]
         except subprocess.TimeoutExpired as e:
             stdout, why = e.stdout or b"", "TIMEOUT"

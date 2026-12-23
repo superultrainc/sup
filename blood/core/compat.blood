@@ -490,6 +490,16 @@ priv fn strict_string(mut s: Source, mut out: Vec<u8>) fails { std.json.Bad } {
     for i in start..s.at { out.push(s.b[i]) }
 }
 
+/// Fails unless the fast decoder takes the row in a `BATCH_WRAP`.
+priv fn judge_row(wrap: Vec<u8>) fails { std.json.Bad } {
+    let row = json_at(wrap, ["pullRequest"])
+    if row.is_empty() || row == b"null" { return }
+    let list: Vec<u8> = ['[']
+    for c in row { list.push(c) }
+    list.push(']')
+    let _ = decode_prs(list)?
+}
+
 /// An object of any keys, each `null` or a record; the last of a repeated key wins.
 priv fn map_of(mut s: Source, id: u8, mut out: Vec<u8>) fails { std.json.Bad } {
     take(mut s, '{')?
@@ -507,6 +517,8 @@ priv fn map_of(mut s: Source, id: u8, mut out: Vec<u8>) fails { std.json.Bad } {
             record(mut s, id, mut value)?
         }
         if at.get_cloned(name) is .Some(i) {
+            // serde reads every value, so the one replaced must be good too.
+            judge_row(values[i])?
             values[i] = move value
         } else {
             let _ = at.insert(name.clone(), keys.len())
@@ -644,4 +656,46 @@ pub fn checked(data: [u8], id: u8) -> Vec<u8> fails { std.json.Bad } {
 /// `checked` for a top-level array.
 pub fn checked_list(data: [u8], id: u8) -> Vec<u8> fails { std.json.Bad } {
     utf8(normalized(data, .Items { id })?)?
+}
+
+/// Enters the object under `key`, which must appear once, leaving the parser at its value;
+/// every other field is skipped. `errors` is left to the slow path.
+priv fn only_object(mut p: std.json.Pull, key: str, mut out: Vec<u8>, depth: u64) -> bool fails { std.json.Bad } {
+    if !(p.peek_kind()? is .Object) { return false }
+    p.enter_object()?
+    let seen = false
+    while p.next_field_key()? is .Some(k) {
+        if std.bytes.eq(k, key) {
+            if seen { return false }
+            seen = true
+            if depth == 0 {
+                if !(p.peek_kind()? is .Object) { return false }
+                let raw = p.read_raw()?
+                try { std.bytes.validate_utf8(raw)? } catch { std.Malformed { .. } => return false }
+                out.reserve(raw.len())
+                for c in raw { out.push(c) }
+            } else {
+                let next_key: str = if depth == 2 { "repository" } else { "pullRequest" }
+                if !only_object(mut p, next_key, mut out, depth - 1)? { return false }
+            }
+        } else if k == b"errors" || std.bytes.find_byte(k, 0, k.len(), '\\') < k.len() {
+            return false
+        } else {
+            p.skip_value()?
+        }
+    }
+    seen
+}
+
+/// The `pullRequest` object of a reply shaped as GitHub sends it, else empty.
+pub fn usual_detail(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let usual: bool = try {
+        let p = std.json.Pull.new(data)
+        only_object(mut p, "data", mut out, 2)? && p.at_end()
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+    if !usual { out.clear() }
+    out
 }

@@ -4,7 +4,7 @@
 
 A case is determined by (seed, index). Differing inputs are saved under --out.
 """
-import argparse, concurrent.futures, glob, hashlib, json, os, random, subprocess, tempfile, time
+import argparse, concurrent.futures, glob, hashlib, json, os, random, re, subprocess, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RACE = os.path.abspath(os.path.join(HERE, "../../../.."))
@@ -332,7 +332,7 @@ def case(r, s, workload):
         return mutate_json(r, r.choice(s["detail"]))
     if workload == "strip_json":
         if r.random() < 0.5:
-            bits = ["a", "\"", "\\", "\\\\", "u", "001b", "007f", "009b", "0000", "000a", "0009", "000d", "00", "1B", "\\u", "\x7f", "\u009b", "\u0085", "é", " " * 31]
+            bits = ["a", "\"", "\\", "\\\\", "u", "001b", "007f", "009b", "0000", "000a", "0009", "000d", "00", "1B", "\\b", "\\f", "b", "f", "\\u", "\x7f", "\u009b", "\u0085", "é", " " * 31]
             return mutate_bytes(r, "".join(r.choice(bits) for _ in range(r.randint(0, 60))).encode(), r.choice([0, 0, 1]))
         return mutate_json(r, r.choice(s["list"] + s["detail"]))
     if workload in ("diff_parse", "highlight"):
@@ -373,6 +373,12 @@ def case(r, s, workload):
     return mutate_bytes(r, data, r.choice([1, 2, 4, 8]))
 
 
+def without_short_escapes(data):
+    """The one intended difference: the frozen baseline keeps the `\\b` and `\\f` escapes. Its
+    input gets a control escape it does drop, in the same place, so nothing else is excused."""
+    return re.sub(rb"\\[\s\S]", lambda m: rb"\u0001" if m[0] in (rb"\b", rb"\f") else m[0], data)
+
+
 def run(binary, workload, path):
     try:
         p = subprocess.run([binary, workload, path, "1", "--dump"], capture_output=True, timeout=10)
@@ -392,8 +398,15 @@ def one(seed, index, s, only, tmp, out):
     path = os.path.join(tmp, "%d" % index)
     with open(path, "wb") as f:
         f.write(data)
-    res = {name: run(b, workload, path) for name, b in BINS.items()}
+    base_path = path
+    if workload in ("list_decode", "filter_sort", "detail_decode", "strip_json"):
+        base_path = path + ".base"
+        with open(base_path, "wb") as f:
+            f.write(without_short_escapes(data))
+    res = {name: run(b, workload, base_path if name == "base" else path) for name, b in BINS.items()}
     os.unlink(path)
+    if base_path != path:
+        os.unlink(base_path)
     base = res["base"][:2]
     diff = [n for n in ("rust", "blood") if res[n][:2] != base]
     crashed = res["base"][0] not in ("ok", "error")

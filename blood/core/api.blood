@@ -399,8 +399,12 @@ pub fn fetch_pr_detail(pr: sup.model.PR) -> (sup.model.PrDetail, str) needs { Ht
     q.push(ACTIONS_APP_ID)
     q.push(DETAIL_TAIL)
     let out = graphql_post(q)?
-    let plain = typed(out, sup.wire.DETAIL_RESP, "failed to parse PR detail")?
-    let raw = sup.wire.json_at(plain, ["data", "repository", "pullRequest"])
+    // The usual reply is read once, by the detail decoder; anything else is judged whole first.
+    let raw = sup.wire.usual_detail(out)
+    if raw.is_empty() {
+        let plain = typed(out, sup.wire.DETAIL_RESP, "failed to parse PR detail")?
+        raw = sup.wire.json_at(plain, ["data", "repository", "pullRequest"])
+    }
     if raw.is_empty() || raw == b"null" {
         graphql_errors(out)?
         fail Error { message: "PR not found" }

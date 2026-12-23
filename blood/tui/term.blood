@@ -384,6 +384,15 @@ priv fn release(move reads: std.sync.Channel<Job>, move writes: std.sync.Channel
     std.sync.Channel.release(move done)
 }
 
+/// One whole frame. `Host.write` gets control back each time the pty's buffer fills and redoes
+/// its signal and fd setup for every piece, which doubled the cost of a keypress. The bounded
+/// write does that once. When it can't finish, `Host.write` sends the frame again (it only
+/// positions absolutely, so a repeat is harmless) and reports what is wrong.
+priv fn write_frame(mut h: terminal.Host, frame: [u8]) -> bool needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    if std.os.target_os() < 2u8 && std.os.term_exit_write_bounded(1, frame, 0x7fff_ffff) == 0 { return true }
+    h.write(frame)
+}
+
 priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut buf: Vec<u8>, mut input: terminal.InputStream, wake: terminal.WakeChannel, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>, done: std.sync.Channel<Done>, control: InstallState, profile: Profile, mut alive: bool) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks } {
     while alive && !app.quitting {
         // Before the dispatch, so a new install starts from a clean state.
@@ -400,7 +409,7 @@ priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out:
         out.push_str(app.pics.graphics.pending)
         app.pics.graphics.pending.clear()
         canvas.encode(mut out, profile)
-        if !out.is_empty() { alive = h.write(out.view_of()) }
+        if !out.is_empty() { alive = write_frame(mut h, out.view_of()) }
         if !alive { break }
         let deadline: u64 = input.wait_deadline(app.next_tick(now_ns()))
         let now: u64 = now_ns()

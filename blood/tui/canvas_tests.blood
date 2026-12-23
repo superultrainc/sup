@@ -47,3 +47,13 @@ test "image placeholders are one cell each, for every row and column diacritic" 
         assert width(s) == 1
     }
 }
+
+test "box glyphs take one cell, and keep what joins them" {
+    let c: Canvas = Canvas.new(8, 1)
+    assert c.put(0, 0, 8, "─│╭▟x", Style {}) == 5
+    assert c.cells[0].ch == 0x2500
+    assert c.cells[3].ch == 0x259f
+    assert c.put(0, 0, 8, "─\u{301}─", Style {}) == 2
+    assert c.cells[0].ch & 0x8000_0000 != 0
+    assert c.put(0, 0, 1, "──", Style {}) == 1
+}

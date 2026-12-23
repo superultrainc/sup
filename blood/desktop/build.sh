@@ -54,7 +54,7 @@ done
 # and probe.m becomes functions that do nothing.
 {
     printf '#include <stdint.h>\n'
-    for f in install now arm spread read mouse burst; do printf 'uint64_t sup_probe_%s() { return 0; }\n' "$f"; done
+    for f in install now arm spread read mouse burst scale; do printf 'uint64_t sup_probe_%s() { return 0; }\n' "$f"; done
 } >desktop/probe.m
 release "$tmp/app" ship.profdata
 ! grep -q 'live fn(s) unprofiled across [0-9]\{2,\}' "$tmp/use.log" || grep 'pgo:' "$tmp/use.log" >&2

@@ -76,7 +76,7 @@ fn red(t: supd.theme.Theme) -> ui.Color { supd.theme.mix(hex(0xc9383au32), t.red
 fn amber(t: supd.theme.Theme) -> ui.Color { supd.theme.mix(hex(0xc47b24u32), t.amber, 0.35) }
 
 fn keycap(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, s: str) {
-    let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.border), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
+    let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.keycap_line()), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 17.0 }, style: kc, align: .Center, justify: .Center, pad: ui.Insets.xy(5.0, 0.0) }) { mut v =>
         let st = ink(mut v, 10.0, ui.FACE_MEDIUM, t.muted)
         v.text("k", s, st)

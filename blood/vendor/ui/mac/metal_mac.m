@@ -5849,6 +5849,9 @@ static void sup_dump_line(FILE *f, float x, float y, double w, NSString *s) {
     fprintf(f, "%.1f\t%.1f\t%.1f\t%s\n", x, y, w, s.UTF8String);
 }
 
+// Half the baseline's default line height (size times the golden ratio, whole points): its y is a line top.
+static float sup_half_line(float size_pt) { return roundf(size_pt * 1.618034f) * 0.5f; }
+
 static void sup_dump_text(UiMetal *m, const TextRun *runs, uint32_t run_count, const uint8_t *text_bytes,
                           uint64_t text_len, const ClipRect *clips, uint32_t clip_count) {
     static const char *path; static bool asked;
@@ -5893,7 +5896,7 @@ static void sup_dump_text(UiMetal *m, const TextRun *runs, uint32_t run_count, c
                     CFRange r = CTLineGetStringRange(ln);
                     float top = y + (float)li * (float)line_h;
                     if (SUP_SHOWN(top + line_h * 0.5, x))
-                        sup_dump_line(f, x, top + (float)line_h * 0.5f - 10.0f, CTLineGetTypographicBounds(ln, NULL, NULL, NULL), [str substringWithRange:NSMakeRange(r.location, r.length)]);
+                        sup_dump_line(f, x, top + (float)line_h * 0.5f - sup_half_line(size_pt), CTLineGetTypographicBounds(ln, NULL, NULL, NULL), [str substringWithRange:NSMakeRange(r.location, r.length)]);
                 }
                 CFRelease(frame); CGPathRelease(box); CFRelease(fs);
             } else if (str && attrs && SUP_SHOWN(y + tr->rect[3] * 0.5f, x)) {
@@ -5924,7 +5927,7 @@ static void sup_dump_text(UiMetal *m, const TextRun *runs, uint32_t run_count, c
                 float ox = 0.0f, by = 0.0f;
                 single_line_origin(tr, (tr->align & UI_RUN_TRIM_CAP) != 0u, tr->align & 0x03u, w, (float)CTFontGetAscent(font),
                                    (float)CTFontGetDescent(font), (float)CTFontGetCapHeight(font), &ox, &by);
-                sup_dump_line(f, ox + tr->shift[0], y + tr->rect[3] * 0.5f - 10.0f, w, shown);
+                sup_dump_line(f, ox + tr->shift[0], y + tr->rect[3] * 0.5f - sup_half_line(size_pt), w, shown);
                 CFRelease(line);
             }
             #undef SUP_SHOWN

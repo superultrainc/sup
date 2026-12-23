@@ -181,6 +181,9 @@ uint64_t sup_probe_arm(void) {
 }
 
 // Starts (on = 1) or ends a burst's recording; the figures stay readable until the next start.
+// The display's backing scale times ten, for the report.
+uint64_t sup_probe_scale(void) { return (uint64_t)([NSScreen mainScreen].backingScaleFactor * 10.0); }
+
 uint64_t sup_probe_burst(uint64_t on) {
     if (on) {
         atomic_store(&g_burst_frames, 0);

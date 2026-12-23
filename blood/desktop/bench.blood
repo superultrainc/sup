@@ -10,6 +10,7 @@ pub extern service Probe {
     fn read(field: u64) -> u64 = "sup_probe_read"
     fn mouse(kind: u64, x: u64, y: u64, arg: u64) -> u64 = "sup_probe_mouse"
     fn burst(on: u64) -> u64 = "sup_probe_burst"
+    fn scale() -> u64 = "sup_probe_scale"
 }
 
 pub const P_FRAMES: u64 = 0
@@ -248,9 +249,9 @@ fn json_u64(mut out: str, key: str, v: u64) {
     if v == 0 { out.push("null,") } else { out.push("$v,") }
 }
 
-fn report(steps: [Step], bursts: [str], material: str, t_main: u64, submit: u64, gpu: u64) -> str {
+fn report(steps: [Step], bursts: [str], material: str, scale: u64, t_main: u64, submit: u64, gpu: u64) -> str {
     let out: str = ""
-    out.push("{\"app\":\"blood\",\"scale\":2.0,\"window_w\":1360,\"window_h\":860,\"material\":\"$material\",")
+    out.push("{\"app\":\"blood\",\"scale\":${scale / 10}.${scale % 10},\"window_w\":1360,\"window_h\":860,\"material\":\"$material\",")
     json_u64(mut out, "t_main", t_main)
     json_u64(mut out, "t_first_submit", submit)
     json_u64(mut out, "t_first_gpu", gpu)
@@ -369,7 +370,7 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
         let _ = b.r.with_window(.Main) { mut sh => let _ = sh.screenshot(path) }
     }
     let material = if a.material == supd.theme.OPAQUE { "opaque" } else { "liquid-glass" }
-    let json = report(steps, bursts, material, t_main, first, first_gpu)
+    let json = report(steps, bursts, material, Probe.scale(), t_main, first, first_gpu)
     let bytes: Vec<u8> = []
     for i in 0..json.len() { bytes.push(json.byte(i)) }
     std.sys.Fs.write(out, bytes) catch { std.sys.IoError { .. } => return 3 }

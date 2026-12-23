@@ -54,11 +54,6 @@ priv fn compact(b: [u8], from: u64, mut dst: [u8], to: u64) -> u64 {
     let w: u64 = to
     // Set when a C1 pair straddles two blocks.
     let carry: u32 = 0
-    let lanes: [u8; 32] = [0; 32]
-    for k in 0..32 {
-        lanes[k] = k.to_u8()
-    }
-    let index = std.simd.u8x32.from_array(lanes)
     let lo = stop_lo()
     let hi = stop_hi()
     while i + 33 <= n {
@@ -84,11 +79,20 @@ priv fn compact(b: [u8], from: u64, mut dst: [u8], to: u64) -> u64 {
                 std.simd.u8x32.load(b, i).store(mut dst, w)
                 w += 32
             }
-        } else if drop & (drop - 1u32) == 0u32 {
-            // One byte to drop: the lanes from it on come from one byte further along.
-            let at = std.simd.u8x32.splat(drop.trailing_zeros().to_u8())
-            std.simd.u8x32.select(index < at, x, y).store(mut dst, w)
-            w += 31
+        } else if drop.popcount() <= 8u32 && i + 64 <= n {
+            // Few drops: one vector copy per kept run. The bytes written past a run are
+            // overwritten by the next one.
+            let start: u64 = 0
+            let left = drop
+            while left != 0u32 {
+                let at = left.trailing_zeros().to_u64()
+                std.simd.u8x32.load(b, i + start).store(mut dst, w)
+                w += at - start
+                start = at + 1
+                left &= left - 1
+            }
+            std.simd.u8x32.load(b, i + start).store(mut dst, w)
+            w += 32 - start
         } else if drop != 0xffff_ffff {
             // Write every byte and step past only the kept ones: no branch to mispredict.
             let kept: u32 = drop ^ 0xffff_ffff

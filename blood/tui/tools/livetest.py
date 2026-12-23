@@ -531,7 +531,7 @@ def workflows():
 
 # What the renderer itself writes: cursor moves, resets and styles, clears, modes and the
 # start-up questions. Anything else in the stream came from the data.
-OURS = re.compile(rb"\x1b\[\d+;\d+H|\x1b\[0(;\d+)*m|\x1b\[2[JK]|\x1b\[[?<>=][\d;]*(\$p|[hlu])|\x1b\[16t|\x1b\[c|\x1b\]11;\?\x1b\\|\x1b_Gi=31,[^\x1b]*\x1b\\|\x1b\]8;;\x1b\\|\x1b\[r")
+OURS = re.compile(rb"\x1b\[\d+;\d+H|\x1b\[0(;\d+)*m|\x1b\[2[JK]|\x1b\[K|\x1b\[[?<>=][\d;]*(\$p|[hlu])|\x1b\[16t|\x1b\[c|\x1b\]11;\?\x1b\\|\x1b_Gi=31,[^\x1b]*\x1b\\|\x1b\]8;;\x1b\\|\x1b\[r")
 
 
 def leaks(raw):

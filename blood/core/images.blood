@@ -1,0 +1,515 @@
+/// Inline image extraction from comment bodies. Downloading and decoding live elsewhere.
+namespace sup.images
+
+@derive(Eq)
+pub struct ImageRef {
+    pub start: u64 = 0
+    pub end: u64 = 0
+    pub url: str = ""
+    pub alt: str = ""
+    pub width: Option<u32> = .None
+}
+
+/// An owned copy of a byte range that starts and ends on character boundaries.
+pub fn slice(s: str, from: u64, to: u64) -> str {
+    let out: str = ""
+    out.push(s[from..to])
+    out
+}
+
+/// `s` with every non-overlapping `from` replaced.
+pub fn replace_all(s: str, from: str, to: str) -> str {
+    let out: str = ""
+    if !s.contains(from) {
+        out.push(s)
+        return out
+    }
+    let at: u64 = 0
+    while std.text.find_sub_in(s, at, s.len(), from) is .Some(i) {
+        out.push(s[at..i])
+        out.push(to)
+        at = i + from.len()
+    }
+    out.push(s[at..])
+    out
+}
+
+/// The first whitespace-free word of the first comma-separated candidate, `&amp;` decoded.
+priv fn first_candidate(srcset: str) -> str {
+    let b: [u8] = srcset
+    let one: view str = srcset[..std.bytes.find_byte(b, 0, b.len(), ',')]
+    let from = sup.text.start_of_text(one)
+    let to = from
+    while to < one.len() {
+        let (is_space, len) = sup.text.is_space_at(one, to)
+        if is_space { break }
+        to += len
+    }
+    replace_all(one[from..to], "&amp;", "&")
+}
+
+/// Whether `prefers-color-scheme\s*:\s*<scheme>` appears in `b[from..to]`.
+priv fn media_matches(b: [u8], from: u64, to: u64, scheme: str) -> bool {
+    let i = from
+    while i + 20 <= to {
+        if sup.html.at_fold(b, i, "prefers-color-scheme") {
+            let j = sup.html.skip_space(b, i + 20)
+            if j < to && b[j] == ':' {
+                j = sup.html.skip_space(b, j + 1)
+                if j + scheme.len() <= to && sup.html.at_fold(b, j, scheme) { return true }
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+/// The `<img>` one `<picture>` resolves to, or "".
+priv fn picture_img(inner: str, is_dark: bool) -> str {
+    let b: [u8] = inner
+    let chosen: str = ""
+    let at: u64 = 0
+    while sup.html.find_tag(b, at, ["source"], false) is .Some(t) {
+        at = t.end
+        if media_matches(b, t.start, t.end, if is_dark { "dark" } else { "light" })
+            && sup.html.attr(b, t.start, t.end, "srcset", false) is .Some(v) {
+            let (from, to) = v
+            let url = first_candidate(inner[from..to])
+            if !url.is_empty() {
+                chosen = move url
+                break
+            }
+        }
+    }
+    let alt: str = ""
+    let width: str = ""
+    if sup.html.find_tag(b, 0, ["img"], false) is .Some(t) {
+        if sup.html.attr(b, t.start, t.end, "alt", true) is .Some(v) {
+            let (from, to) = v
+            alt = slice(inner, from, to)
+        }
+        if sup.html.width_attr(b, t.start, t.end) is .Some(v) {
+            let (from, to) = v
+            width = slice(inner, from, to)
+        }
+        if chosen.is_empty() && sup.html.attr(b, t.start, t.end, "src", false) is .Some(v) {
+            let (from, to) = v
+            chosen = replace_all(inner[from..to], "&amp;", "&")
+        }
+    }
+    if chosen.is_empty() { return "" }
+    if width.is_empty() {
+        "<img alt=\"$alt\" src=\"$chosen\">"
+    } else {
+        "<img alt=\"$alt\" width=\"$width\" src=\"$chosen\">"
+    }
+}
+
+/// Resolves `<picture><source ...><img ...></picture>` into one `<img ...>` using the
+/// dark or light `srcset` that matches `is_dark`.
+pub fn resolve_picture_tags(body: str, is_dark: bool) -> str {
+    if !body.contains("<picture") && !body.contains("<PICTURE") { return slice(body, 0, body.len()) }
+    let out: str = ""
+    let at: u64 = 0
+    while sup.html.find_element(body, at, ["picture"]) is .Some(e) {
+        out.push(body[at..e.start])
+        let img = picture_img(body[e.body..e.close], is_dark)
+        out.push(img)
+        at = e.end
+    }
+    out.push(body[at..])
+    out
+}
+
+priv fn strip_html_comments(s: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while std.text.find_sub_in(s, at, s.len(), "<!--") is .Some(i) {
+        let .Some(end) = std.text.find_sub_in(s, i + 4, s.len(), "-->") else { break }
+        out.push(s[at..i])
+        at = end + 3
+    }
+    out.push(s[at..])
+    out
+}
+
+/// Normalises newlines, drops HTML comments and trims.
+pub fn clean_body(s: str) -> str {
+    let has_cr = s.contains("\r")
+    let has_comment = s.contains("<!--")
+    let text = if has_cr { replace_all(s, "\r\n", "\n") } else { slice(s, 0, s.len()) }
+    if has_comment { text = strip_html_comments(text) }
+    let from = sup.text.start_of_text(text)
+    let to = std.num.max(from, sup.text.end_of_text(text))
+    if from == 0 && to == text.len() { return text }
+    slice(text, from, to)
+}
+
+priv fn has_img_tag(b: [u8]) -> bool {
+    sup.html.find_fold(b, 0, "<img").is_some()
+}
+
+pub fn find_images(body: str) -> Vec<ImageRef> {
+    let refs: Vec<ImageRef> = []
+    let b: [u8] = body
+    let has_md = body.contains("![")
+    let has_html = has_img_tag(b)
+    if !has_md && !has_html { return refs }
+    if has_md {
+        let i: u64 = 0
+        while i < b.len() {
+            i = std.bytes.find_byte(b, i, b.len(), '!')
+            if i >= b.len() { break }
+            if sup.html.md_image_at(b, i) is .Some(m) {
+                refs.push(ImageRef {
+                    start: i,
+                    end: m.dest.end,
+                    url: slice(body, m.dest.url, m.dest.url_end),
+                    alt: slice(body, m.alt, m.alt_end),
+                })
+                i = m.dest.end
+            } else {
+                i += 1
+            }
+        }
+    }
+    if has_html {
+        let at: u64 = 0
+        while sup.html.find_tag(b, at, ["img"], false) is .Some(t) {
+            at = t.end
+            let .Some(src) = sup.html.attr(b, t.start, t.end, "src", false) else { continue }
+            let (from, to) = src
+            let r = ImageRef { start: t.start, end: t.end, url: slice(body, from, to) }
+            if sup.html.attr(b, t.start, t.end, "alt", true) is .Some(v) {
+                let (a, z) = v
+                r.alt = slice(body, a, z)
+            }
+            if sup.html.width_attr(b, t.start, t.end) is .Some(v) {
+                let (a, z) = v
+                r.width = try {
+                    let n = std.num.parse_u64(body[a..z])?
+                    if n <= 4_294_967_295 { .Some(n.to_u32()) } else { .None }
+                } catch {
+                    std.Malformed { .. } => .None,
+                    std.Overflow { .. } => .None,
+                }
+            }
+            refs.push(move r)
+        }
+    }
+    if refs.len() > 1 { refs.sort_by { x, y => x.start.cmp(y.start) } }
+    refs
+}
+
+/// Non-emoji `<img src>` URLs of GitHub's `bodyHTML` (signed URLs for private repos).
+pub fn html_image_srcs(html: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = html
+    if !has_img_tag(b) { return out }
+    let at: u64 = 0
+    while sup.html.find_tag(b, at, ["img"], false) is .Some(t) {
+        at = t.end
+        if is_emoji(b, t.start, t.end) { continue }
+        if sup.html.attr(b, t.start, t.end, "src", false) is .Some(v) {
+            let (from, to) = v
+            out.push(replace_all(html[from..to], "&amp;", "&"))
+        }
+    }
+    out
+}
+
+/// `\bclass\s*=\s*["'][^"']*\bemoji\b`.
+priv fn is_emoji(b: [u8], from: u64, to: u64) -> bool {
+    let i = from
+    while i + 5 <= to {
+        if sup.html.at_fold(b, i, "class") && (i == 0 || !sup.html.word_byte(b[i - 1])) {
+            let j = sup.html.skip_space(b, i + 5)
+            if j < to && b[j] == '=' {
+                j = sup.html.skip_space(b, j + 1)
+                if j < to && (b[j] == '"' || b[j] == '\'') {
+                    let k = j + 1
+                    while k + 5 <= to && b[k] != '"' && b[k] != '\'' {
+                        if sup.html.at_fold(b, k, "emoji") && !sup.html.word_byte(b[k - 1])
+                            && (k + 5 >= b.len() || !sup.html.word_byte(b[k + 5])) {
+                            return true
+                        }
+                        k += 1
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn any_in(s: str, pats: [str]) -> bool {
+    for p in pats {
+        if s.contains(p) { return true }
+    }
+    false
+}
+
+priv fn any_prefix(s: str, pats: [str]) -> bool {
+    for p in pats {
+        if s.starts_with(p) { return true }
+    }
+    false
+}
+
+priv fn is_one_of(s: str, pats: [str]) -> bool {
+    for p in pats {
+        if s == p { return true }
+    }
+    false
+}
+
+priv fn lowered(s: str) -> str {
+    sup.text.ascii_lowered(sup.text.trim(s))
+}
+
+priv fn is_user_upload(url_l: str) -> bool {
+    url_l.starts_with("demo:") || url_l.contains("user-attachments/assets/")
+        || url_l.contains("private-user-images") || url_l.contains("github-production-user-asset")
+}
+
+/// The URL without its query and fragment.
+priv fn url_path(url: str) -> view str {
+    let b: [u8] = url
+    let end: u64 = std.num.min(std.bytes.find_byte(b, 0, b.len(), '?'), std.bytes.find_byte(b, 0, b.len(), '#'))
+    url[..end]
+}
+
+priv fn file_of(path: str) -> view str {
+    let b: [u8] = path
+    let start: u64 = b.len()
+    while start > 0 && b[start - 1] != '/' { start -= 1 }
+    path[start..]
+}
+
+const PIXELS: [str; 5] = ["spacer.gif", "pixel.gif", "1x1.gif", "1x1.png", "blank.gif"]
+
+const GREPTILE_ACTIONS: [str; 20] = [
+    "retrigger", "viewin", "fixall", "fixin", "fix-", "fix_", "openin", "claude", "cursor", "codex",
+    "windsurf", "ask", "button", "thumbs", "feedback", "upvote", "downvote", "resolve", "dismiss", "copy",
+]
+
+const BUTTON_URLS: [str; 22] = [
+    "cursor.com/open-in-cursor", "cursor.com/fix-in-cursor", "cursor.com/assets/fix", "cursor.com/assets/open",
+    "cursor.sh/open", "fix-in-cursor", "open-in-cursor", "fix-in-web", "open-in-web", "fix-in-claude",
+    "fix-in-codex", "fix-in-windsurf", "vercel.com/button", "netlify.com/img/deploy/button",
+    "render.com/images/deploy", "railway.app/button", "heroku.com/deploy/button", "stackblitz.com/img/open",
+    "codesandbox.io/static/img/play", "gitpod.io/button", "colab.research.google.com/assets/colab-badge",
+    "replit.com/badge",
+]
+
+const BOT_HOSTS: [str; 8] = [
+    "coderabbit.ai", "ellipsis.dev", "graphite.dev", "devin.ai", "qodo.ai", "codium.ai", "sourcery.ai", "anysphere",
+]
+
+const BOT_ACTIONS: [str; 15] = [
+    "button", "action", "retrigger", "fix", "open", "view", "ask", "thumbs", "feedback", "upvote", "downvote",
+    "resolve", "dismiss", "merge", "copy",
+]
+
+const ACTION_ALTS: [str; 23] = [
+    "retrigger", "re-trigger", "rerun", "re-run", "retry", "retry review", "trigger review", "add to pr",
+    "apply suggestion", "apply fix", "copy prompt", "resolve", "resolve thread", "dismiss", "dismiss finding",
+    "thumbs up", "thumbs down", "upvote", "downvote", "helpful", "not helpful", "give feedback", "leave feedback",
+]
+
+const ACTION_PREFIXES: [str; 22] = [
+    "fix in ", "fix all ", "fix with ", "auto-fix ", "autofix ", "open in ", "view in ", "view on ", "edit in ",
+    "launch in ", "try in ", "run in ", "chat in ", "deploy with ", "deploy to ", "ask greptile",
+    "ask coderabbit", "ask cursor", "ask copilot", "ask devin", "ask claude", "ask codex",
+]
+
+/// Web-only bot buttons and tracking pixels, as against screenshots and severity badges.
+pub fn is_bot_action_image(alt: str, url: str) -> bool {
+    let url_l = lowered(url)
+    let alt_l = lowered(alt)
+    // Demo images and real uploads are never dropped.
+    if is_user_upload(url_l) { return false }
+    let name: view str = file_of(url_path(url_l))
+    if is_one_of(name, PIXELS) || url_l.contains("/track?") || url_l.contains("/beacon") { return true }
+    if (url_l.contains("greptile-static-assets") || url_l.contains("greptile.com")) && any_in(name, GREPTILE_ACTIONS) {
+        return true
+    }
+    if any_in(url_l, BUTTON_URLS) { return true }
+    if any_in(url_l, BOT_HOSTS) && any_in(name, BOT_ACTIONS) { return true }
+    if is_one_of(alt_l, ACTION_ALTS) || alt_l == "edit on github" { return true }
+    any_prefix(alt_l, ACTION_PREFIXES) || alt_l.starts_with("ask ai")
+}
+
+const ACTION_HREFS: [str; 15] = [
+    "app.greptile.com/api/retrigger", "app.greptile.com/api/ide/", "app.greptile.com/ide/",
+    "app.greptile.com/-/switch-tenant", "cursor.com/open?", "cursor.com/link/", "cursor.sh/open", "claude.ai/code",
+    "claude.ai/new?", "chatgpt.com/codex", "windsurf.com/open", "codeium.com/open", "vercel.com/new/clone",
+    "app.netlify.com/start/deploy", "app.ellipsis.dev/api/",
+]
+
+pub fn is_bot_action_href(href: str) -> bool {
+    any_in(lowered(href), ACTION_HREFS)
+}
+
+const BADGE_ALTS: [str; 10] = ["p0", "p1", "p2", "p3", "p4", "security", "performance", "logic", "style", "bug"]
+
+/// Small status badges render inline but stay out of the image gallery.
+pub fn is_inline_badge_image(alt: str, url: str) -> bool {
+    if is_bot_action_image(alt, url) { return true }
+    let url_l = lowered(url)
+    let alt_l = lowered(alt)
+    if is_user_upload(url_l) { return false }
+    if (url_l.contains("greptile-static-assets") && url_l.contains("/badges/"))
+        || url_l.contains("img.shields.io/") || url_l.contains("badgen.net/") || url_l.contains("badgen.org/")
+        || (url_l.contains("codecov.io/") && url_l.contains("badge"))
+        || (url_l.contains("/workflows/") && url_l.contains("badge.svg")) {
+        return true
+    }
+    url_path(url_l).ends_with(".svg") && is_one_of(alt_l, BADGE_ALTS)
+}
+
+pub struct ImageJob {
+    pub key: str = ""
+    pub download_url: str = ""
+    pub alt: str = ""
+}
+
+/// The asset id in a `user-attachments/assets/<id>` URL, or "".
+priv fn attachment_id(url: str) -> view str {
+    let marker = "user-attachments/assets/"
+    if std.text.find_sub_in(url, 0, url.len(), marker) is .Some(i) {
+        let rest: view str = url[i + marker.len()..]
+        // Only up to a second occurrence of the marker, as `split(marker).nth(1)` does.
+        let part: view str = if std.text.find_sub_in(rest, 0, rest.len(), marker) is .Some(j) { rest[..j] } else { rest }
+        let b: [u8] = part
+        let end: u64 = 0
+        while end < b.len() && b[end] != '?' && b[end] != '#' && b[end] != '/' { end += 1 }
+        return part[..end]
+    }
+    url[0..0]
+}
+
+priv fn push_jobs(mut jobs: Vec<ImageJob>, body: str, html: str, is_dark: bool) {
+    let resolved = resolve_picture_tags(clean_body(body), is_dark)
+    let refs = find_images(resolved)
+    let srcs = html_image_srcs(html)
+    for i in 0..refs.len() {
+        let clean = replace_all(refs[i].url, "&amp;", "&")
+        if is_bot_action_image(refs[i].alt, clean) { continue }
+        let download = slice(clean, 0, clean.len())
+        if srcs.len() == refs.len() {
+            // Only a signed copy of the same asset may replace the URL, never a theme-picked badge.
+            if clean.contains("user-attachments") || clean.contains("github.com") || srcs[i].contains("private-user-images") {
+                download = srcs[i].clone()
+            }
+        } else {
+            let id: view str = attachment_id(clean)
+            if !id.is_empty() {
+                for s in srcs {
+                    if s.contains(id) {
+                        download = s.clone()
+                        break
+                    }
+                }
+            }
+        }
+        jobs.push(ImageJob { key: move clean, download_url: move download, alt: refs[i].alt.clone() })
+    }
+}
+
+/// Every image referenced in `detail`, Markdown URLs paired with signed `bodyHTML` URLs.
+pub fn collect_detail_images(detail: sup.model.PrDetail, is_dark: bool) -> Vec<ImageJob> {
+    let jobs: Vec<ImageJob> = []
+    push_jobs(mut jobs, detail.body, detail.body_html, is_dark)
+    for c in detail.comments.nodes { push_jobs(mut jobs, c.body, c.body_html, is_dark) }
+    for r in detail.reviews.nodes { push_jobs(mut jobs, r.body, r.body_html, is_dark) }
+    for t in detail.review_threads.nodes {
+        for c in t.comments.nodes { push_jobs(mut jobs, c.body, c.body_html, is_dark) }
+    }
+    jobs
+}
+
+/// `(base_ref, head_ref)` for fetching a diff's file sizes and images. `detail` may be empty.
+pub fn resolve_diff_refs(pr: sup.model.PR, detail: sup.model.PrDetail) -> (str, str) {
+    let base: str = if detail.base_ref_name.is_empty() { "main" } else { detail.base_ref_name.clone() }
+    let head: str = if !detail.head_ref_oid.is_empty() {
+        detail.head_ref_oid.clone()
+    } else if !pr.head_ref_oid.is_empty() {
+        pr.head_ref_oid.clone()
+    } else if !detail.head_ref_name.is_empty() {
+        detail.head_ref_name.clone()
+    } else {
+        pr.head_ref_name.clone()
+    }
+    (move base, move head)
+}
+
+/// The extension after the last dot of the file name, or "".
+priv fn extension(path: str) -> view str {
+    let name: view str = file_of(path)
+    let b: [u8] = name
+    let dot: u64 = b.len()
+    while dot > 0 && b[dot - 1] != '.' { dot -= 1 }
+    if dot <= 1 { name[0..0] } else { name[dot..] }
+}
+
+priv fn stem(path: str) -> view str {
+    let name: view str = file_of(path)
+    let b: [u8] = name
+    let dot: u64 = b.len()
+    while dot > 0 && b[dot - 1] != '.' { dot -= 1 }
+    if dot <= 1 { name } else { name[..dot - 1] }
+}
+
+const PREVIEWABLE: [str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"]
+
+/// Whether a path's extension is one the apps can decode.
+pub fn is_previewable_image_path(path: str) -> bool {
+    is_one_of(sup.text.ascii_lowered(extension(path)), PREVIEWABLE)
+}
+
+/// `(before_url, after_url)` of a previewable image file in a diff; "" for a missing side.
+pub fn diff_file_image_urls(pr: sup.model.PR, base_ref: str, head_ref: str, f: sup.diff.DiffFile, demo_mode: bool) -> (str, str) {
+    if !is_previewable_image_path(f.path()) && !is_previewable_image_path(f.old_path) { return ("", "") }
+    if demo_mode {
+        let name: view str = stem(f.path())
+        if sup.demo.demo_image_bytes(name).is_none() { return ("", "") }
+        let url = "demo:$name"
+        if f.status == "added" { return ("", move url) }
+        if f.status == "deleted" { return (move url, "") }
+        return (url.clone(), url.clone())
+    }
+    let owner: view str = pr.repository.owner.login
+    let repo: view str = pr.repository.name
+    if owner.is_empty() || repo.is_empty() { return ("", "") }
+    let before: str = ""
+    if f.status != "added" && !base_ref.is_empty() {
+        let p: view str = if !f.old_path.is_empty() { f.old_path } else { f.new_path }
+        if !p.is_empty() && is_previewable_image_path(p) { before = sup.github.raw_repo_file_url(owner, repo, base_ref, p) }
+    }
+    let after: str = ""
+    if f.status != "deleted" && !head_ref.is_empty() {
+        let p: view str = if !f.new_path.is_empty() { f.new_path } else { f.old_path }
+        if !p.is_empty() && is_previewable_image_path(p) { after = sup.github.raw_repo_file_url(owner, repo, head_ref, p) }
+    }
+    (move before, move after)
+}
+
+/// Download jobs for every previewable image file of a diff.
+pub fn collect_diff_image_jobs(pr: sup.model.PR, base_ref: str, head_ref: str, files: [sup.diff.DiffFile], demo_mode: bool) -> Vec<ImageJob> {
+    let jobs: Vec<ImageJob> = []
+    for f in files {
+        let (before, after) = diff_file_image_urls(pr, base_ref, head_ref, f, demo_mode)
+        let path: view str = f.path()
+        if !before.is_empty() {
+            let alt = if after.is_empty() { "$path (Deleted)" } else { "$path (Before)" }
+            jobs.push(ImageJob { key: before.clone(), download_url: before.clone(), alt: move alt })
+        }
+        if !after.is_empty() {
+            let alt = if f.status == "added" { "$path (Added)" } else { "$path (After)" }
+            jobs.push(ImageJob { key: after.clone(), download_url: after.clone(), alt: move alt })
+        }
+    }
+    jobs
+}

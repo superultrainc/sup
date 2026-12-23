@@ -1,0 +1,55 @@
+namespace sup.images
+
+test "finds markdown and html images" {
+    let refs = find_images("Before\n![chart](demo:memory)\n<img width=\"400\" alt=\"cap\" src=\"https://example.com/a.png\">\nAfter")
+    assert refs.len() == 2
+    assert refs[0].url == "demo:memory" && refs[0].alt == "chart"
+    assert refs[1].url == "https://example.com/a.png" && refs[1].alt == "cap"
+    assert refs[1].width is .Some(w) && w == 400
+}
+
+test "bodyHTML image sources skip emoji" {
+    let html = r#"<img class="emoji" src="https://gh.com/e.png"><img src="https://private.gh/a.png?a=1&amp;b=2">"#
+    assert std.text.join(html_image_srcs(html), " ") == "https://private.gh/a.png?a=1&b=2"
+}
+
+test "bot action images are filtered, badges kept inline" {
+    let g = "https://greptile-static-assets.s3.amazonaws.com/badges/"
+    assert is_bot_action_image("Retrigger", "${g}RetriggerDark.svg?v=2")
+    assert is_bot_action_image("View in Greptile", "${g}ViewInGreptileDark.svg?v=2")
+    assert is_bot_action_image("Fix All in Claude Code", "${g}FixAllInClaudeDark.svg?v=7")
+    assert is_bot_action_image("Fix in Cursor", "https://cursor.com/open-in-cursor.svg")
+    assert is_bot_action_image("Deploy with Vercel", "https://vercel.com/button")
+    assert is_bot_action_href("https://app.greptile.com/api/retrigger?id=123")
+    assert is_bot_action_href("https://app.greptile.com/ide/claude-code?prompt=foo")
+    assert is_bot_action_href("https://cursor.com/open?data=abc")
+    assert !is_bot_action_image("P1", "${g}p1.svg?v=9")
+    assert !is_bot_action_image("P2", "${g}p2.svg?v=9")
+    assert !is_bot_action_image("Security", "${g}Security.svg?v=2")
+    assert is_inline_badge_image("P1", "${g}p1.svg?v=9")
+    let upload = "https://github.com/user-attachments/assets/1234-5678"
+    assert !is_bot_action_image("Open in app screenshot", upload)
+    assert !is_inline_badge_image("Open in app screenshot", upload)
+    assert !is_bot_action_image("chart", "demo:memory")
+    assert !is_inline_badge_image("chart", "demo:memory")
+}
+
+test "diff image detection and urls" {
+    assert is_previewable_image_path("assets/hero.png")
+    assert is_previewable_image_path("icon/Hand.SVG")
+    assert is_previewable_image_path("shots/a.webp")
+    assert !is_previewable_image_path("assets/Assets.car")
+    assert !is_previewable_image_path("video/clip.mp4")
+    let pr = sup.model.PR { repository: sup.model.Repository { name: "app", owner: sup.model.Owner { login: "acme" } } }
+    let added = sup.diff.DiffFile { new_path: "shots/my image.png", status: "added", binary: true }
+    let (b, a) = diff_file_image_urls(pr, "main", "abc123", added, false)
+    assert b.is_empty()
+    assert a == "https://api.github.com/repos/acme/app/contents/shots/my%20image.png?ref=abc123"
+    let modified = sup.diff.DiffFile { old_path: "assets/logo.png", new_path: "assets/logo.png", binary: true }
+    let (c, d) = diff_file_image_urls(pr, "main", "feat/ui", modified, false)
+    assert c == "https://api.github.com/repos/acme/app/contents/assets/logo.png?ref=main"
+    assert d == "https://api.github.com/repos/acme/app/contents/assets/logo.png?ref=feat%2Fui"
+    let deleted = sup.diff.DiffFile { old_path: "old/banner.jpg", status: "deleted", binary: true }
+    let (e, f) = diff_file_image_urls(pr, "main", "abc123", deleted, false)
+    assert !e.is_empty() && f.is_empty()
+}

@@ -1,0 +1,206 @@
+/// Hand-written scanners for the handful of HTML and Markdown patterns GitHub bodies
+/// need. Each matches what the Rust app's regexes match (ASCII classes and case folding).
+namespace sup.html
+
+/// `[\t\n\v\f\r ]`.
+pub fn space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+pub fn word_byte(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' }
+
+pub fn skip_space(b: [u8], from: u64) -> u64 {
+    let i = from
+    while i < b.len() && space(b[i]) { i += 1 }
+    i
+}
+
+/// Whether `lit` (lower case) sits at `i`, ignoring ASCII case.
+pub fn at_fold(b: [u8], i: u64, lit: str) -> bool {
+    let l: [u8] = lit
+    if i + l.len() > b.len() { return false }
+    for k in 0..l.len() {
+        if std.text.ascii_lower(b[i + k]) != l[k] { return false }
+    }
+    true
+}
+
+/// The first case-insensitive `lit` at or after `from`; `lit` starts with a byte without case.
+pub fn find_fold(b: [u8], from: u64, lit: str) -> Option<u64> {
+    let l: [u8] = lit
+    let first = l[0]
+    let i = from
+    while i < b.len() {
+        i = std.bytes.find_byte(b, i, b.len(), first)
+        if i >= b.len() { break }
+        if at_fold(b, i, lit) { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// One tag: `[start, end)` is the whole of it, `[attrs, end - 1)` what follows the name.
+@derive(Copy)
+pub struct Tag {
+    pub start: u64
+    pub attrs: u64
+    pub end: u64
+    /// Which of the names asked for matched.
+    pub name: u64
+    pub closing: bool
+}
+
+priv fn name_at(b: [u8], i: u64, names: [str]) -> Option<(u64, u64)> {
+    for n in 0..names.len() {
+        let name: view str = names[n]
+        let end = i + name.len()
+        if at_fold(b, i, name) && (end >= b.len() || !word_byte(b[end])) { return .Some((n, end)) }
+    }
+    .None
+}
+
+/// The first `<name\b[^>]*>` at or after `from`; with `closers`, `</name...>` also matches.
+pub fn find_tag(b: [u8], from: u64, names: [str], closers: bool) -> Option<Tag> {
+    let i = from
+    while i < b.len() {
+        i = std.bytes.find_byte(b, i, b.len(), '<')
+        if i >= b.len() { break }
+        let at = i + 1
+        let closing = closers && at < b.len() && b[at] == '/'
+        if closing { at += 1 }
+        if name_at(b, at, names) is .Some(hit) {
+            let (name, attrs) = hit
+            let gt = std.bytes.find_byte(b, attrs, b.len(), '>')
+            if gt < b.len() { return .Some(Tag { start: i, attrs, end: gt + 1, name, closing }) }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// An element with its content: `open_tag(.*?)</name>` over any of `names` as closer.
+@derive(Copy)
+pub struct Element {
+    pub start: u64
+    pub attrs: u64
+    /// Content is `[body, close)`.
+    pub body: u64
+    pub close: u64
+    pub end: u64
+    pub name: u64
+}
+
+pub fn find_element(b: [u8], from: u64, names: [str]) -> Option<Element> {
+    let at = from
+    while find_tag(b, at, names, false) is .Some(t) {
+        let j = t.end
+        while j < b.len() {
+            j = std.bytes.find_byte(b, j, b.len(), '<')
+            if j >= b.len() { break }
+            if j + 1 < b.len() && b[j + 1] == '/' {
+                for n in 0..names.len() {
+                    let name: view str = names[n]
+                    let end = j + 2 + name.len()
+                    if end < b.len() && b[end] == '>' && at_fold(b, j + 2, name) {
+                        return .Some(Element { start: t.start, attrs: t.attrs, body: t.end, close: j, end: end + 1, name: t.name })
+                    }
+                }
+            }
+            j += 1
+        }
+        at = t.start + 1
+    }
+    .None
+}
+
+/// The value of `\bkey\s*=\s*["']([^"']+)["']` inside `b[from..to]`, as a range.
+/// `key` is lower case; `empty` allows an empty value.
+pub fn attr(b: [u8], from: u64, to: u64, key: str, empty: bool) -> Option<(u64, u64)> {
+    let i = from
+    while i + key.len() <= to {
+        if at_fold(b, i, key) && (i == 0 || !word_byte(b[i - 1])) {
+            let j = skip_space(b, i + key.len())
+            if j < to && b[j] == '=' {
+                j = skip_space(b, j + 1)
+                if j < to && (b[j] == '"' || b[j] == '\'') {
+                    let start = j + 1
+                    let end = start
+                    while end < to && b[end] != '"' && b[end] != '\'' { end += 1 }
+                    if end < to && (empty || end > start) { return .Some((start, end)) }
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// The digits of `\bwidth\s*=\s*["']?(\d+)`.
+pub fn width_attr(b: [u8], from: u64, to: u64) -> Option<(u64, u64)> {
+    let i = from
+    while i + 5 <= to {
+        if at_fold(b, i, "width") && (i == 0 || !word_byte(b[i - 1])) {
+            let j = skip_space(b, i + 5)
+            if j < to && b[j] == '=' {
+                j = skip_space(b, j + 1)
+                if j < to && (b[j] == '"' || b[j] == '\'') { j += 1 }
+                let end = j
+                while end < to && std.text.is_ascii_digit(b[end]) { end += 1 }
+                if end > j { return .Some((j, end)) }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// A Markdown destination and the closing paren: `\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)`.
+@derive(Copy)
+pub struct Dest {
+    pub url: u64
+    pub url_end: u64
+    /// Past the `)`.
+    pub end: u64
+}
+
+priv fn url_byte(c: u8) -> bool { c != ')' && c != '>' && !space(c) }
+
+priv fn dest_from(b: [u8], url: u64) -> Option<Dest> {
+    let i = url
+    while i < b.len() && url_byte(b[i]) { i += 1 }
+    if i == url { return .None }
+    let url_end = i
+    if i < b.len() && b[i] == '>' { i += 1 }
+    let title = skip_space(b, i)
+    if title > i && title < b.len() && b[title] == '"' {
+        let quote = std.bytes.find_byte(b, title + 1, b.len(), '"')
+        if quote < b.len() {
+            let paren = skip_space(b, quote + 1)
+            if paren < b.len() && b[paren] == ')' { return .Some(Dest { url, url_end, end: paren + 1 }) }
+        }
+    }
+    if title < b.len() && b[title] == ')' { .Some(Dest { url, url_end, end: title + 1 }) } else { .None }
+}
+
+/// Parses from just after the `(`.
+pub fn dest(b: [u8], from: u64) -> Option<Dest> {
+    let i = skip_space(b, from)
+    if i < b.len() && b[i] == '<' && dest_from(b, i + 1) is .Some(d) { return .Some(d) }
+    dest_from(b, i)
+}
+
+/// `!\[alt\](dest)` at `i`.
+@derive(Copy)
+pub struct MdImage {
+    pub start: u64
+    pub alt: u64
+    pub alt_end: u64
+    pub dest: Dest
+}
+
+pub fn md_image_at(b: [u8], i: u64) -> Option<MdImage> {
+    if i + 1 >= b.len() || b[i] != '!' || b[i + 1] != '[' { return .None }
+    let alt = i + 2
+    let close = std.bytes.find_byte(b, alt, b.len(), ']')
+    if close + 1 >= b.len() || b[close + 1] != '(' { return .None }
+    let .Some(d) = dest(b, close + 2) else { return .None }
+    .Some(MdImage { start: i, alt, alt_end: close, dest: d })
+}

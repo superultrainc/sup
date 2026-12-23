@@ -1,0 +1,42 @@
+/// URL building.
+namespace sup.github
+
+const HEX: str = "0123456789ABCDEF"
+
+pub fn percent_encode(s: str, preserve_slashes: bool) -> str {
+    let out: str = ""
+    let b: [u8] = s
+    let run: u64 = 0
+    for i in 0..b.len() {
+        let c = b[i]
+        if std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || (preserve_slashes && c == '/') { continue }
+        // Unsafe bytes may split a character, so the safe run before them is pushed as a slice of ASCII.
+        push_ascii(mut out, b[run..i])
+        out.push("%")
+        let hi: u64 = (c >> 4).to_u64()
+        let lo: u64 = (c & 15).to_u64()
+        out.push(HEX[hi..hi + 1])
+        out.push(HEX[lo..lo + 1])
+        run = i + 1
+    }
+    push_ascii(mut out, b[run..])
+    out
+}
+
+priv fn push_ascii(mut out: str, b: [u8]) {
+    if b.is_empty() { return }
+    let s = std.text.from_utf8_lossy(b)
+    out.push(s)
+}
+
+/// The Contents API URL for a file's raw bytes at a commit or branch.
+pub fn raw_repo_file_url(owner: str, repo: str, git_ref: str, path: str) -> str {
+    let b: [u8] = path
+    let from: u64 = 0
+    while from < b.len() && b[from] == '/' { from += 1 }
+    let o = percent_encode(owner, false)
+    let r = percent_encode(repo, false)
+    let p = percent_encode(path[from..], true)
+    let g = percent_encode(git_ref, false)
+    "https://api.github.com/repos/$o/$r/contents/$p?ref=$g"
+}

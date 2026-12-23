@@ -3203,7 +3203,7 @@ fn render_inline_image(
                                         .line_height(px(12.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(th.muted)
-                                        .child("g"),
+                                        .child("i"),
                                 ),
                         ),
                 )
@@ -4287,7 +4287,7 @@ fn render_pr_footer(app: &SupApp, tab: PrTab, search: Option<&DetailSearch>) -> 
             ("Back", "Esc"),
         ]
     } else if has_images {
-        vec![("Images", "g"), ("Commands", "⌘K"), ("Back", "Esc")]
+        vec![("Images", "i"), ("Commands", "⌘K"), ("Back", "Esc")]
     } else {
         vec![("Commands", "⌘K"), ("Back", "Esc")]
     };

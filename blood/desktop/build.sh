@@ -21,6 +21,7 @@ export XDG_CACHE_HOME="$tmp/cache" XDG_CONFIG_HOME="$tmp/config" SUP_NO_UPDATE_C
 git -C "$repo" archive "$rev" blood | tar -x -C "$tmp"
 cd "$tmp/blood"
 blood pkg fetch >"$tmp/fetch.log" 2>&1
+desktop/wire_vendor.sh "$tmp/blood"
 printf '%s\n' wait_idle "key j" "key j" "key k" "open_pr 1428" "key tab" "scroll 60 8" "key tab" "key tab" "key tab" \
     "key escape" "key space" "key j" "key space" "key /" "type fix" "key escape" "key escape" "key cmd-k" "type the" \
     "key escape" "key ?" "key escape" "open_pr 1426" "key tab" "scroll 200 6" "scroll -200 6" "key escape" quit >"$tmp/tour"

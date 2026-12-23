@@ -1,0 +1,149 @@
+/// A UIKit scene drives one window on the main thread. The three WindowHost calls
+/// borrow its native surface only during frame(); nothing native escapes into draw.
+namespace ui.ios
+
+pub struct Surface<Msg> {
+    window: ui.Scene<Msg>
+    shell: ui.Window
+    priv last_a11y_focus: ui.Id = ui.Id.none()
+}
+
+pub fn Surface.new<Msg>(capacity: u64, theme: ui.tokens.Theme) -> Surface<Msg> {
+    Surface<Msg> {
+        window: ui.Scene.open<Msg>(capacity, 1.0, 1.0)
+        shell: ui.Window.headless(theme)
+    }
+}
+
+/// A cancelled press must never turn into a release over the original button.
+pub fn cancel<Msg>(mut w: ui.Scene<Msg>) {
+    if w.eph.press_to(ui.Id.none()) { w.pending = w.pending.join(.Paint) }
+}
+
+pub fn route<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app: A, ev: ui.engine.HostEvent) {
+    if !ui.engine.route_event_tick(ev, mut w, mut app) { return }
+    // EV_BLUR decodes to Input.Cancel below; clearing grip early would suppress DragKind.Cancel.
+    if ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_SCROLL {
+        if w.is_dragging() {
+            w.input(mut app, .Cancel)
+            if w.quit { return }
+        } else {
+            cancel(mut w)
+        }
+    }
+    if ev.kind == ui.engine.EV_TICK && ev.t_ns < w.now_ns { return }
+    if ev.input(w.eph.pointer_x, w.eph.pointer_y) is .Some(input) {
+        w.input(mut app, input)
+    }
+}
+
+@inline
+pub fn route_with<A, Msg: std.Clone + std.Storable>(
+    mut w: ui.Scene<Msg>,
+    mut app: A,
+    ev: ui.engine.HostEvent,
+    draw: |A, mut ui.View<Msg>| -> () from { draw },
+    on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on },
+) {
+    if !ui.engine.route_event_tick_with(ev, mut w, mut app, draw, on) { return }
+    // EV_BLUR decodes to Input.Cancel below; clearing grip early would suppress DragKind.Cancel.
+    if ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_SCROLL {
+        if w.is_dragging() {
+            w.input_with(mut app, .Cancel, draw, on)
+            if w.quit { return }
+        } else {
+            cancel(mut w)
+        }
+    }
+    if ev.kind == ui.engine.EV_TICK && ev.t_ns < w.now_ns { return }
+    if ev.input(w.eph.pointer_x, w.eph.pointer_y) is .Some(input) {
+        w.input_with(mut app, input, draw, on)
+    }
+}
+
+/// The semantic tree uses parent-relative presentation coordinates. UIKit needs
+/// clipped presentation coordinates, including on paint-only scroll frames.
+pub fn visible<Msg>(w: ui.Scene<Msg>, mut nodes: Vec<ui.engine.A11yNode>) {
+    nodes.clear()
+    for i in 0..w.slab.v.decl.len() {
+        let id = w.slab.shown.id[i]
+        if w.a11y.node(id) is .Some(sem) {
+            if sem.label_len > 0 && w.slab.shown.alpha[i] > 0.0 {
+                let r = ui.engine.clip_to(w.slab.shown.clip[i], w.slab.shown.presented[i])
+                if r.w > 0.0 && r.h > 0.0 {
+                    let wire = sem.to_abi(sem.label_at, sem.value_at)
+                    nodes.push(ui.engine.A11yNode { x: r.x, y: r.y, w: r.w, h: r.h, ..wire })
+                }
+            }
+        }
+    }
+}
+
+/// A keyboard dismissal, rotation or deletion can shorten the scroll range.
+priv fn clamp_scroll<Msg>(mut w: ui.Scene<Msg>) -> bool {
+    let moved = false
+    for h in w.slab.out.hits {
+        if h.kind is .Scroll && w.eph.scroll_of(h.id) > 0.0 {
+            let i = h.node.to_u64()
+            let height = ui.engine.scroll_viewport_h(w.slab.v.decl, i, w.slab.laid.target[i])
+            let limit = if height > 0.0 { ui.nonneg_f32(ui.engine.content_h_laid(w.slab.v.decl, i, w.slab.laid.target) - height) } else { 0.0 }
+            if w.eph.scroll_by(h.id, 0.0, limit, w.now_ns) { moved = true }
+        }
+    }
+    moved
+}
+
+pub fn Surface.frame<A: ui.App<Msg>, Msg>(mut s: Surface<Msg>, app: A, handle: u64) needs { ui.WindowHost } {
+    let text = ui.engine.HostText { handle }
+    let kind = s.window.step_host_text(app, mut s.shell, text)
+    if kind is .Idle { return }
+    if !(kind is .Paint) && clamp_scroll(mut s.window) {
+        s.window.pending = .Paint
+        let _ = s.window.step_host_text(app, mut s.shell, text)
+    }
+    finish_frame(mut s, handle)
+}
+
+@inline
+pub fn Surface.frame_with<A, Msg: std.Storable>(
+    mut s: Surface<Msg>,
+    app: A,
+    handle: u64,
+    draw: |A, mut ui.View<Msg>| -> () from { draw },
+) needs { ui.WindowHost } {
+    let text = ui.engine.HostText { handle }
+    let kind = s.window.step_host_text_with(app, mut s.shell, text, draw)
+    if kind is .Idle { return }
+    if !(kind is .Paint) && clamp_scroll(mut s.window) {
+        s.window.pending = .Paint
+        let _ = s.window.step_host_text_with(app, mut s.shell, text, draw)
+    }
+    finish_frame(mut s, handle)
+}
+
+priv fn finish_frame<Msg>(mut s: Surface<Msg>, handle: u64) needs { ui.WindowHost } {
+    visible(s.window, mut s.shell.a11y_nodes)
+    s.shell.a11y_removed.clear()
+    let cur_focus = s.window.eph.focus
+    let focus_changed = cur_focus != s.last_a11y_focus
+    if ui.WindowHost.a11y_update(handle, s.shell.a11y_nodes.view_of(), s.shell.a11y_removed.view_of(),
+        s.window.a11y.curr.bytes.view_of(), cur_focus.bits, ui.engine.shell_flag(focus_changed)) == 1u64 {
+        s.last_a11y_focus = cur_focus
+    }
+    s.shell.core.sync_moving_run_loose(s.window.wants_frame_now())
+    let fb = s.shell.core.fb
+    let frame_text: [u8] = if fb.text.len() > 0u64 { fb.text.view_of() } else { s.window.slab.v.decl.bytes.view_of() }
+    let _ = ui.WindowHost.present_frame(handle, fb.quads.view_of(), fb.tris.view_of(), fb.icons.view_of(),
+        fb.runs.view_of(), frame_text, fb.strokes.view_of(), fb.images.view_of(),
+        fb.clips.view_of(), 0, 0)
+    s.shell.core.restore_auto_loose()
+}
+
+/// Low bits drive the display link, keyboard and snapshot. The upper 24 bits
+/// are the active editor's UTF-8 budget; zero closes the input session.
+pub fn Surface.requests<Msg>(s: Surface<Msg>, editor_bytes: u32, dirty: bool) -> u32 requires editor_bytes <= 0xFFFFFF {
+    let flags: u32 = if s.window.wants_frame() { 1 } else { 0 }
+    if editor_bytes > 0 { flags = flags | 2 | (editor_bytes << 8) }
+    if dirty { flags = flags | 4 }
+    flags
+}

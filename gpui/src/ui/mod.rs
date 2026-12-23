@@ -649,26 +649,50 @@ impl SupApp {
         }
     }
 
-    pub fn apply_filter(&mut self, keep_cursor: bool) {
-        let prev = if keep_cursor {
-            self.filtered.get(self.cursor).cloned()
-        } else {
-            None
-        };
+    /// With `keep_place` (the data changed, not the filter) the cursor stays on its PR and
+    /// the list doesn't jump. Otherwise both go to the top.
+    pub fn apply_filter(&mut self, keep_place: bool) {
+        let prev = std::mem::take(&mut self.filtered);
         self.filtered = self.filter.apply(&self.prs);
         self.hovered_row = None;
+        let mut top = self.list_state.logical_scroll_top();
+        let cursor_in_view = self
+            .list_state
+            .bounds_for_item(self.cursor)
+            .is_some_and(|b| b.intersects(&self.list_state.viewport_bounds()));
         let list_len = self.filtered.len();
         if self.list_state.item_count() != list_len {
             self.list_state.reset(list_len);
         }
-        self.cursor = 0;
-        if let Some(sel) = prev
-            && let Some(idx) = self.filtered.iter().position(|p| p.same(&sel))
-        {
-            self.cursor = idx;
+        if !keep_place || prev.is_empty() {
+            self.cursor = 0;
+            self.reveal_row_with_inset(0);
+            return;
         }
-        if !self.filtered.is_empty() {
+        self.cursor = kept_index(&prev, &self.filtered, self.cursor);
+        // A list resting at the top stays there, so new PRs show up.
+        if top.item_ix > 0 || top.offset_in_item > gpui::px(0.0) {
+            top.item_ix = kept_count(&prev[..top.item_ix.min(prev.len())], &self.filtered);
+        }
+        self.list_state.scroll_to(top);
+        // Don't pull the list back to a cursor that was scrolled out of view.
+        if cursor_in_view {
             self.reveal_row_with_inset(self.cursor);
+        }
+    }
+
+    /// Filters again after the data changed, and loads the preview if the selected PR left the list.
+    fn refilter(&mut self, cx: &mut Context<Self>) {
+        let before = self.filtered.get(self.cursor).cloned();
+        self.apply_filter(true);
+        let moved = match (&before, self.filtered.get(self.cursor)) {
+            (Some(a), Some(b)) => !a.same(b),
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if moved && self.preview_on {
+            self.preview_scroll
+                .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+            self.ensure_preview_loaded(cx);
         }
     }
 
@@ -2418,7 +2442,7 @@ impl SupApp {
                     let token = format!("#{repo}");
                     self.filter.filter_text = token.clone();
                     self.filter_input = TextInputState::with_text(token);
-                    self.apply_filter(true);
+                    self.apply_filter(false);
                 }
                 cx.notify();
             }
@@ -2822,7 +2846,7 @@ impl SupApp {
             self.prs = demo::demo_prs();
             sort_prs(&mut self.prs, self.sort);
             self.filter.sync_repo_list(&self.prs);
-            self.apply_filter(true);
+            self.refilter(cx);
             self.last_refresh = Some(Instant::now());
             self.action_status = Some("Demo PR list refreshed".to_string());
             cx.notify();
@@ -2979,7 +3003,7 @@ impl SupApp {
 
                 sort_prs(&mut app.prs, app.sort);
                 app.filter.sync_repo_list(&app.prs);
-                app.apply_filter(true);
+                app.refilter(cx);
                 if !app.prs.is_empty() {
                     app.loading = false;
                 }
@@ -3016,7 +3040,7 @@ impl SupApp {
                         }
                         sort_prs(&mut app.prs, app.sort);
                         app.filter.sync_repo_list(&app.prs);
-                        app.apply_filter(true);
+                        app.refilter(cx);
                         app.loading = false;
                         app.mark_prs_dirty(cx);
                         cx.notify();
@@ -3492,7 +3516,7 @@ impl SupApp {
                     method.label.to_lowercase()
                 ));
             }
-            self.apply_filter(true);
+            self.refilter(cx);
             cx.notify();
             return;
         }
@@ -3560,7 +3584,7 @@ impl SupApp {
                                 .detach();
                             }
                         }
-                        app.apply_filter(true);
+                        app.refilter(cx);
                         save_cached_prs(&app.prs);
                     }
                     Err(e) => {
@@ -3618,7 +3642,7 @@ impl SupApp {
                 }
                 _ => {}
             }
-            self.apply_filter(true);
+            self.refilter(cx);
             cx.notify();
             return;
         }
@@ -3672,7 +3696,7 @@ impl SupApp {
                         }
                         _ => {}
                     }
-                    app.apply_filter(true);
+                    app.refilter(cx);
                     save_cached_prs(&app.prs);
                     if app.detail.as_ref().is_some_and(|v| v.pr.same(&pr)) {
                         app.fetch_detail_async(pr, cx);
@@ -6023,5 +6047,59 @@ fn apply_reviewer_change_to_detail(d: &mut PrDetail, add: &[String], remove: &[S
         d.review_requests.nodes.push(ReviewRequest {
             requested_reviewer: Some(rr),
         });
+    }
+}
+
+/// Where the row at `ix` in `old` is in `new`: the same PR, or the next one still listed if it left.
+fn kept_index(old: &[PR], new: &[PR], ix: usize) -> usize {
+    old.iter()
+        .skip(ix)
+        .find_map(|o| new.iter().position(|n| n.same(o)))
+        .unwrap_or(new.len().saturating_sub(1))
+}
+
+/// How many of `rows` are still in `new`: a scroll offset that ignores rows moved by a re-sort.
+fn kept_count(rows: &[PR], new: &[PR]) -> usize {
+    let id = |p: &PR| {
+        (
+            p.number,
+            p.repository.name.clone(),
+            p.repository.owner.login.clone(),
+        )
+    };
+    let new: HashSet<_> = new.iter().map(id).collect();
+    rows.iter().filter(|p| new.contains(&id(p))).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_index_follows_the_pr_or_the_row_that_took_its_place() {
+        let old: Vec<PR> = demo::demo_prs().into_iter().take(6).collect();
+        assert_eq!(old.len(), 6);
+        let without = |gone: &[usize]| -> Vec<PR> {
+            (0..old.len())
+                .filter(|i| !gone.contains(i))
+                .map(|i| old[i].clone())
+                .collect()
+        };
+        assert_eq!(kept_index(&old, &old, 3), 3);
+        // The PR itself left: the next one now sits at its index.
+        assert_eq!(kept_index(&old, &without(&[3]), 3), 3);
+        assert_eq!(kept_index(&old, &without(&[3, 4]), 3), 3);
+        // One above left: same PR, one row up.
+        assert_eq!(kept_index(&old, &without(&[0]), 3), 2);
+        // The last one left: the new last row.
+        assert_eq!(kept_index(&old, &without(&[5]), 5), 4);
+        assert_eq!(kept_index(&old, &[], 2), 0);
+
+        // Scroll offset: only rows that left above it move it.
+        assert_eq!(kept_count(&old[..3], &without(&[4])), 3);
+        assert_eq!(kept_count(&old[..3], &without(&[0, 1])), 1);
+        let mut resorted = old.clone();
+        resorted.rotate_right(3);
+        assert_eq!(kept_count(&old[..3], &resorted), 3);
     }
 }

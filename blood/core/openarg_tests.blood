@@ -1,0 +1,68 @@
+namespace sup.openarg
+
+fn repo_pr(owner: str, repo: str, n: i64, title: str) -> sup.model.PR {
+    sup.model.PR {
+        number: n,
+        title: title.clone(),
+        repository: sup.model.Repository { name: repo.clone(), owner: sup.model.Owner { login: owner.clone() } },
+    }
+}
+
+fn number_and_slug(args: Vec<str>, prs: Vec<sup.model.PR>, orgs: Vec<str>) -> str needs { std.sys.Process } {
+    try {
+        parse_pr_args(args, prs, orgs)?.key()
+    } catch {
+        ArgError { .. } => "error",
+    }
+}
+
+test "PR arguments resolve like the Rust parser" {
+    provide { std.sys.Process.Test } {
+        let prs: Vec<sup.model.PR> = [repo_pr("acme", "web", 1, ""), repo_pr("acme", "web-api", 2, ""), repo_pr("acme", "api-docs", 3, "")]
+        let none: Vec<str> = []
+        assert number_and_slug(["https://github.com/acme/web/pull/42"], prs, none) == "acme/web#42"
+        assert number_and_slug(["https://github.com/acme/web/pull/42/files"], prs, none) == "acme/web#42"
+        assert number_and_slug(["github.com/acme/web/pull/42/"], prs, none) == "acme/web#42"
+        assert number_and_slug(["acme/web#42"], prs, none) == "acme/web#42"
+        assert number_and_slug(["web#42"], prs, none) == "acme/web#42"
+        assert number_and_slug(["web", "42"], prs, none) == "acme/web#42"
+        assert number_and_slug(["WEB", "#42"], prs, none) == "acme/web#42"
+        assert number_and_slug(["docs", "7"], prs, none) == "acme/api-docs#7"
+        assert number_and_slug(["other", "7"], prs, ["acme"]) == "acme/other#7"
+
+        let apps: Vec<sup.model.PR> = [repo_pr("s", "homerow-macos", 5, ""), repo_pr("s", "kestrel-macos", 112, ""), repo_pr("s", "kestrel-ios", 6, "")]
+        assert number_and_slug(["macos", "112"], apps, none) == "s/kestrel-macos#112"
+        assert number_and_slug(["kestrelmacos", "112"], apps, none) == "s/kestrel-macos#112"
+        assert number_and_slug(["kestrel", "macos", "112"], apps, none) == "s/kestrel-macos#112"
+        assert number_and_slug(["kesmac", "112"], apps, none) == "s/kestrel-macos#112"
+        assert number_and_slug(["kestrel-macos#9"], apps, none) == "s/kestrel-macos#9"
+        assert number_and_slug(["macos", "9"], apps, none) == "error"
+
+        assert number_and_slug(["acme/web#x"], prs, none) == "error"
+        assert number_and_slug(["api", "1"], prs, none) == "error"
+        assert number_and_slug(["nope#42"], prs, none) == "error"
+        assert number_and_slug(["https://github.com/acme/web/issues/42"], prs, none) == "error"
+        assert number_and_slug(["a/b/c#1"], prs, none) == "error"
+        assert number_and_slug(["a", "b", "c"], prs, none) == "error"
+    }
+}
+
+test "completions escape colons and qualify repo names two owners share" {
+    let one: Vec<sup.model.PR> = [repo_pr("acme", "web", 1, "Fix: login"), repo_pr("acme", "api", 2, "Add x")]
+    let none: Vec<str> = []
+    let all = completions("", one, none)
+    assert all.len() == 2 && all[0] == "web#1:Fix\\: login" && all[1] == "api#2:Add x"
+    let filtered = completions("ap", one, none)
+    assert filtered.len() == 1 && filtered[0] == "2:Add x"
+
+    let two: Vec<sup.model.PR> = [repo_pr("acme", "web", 1, "Fix: login"), repo_pr("acme", "api", 2, "Add x"), repo_pr("other", "cli", 3, "Bump"), repo_pr("other", "web", 4, "Dup")]
+    let q = completions("", two, none)
+    assert q.len() == 4 && q[0] == "acme/web#1:Fix\\: login" && q[3] == "other/web#4:Dup"
+}
+
+test "slugs come out of every remote form" {
+    for url in ["git@github.com:acme/web.git", "https://github.com/acme/web.git", "https://github.com/acme/web", "git@github.com-work:acme/web.git", "ssh://git@github.com/acme/web.git"] {
+        let slug: str = try { slug_from_remote(url)? } catch { ArgError { .. } => "error" }
+        assert slug == "acme/web"
+    }
+}

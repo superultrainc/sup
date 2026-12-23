@@ -1,0 +1,264 @@
+/// CLI PR argument parsing and zsh completions.
+namespace sup.openarg
+
+pub struct ArgError {
+    pub message: str
+}
+
+priv fn joined(v: Vec<str>, sep: str) -> str {
+    let out: str = ""
+    for i in 0..v.len() {
+        if i > 0 { out.push(sep) }
+        out.push(v[i])
+    }
+    out
+}
+
+priv fn bad_pr(args: Vec<str>) -> ArgError {
+    ArgError { message: "can't parse PR ${sup.wire.json_string(joined(args, " "))} (use a URL, owner/repo#N, repo N, or N inside a repo)" }
+}
+
+priv fn trim_hashes(s: str) -> str {
+    let at: u64 = 0
+    while at < s.len() && s[at..at + 1] == "#" {
+        at += 1
+    }
+    let out: str = ""
+    out.push(s[at..s.len()])
+    out
+}
+
+/// "owner/repo" and the number text of a one-word argument; an empty slug means
+/// the origin remote decides.
+priv fn split_one(arg: str) -> (str, str) fails { ArgError } {
+    let s: view str = arg
+    if s.starts_with("https://") {
+        s = s[8..s.len()]
+    } else if s.starts_with("http://") {
+        s = s[7..s.len()]
+    }
+    while s.ends_with("/") {
+        s = s[0..s.len() - 1]
+    }
+    let slug: str = ""
+    let num: str = ""
+    if s.starts_with("github.com/") {
+        let rest: str = ""
+        rest.push(s[11..s.len()])
+        let parts = rest.split("/")
+        if parts.len() < 4 || parts[2] != "pull" {
+            fail ArgError { message: "not a PR URL: $arg" }
+        }
+        slug = "${parts[0]}/${parts[1]}"
+        num = parts[3].clone()
+    } else {
+        let hash: u64 = 0
+        for i in 0..s.len() {
+            if s.byte(i) == '#' { hash = i }
+        }
+        if hash > 0 {
+            slug.push(s[0..hash])
+            num.push(s[hash + 1..s.len()])
+        } else {
+            let t: str = ""
+            t.push(s)
+            num = trim_hashes(t)
+        }
+    }
+    (slug, num)
+}
+
+/// Parses a PR URL, `owner/repo#N`, `repo#N`, `repo [words...] N`, or `N`/`#N` (origin remote).
+pub fn parse_pr_args(args: Vec<str>, prs: Vec<sup.model.PR>, orgs: Vec<str>) -> sup.model.PR needs { std.sys.Process } fails { ArgError } {
+    let slug: str = ""
+    let num: str = ""
+    if args.len() == 0 {
+        fail ArgError { message: "expected a PR" }
+    } else if args.len() == 1 {
+        let one = split_one(args[0])?
+        slug = one.0.clone()
+        num = one.1.clone()
+        if slug.is_empty() { slug = origin_slug()? }
+    } else {
+        for i in 0..args.len() - 1 {
+            if i > 0 { slug.push(" ") }
+            slug.push(args[i])
+        }
+        num = trim_hashes(args[args.len() - 1])
+    }
+
+    let n: i64 = try {
+        std.num.parse_i64(num)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => 0,
+    }
+    if !slug.contains("/") {
+        slug = resolve_repo(slug, n, prs, orgs)?
+    }
+    if n <= 0 { fail bad_pr(args) }
+    let parts = slug.split("/")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { fail bad_pr(args) }
+    sup.model.PR {
+        number: n,
+        repository: sup.model.Repository {
+            name: parts[1].clone(),
+            owner: sup.model.Owner { login: parts[0].clone() },
+        },
+    }
+}
+
+priv fn has_number(prs: Vec<sup.model.PR>, slug: str, n: i64) -> bool {
+    for pr in prs {
+        if pr.number == n && pr.slug() == slug { return true }
+    }
+    false
+}
+
+/// Maps a repo query to `owner/repo` using listed PRs, else the single org.
+/// Tries exact, then substring, then subsequence; ties break by matching PR number `n`.
+pub fn resolve_repo(q: str, n: i64, prs: Vec<sup.model.PR>, orgs: Vec<str>) -> str fails { ArgError } {
+    let nq = norm_repo(q)
+    let tiers: Vec<Vec<str>> = [[], [], []]
+    let seen: Vec<str> = []
+    for pr in prs {
+        let slug = pr.slug()
+        if seen.contains(slug) { continue }
+        seen.push(slug.clone())
+        let name = norm_repo(pr.repository.name)
+        if name == nq {
+            tiers[0].push(move slug)
+        } else if name.contains(nq) {
+            tiers[1].push(move slug)
+        } else if is_subseq(nq, name) {
+            tiers[2].push(move slug)
+        }
+    }
+
+    for t in 0..3 {
+        let m: Vec<str> = tiers[t].clone()
+        if m.len() > 1 && n > 0 {
+            let has: Vec<str> = []
+            for slug in m {
+                if has_number(prs, slug, n) { has.push(slug.clone()) }
+            }
+            if has.len() == 1 { m = move has }
+        }
+        if m.len() == 1 { return m[0].clone() }
+        if m.len() > 1 {
+            m.sort()
+            fail ArgError { message: "${sup.wire.json_string(q)} matches ${joined(m, ", ")}" }
+        }
+    }
+
+    if orgs.len() == 1 && !q.contains(" ") { return "${orgs[0]}/$q" }
+    fail ArgError { message: "unknown repo ${sup.wire.json_string(q)}" }
+}
+
+pub fn norm_repo(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        if std.text.is_alphanumeric(c) {
+            out.push_char(std.text.lower_char(c))
+        }
+    }
+    out
+}
+
+pub fn is_subseq(sub: str, s: str) -> bool {
+    let rest: view str = s
+    for c in sub.chars() {
+        let one: str = ""
+        one.push_char(c)
+        let at: u64 = try { rest.find(one)? } catch { std.NotFound { .. } => return false }
+        rest = rest[at + one.len()..rest.len()]
+    }
+    true
+}
+
+pub fn origin_slug() -> str needs { std.sys.Process } fails { ArgError } {
+    let cmd = std.sys.command("git")
+    cmd.args.push("remote")
+    cmd.args.push("get-url")
+    cmd.args.push("origin")
+    let url: str = ""
+    try {
+        let out = std.sys.Process.run(cmd)?
+        url.push(sup.text.trim(out.stdout))
+    } catch {
+        std.sys.IoError { .. } | std.sys.Nonzero { .. } => fail ArgError { message: "not in a git repo with an origin remote" },
+    }
+    slug_from_remote(url)?
+}
+
+pub fn slug_from_remote(url: str) -> str fails { ArgError } {
+    let at: u64 = try {
+        url.find("github.com")?
+    } catch {
+        std.NotFound { .. } => fail ArgError { message: "origin is not a GitHub remote: $url" },
+    }
+    let path: view str = url[at + 10..url.len()]
+    let cut: u64 = path.len()
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c == ':' || c == '/' {
+            cut = i
+            break
+        }
+    }
+    if cut < path.len() { path = path[cut + 1..path.len()] }
+    while path.starts_with("/") { path = path[1..path.len()] }
+    while path.ends_with("/") { path = path[0..path.len() - 1] }
+    while path.ends_with(".git") { path = path[0..path.len() - 4] }
+    let out: str = ""
+    out.push(path)
+    out
+}
+
+priv fn completion(id: str, title: str) -> str {
+    "$id:${title.replace(":", "\\:")}"
+}
+
+pub fn completions(repo: str, prs: Vec<sup.model.PR>, orgs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if !repo.is_empty() {
+        let slug: str = try {
+            resolve_repo(repo, 0, prs, orgs)?
+        } catch {
+            ArgError { .. } => return out,
+        }
+        for pr in prs {
+            if pr.slug() == slug {
+                out.push(completion("${pr.number}", pr.title))
+            }
+        }
+        return out
+    }
+    // Repo names that more than one owner has.
+    let owners: Map<str, str> = Map.new()
+    let shared: Set<str> = Set.new()
+    for pr in prs {
+        let owner: str = owners.get(pr.repository.name) ?? ""
+        if owner.is_empty() {
+            let _ = owners.insert(pr.repository.name.clone(), pr.repository.owner.login.clone())
+        } else if owner != pr.repository.owner.login {
+            let _ = shared.insert(pr.repository.name.clone())
+        }
+    }
+    for pr in prs {
+        let id: str = "${pr.repository.name}#${pr.number}"
+        if shared.contains(pr.repository.name) {
+            id = "${pr.repository.owner.login}/$id"
+        }
+        out.push(completion(id, pr.title))
+    }
+    out
+}
+
+/// zsh completion for `bin`. It reads the local cache only, so tab stays instant.
+pub fn zsh_completion(bin: str) -> str {
+    // Its own function name, so loading sup's and sup-gpui's completions keeps both.
+    let name = "_${bin.replace("-", "_")}"
+    ZSH_COMPLETION.replace("@FN@", name).replace("@BIN@", bin)
+}
+
+const ZSH_COMPLETION: str = "@FN@() {\n  local -a prs\n  _arguments '(-m --mine)'{-m,--mine}'[show PRs involving you]' \\\n    '1:PR:{prs=($${(f)\"$$(command @BIN@ --complete 2>/dev/null)\"}); _describe PR prs}' \\\n    '2:PR:{prs=($${(f)\"$$(command @BIN@ --complete $$line[1] 2>/dev/null)\"}); _describe PR prs}'\n}\n(( $$+functions[compdef] )) || { autoload -Uz compinit && compinit -i }\ncompdef @FN@ @BIN@\n"

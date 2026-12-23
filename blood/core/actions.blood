@@ -1,0 +1,298 @@
+/// The writes: review, approve runs, close, draft, merge, branch and reviewers.
+namespace sup.github
+
+pub fn submit_review(action: str, pr: sup.model.PR, body: str) needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let event: str = ""
+    if action == "approve" { event = "APPROVE" }
+    else if action == "request-changes" { event = "REQUEST_CHANGES" }
+    else if action == "comment" { event = "COMMENT" }
+    else { fail Error { message: "unknown review action: $action" } }
+    let payload: str = "{\"event\":\"$event\""
+    if !body.is_empty() {
+        payload.push(",\"body\":")
+        sup.wire.put_str(mut payload, body)
+    }
+    payload.push("}")
+    let _ = github_rest("POST", "${repo_path(pr)}/pulls/${pr.number}/reviews", payload)?
+}
+
+pub fn approve_run_path(pr: sup.model.PR, run_id: i64) -> str {
+    "${repo_path(pr)}/actions/runs/$run_id/approve"
+}
+
+/// The message for runs that failed to approve, given how many were tried.
+pub fn approve_failure(errors: Vec<str>, tried: u64) -> str {
+    // GitHub answers a bare 404 both for a missing run and for a token without access.
+    let reason: str = if errors[0] == "Not Found" { "workflow run not found, or no access to approve it" } else { errors[0].clone() }
+    if errors.len() == tried { return reason }
+    "approved ${tried - errors.len()} of $tried workflows: $reason"
+}
+
+/// Approves every held workflow run, trying them all even if one fails.
+pub fn approve_workflow_runs(pr: sup.model.PR, run_ids: Vec<i64>) needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let errors: Vec<str> = []
+    for id in run_ids {
+        try {
+            let _ = github_rest("POST", approve_run_path(pr, id), "")?
+        } catch {
+            Error { message } => errors.push(move message),
+        }
+    }
+    if !errors.is_empty() {
+        fail Error { message: approve_failure(errors, run_ids.len()) }
+    }
+}
+
+pub fn close_pr(pr: sup.model.PR) needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let _ = github_rest("PATCH", "${repo_path(pr)}/pulls/${pr.number}", "{\"state\":\"closed\"}")?
+}
+
+pub fn set_draft(pr: sup.model.PR, draft: bool) needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let owner = sup.wire.json_string(pr.repository.owner.login)
+    let name = sup.wire.json_string(pr.repository.name)
+    let out = graphql_post("query { repository(owner: $owner, name: $name) { pullRequest(number: ${pr.number}) { id } } }")?
+    graphql_errors(out)?
+    let id = sup.wire.json_text(out, ["data", "repository", "pullRequest", "id"])
+    if id.is_empty() { fail Error { message: "PR not found" } }
+    let mutation = if draft { "convertPullRequestToDraft" } else { "markPullRequestReadyForReview" }
+    let out2 = graphql_post("mutation { $mutation(input: {pullRequestId: ${sup.wire.json_string(id)}}) { clientMutationId } }")?
+    graphql_errors(out2)?
+}
+
+@derive(Eq)
+pub struct MergeOutcome {
+    pub delete_ref: Option<str> = .None
+    pub queued: bool = false
+}
+
+pub fn merge_pr(
+    pr: sup.model.PR,
+    detail: sup.model.PrDetail,
+    method_id: str,
+    delete_branch: bool,
+    auto_merge: bool,
+    admin: bool,
+) -> MergeOutcome needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Error } {
+    if auto_merge {
+        let out = graphql_post("mutation { enablePullRequestAutoMerge(input: {pullRequestId: ${sup.wire.json_string(detail.id)}, mergeMethod: $method_id}) { clientMutationId } }")?
+        graphql_errors(out)?
+        return MergeOutcome {}
+    }
+
+    let payload: str = "{\"merge_method\":\"${sup.text.ascii_lowered(method_id)}\",\"sha\":"
+    sup.wire.put_str(mut payload, detail.head_ref_oid)
+    payload.push("}")
+    try {
+        let _ = github_rest("PUT", "${repo_path(pr)}/pulls/${pr.number}/merge", payload)?
+    } catch {
+        Error { message } => {
+            let lower = sup.text.ascii_lowered(message)
+            if lower.contains("asynchronous merge") {
+                if merge_async(pr, detail.head_ref_oid, method_id, admin)? {
+                    return MergeOutcome { queued: true }
+                }
+            } else if lower.contains("merge queue") {
+                gh_merge(pr, detail, method_id, delete_branch, admin)?
+                return MergeOutcome { queued: !admin }
+            } else {
+                fail Error { message: move message }
+            }
+        },
+    }
+
+    let delete_ref: Option<str> = .None
+    if delete_branch && !detail.is_cross_repo && !detail.head_ref_name.is_empty() {
+        delete_ref = .Some(detail.head_ref_name.clone())
+    }
+    MergeOutcome { delete_ref: move delete_ref }
+}
+
+/// True when GitHub queued the merge, false when it merged.
+priv fn merge_async(pr: sup.model.PR, sha: str, method_id: str, admin: bool) -> bool needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Error } {
+    let path = "${repo_path(pr)}/pulls/${pr.number}/merge-async"
+    let request: str = "{\"merge_method\":\"${sup.text.ascii_lowered(method_id)}\",\"sha\":"
+    sup.wire.put_str(mut request, sha)
+    request.push(",\"bypass_rules\":")
+    request.push(if admin { "true" } else { "false" })
+    if admin { request.push(",\"merge_action\":\"direct_merge\"") }
+    request.push("}")
+
+    let out = github_rest("PUT", path, request)?
+    for i in 0..121 {
+        let status = sup.wire.json_text(out, ["status"])
+        if status == "merged" { return false }
+        if status == "enqueued" { return true }
+        if status == "failed" {
+            let message = sup.wire.json_text(out, ["details", "message"])
+            fail Error { message: if message.is_empty() { "merge failed" } else { message } }
+        }
+        let uuid = sup.wire.json_text(out, ["details", "uuid"])
+        if i >= 120 || uuid.is_empty() { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000_000 })
+        out = github_rest("GET", "$path/$uuid", "")?
+    }
+    fail Error { message: "merge still pending on GitHub" }
+}
+
+priv fn gh_merge(pr: sup.model.PR, detail: sup.model.PrDetail, method_id: str, delete_branch: bool, admin: bool) needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command("gh")
+    for a in ["pr", "merge"] { cmd.args.push(a.clone()) }
+    cmd.args.push("${pr.number}")
+    cmd.args.push("--repo")
+    cmd.args.push(pr.slug())
+    cmd.args.push(if method_id == "MERGE" { "--merge" } else if method_id == "REBASE" { "--rebase" } else { "--squash" })
+    cmd.args.push("--match-head-commit")
+    cmd.args.push(detail.head_ref_oid.clone())
+    if delete_branch { cmd.args.push("--delete-branch") }
+    if admin { cmd.args.push("--admin") }
+    try {
+        let _ = std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => fail Error { message: "could not run gh" },
+        std.sys.Nonzero { output } => {
+            let stderr: str = ""
+            stderr.push(sup.text.trim(output.stderr))
+            fail Error { message: if stderr.is_empty() { "gh pr merge failed" } else { stderr } }
+        },
+    }
+}
+
+pub fn delete_branch(pr: sup.model.PR, branch: str) needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    try {
+        let _ = github_rest("DELETE", "${repo_path(pr)}/git/refs/heads/${percent_encode(branch, true)}", "")?
+    } catch {
+        Error { message } => {
+            if !message.contains("Reference does not exist") {
+                fail Error { message: "merged #${pr.number}, but deleting the branch failed: $message" }
+            }
+        },
+    }
+}
+
+priv fn add_candidate(mut out: Vec<sup.cache.ReviewerCandidate>, mut seen: Set<str>, move id: str, move name: str, team: bool, suggested: bool) {
+    if !id.is_empty() && seen.insert(id.clone()) {
+        out.push(sup.cache.ReviewerCandidate { id: move id, name: move name, team, suggested })
+    }
+}
+
+/// Suggested reviewers first, then assignable users, org members and teams.
+pub fn fetch_reviewer_candidates(pr: sup.model.PR) -> Vec<sup.cache.ReviewerCandidate> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let owner = pr.repository.owner.login.clone()
+    let owner_q = sup.wire.json_string(owner)
+    let repo_q = sup.wire.json_string(pr.repository.name)
+    let batch: Vec<Request> = [
+        graphql_request("{ repository(owner: $owner_q, name: $repo_q) {\n            assignableUsers(first: 100) { nodes { login name } }\n            pullRequest(number: ${pr.number}) { suggestedReviewers { reviewer { login name } } }\n        } }"),
+        graphql_request("{ organization(login: $owner_q) {\n            teams(first: 100) { nodes { slug name } }\n            membersWithRole(first: 100) { nodes { login name } }\n        } }"),
+    ]
+    let replies = send_authed(mut batch)?
+    let users = graphql_data(replies[0])?
+    if sup.wire.json_at(users, []).is_empty() { fail Error { message: "failed to parse reviewers" } }
+
+    let out: Vec<sup.cache.ReviewerCandidate> = []
+    let seen: Set<str> = Set.new()
+    for s in sup.wire.json_items(users, ["data", "repository", "pullRequest", "suggestedReviewers"]) {
+        add_candidate(mut out, mut seen, sup.wire.json_text(s, ["reviewer", "login"]), sup.wire.json_text(s, ["reviewer", "name"]), false, true)
+    }
+    for u in sup.wire.json_items(users, ["data", "repository", "assignableUsers", "nodes"]) {
+        add_candidate(mut out, mut seen, sup.wire.json_text(u, ["login"]), sup.wire.json_text(u, ["name"]), false, false)
+    }
+    // A personal repo has no organization: keep what the repository gave.
+    let org: Vec<u8> = try { graphql_data(replies[1])? } catch { Error { .. } => Vec.new() }
+    if !org.is_empty() {
+        for u in sup.wire.json_items(org, ["data", "organization", "membersWithRole", "nodes"]) {
+            add_candidate(mut out, mut seen, sup.wire.json_text(u, ["login"]), sup.wire.json_text(u, ["name"]), false, false)
+        }
+        for t in sup.wire.json_items(org, ["data", "organization", "teams", "nodes"]) {
+            let slug = sup.wire.json_text(t, ["slug"])
+            if !slug.is_empty() {
+                add_candidate(mut out, mut seen, "$owner/$slug", sup.wire.json_text(t, ["name"]), true, false)
+            }
+        }
+    }
+    out
+}
+
+priv fn reviewers_body(ids: Vec<str>) -> str {
+    let users: Vec<str> = []
+    let teams: Vec<str> = []
+    for id in ids {
+        let parts = id.split("/")
+        if parts.len() > 1 { teams.push(parts[1].clone()) } else { users.push(id.clone()) }
+    }
+    let o: str = "{\"reviewers\":"
+    sup.wire.put_strs(mut o, users)
+    o.push(",\"team_reviewers\":")
+    sup.wire.put_strs(mut o, teams)
+    o.push("}")
+    o
+}
+
+pub fn save_reviewers(pr: sup.model.PR, add: Vec<str>, remove: Vec<str>) needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let path = "${repo_path(pr)}/pulls/${pr.number}/requested_reviewers"
+    if !add.is_empty() {
+        let _ = github_rest("POST", path, reviewers_body(add))?
+    }
+    if !remove.is_empty() {
+        let _ = github_rest("DELETE", path, reviewers_body(remove))?
+    }
+}
+
+// ---- images ----
+
+priv fn is_contents_api_url(url: str) -> bool {
+    url.starts_with("https://api.github.com/repos/") && url.contains("/contents/")
+}
+
+/// Only HTTPS on a GitHub host gets the Bearer token.
+pub fn is_github_host(url: str) -> bool {
+    if !url.starts_with("https://") { return false }
+    let parts = url.split("/")
+    parts.len() > 2 && (parts[2] == "github.com" || parts[2] == "api.github.com" || parts[2] == "raw.githubusercontent.com")
+}
+
+/// Maps `https://github.com/owner/repo/blob|raw/...` to `raw.githubusercontent.com`.
+pub fn raw_file_url(raw: str) -> str {
+    if !raw.starts_with("https://github.com/") { return raw.clone() }
+    let parts = raw.split("/")
+    // scheme, "", host, owner, repo, blob|raw, rest...
+    if parts.len() < 7 || (parts[5] != "blob" && parts[5] != "raw") { return raw.clone() }
+    let out: str = "https://raw.githubusercontent.com/${parts[3]}/${parts[4]}"
+    for i in 6..parts.len() {
+        out.push("/")
+        out.push(parts[i])
+    }
+    out
+}
+
+/// Downloads an image; signed URLs elsewhere carry their own auth, so no token.
+pub fn download_image(raw_url: str) -> Vec<u8> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let url = raw_file_url(raw_url)
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        fail Error { message: "bad image url" }
+    }
+    let request = Request { url: url.clone(), max_bytes: MAX_IMAGE_BYTES }
+    request.headers.push("User-Agent: sup")
+    if is_contents_api_url(url) {
+        request.headers.push("Accept: application/vnd.github.raw+json")
+        request.headers.push("X-GitHub-Api-Version: 2022-11-28")
+    }
+    if is_github_host(url) {
+        // Without a token the download is tried anonymously.
+        request.token = try { load_token()? } catch { Error { .. } => cached_token() }
+    }
+    let batch: Vec<Request> = [move request]
+    let replies = Http.send_all(batch)
+    let reply = replies[0].clone()
+    if reply.status == 401 && !batch[0].token.is_empty() {
+        invalidate_token(batch[0].token)
+        let fresh: str = try { refresh_token()? } catch { Error { .. } => cached_token() }
+        if !fresh.is_empty() {
+            batch[0].token = fresh
+            reply = Http.send_all(batch)[0].clone()
+        }
+    }
+    if reply.status == 0 { fail Error { message: "image download failed: ${reply.error}" } }
+    if reply.body.len() > MAX_IMAGE_BYTES { fail Error { message: "image exceeds 15 MB limit" } }
+    if reply.status < 200 || reply.status >= 300 { fail Error { message: "HTTP ${reply.status}" } }
+    reply.body.clone()
+}

@@ -1,0 +1,516 @@
+/// Shared `~/.cache/sup` persistence, per-PR disk cache, freshness rules, warm
+/// ordering and pruning. The Rust and old Go apps read and write the same files,
+/// so paths and JSON stay compatible.
+namespace sup.cache
+
+pub const HOVER_DELAY_NS: u64 = 150_000_000
+pub const DETAIL_FRESH_FOR_NS: u64 = 30_000_000_000
+pub const DETAIL_TRUST_UNCHANGED_NS: u64 = 300_000_000_000
+pub const AUTO_REFRESH_EVERY_NS: u64 = 120_000_000_000
+pub const FOCUS_REFRESH_AFTER_NS: u64 = 30_000_000_000
+pub const DISK_CACHE_MAX_AGE_NS: i64 = 1_209_600_000_000_000
+pub const WARM_CONCURRENCY: u64 = 2
+pub const MAX_WARM_PRS: u64 = 25
+
+/// `$XDG_CACHE_HOME/sup`, else `~/.cache/sup`, created on first use.
+pub fn cache_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let base: str = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if base.is_empty() {
+        base = "${std.sys.Env.var("HOME") ?? "."}/.cache"
+    }
+    let dir = "$base/sup"
+    let _ = make_dirs(dir)
+    dir
+}
+
+pub fn prs_cache_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    "${cache_dir()}/prs.json"
+}
+
+pub fn meta_cache_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    "${cache_dir()}/meta.json"
+}
+
+pub fn pr_disk_cache_path(key: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    "${cache_dir()}/prs/${key.replace("/", "_").replace("#", "_")}.json"
+}
+
+pub fn people_cache_path(owner: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    // Only the last path component, so an owner can't point outside the folder.
+    let parts = owner.split("/")
+    let safe: str = ""
+    for p in parts {
+        if !p.is_empty() && p != "." {
+            safe = p.clone()
+        }
+    }
+    if safe.is_empty() || safe == ".." { safe = "org" }
+    "${cache_dir()}/people/$safe.json"
+}
+
+pub fn read_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Cache writes are best effort: false says it did not happen.
+pub fn make_dirs(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn remove_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn parent_of(path: str) -> str {
+    let cut: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { cut = i }
+    }
+    let out: str = ""
+    out.push(path[0..cut])
+    out
+}
+
+/// Writes through a sibling temp file, so readers never see half a file.
+pub fn write_replace(path: str, data: str) needs { std.sys.Fs, std.sys.Clock } {
+    let tmp = "$path.${std.sys.Clock.now()}.tmp"
+    let written: bool = try {
+        std.sys.Fs.make_dir_all(parent_of(path))?
+        let bytes: Vec<u8> = []
+        let view_bytes: [u8] = data
+        bytes.reserve(view_bytes.len())
+        for c in view_bytes { bytes.push(c) }
+        std.sys.Fs.write(tmp, bytes)?
+        std.sys.Fs.rename(tmp, path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !written { let _ = remove_file(tmp) }
+}
+
+pub fn load_cached_prs() -> Option<Vec<sup.model.PR>> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(data) = read_file(prs_cache_path()) else { return .None }
+    try { .Some(sup.wire.decode_prs_clean(data)?) } catch { std.json.Bad { .. } => .None }
+}
+
+pub fn save_cached_prs(prs: Vec<sup.model.PR>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    write_replace(prs_cache_path(), sup.wire.encode_prs(prs))
+}
+
+pub struct MetaCache {
+    pub orgs: Vec<str> = []
+    pub current_user: str = ""
+}
+
+priv fn parse_meta(data: [u8]) -> MetaCache fails { std.json.Bad } {
+    let p = std.json.Pull.new(data)
+    let m = MetaCache {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"orgs" { m.orgs = sup.wire.strs(mut p)? }
+        else if k == b"currentUser" { m.current_user = sup.wire.str_value(mut p)? }
+        else { p.skip_value()? }
+    }
+    m
+}
+
+pub fn load_cached_meta() -> Option<MetaCache> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(data) = read_file(meta_cache_path()) else { return .None }
+    try { .Some(parse_meta(data)?) } catch { std.json.Bad { .. } => .None }
+}
+
+pub fn save_cached_meta(meta: MetaCache) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let o: str = "{\"orgs\":"
+    sup.wire.put_strs(mut o, meta.orgs)
+    o.push(",\"currentUser\":")
+    sup.wire.put_str(mut o, meta.current_user)
+    o.push("}")
+    write_replace(meta_cache_path(), o)
+}
+
+pub struct ReviewerCandidate {
+    pub id: str = ""
+    pub name: str = ""
+    pub team: bool = false
+    /// Not stored on disk.
+    pub suggested: bool = false
+}
+
+priv fn parse_people(data: [u8]) -> Vec<ReviewerCandidate> fails { std.json.Bad } {
+    let p = std.json.Pull.new(data)
+    let out: Vec<ReviewerCandidate> = []
+    p.enter_array()?
+    while p.next_elem_kind()?.is_some() {
+        let c = ReviewerCandidate {}
+        p.enter_object()?
+        while p.next_field_key()? is .Some(k) {
+            if k == b"id" { c.id = sup.wire.str_value(mut p)? }
+            else if k == b"name" { c.name = sup.wire.str_value(mut p)? }
+            else if k == b"team" { c.team = p.read_bool()? }
+            else { p.skip_value()? }
+        }
+        out.push(move c)
+    }
+    out
+}
+
+pub fn load_cached_people(owner: str) -> Vec<ReviewerCandidate> needs { std.sys.Env, std.sys.Fs } {
+    let none: Vec<ReviewerCandidate> = []
+    let .Some(data) = read_file(people_cache_path(owner)) else { return none }
+    try { parse_people(data)? } catch { std.json.Bad { .. } => none }
+}
+
+pub fn save_cached_people(owner: str, cands: Vec<ReviewerCandidate>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let o: str = "["
+    for i in 0..cands.len() {
+        if i > 0 { o.push(",") }
+        o.push("{\"id\":")
+        sup.wire.put_str(mut o, cands[i].id)
+        if !cands[i].name.is_empty() {
+            o.push(",\"name\":")
+            sup.wire.put_str(mut o, cands[i].name)
+        }
+        if cands[i].team { o.push(",\"team\":true") }
+        o.push("}")
+    }
+    o.push("]")
+    write_replace(people_cache_path(owner), o)
+}
+
+@overflow(wrap)
+priv fn fnv(mut h: u64, bytes: [u8]) {
+    for c in bytes {
+        h = (h ^ c.to_u64()) * 0x100000001b3
+    }
+}
+
+pub fn str_hash(s: str) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    fnv(mut h, s)
+    h
+}
+
+/// Hashes PR detail JSON without its `"bodyHTML":"..."` strings, whose signed
+/// URLs change on every fetch. Not stored on disk.
+pub fn detail_fingerprint(raw: [u8]) -> u64 {
+    let key: [u8] = "\"bodyHTML\":\""
+    let h: u64 = 0xcbf29ce484222325
+    let n: u64 = raw.len()
+    let from: u64 = 0
+    let i: u64 = 0
+    while i + key.len() <= n {
+        if raw[i] != '"' || raw[i..i + key.len()] != key {
+            i += 1
+            continue
+        }
+        let at: u64 = i + key.len()
+        while at < n && raw[at] != '"' {
+            at += if raw[at] == '\\' { 2 } else { 1 }
+        }
+        if at >= n { break }
+        fnv(mut h, raw[from..i])
+        from = at + 1
+        i = from
+    }
+    fnv(mut h, raw[from..n])
+    h
+}
+
+/// Metadata-only per-PR entry; the heavy payloads live in bounded caches and on disk.
+pub struct PrCacheEntry {
+    pub has_detail: bool = false
+    pub detail_updated_at: Option<std.time.Timestamp> = .None
+    pub detail_fp: u64 = 0
+    pub detail_at: Option<std.time.Timestamp> = .None
+    /// `std.sys.Clock.now()` when fetched by this process.
+    pub detail_fetched_ns: Option<u64> = .None
+    pub detail_pending: bool = false
+    pub has_patch: bool = false
+    pub patch_hash: u64 = 0
+    pub head: str = ""
+    pub patch_pending: bool = false
+    pub parsing: bool = false
+}
+
+pub fn PrCacheEntry.detail_fresh(e: PrCacheEntry, pr: sup.model.PR) -> bool needs { std.sys.Clock } {
+    if !e.has_detail { return false }
+    let age: u64 = std.u64.MAX
+    if e.detail_fetched_ns is .Some(t) {
+        age = std.sys.Clock.now() - t
+    } else if e.detail_at is .Some(at) {
+        let d: i64 = std.sys.Clock.wall().ns - at.ns
+        if d >= 0 { age = d.to_u64() }
+    }
+    if age < DETAIL_FRESH_FOR_NS { return true }
+    pr.updated_at.is_some() && e.detail_updated_at == pr.updated_at && age < DETAIL_TRUST_UNCHANGED_NS
+}
+
+pub fn PrCacheEntry.patch_fresh(e: PrCacheEntry, pr: sup.model.PR) -> bool {
+    e.has_patch && !pr.head_ref_oid.is_empty() && e.head == pr.head_ref_oid
+}
+
+// ---- per-PR files ----
+
+/// Drops raw control bytes, which would make a cache file unreadable.
+priv fn clean_bytes(data: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.reserve(data.len())
+    for c in data {
+        if c >= 32 || c == '\t' || c == '\n' || c == '\r' { out.push(c) }
+    }
+    out
+}
+
+/// The top-level values of one per-PR file, still as JSON text.
+priv struct DiskEntry {
+    detail: str = ""
+    detail_at: str = ""
+    patch: str = ""
+    head: str = ""
+}
+
+priv fn raw_text(mut p: std.json.Pull) -> str fails { std.json.Bad, std.Malformed } {
+    let raw = p.read_raw()?
+    if raw == b"null" {
+        ""
+    } else {
+        let out: str = ""
+        out.push(std.bytes.to_str(raw)?)
+        out
+    }
+}
+
+priv fn split_entry(data: [u8]) -> DiskEntry fails { std.json.Bad, std.Malformed } {
+    let p = std.json.Pull.new(data)
+    let e = DiskEntry {}
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"detail" { e.detail = raw_text(mut p)? }
+        else if k == b"detailAt" { e.detail_at = raw_text(mut p)? }
+        else if k == b"patch" { e.patch = raw_text(mut p)? }
+        else if k == b"head" { e.head = sup.wire.str_value(mut p)? }
+        else { p.skip_value()? }
+    }
+    e
+}
+
+priv fn read_entry(key: str) -> Option<DiskEntry> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(data) = read_file(pr_disk_cache_path(key)) else { return .None }
+    let clean = clean_bytes(data)
+    try { .Some(split_entry(clean)?) } catch { std.json.Bad { .. } | std.Malformed { .. } => .None }
+}
+
+priv fn time_of(raw: str) -> Option<std.time.Timestamp> {
+    if raw.len() < 2 { return .None }
+    try { .Some(std.time.parse_rfc3339(raw[1..raw.len() - 1])?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn string_of(raw: str) -> str {
+    let none: str = ""
+    if raw.is_empty() { return none }
+    try {
+        let b: [u8] = raw
+        let p = std.json.Pull.new(b)
+        p.read_str()?
+    } catch {
+        std.json.Bad { .. } => none,
+    }
+}
+
+pub struct LoadedDiskCache {
+    pub detail: Option<sup.model.PrDetail> = .None
+    pub fp: u64 = 0
+    pub detail_at: Option<std.time.Timestamp> = .None
+    pub has_patch: bool = false
+    pub head: str = ""
+}
+
+/// Detail and head without unescaping the patch.
+pub fn read_pr_disk_cache(key: str) -> Option<LoadedDiskCache> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(e) = read_entry(key) else { return .None }
+    let out = LoadedDiskCache {
+        detail_at: time_of(e.detail_at),
+        has_patch: !e.head.is_empty() || !e.patch.is_empty(),
+        head: e.head.clone(),
+    }
+    // Dropping raw control bytes is not enough: escaped ones need the full strip.
+    let raw = sup.controls.strip_json_controls(e.detail)
+    if !raw.is_empty() {
+        out.fp = detail_fingerprint(raw)
+        out.detail = try { .Some(sup.wire.decode_pr_detail(raw)?) } catch { std.json.Bad { .. } => .None }
+    }
+    .Some(move out)
+}
+
+/// (patch, head, patch hash).
+pub fn read_pr_disk_patch(key: str) -> Option<(str, str, u64)> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(e) = read_entry(key) else { return .None }
+    let patch = string_of(e.patch)
+    if patch.is_empty() && e.head.is_empty() { return .None }
+    let h = str_hash(patch)
+    .Some((move patch, e.head.clone(), h))
+}
+
+pub struct DiskCacheMeta {
+    pub has_detail: bool = false
+    pub detail_updated_at: Option<std.time.Timestamp> = .None
+    pub detail_at: Option<std.time.Timestamp> = .None
+    pub has_patch: bool = false
+    pub head: str = ""
+}
+
+priv fn updated_at_of(detail: str) -> Option<std.time.Timestamp> fails { std.json.Bad } {
+    let b: [u8] = detail
+    let p = std.json.Pull.new(b)
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if k == b"updatedAt" {
+            let raw = sup.wire.str_value(mut p)?
+            return try { .Some(std.time.parse_rfc3339(raw)?) } catch { std.Malformed { .. } => .None }
+        }
+        p.skip_value()?
+    }
+    .None
+}
+
+pub fn read_pr_disk_meta(key: str) -> Option<DiskCacheMeta> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(e) = read_entry(key) else { return .None }
+    let out = DiskCacheMeta {
+        has_detail: !e.detail.is_empty(),
+        detail_at: time_of(e.detail_at),
+        has_patch: !e.head.is_empty() || !e.patch.is_empty(),
+        head: e.head.clone(),
+    }
+    if out.has_detail {
+        out.detail_updated_at = try { updated_at_of(e.detail)? } catch { std.json.Bad { .. } => .None }
+    }
+    .Some(move out)
+}
+
+priv fn is_json(text: str) -> bool {
+    try {
+        let b: [u8] = text
+        let p = std.json.Pull.new(b)
+        p.skip_value()?
+        p.at_end()
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+}
+
+priv fn merge_entry(
+    path: str,
+    detail_raw: str,
+    detail_at: Option<std.time.Timestamp>,
+    patch: Option<str>,
+    head: str,
+    move keep: DiskEntry,
+) needs { std.sys.Fs, std.sys.Clock } {
+    let e = move keep
+    if !detail_raw.is_empty() && is_json(detail_raw) {
+        e.detail = detail_raw.clone()
+        if detail_at is .Some(t) {
+            e.detail_at = sup.wire.json_string(std.time.format_rfc3339(t))
+        }
+    }
+    if patch is .Some(p) {
+        e.patch = if p.is_empty() { "" } else { sup.wire.json_string(p) }
+    }
+    if !head.is_empty() { e.head = head.clone() }
+
+    let o: str = "{"
+    if !e.detail.is_empty() {
+        o.push("\"detail\":")
+        o.push(e.detail)
+        o.push(",")
+    }
+    o.push("\"detailAt\":")
+    o.push(if e.detail_at.is_empty() { "null" } else { e.detail_at })
+    if !e.patch.is_empty() {
+        o.push(",\"patch\":")
+        o.push(e.patch)
+    }
+    if !e.head.is_empty() {
+        o.push(",\"head\":")
+        sup.wire.put_str(mut o, e.head)
+    }
+    o.push("}")
+    write_replace(path, o)
+}
+
+/// Merges new detail and/or patch fields into the PR's file, leaving the rest as
+/// it was. A file lock keeps a detail and a patch fetch from clobbering each other.
+/// An empty `detail_raw` or `head` means unchanged; `patch` of `""` removes it.
+pub fn update_pr_disk_cache(
+    key: str,
+    detail_raw: str,
+    detail_at: Option<std.time.Timestamp>,
+    patch: Option<str>,
+    head: str,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let path = pr_disk_cache_path(key)
+    // Without the lock or the folder there is nothing to merge into.
+    let merged: bool = try {
+        std.sys.Fs.make_dir_all(parent_of(path))?
+        let fd: std.os.Fd = std.sys.Fs.open("${cache_dir()}/prs.lock", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.lock(fd, .Exclusive)?
+        let keep = read_entry(key) ?? DiskEntry {}
+        merge_entry(path, detail_raw, detail_at, patch, head, move keep)
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = merged
+}
+
+// ---- warm queue and pruning ----
+
+/// Indices into `all` in background warm-up order, nearest the cursor first,
+/// keeping at most `limit`. `filtered` holds indices into `all`.
+pub fn build_warm_queue(all: Vec<sup.model.PR>, filtered: Vec<u64>, cursor: u64, limit: u64) -> Vec<u64> {
+    let far: u64 = all.len() + 1
+    let dist: Vec<u64> = []
+    dist.reserve(all.len())
+    for _ in 0..all.len() { dist.push(far) }
+    for i in 0..filtered.len() {
+        dist[filtered[i]] = if i > cursor { i - cursor } else { cursor - i }
+    }
+    // Stable: buckets by distance keep list order within one distance.
+    let out: Vec<u64> = []
+    let want: u64 = std.num.min(limit, all.len())
+    let d: u64 = 0
+    while out.len() < want && d <= far {
+        for i in 0..all.len() {
+            if dist[i] == d && out.len() < want { out.push(i) }
+        }
+        d += 1
+    }
+    out
+}
+
+/// Deletes cached PRs and images older than 14 days.
+pub fn prune_disk_caches() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now: i64 = std.sys.Clock.wall().ns
+    let root = cache_dir()
+    for sub in ["prs", "img"] {
+        let _ = prune_dir("$root/$sub", now)
+    }
+}
+
+/// False when the folder or a file in it could not be read or removed.
+priv fn prune_dir(dir: str, now: i64) -> bool needs { std.sys.Fs } {
+    try {
+        for entry in std.sys.Fs.list(dir)? {
+            let path = "$dir/${entry.name}"
+            let st = std.sys.Fs.stat(path)?
+            if now - st.modified.ns > DISK_CACHE_MAX_AGE_NS {
+                std.sys.Fs.remove(path)?
+            }
+        }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}

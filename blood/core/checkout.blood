@@ -1,0 +1,152 @@
+/// Local clones: finding one, and checking a PR out in it.
+namespace sup.github
+
+priv const DEV_DIRS: [str; 9] = ["Development", "dev", "projects", "code", "src", "repos", "github", "git", ""]
+
+priv fn command_in(program: str, dir: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    cmd
+}
+
+/// Runs git in `dir`: its trimmed stdout, or its stderr as the error.
+priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
+    let cmd = command_in("git", dir, args)
+    let out: str = ""
+    try {
+        let done = std.sys.Process.run(cmd)?
+        out.push(sup.text.trim(done.stdout))
+    } catch {
+        std.sys.IoError { .. } => fail Error { message: "failed to run git" },
+        std.sys.Nonzero { output } => {
+            let text: str = ""
+            text.push(sup.text.trim(output.stderr))
+            fail Error { message: if text.is_empty() { "git failed" } else { text } }
+        },
+    }
+    out
+}
+
+priv fn git_ok(dir: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    try {
+        let _ = git(dir, args)?
+        true
+    } catch {
+        Error { .. } => false,
+    }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// A local clone of `owner/name` in the usual places, checked against its origin.
+pub fn find_repo_in(home: str, dev_dir: str, owner: str, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let candidates: Vec<str> = []
+    if !dev_dir.is_empty() { candidates.push("$dev_dir/$name") }
+    for d in DEV_DIRS {
+        candidates.push(if d.is_empty() { "$home/$name" } else { "$home/$d/$name" })
+    }
+    let want = sup.text.ascii_lowered("$owner/$name")
+    for path in candidates {
+        if !exists("$path/.git") { continue }
+        let args: Vec<str> = ["remote", "get-url", "origin"]
+        let matched: bool = try {
+            let remote = git(path, args)?
+            let slug = sup.openarg.slug_from_remote(remote)?
+            sup.text.ascii_lowered(slug) == want
+        } catch {
+            Error { .. } | sup.openarg.ArgError { .. } => false,
+        }
+        if matched { return .Some(path.clone()) }
+    }
+    .None
+}
+
+pub fn find_repo_path(owner: str, name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let home: str = std.sys.Env.var("HOME") ?? ""
+    let dev_dir: str = std.sys.Env.var("SUP_DEV_DIR") ?? ""
+    find_repo_in(home, dev_dir, owner, name)
+}
+
+/// The worktree that already has `branch` checked out.
+pub fn find_worktree_path(repo_path: str, branch: str) -> Option<str> needs { std.sys.Process } {
+    let args: Vec<str> = ["worktree", "list", "--porcelain"]
+    try {
+        let out = git(repo_path, args)?
+        let target = "branch refs/heads/$branch"
+        let current: str = ""
+        for line in out.split("\n") {
+            if line.starts_with("worktree ") {
+                current = ""
+                current.push(line[9..line.len()])
+            } else if line == target && !current.is_empty() {
+                return .Some(current.clone())
+            }
+        }
+        .None
+    } catch {
+        Error { .. } => .None,
+    }
+}
+
+/// Checks a PR out with git alone, for when `gh` isn't installed. An existing
+/// branch only moves forward, so its own commits are never dropped.
+pub fn git_checkout_pr(repo: str, number: i64, head: str) needs { std.sys.Process } fails { Error } {
+    // A fork's PR often comes from its main; that isn't this clone's main.
+    let branch: str = if head.is_empty() || head == "main" || head == "master" || head.starts_with("-") { "pr-$number" } else { head.clone() }
+    let fetch: Vec<str> = ["fetch", "origin", "refs/pull/$number/head"]
+    try {
+        let _ = git(repo, fetch)?
+    } catch {
+        Error { message } => fail Error { message: "git fetch failed: $message" },
+    }
+    let local = "refs/heads/$branch"
+    let show: Vec<str> = ["show-ref", "--verify", "--quiet", local.clone()]
+    let ancestor: Vec<str> = ["merge-base", "--is-ancestor", local.clone(), "FETCH_HEAD"]
+    if git_ok(repo, show) && !git_ok(repo, ancestor) {
+        fail Error { message: "your branch $branch has commits that aren't in the PR, so it was left alone" }
+    }
+    // Safe to reset: everything on the branch is in the PR.
+    let checkout: Vec<str> = ["checkout", "-B", branch.clone(), "FETCH_HEAD", "--"]
+    try {
+        let _ = git(repo, checkout)?
+    } catch {
+        Error { message } => fail Error { message: "git checkout failed: $message" },
+    }
+}
+
+/// Checks `pr` out locally with `gh pr checkout`, else plain git; answers the folder.
+pub fn checkout_pr(pr: sup.model.PR) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let slug = pr.slug()
+    let .Some(repo_path) = find_repo_path(pr.repository.owner.login, pr.repository.name) else {
+        fail Error { message: "No clone of $slug found (clone $slug or set SUP_DEV_DIR)" }
+    }
+    if find_worktree_path(repo_path, pr.head_ref_name) is .Some(worktree) {
+        return worktree.clone()
+    }
+    let args: Vec<str> = ["pr", "checkout", "${pr.number}", "--repo", slug.clone()]
+    let cmd = command_in("gh", repo_path, args)
+    try {
+        let _ = std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { fail Error { message: "could not run gh" } }
+            git_checkout_pr(repo_path, pr.number, pr.head_ref_name)?
+        },
+        std.sys.Nonzero { output } => {
+            let stderr: str = ""
+            stderr.push(sup.text.trim(output.stderr))
+            if stderr.is_empty() { stderr = "exit status not zero" }
+            fail Error { message: "gh pr checkout failed: $stderr" }
+        },
+    }
+    repo_path.clone()
+}
+
+/// Writes the checkout folder to `SUP_SELECTION_FILE`, without following symlinks.
+pub fn write_selection_if_env(dir: str) needs { std.sys.Env, std.sys.Fs } {
+    let path: str = std.sys.Env.var("SUP_SELECTION_FILE") ?? ""
+    if !path.is_empty() { write_secret_file(path, dir) }
+}

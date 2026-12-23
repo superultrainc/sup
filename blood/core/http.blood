@@ -1,0 +1,223 @@
+/// Transport. Blood's TLS is unaudited, so a GitHub token never goes through it:
+/// the real layer runs the system `curl` and hands it the whole request,
+/// token included, on standard input, so nothing secret is in an argv.
+namespace sup.github
+
+pub struct Request {
+    pub method: str = "GET"
+    pub url: str = ""
+    pub headers: Vec<str> = []
+    /// Sent as `Authorization: Bearer` when not empty.
+    pub token: str = ""
+    pub body: str = ""
+    pub max_bytes: u64 = 0
+}
+
+pub struct Reply {
+    /// HTTP status; 0 when no reply came, with `error` saying why.
+    pub status: u16 = 0
+    pub body: Vec<u8> = []
+    pub error: str = ""
+}
+
+pub shareable service Http {
+    /// Runs the requests at the same time and answers in order.
+    fn send_all(requests: Vec<Request>) -> Vec<Reply>;
+}
+
+priv fn put_option(mut o: str, name: str, value: str) {
+    o.push(name)
+    o.push(" = \"")
+    let b: [u8] = value
+    let n: u64 = b.len()
+    let run: u64 = 0
+    for i in 0..n {
+        let c = b[i]
+        if c != '"' && c != '\\' && c != '\n' && c != '\r' && c != '\t' { continue }
+        o.push(value[run..i])
+        run = i + 1
+        o.push(if c == '"' { "\\\"" } else if c == '\\' { "\\\\" } else if c == '\n' { "\\n" } else if c == '\r' { "\\r" } else { "\\t" })
+    }
+    o.push(value[run..n])
+    o.push("\"\n")
+}
+
+/// The `curl --config` text for one request.
+pub fn curl_config(r: Request) -> str {
+    let o: str = "silent\nshow-error\nlocation\nmax-redirs = 5\nmax-time = 30\nproto = \"=https,http\"\n"
+    put_option(mut o, "url", r.url)
+    put_option(mut o, "request", r.method)
+    if !r.token.is_empty() {
+        put_option(mut o, "header", "Authorization: Bearer ${r.token}")
+    }
+    for h in r.headers {
+        put_option(mut o, "header", h)
+    }
+    if !r.body.is_empty() {
+        put_option(mut o, "data-raw", r.body)
+    } else if r.method == "PUT" || r.method == "POST" {
+        put_option(mut o, "header", "Content-Length: 0")
+    }
+    if r.max_bytes > 0 {
+        o.push("max-filesize = ${r.max_bytes}\n")
+    }
+    o.push("write-out = \"\\n%{http_code}\"\n")
+    o
+}
+
+/// Splits curl's output into the body and the status that `write-out` appended.
+pub fn curl_reply(mut out: Vec<u8>, error: str) -> Reply {
+    let n: u64 = out.len()
+    if n < 4 || out[n - 4] != '\n' {
+        return Reply { error: error.clone() }
+    }
+    let status: u16 = 0
+    for i in n - 3..n {
+        if out[i] < '0' || out[i] > '9' { return Reply { error: error.clone() } }
+        status = status * 10 + (out[i] - '0').to_u16()
+    }
+    out.truncate(n - 4)
+    Reply { status, body: out.clone(), error: error.clone() }
+}
+
+priv fn send(mut child: std.sys.IoChild, config: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    child.write_all(config)?
+    child.close_stdin()
+}
+
+priv fn drain(mut child: std.sys.IoChild, mut out: Vec<u8>) fails { std.sys.IoError } {
+    let chunk = std.bytes.Bytes.new()
+    loop {
+        chunk.clear()
+        if child.read_stdout_some(mut chunk)? == 0 { break }
+        for c in chunk.view_of() { out.push(c) }
+    }
+}
+
+/// Starts request `i`, then the rest, then reads `i`: all of them run at once.
+priv fn run_from(requests: Vec<Request>, i: u64, mut replies: Vec<Reply>) needs { std.sys.Process } {
+    if i >= requests.len() { return }
+    let cmd = std.sys.command("curl")
+    // `-q` first: ignore ~/.curlrc.
+    cmd.args.push("-q")
+    cmd.args.push("--config")
+    cmd.args.push("-")
+    let options = std.sys.SpawnOptions {
+        stdin: .Pipe,
+        stdout: .Capture,
+        stderr: .Capture,
+        own_group: false,
+        reset_sigpipe: true,
+    }
+    try {
+        let child = std.sys.spawn_io(cmd, options)?
+        // Hand over the request before starting the next, so it goes out at once.
+        let failed: str = ""
+        try { send(mut child, curl_config(requests[i]))? } catch {
+            std.sys.IoError { .. } => failed = "curl stopped early",
+        }
+        run_from(requests, i + 1, mut replies)
+        let out: Vec<u8> = []
+        try { drain(mut child, mut out)? } catch {
+            std.sys.IoError { .. } => failed = "curl stopped early",
+        }
+        let done = child.close()?
+        if failed.is_empty() { failed.push(sup.text.trim(done.stderr)) }
+        replies[i] = curl_reply(mut out, failed)
+    } catch {
+        std.sys.IoError { .. } => {
+            replies[i] = Reply { error: "could not run curl" }
+            run_from(requests, i + 1, mut replies)
+        },
+    }
+}
+
+pub layer Http.Curl: Http needs { std.sys.Process } {
+    fn send_all(requests: Vec<Request>) -> Vec<Reply> {
+        let replies: Vec<Reply> = []
+        for _ in 0..requests.len() { replies.push(Reply { error: "not sent" }) }
+        run_from(requests, 0, mut replies)
+        replies
+    }
+}
+
+// ---- the fake used by tests ----
+
+pub struct Canned {
+    pub route: str
+    pub status: u16
+    pub body: str
+}
+
+pub struct FakeState {
+    pub canned: Vec<Canned> = []
+    pub seen: Vec<Request> = []
+}
+
+pub shareable service Http.Control {
+    /// Answers `route` ("METHOD /path") with this; anything unlisted gets `200 {}`.
+    fn on(route: str, status: u16, body: str);
+    fn count() -> u64;
+    /// "METHOD /path" of request `i`, then its body.
+    fn route(i: u64) -> str;
+    fn body(i: u64) -> str;
+}
+
+pub fn route_of(r: Request) -> str {
+    let path: view str = r.url
+    if path.starts_with("https://api.github.com") {
+        path = path[22..path.len()]
+    }
+    "${r.method} $path"
+}
+
+priv fn fake_reply(mut st: FakeState, r: Request) -> Reply {
+    let route = route_of(r)
+    let status: u16 = 200
+    let body: str = "{}"
+    for c in st.canned {
+        if c.route == route {
+            status = c.status
+            body = c.body.clone()
+        }
+    }
+    st.seen.push(r.clone())
+    let bytes: Vec<u8> = []
+    let v: [u8] = body
+    for b in v { bytes.push(b) }
+    Reply { status, body: move bytes }
+}
+
+pub layer Http.Fake: Http, Http.Control {
+    let state: std.sync.Shared<std.sync.Mutex<FakeState>> = std.sync.Shared.new_mutex<FakeState>(FakeState {})
+
+    fn send_all(requests: Vec<Request>) -> Vec<Reply> {
+        let out: Vec<Reply> = []
+        std.sync.Shared.with_mutex<FakeState, ()>(state, |mut st: FakeState| {
+            for r in requests { out.push(fake_reply(mut st, r)) }
+        })
+        out
+    }
+    fn on(route: str, status: u16, body: str) {
+        std.sync.Shared.with_mutex<FakeState, ()>(state, |mut st: FakeState| {
+            st.canned.push(Canned { route: route.clone(), status, body: body.clone() })
+        })
+    }
+    fn count() -> u64 {
+        std.sync.Shared.with_mutex<FakeState, u64>(state, |mut st: FakeState| -> u64 { st.seen.len() })
+    }
+    fn route(i: u64) -> str {
+        let out: str = ""
+        std.sync.Shared.with_mutex<FakeState, ()>(state, |mut st: FakeState| {
+            if i < st.seen.len() { out = route_of(st.seen[i]) }
+        })
+        out
+    }
+    fn body(i: u64) -> str {
+        let out: str = ""
+        std.sync.Shared.with_mutex<FakeState, ()>(state, |mut st: FakeState| {
+            if i < st.seen.len() { out = st.seen[i].body.clone() }
+        })
+        out
+    }
+}

@@ -1,0 +1,91 @@
+namespace sup.cache
+
+fn make_pr(n: i64) -> sup.model.PR {
+    sup.model.PR {
+        number: n,
+        repository: sup.model.Repository { name: "sup", owner: sup.model.Owner { login: "acme" } },
+    }
+}
+
+test "the fingerprint ignores signed bodyHTML" {
+    let a: [u8] = b"{\"title\":\"Hi\",\"bodyHTML\":\"<img src=\\\"https://x?sig=111\\\">\",\"state\":\"OPEN\"}"
+    let b: [u8] = b"{\"title\":\"Hi\",\"bodyHTML\":\"<img src=\\\"https://x?sig=999\\\">\",\"state\":\"OPEN\"}"
+    let c: [u8] = b"{\"title\":\"Changed\",\"bodyHTML\":\"\",\"state\":\"OPEN\"}"
+    assert detail_fingerprint(a) == detail_fingerprint(b)
+    assert detail_fingerprint(a) != detail_fingerprint(c)
+}
+
+test "the warm queue starts nearest the cursor" {
+    let prs: Vec<sup.model.PR> = [make_pr(1), make_pr(2), make_pr(3), make_pr(4), make_pr(5), make_pr(6)]
+    let filtered: Vec<u64> = [0, 1, 2, 3]
+    let q = build_warm_queue(prs, filtered, 2, MAX_WARM_PRS)
+    assert q.len() == 6
+    assert q[0] == 2 && q[1] == 1 && q[2] == 3 && q[3] == 0 && q[4] == 4 && q[5] == 5
+}
+
+test "freshness follows age, updatedAt and the head" {
+    provide { std.sys.Clock.Test } {
+        let pr = make_pr(42)
+        pr.head_ref_oid = "abc123"
+        let at = std.time.Timestamp { ns: 5 }
+        pr.updated_at = .Some(at)
+        let e = PrCacheEntry {}
+        assert !e.detail_fresh(pr) && !e.patch_fresh(pr)
+        e.has_detail = true
+        e.detail_updated_at = .Some(at)
+        e.detail_fetched_ns = .Some(std.sys.Clock.now())
+        assert e.detail_fresh(pr)
+        std.sys.Clock.Test.advance(std.time.Duration { ns: 60_000_000_000 })
+        assert e.detail_fresh(pr)
+        std.sys.Clock.Test.advance(std.time.Duration { ns: 300_000_000_000 })
+        assert !e.detail_fresh(pr)
+        e.has_patch = true
+        e.head = "abc123"
+        assert e.patch_fresh(pr)
+        pr.head_ref_oid = "def456"
+        assert !e.patch_fresh(pr)
+    }
+}
+
+test "the demo list round-trips through the cache encoding" {
+    let data = sup.demo.load_demo()
+    let prs: Vec<sup.model.PR> = []
+    for e in data.prs { prs.push(e.pr.clone()) }
+    let text = sup.wire.encode_prs(prs)
+    let back = sup.wire.decode_prs(text)?
+    assert back.len() == prs.len()
+    for i in 0..prs.len() {
+        assert back[i] == prs[i]
+    }
+}
+
+test "per-PR files merge detail and patch" {
+    provide { std.sys.MemFs(), std.sys.Env.Test, std.sys.Clock.Test } {
+        std.sys.Env.Test.set("XDG_CACHE_HOME", "/c")
+        let key = "acme/sup#7"
+        update_pr_disk_cache(key, "{\"title\":\"T\",\"updatedAt\":\"2026-01-02T03:04:05Z\"}", .Some(std.time.Timestamp { ns: 0 }), .None, "")
+        update_pr_disk_cache(key, "", .None, .Some("diff --git a b\n+x\u{1b}\n"), "abc")
+        let .Some(c) = read_pr_disk_cache(key) else { assert false; return }
+        assert c.has_patch && c.head == "abc" && c.fp != 0
+        assert c.detail.is_some()
+        let .Some(p) = read_pr_disk_patch(key) else { assert false; return }
+        assert p.0.starts_with("diff --git") && p.1 == "abc"
+        let .Some(m) = read_pr_disk_meta(key) else { assert false; return }
+        assert m.has_detail && m.detail_updated_at.is_some() && m.detail_at.is_some()
+
+        let meta = MetaCache { orgs: ["acme"], current_user: "neo" }
+        save_cached_meta(meta)
+        let .Some(loaded) = load_cached_meta() else { assert false; return }
+        assert loaded.current_user == "neo" && loaded.orgs.len() == 1
+
+        let people: Vec<ReviewerCandidate> = [ReviewerCandidate { id: "acme/core", name: "Core", team: true }]
+        save_cached_people("acme", people)
+        let got = load_cached_people("acme")
+        assert got.len() == 1 && got[0].team && got[0].name == "Core"
+
+        assert load_cached_prs().is_none()
+        let one: Vec<sup.model.PR> = [make_pr(3)]
+        save_cached_prs(one)
+        assert load_cached_prs().is_some()
+    }
+}

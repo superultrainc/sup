@@ -1,0 +1,236 @@
+/// Where the token comes from: the environment, a saved sign-in, or `gh`.
+namespace sup.github
+
+/// Public OAuth App Client ID for RFC 8628 GitHub Device Flow (no client secret).
+pub const GITHUB_OAUTH_CLIENT_ID: str = "Ov23liYj10DkyfUevqXZ"
+
+pub struct Error {
+    pub message: str
+}
+
+priv fn token_cache_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    "${sup.cache.cache_dir()}/token"
+}
+
+priv fn oauth_token_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let base: str = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if base.is_empty() {
+        base = "${std.sys.Env.var("HOME") ?? "."}/.config"
+    }
+    let dir = "$base/sup"
+    let _ = sup.cache.make_dirs(dir)
+    "$dir/oauth_token"
+}
+
+/// The trimmed contents of a one-line file, `""` when it can't be read.
+priv fn read_secret(path: str) -> str needs { std.sys.Fs } {
+    let none: str = ""
+    try {
+        let out: str = ""
+        out.push(sup.text.trim(std.sys.Fs.read_text(path)?))
+        out
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => none,
+    }
+}
+
+/// Writes a 0600 file without following a symlink at `path`.
+pub fn write_secret_file(path: str, value: str) needs { std.sys.Fs } {
+    let written: bool = try {
+        let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, 0o600)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.truncate(fd, 0)?
+        std.sys.Fs.write_all(fd, value)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = written
+}
+
+pub fn has_oauth_token() -> bool needs { std.sys.Env, std.sys.Fs } {
+    !read_secret(oauth_token_path()).is_empty()
+}
+
+pub fn save_oauth_token(token: str) needs { std.sys.Env, std.sys.Fs } {
+    let t: str = ""
+    t.push(sup.text.trim(token))
+    if !t.is_empty() { write_secret_file(oauth_token_path(), t) }
+}
+
+pub fn sign_out_oauth() needs { std.sys.Env, std.sys.Fs } {
+    let _ = sup.cache.remove_file(oauth_token_path())
+    let _ = sup.cache.remove_file(token_cache_path())
+}
+
+/// A token already on hand, without running `gh` (safe for offline checks).
+pub fn cached_token() -> str needs { std.sys.Env, std.sys.Fs } {
+    for key in ["GH_TOKEN", "GITHUB_TOKEN"] {
+        let raw: str = std.sys.Env.var(key) ?? ""
+        let t: str = ""
+        t.push(sup.text.trim(raw))
+        if !t.is_empty() { return t }
+    }
+    let saved = read_secret(oauth_token_path())
+    if !saved.is_empty() { return saved }
+    read_secret(token_cache_path())
+}
+
+pub fn load_token() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let t = cached_token()
+    if !t.is_empty() { return t }
+    refresh_token()?
+}
+
+pub fn refresh_token() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let cmd = std.sys.command("gh")
+    cmd.args.push("auth")
+    cmd.args.push("token")
+    let t: str = ""
+    try {
+        let out = std.sys.Process.run(cmd)?
+        t.push(sup.text.trim(out.stdout))
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound {
+                fail Error { message: "gh CLI not installed — install GitHub CLI (`brew install gh`) and run `gh auth login`" }
+            }
+            fail Error { message: "failed to run `gh auth token`" }
+        },
+        std.sys.Nonzero { output } => {
+            let stderr: str = ""
+            stderr.push(sup.text.trim(output.stderr))
+            if stderr.is_empty() {
+                fail Error { message: "not signed in to GitHub CLI — run `gh auth login`" }
+            }
+            fail Error { message: "not signed in to GitHub CLI ($stderr) — run `gh auth login`" }
+        },
+    }
+    if t.is_empty() {
+        fail Error { message: "not signed in to GitHub CLI — empty token from `gh auth token`" }
+    }
+    write_secret_file(token_cache_path(), t)
+    t
+}
+
+/// Forgets `bad`, which GitHub rejected. A saved token that isn't `bad` stays,
+/// so an expired `GH_TOKEN` doesn't sign the desktop app out.
+pub fn invalidate_token(bad: str) needs { std.sys.Env, std.sys.Fs } {
+    for path in [token_cache_path(), oauth_token_path()] {
+        if read_secret(path) == bad {
+            let _ = sup.cache.remove_file(path)
+        }
+    }
+}
+
+@derive(Copy, Eq)
+pub enum AuthProblem {
+    CliMissing
+    NotAuthenticated
+}
+
+/// Tells a missing or signed-out `gh` apart from other load errors, so the UI can show setup steps.
+pub fn classify_gh_error(err: str) -> Option<AuthProblem> {
+    let lower = sup.text.ascii_lowered(err)
+    if lower.contains("gh cli not installed") || lower.contains("failed to run `gh auth token`") || lower.contains("no such file or directory") {
+        return .Some(.CliMissing)
+    }
+    if lower.contains("not signed in to github") || lower.contains("failed to read gh auth token") || lower.contains("empty token from `gh auth token`") || lower.contains("gh auth login") || lower.contains("not logged into any github hosts") {
+        return .Some(.NotAuthenticated)
+    }
+    .None
+}
+
+// ---- device flow ----
+
+@derive(Eq)
+pub struct DeviceFlowStart {
+    pub device_code: str
+    pub user_code: str
+    pub verification_uri: str
+    pub expires_in: u64
+    pub interval: u64
+}
+
+@derive(Eq)
+pub enum DevicePoll {
+    Pending
+    SlowDown(u64)
+    Authorized(str)
+    Expired
+    Denied
+    Error(str)
+}
+
+pub fn parse_device_start(data: [u8]) -> DeviceFlowStart fails { Error } {
+    if sup.wire.json_at(data, []).is_empty() {
+        fail Error { message: "invalid GitHub device code response" }
+    }
+    let error = sup.wire.json_text(data, ["error"])
+    if !error.is_empty() {
+        let description = sup.wire.json_text(data, ["error_description"])
+        fail Error { message: if description.is_empty() { error } else { description } }
+    }
+    let device_code = sup.wire.json_text(data, ["device_code"])
+    let user_code = sup.wire.json_text(data, ["user_code"])
+    if device_code.is_empty() || user_code.is_empty() {
+        fail Error { message: "GitHub did not return a device code" }
+    }
+    let uri = sup.wire.json_text(data, ["verification_uri"])
+    let expires: u64 = sup.wire.json_number(data, ["expires_in"]).unwrap_or(0)
+    DeviceFlowStart {
+        device_code: move device_code,
+        user_code: move user_code,
+        verification_uri: if uri.is_empty() { "https://github.com/login/device" } else { uri },
+        expires_in: if expires == 0 { 900 } else { expires },
+        interval: std.num.max(sup.wire.json_number(data, ["interval"]).unwrap_or(0), 5),
+    }
+}
+
+pub fn parse_device_poll(data: [u8]) -> DevicePoll {
+    if sup.wire.json_at(data, []).is_empty() {
+        return .Error("invalid response from GitHub")
+    }
+    let token = sup.wire.json_text(data, ["access_token"])
+    if !token.is_empty() { return .Authorized(move token) }
+    let error = sup.wire.json_text(data, ["error"])
+    if error == "authorization_pending" || error.is_empty() { return .Pending }
+    if error == "slow_down" { return .SlowDown(std.num.max(sup.wire.json_number(data, ["interval"]).unwrap_or(0), 10)) }
+    if error == "expired_token" { return .Expired }
+    if error == "access_denied" { return .Denied }
+    let description = sup.wire.json_text(data, ["error_description"])
+    .Error(if description.is_empty() { error } else { description })
+}
+
+priv fn form_post(url: str, form: str) -> Reply needs { Http } {
+    let r = Request { method: "POST", url: url.clone(), body: form.clone() }
+    r.headers.push("Accept: application/json")
+    let batch: Vec<Request> = [r]
+    let replies = Http.send_all(batch)
+    replies[0].clone()
+}
+
+pub fn start_device_flow() -> DeviceFlowStart needs { Http } fails { Error } {
+    let form = "client_id=$GITHUB_OAUTH_CLIENT_ID&scope=repo%20read%3Aorg"
+    let reply = form_post("https://github.com/login/device/code", form)
+    if reply.status == 0 {
+        fail Error { message: "Could not reach GitHub: ${reply.error}" }
+    }
+    if reply.status >= 400 {
+        return try {
+            parse_device_start(reply.body)?
+        } catch {
+            Error { .. } => fail Error { message: "GitHub sign-in request failed (HTTP ${reply.status})" },
+        }
+    }
+    parse_device_start(reply.body)?
+}
+
+pub fn poll_device_flow(device_code: str) -> DevicePoll needs { Http, std.sys.Env, std.sys.Fs } {
+    let form = "client_id=$GITHUB_OAUTH_CLIENT_ID&device_code=${percent_encode(device_code, false)}&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code"
+    let reply = form_post("https://github.com/login/oauth/access_token", form)
+    if reply.status == 0 { return .Error("network error: ${reply.error}") }
+    let result = parse_device_poll(reply.body)
+    if result is .Authorized(token) { save_oauth_token(token) }
+    result
+}

@@ -1,0 +1,65 @@
+namespace sup.github
+
+/// Real git in a temporary folder; no network.
+test "checkout without gh never drops local commits" {
+    provide { std.sys.Host } {
+        let root = "/tmp/bloodcore/git-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+        let origin = "$root/origin"
+        let clone = "$root/clone"
+        std.sys.Fs.make_dir_all(origin)?
+        let init: Vec<str> = ["init", "-q", "-b", "main"]
+        let _ = run_git(origin, init)
+        let base = commit(origin, "base")
+        let clone_args: Vec<str> = ["clone", "-q", "origin", "clone"]
+        let _ = run_git(root, clone_args)
+        let pr1 = commit(origin, "pr 1")
+        update_pr_ref(origin, pr1)
+
+        // A new branch, then one that's behind the PR.
+        git_checkout_pr(clone, 7, "fix")?
+        assert at(clone, "fix") == pr1 && at(clone, "HEAD") == pr1
+        checkout(clone, "main")
+        let pr2 = commit(origin, "pr 2")
+        update_pr_ref(origin, pr2)
+        git_checkout_pr(clone, 7, "fix")?
+        assert at(clone, "fix") == pr2
+
+        // One with a commit of its own is left alone.
+        let mine = commit(clone, "unpushed")
+        checkout(clone, "main")
+        let message: str = try {
+            git_checkout_pr(clone, 7, "fix")?
+            ""
+        } catch {
+            Error { message } => message,
+        }
+        assert message.contains("commits that aren't in the PR")
+        assert at(clone, "fix") == mine && at(clone, "HEAD") == base
+
+        // A PR from a fork's main doesn't move ours.
+        git_checkout_pr(clone, 7, "main")?
+        assert at(clone, "main") == base && at(clone, "pr-7") == pr2
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+fn commit(dir: str, message: str) -> str needs { std.sys.Process } {
+    let args: Vec<str> = ["commit", "-q", "--allow-empty", "-m", message.clone()]
+    let _ = run_git(dir, args)
+    at(dir, "HEAD")
+}
+
+fn at(dir: str, git_ref: str) -> str needs { std.sys.Process } {
+    let args: Vec<str> = ["rev-parse", git_ref.clone()]
+    run_git(dir, args)
+}
+
+fn checkout(dir: str, branch: str) needs { std.sys.Process } {
+    let args: Vec<str> = ["checkout", "-q", branch.clone()]
+    let _ = run_git(dir, args)
+}
+
+fn update_pr_ref(dir: str, commit_id: str) needs { std.sys.Process } {
+    let args: Vec<str> = ["update-ref", "refs/pull/7/head", commit_id.clone()]
+    let _ = run_git(dir, args)
+}

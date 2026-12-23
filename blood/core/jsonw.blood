@@ -1,0 +1,141 @@
+/// The little JSON writing the cache files and request bodies need, escaped like serde_json.
+namespace sup.wire
+
+pub fn put_str(mut o: str, s: str) {
+    o.push("\"")
+    let b: [u8] = s
+    let n: u64 = b.len()
+    let run: u64 = 0
+    for i in 0..n {
+        let c = b[i]
+        if c >= 32 && c != '"' && c != '\\' { continue }
+        o.push(s[run..i])
+        run = i + 1
+        if c == '"' { o.push("\\\"") }
+        else if c == '\\' { o.push("\\\\") }
+        else if c == '\n' { o.push("\\n") }
+        else if c == '\r' { o.push("\\r") }
+        else if c == '\t' { o.push("\\t") }
+        else if c == 8 { o.push("\\b") }
+        else if c == 12 { o.push("\\f") }
+        else {
+            let hex: str = "0123456789abcdef"
+            let hi: u64 = (c / 16).to_u64()
+            let lo: u64 = (c % 16).to_u64()
+            o.push("\\u00")
+            o.push(hex[hi..hi + 1])
+            o.push(hex[lo..lo + 1])
+        }
+    }
+    o.push(s[run..n])
+    o.push("\"")
+}
+
+pub fn json_string(s: str) -> str {
+    let o: str = ""
+    put_str(mut o, s)
+    o
+}
+
+/// `["a","b"]`.
+pub fn put_strs(mut o: str, v: Vec<str>) {
+    o.push("[")
+    for i in 0..v.len() {
+        if i > 0 { o.push(",") }
+        put_str(mut o, v[i])
+    }
+    o.push("]")
+}
+
+priv fn put_bool(mut o: str, v: bool) {
+    o.push(if v { "true" } else { "false" })
+}
+
+priv fn put_actor(mut o: str, a: Option<sup.model.Actor>) {
+    if a is .Some(x) {
+        o.push("{\"login\":")
+        put_str(mut o, x.login)
+        o.push("}")
+    } else {
+        o.push("null")
+    }
+}
+
+priv fn put_pr(mut o: str, p: sup.model.PR) {
+    o.push("{\"number\":")
+    o.push_i64(p.number)
+    o.push(",\"title\":")
+    put_str(mut o, p.title)
+    o.push(",\"headRefName\":")
+    put_str(mut o, p.head_ref_name)
+    o.push(",\"headRefOid\":")
+    put_str(mut o, p.head_ref_oid)
+    o.push(",\"updatedAt\":")
+    if p.updated_at is .Some(t) {
+        put_str(mut o, std.time.format_rfc3339(t))
+    } else {
+        o.push("null")
+    }
+    if p.partial { o.push(",\"partial\":true") }
+    o.push(",\"isDraft\":")
+    put_bool(mut o, p.is_draft)
+    o.push(",\"additions\":")
+    o.push_i64(p.additions)
+    o.push(",\"deletions\":")
+    o.push_i64(p.deletions)
+    o.push(",\"author\":")
+    put_actor(mut o, p.author)
+    o.push(",\"repository\":{\"name\":")
+    put_str(mut o, p.repository.name)
+    o.push(",\"owner\":{\"login\":")
+    put_str(mut o, p.repository.owner.login)
+    o.push("}},\"reviewDecision\":")
+    if p.review_decision is .Some(d) { put_str(mut o, d) } else { o.push("null") }
+    if p.is_in_merge_queue { o.push(",\"isInMergeQueue\":true") }
+    if p.auto_merge_request is .Some(raw) {
+        o.push(",\"autoMergeRequest\":")
+        o.push(raw)
+    }
+    o.push(",\"reviewRequests\":{\"totalCount\":")
+    o.push_i64(p.review_requests.total_count)
+    o.push(",\"nodes\":[")
+    for i in 0..p.review_requests.nodes.len() {
+        if i > 0 { o.push(",") }
+        o.push("{\"requestedReviewer\":")
+        if p.review_requests.nodes[i].requested_reviewer is .Some(u) {
+            o.push("{\"login\":")
+            put_str(mut o, u.login)
+            o.push(",\"name\":")
+            put_str(mut o, u.name)
+            if !u.slug.is_empty() {
+                o.push(",\"slug\":")
+                put_str(mut o, u.slug)
+            }
+            o.push("}")
+        } else {
+            o.push("null")
+        }
+        o.push("}")
+    }
+    o.push("]},\"reviews\":{\"nodes\":[")
+    for i in 0..p.reviews.nodes.len() {
+        if i > 0 { o.push(",") }
+        o.push("{\"author\":")
+        put_actor(mut o, p.reviews.nodes[i].author)
+        o.push(",\"state\":")
+        put_str(mut o, p.reviews.nodes[i].state)
+        o.push("}")
+    }
+    o.push("]}}")
+}
+
+/// The list cache file, field for field what the Rust app writes.
+pub fn encode_prs(prs: Vec<sup.model.PR>) -> str {
+    let o: str = "["
+    for i in 0..prs.len() {
+        if i > 0 { o.push(",") }
+        put_pr(mut o, prs[i])
+    }
+    o.push("]")
+    o
+}

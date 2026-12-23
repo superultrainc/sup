@@ -1,0 +1,63 @@
+/// The image disk cache. The caller decodes, so a download is stored only once it
+/// has decoded and a broken reply is never cached.
+namespace sup.github
+
+pub fn image_cache_path(key: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let hex: str = ""
+    let digits: str = "0123456789abcdef"
+    let bytes: [u8] = key
+    let digest = std.crypto.sha1(bytes)
+    for i in 0..20 {
+        let hi: u64 = (digest[i] / 16).to_u64()
+        let lo: u64 = (digest[i] % 16).to_u64()
+        hex.push(digits[hi..hi + 1])
+        hex.push(digits[lo..lo + 1])
+    }
+    "${sup.cache.cache_dir()}/img/$hex"
+}
+
+pub struct ImageBytes {
+    pub bytes: Vec<u8> = []
+    /// Read from disk: if it fails to decode, `evict_image` and load again.
+    pub cached: bool = false
+    /// Downloaded: once it decodes, `store_image`.
+    pub downloaded: bool = false
+}
+
+/// Embedded demo bytes, the disk cache, or a download.
+pub fn load_image_bytes(key: str, download_url: str) -> ImageBytes needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let demo: str = ""
+    if download_url.starts_with("demo:") {
+        demo.push(download_url[5..download_url.len()])
+    } else if key.starts_with("demo:") {
+        demo.push(key[5..key.len()])
+    }
+    if !demo.is_empty() {
+        let .Some(bytes) = sup.demo.demo_image_bytes(demo) else {
+            fail Error { message: "unknown demo image ${sup.wire.json_string(demo)}" }
+        }
+        return ImageBytes { bytes: bytes.clone() }
+    }
+    if sup.cache.read_file(image_cache_path(key)) is .Some(bytes) {
+        return ImageBytes { bytes: bytes.clone(), cached: true }
+    }
+    ImageBytes { bytes: download_image(download_url)?, downloaded: true }
+}
+
+pub fn store_image(key: str, bytes: Vec<u8>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let path = image_cache_path(key)
+    let tmp = "$path.${std.sys.Clock.now()}.tmp"
+    let stored: bool = try {
+        std.sys.Fs.make_dir_all("${sup.cache.cache_dir()}/img")?
+        std.sys.Fs.write(tmp, bytes)?
+        std.sys.Fs.rename(tmp, path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !stored { let _ = sup.cache.remove_file(tmp) }
+}
+
+pub fn evict_image(key: str) needs { std.sys.Env, std.sys.Fs } {
+    let _ = sup.cache.remove_file(image_cache_path(key))
+}

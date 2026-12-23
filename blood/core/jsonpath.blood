@@ -1,0 +1,87 @@
+/// Picking values out of small API replies without a type for each shape.
+namespace sup.wire
+
+priv fn find(mut p: std.json.Pull, path: Vec<str>) -> Vec<u8> fails { std.json.Bad } {
+    for key in path {
+        if !(p.peek_kind()? is .Object) { return [] }
+        p.enter_object()?
+        let found = false
+        while p.next_field_key()? is .Some(k) {
+            if std.bytes.eq(k, key) {
+                found = true
+                break
+            }
+            p.skip_value()?
+        }
+        if !found { return [] }
+    }
+    let raw = p.read_raw()?
+    let out: Vec<u8> = []
+    out.reserve(raw.len())
+    for c in raw { out.push(c) }
+    out
+}
+
+/// The JSON text of the value at `path`, empty when it is absent or the reply is not JSON.
+pub fn json_at(data: [u8], path: Vec<str>) -> Vec<u8> {
+    let none: Vec<u8> = []
+    try {
+        let p = std.json.Pull.new(data)
+        find(mut p, path)?
+    } catch {
+        std.json.Bad { .. } => none,
+    }
+}
+
+priv fn split(mut p: std.json.Pull, mut out: Vec<Vec<u8>>) fails { std.json.Bad } {
+    p.enter_array()?
+    while p.next_elem_kind()?.is_some() {
+        let raw = p.read_raw()?
+        let one: Vec<u8> = []
+        one.reserve(raw.len())
+        for c in raw { one.push(c) }
+        out.push(move one)
+    }
+}
+
+/// The elements of the array at `path`.
+pub fn json_items(data: [u8], path: Vec<str>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let raw = json_at(data, path)
+    let complete: bool = try {
+        let p = std.json.Pull.new(raw)
+        split(mut p, mut out)?
+        true
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+    // Half a list is worse than none.
+    if !complete { out.clear() }
+    out
+}
+
+/// The string at `path`, `""` when absent, null or not a string.
+pub fn json_text(data: [u8], path: Vec<str>) -> str {
+    let raw = json_at(data, path)
+    let none: str = ""
+    try {
+        let p = std.json.Pull.new(raw)
+        p.read_str()?
+    } catch {
+        std.json.Bad { .. } => none,
+    }
+}
+
+pub fn json_number(data: [u8], path: Vec<str>) -> Option<u64> {
+    let raw = json_at(data, path)
+    try {
+        let p = std.json.Pull.new(raw)
+        .Some(p.read_u64()?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+}
+
+pub fn json_true(data: [u8], path: Vec<str>) -> bool {
+    json_at(data, path) == b"true"
+}

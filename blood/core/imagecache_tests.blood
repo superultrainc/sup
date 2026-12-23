@@ -1,0 +1,17 @@
+namespace sup.github
+
+test "images load from the demo set, the cache, then the network" {
+    provide { Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test, std.sys.Clock.Test } {
+        std.sys.Env.Test.set("XDG_CACHE_HOME", "/c")
+        assert image_cache_path("abc") == "/c/sup/img/a9993e364706816aba3e25717850c26c9cd0d89d"
+        Http.Control.on("GET https://example.com/a.png", 200, "png")
+        let first = load_image_bytes("k", "https://example.com/a.png")?
+        assert first.downloaded && first.bytes.len() == 3
+        store_image("k", first.bytes)
+        let second = load_image_bytes("k", "https://example.com/a.png")?
+        assert second.cached && second.bytes.len() == 3
+        assert Http.Control.count() == 1
+        evict_image("k")
+        assert load_image_bytes("k", "https://example.com/a.png")?.downloaded
+    }
+}

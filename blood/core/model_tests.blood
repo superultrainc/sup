@@ -1,0 +1,15 @@
+namespace sup.model
+
+fn held(permission: str, state: str) -> PrDetail {
+    let text = "{\"state\":\"$state\",\"repository\":{\"viewerPermission\":\"$permission\"},\"commits\":{\"totalCount\":1,\"nodes\":[{\"commit\":{\"checkSuites\":{\"nodes\":[{\"conclusion\":\"ACTION_REQUIRED\",\"workflowRun\":{\"databaseId\":11,\"workflow\":{\"name\":\"CI\"}}},{\"conclusion\":\"SUCCESS\",\"workflowRun\":{\"databaseId\":12,\"workflow\":{\"name\":\"Lint\"}}},{\"conclusion\":\"ACTION_REQUIRED\",\"workflowRun\":null}]}}}]}}"
+    let b: [u8] = text
+    try { sup.wire.decode_pr_detail(b)? } catch { std.json.Bad { .. } => PrDetail {} }
+}
+
+test "held runs need an open PR and write access" {
+    let open = held("WRITE", "OPEN")
+    let ids = open.runs_awaiting_approval()
+    assert ids.len() == 1 && ids[0] == 11
+    assert held("READ", "OPEN").runs_awaiting_approval().is_empty()
+    assert held("ADMIN", "CLOSED").runs_awaiting_approval().is_empty()
+}

@@ -1,0 +1,420 @@
+/// Direct GitHub GraphQL and REST calls.
+namespace sup.github
+
+pub const API: str = "https://api.github.com"
+
+/// The GitHub Actions app on github.com.
+const ACTIONS_APP_ID: str = "15368"
+pub const PR_REFRESH_BATCH: u64 = 10
+const SEARCH_PAGE_SIZE: u64 = 100
+const MAX_IMAGE_BYTES: u64 = 15_728_640
+
+pub const SUP_REPO_SLUG: str = "superultrainc/sup"
+pub const SUP_REPO_URL: str = "https://github.com/superultrainc/sup"
+
+const PR_ROW_FIELDS: str = "number title headRefName headRefOid updatedAt isDraft additions deletions\n\tauthor { login } reviewDecision isInMergeQueue autoMergeRequest { enabledAt }\n\treviewRequests(first: 5) { totalCount nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }\n\treviews(last: 5) { nodes { author { login } state } }"
+
+const DETAIL_HEAD: str = "{\n\trepository(owner: "
+
+const DETAIL_BODY: str = ") {\n\t\t\ttitle body bodyHTML url state isDraft createdAt\n\t\t\tauthor { login }\n\t\t\tbaseRefName headRefName additions deletions changedFiles reviewDecision mergeable\n\t\t\tid isCrossRepository headRefOid updatedAt mergeStateStatus viewerCanMergeAsAdmin\n\t\t\tautoMergeRequest { mergeMethod }\n\t\t\trepository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod viewerPermission }\n\t\t\tbaseRef {\n\t\t\t\trules(first: 50) { nodes { type parameters { ... on PullRequestParameters { allowedMergeMethods } } } }\n\t\t\t\tbranchProtectionRule { requiresLinearHistory }\n\t\t\t}\n\t\t\tlabels(first: 20) { nodes { name color } }\n\t\t\tassignees(first: 10) { nodes { login } }\n\t\t\tallCommits: commits(first: 100) { nodes { commit {\n\t\t\t\tabbreviatedOid messageHeadline committedDate\n\t\t\t\tauthor { name user { login } }\n\t\t\t\tstatusCheckRollup { state }\n\t\t\t} } }\n\t\t\treviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name slug } } } }\n\t\t\tfiles(first: 100) { nodes { path additions deletions } }\n\t\t\tcommits(last: 1) { totalCount nodes { commit {\n\t\t\t\tcheckSuites(first: 100, filterBy: { appId: "
+
+const DETAIL_TAIL: str = " }) { nodes { conclusion workflowRun { databaseId workflow { name } } } }\n\t\t\t\tstatusCheckRollup { state contexts(first: 100) { nodes {\n\t\t\t\t__typename\n\t\t\t\t... on CheckRun { name conclusion status checkSuite { workflowRun { workflow { name } } } }\n\t\t\t\t... on StatusContext { context state }\n\t\t\t} } } } } }\n\t\t\tcomments(first: 100) { nodes { author { login } body bodyHTML createdAt } }\n\t\t\treviews(first: 100) { nodes { author { login } state body bodyHTML submittedAt } }\n\t\t\treviewThreads(first: 100) { nodes {\n\t\t\t\tpath line startLine originalLine diffSide isResolved isOutdated\n\t\t\t\tcomments(first: 50) { nodes { author { login } body bodyHTML createdAt diffHunk } }\n\t\t\t} }\n\t\t}\n\t}\n}"
+
+priv fn api_request(method: str, path: str, accept: str, body: str) -> Request {
+    let r = Request { method: method.clone(), url: "$API$path", body: body.clone() }
+    r.headers.push("Accept: $accept")
+    r.headers.push("User-Agent: sup")
+    if !body.is_empty() { r.headers.push("Content-Type: application/json") }
+    r
+}
+
+priv fn rest_request(method: str, path: str, body: str) -> Request {
+    let r = api_request(method, path, "application/vnd.github+json", body)
+    r.headers.push(if path.contains("/merge-async") { "X-GitHub-Api-Version: 2026-03-10" } else { "X-GitHub-Api-Version: 2022-11-28" })
+    r
+}
+
+priv fn graphql_request(query: str) -> Request {
+    let body: str = "{\"query\":"
+    sup.wire.put_str(mut body, query)
+    body.push("}")
+    api_request("POST", "/graphql", "application/json", body)
+}
+
+/// Sends with the token, and once more with a fresh one if GitHub rejects it.
+priv fn send_authed(mut requests: Vec<Request>) -> Vec<Reply> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let token = load_token()?
+    for r in mut requests { r.token = token.clone() }
+    let replies = Http.send_all(requests)
+    let rejected = false
+    for r in replies {
+        if r.status == 401 { rejected = true }
+    }
+    if rejected {
+        invalidate_token(token)
+        let fresh = refresh_token()?
+        for r in mut requests { r.token = fresh.clone() }
+        return Http.send_all(requests)
+    }
+    replies
+}
+
+priv fn send_one(request: Request) -> Reply needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let batch: Vec<Request> = [request.clone()]
+    let replies = send_authed(mut batch)?
+    replies[0].clone()
+}
+
+priv fn lossy(data: Vec<u8>) -> str {
+    let out: str = ""
+    out.push(sup.text.trim(std.text.from_utf8_lossy(data)))
+    out
+}
+
+priv fn graphql_data(reply: Reply) -> Vec<u8> fails { Error } {
+    if reply.status == 0 {
+        fail Error { message: "graphql request failed: ${reply.error}" }
+    }
+    let data = sup.controls.strip_json_controls(reply.body)
+    if reply.status >= 400 {
+        fail Error { message: "graphql ${reply.status}: ${lossy(data)}" }
+    }
+    data
+}
+
+pub fn graphql_post(query: str) -> Vec<u8> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let reply = send_one(graphql_request(query))?
+    graphql_data(reply)?
+}
+
+pub fn graphql_errors(data: [u8]) fails { Error } {
+    let errors = sup.wire.json_items(data, ["errors"])
+    if !errors.is_empty() {
+        let message = sup.wire.json_text(errors[0], ["message"])
+        if !message.is_empty() { fail Error { message: move message } }
+    }
+}
+
+priv fn api_error(status: u16, data: [u8]) -> Error {
+    let message = sup.wire.json_text(data, ["message"])
+    if message.is_empty() { return Error { message: "GitHub API $status" } }
+    for item in sup.wire.json_items(data, ["errors"]) {
+        let detail = sup.wire.json_text(item, ["message"])
+        if !detail.is_empty() {
+            message.push(": ")
+            message.push(detail)
+        }
+    }
+    Error { message: move message }
+}
+
+pub fn github_rest(method: str, path: str, body: str) -> Vec<u8> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let reply = send_one(rest_request(method, path, body))?
+    if reply.status == 0 {
+        fail Error { message: "REST $method $path failed: ${reply.error}" }
+    }
+    let data = sup.controls.strip_json_controls(reply.body)
+    if reply.status >= 400 { fail api_error(reply.status, data) }
+    data
+}
+
+/// Creates an issue in `superultrainc/sup`; answers (number, url).
+pub fn create_sup_feedback_issue(app_version: str, category: str, title: str, details: str) -> (u64, str) needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let trimmed: str = ""
+    trimmed.push(sup.text.trim(title))
+    if trimmed.is_empty() { fail Error { message: "Please enter a short summary" } }
+    let full: str = if trimmed.starts_with("[") { trimmed } else { "[$category] $trimmed" }
+    let footer = "---\n*Submitted from Sup v$app_version (macos aarch64)*"
+    let text: str = ""
+    text.push(sup.text.trim(details))
+    let body: str = if text.is_empty() { footer } else { "$text\n\n$footer" }
+    let payload: str = "{\"title\":"
+    sup.wire.put_str(mut payload, full)
+    payload.push(",\"body\":")
+    sup.wire.put_str(mut payload, body)
+    payload.push("}")
+    let raw = github_rest("POST", "/repos/$SUP_REPO_SLUG/issues", payload)?
+    let url = sup.wire.json_text(raw, ["html_url"])
+    let .Some(number) = sup.wire.json_number(raw, ["number"]) else {
+        fail Error { message: "failed to parse created GitHub issue" }
+    }
+    (number, move url)
+}
+
+pub fn check_sup_starred() -> bool needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let reply = send_one(rest_request("GET", "/user/starred/$SUP_REPO_SLUG", ""))?
+    reply.status == 204
+}
+
+pub fn star_sup_repo() needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let _ = github_rest("PUT", "/user/starred/$SUP_REPO_SLUG", "")?
+}
+
+pub fn repo_path(pr: sup.model.PR) -> str {
+    "/repos/${pr.repository.owner.login}/${pr.repository.name}"
+}
+
+pub fn fetch_viewer() -> (str, Vec<str>) needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let out = graphql_post("{ viewer { login organizations(first: 100) { nodes { login } } } }")?
+    graphql_errors(out)?
+    let orgs: Vec<str> = []
+    for node in sup.wire.json_items(out, ["data", "viewer", "organizations", "nodes"]) {
+        orgs.push(sup.wire.json_text(node, ["login"]))
+    }
+    (sup.wire.json_text(out, ["data", "viewer", "login"]), move orgs)
+}
+
+pub fn search_shards(orgs: Vec<str>, mine_mode: bool) -> Vec<str> {
+    let shards: Vec<str> = []
+    if mine_mode {
+        shards.push("involves:@me is:pr is:open")
+        return shards
+    }
+    let mine: str = "author:@me is:pr is:open"
+    for o in orgs {
+        shards.push("org:$o is:pr is:open")
+        mine.push(" -org:$o")
+    }
+    // Open PRs in personal repos whoever wrote them.
+    shards.push("user:@me is:pr is:open")
+    mine.push(" -user:@me")
+    shards.push(move mine)
+    shards
+}
+
+priv fn search_request(query: str, after: str) -> Request {
+    let cursor: str = if after.is_empty() { "null" } else { sup.wire.json_string(after) }
+    graphql_request("{ search(query: ${sup.wire.json_string(query)}, type: ISSUE, first: $SEARCH_PAGE_SIZE, after: $cursor) {\n            issueCount pageInfo { endCursor hasNextPage }\n            nodes { ... on PullRequest { number updatedAt headRefOid title headRefName isDraft author { login } repository { name owner { login } } } }\n        } }")
+}
+
+priv struct SearchPage {
+    stubs: Vec<sup.model.PR> = []
+    issue_count: u64 = 0
+    end_cursor: str = ""
+    has_next: bool = false
+}
+
+priv fn search_page(reply: Reply) -> SearchPage fails { Error } {
+    try {
+        let out = graphql_data(reply)?
+        graphql_errors(out)?
+        let search = sup.wire.json_at(out, ["data", "search"])
+        if search.is_empty() || search == b"null" {
+            fail Error { message: "no search results in reply" }
+        }
+        let page = SearchPage {
+            issue_count: sup.wire.json_number(search, ["issueCount"]).unwrap_or(0),
+            end_cursor: sup.wire.json_text(search, ["pageInfo", "endCursor"]),
+            has_next: sup.wire.json_true(search, ["pageInfo", "hasNextPage"]),
+        }
+        let nodes = sup.wire.json_at(search, ["nodes"])
+        if !nodes.is_empty() {
+            try {
+                for pr in sup.wire.decode_prs(nodes)? {
+                    if pr.number > 0 {
+                        let stub = pr.clone()
+                        stub.partial = true
+                        page.stubs.push(move stub)
+                    }
+                }
+            } catch {
+                std.json.Bad { .. } => fail Error { message: "failed to parse PRs" },
+            }
+        }
+        page
+    } catch {
+        Error { message } => fail Error { message: "failed to fetch PRs: $message" },
+    }
+}
+
+priv fn push_unique(mut seen: Set<str>, mut stubs: Vec<sup.model.PR>, page: Vec<sup.model.PR>) {
+    for pr in page {
+        if seen.insert(pr.key()) { stubs.push(pr.clone()) }
+    }
+}
+
+/// Open PRs for one search shard, newest-first and oldest-first at once. Rows
+/// come back `partial`, without stats or review state.
+pub fn discover_shard(query: str) -> Vec<sup.model.PR> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let desc_query = "$query sort:created-desc"
+    let asc_query = "$query sort:created-asc"
+    let batch: Vec<Request> = [search_request(desc_query, ""), search_request(asc_query, "")]
+    let replies = send_authed(mut batch)?
+
+    let desc = search_page(replies[0])?
+    let seen: Set<str> = Set.new()
+    let stubs: Vec<sup.model.PR> = []
+    push_unique(mut seen, mut stubs, desc.stubs)
+    // The newest-first pages are enough on their own.
+    let asc: Vec<sup.model.PR> = try {
+        search_page(replies[1])?.stubs.clone()
+    } catch {
+        Error { .. } => Vec.new(),
+    }
+    push_unique(mut seen, mut stubs, asc)
+
+    let has_next = desc.has_next
+    let cursor = desc.end_cursor.clone()
+    while has_next && stubs.len() < desc.issue_count {
+        let next = search_page(send_one(search_request(desc_query, cursor))?)?
+        has_next = next.has_next
+        cursor = next.end_cursor.clone()
+        push_unique(mut seen, mut stubs, next.stubs)
+    }
+    stubs
+}
+
+/// Full row fields for up to `PR_REFRESH_BATCH` PRs in one aliased request.
+pub fn fetch_pr_batch(prs: Vec<sup.model.PR>) -> Vec<sup.model.PR> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let updated: Vec<sup.model.PR> = []
+    if prs.is_empty() { return updated }
+    let q: str = "{"
+    for i in 0..prs.len() {
+        let owner = sup.wire.json_string(prs[i].repository.owner.login)
+        let name = sup.wire.json_string(prs[i].repository.name)
+        q.push("p$i: repository(owner: $owner, name: $name) { pullRequest(number: ${prs[i].number}) { $PR_ROW_FIELDS } }\n")
+    }
+    q.push("}")
+
+    let out = graphql_post(q)?
+    if sup.wire.json_at(out, []).is_empty() { fail Error { message: "failed to parse PRs" } }
+    for i in 0..prs.len() {
+        let raw = sup.wire.json_at(out, ["data", "p$i", "pullRequest"])
+        if raw.is_empty() || raw == b"null" { continue }
+        let one: Vec<u8> = []
+        one.reserve(raw.len() + 2)
+        one.push('[')
+        for c in raw { one.push(c) }
+        one.push(']')
+        try {
+            let rows = sup.wire.decode_prs(one)?
+            let row = rows[0].clone()
+            row.repository = prs[i].repository.clone()
+            row.partial = false
+            updated.push(move row)
+        } catch {
+            std.json.Bad { .. } => fail Error { message: "failed to parse PRs" },
+        }
+    }
+    updated
+}
+
+/// The detail and the JSON it came from, which is what the disk cache keeps.
+pub fn fetch_pr_detail(pr: sup.model.PR) -> (sup.model.PrDetail, str) needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let owner = sup.wire.json_string(pr.repository.owner.login)
+    let name = sup.wire.json_string(pr.repository.name)
+    let q: str = ""
+    q.push(DETAIL_HEAD)
+    q.push("$owner, name: $name) {\n\t\tpullRequest(number: ${pr.number}")
+    q.push(DETAIL_BODY)
+    q.push(ACTIONS_APP_ID)
+    q.push(DETAIL_TAIL)
+    let out = graphql_post(q)?
+    if sup.wire.json_at(out, []).is_empty() { fail Error { message: "failed to parse PR detail" } }
+    let raw = sup.wire.json_at(out, ["data", "repository", "pullRequest"])
+    if raw.is_empty() || raw == b"null" {
+        graphql_errors(out)?
+        fail Error { message: "PR not found" }
+    }
+    try {
+        let detail = sup.wire.decode_pr_detail(raw)?
+        (move detail, std.text.from_utf8_lossy(raw))
+    } catch {
+        std.json.Bad { .. } => fail Error { message: "failed to parse PR detail" },
+    }
+}
+
+pub fn fetch_pr_patch(pr: sup.model.PR) -> str needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let request = api_request("GET", "${repo_path(pr)}/pulls/${pr.number}", "application/vnd.github.diff", "")
+    let reply = send_one(request)?
+    if reply.status == 0 { fail Error { message: "diff fetch failed: ${reply.error}" } }
+    if reply.status >= 400 {
+        if reply.status == 406 {
+            fail Error { message: "diff too large for the GitHub API — press o to view it on GitHub" }
+        }
+        fail Error { message: "diff ${reply.status}: ${lossy(reply.body)}" }
+    }
+    std.text.from_utf8_lossy(reply.body)
+}
+
+@derive(Copy, Eq)
+pub struct FileByteSizes {
+    pub before: Option<u64> = .None
+    pub after: Option<u64> = .None
+}
+
+priv fn decimals(value: f64, places: u64) -> str {
+    let scale: f64 = if places == 0 { 1.0 } else if places == 1 { 10.0 } else { 100.0 }
+    let scaled: u64 = std.f64.round_ties_even(value * scale).to_u64()
+    if places == 0 { return "$scaled" }
+    let unit: u64 = if places == 1 { 10 } else { 100 }
+    let frac: u64 = scaled % unit
+    let pad: str = if places == 2 && frac < 10 { "0" } else { "" }
+    "${scaled / unit}.$pad$frac"
+}
+
+pub fn format_byte_size(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    if bytes < 1048576 {
+        let kb: f64 = bytes.to_f64() / 1024.0
+        return "${decimals(kb, if kb >= 100.0 { 0 } else { 1 })} KB"
+    }
+    if bytes < 1073741824 {
+        let mb: f64 = bytes.to_f64() / 1048576.0
+        let places: u64 = if mb >= 100.0 { 0 } else if mb >= 10.0 { 1 } else { 2 }
+        return "${decimals(mb, places)} MB"
+    }
+    "${decimals(bytes.to_f64() / 1073741824.0, 2)} GB"
+}
+
+pub struct BinaryFile {
+    pub key_path: str
+    pub old_path: str
+    pub new_path: str
+    pub status: str
+}
+
+priv fn blob_field(mut fields: str, alias: str, git_ref: str, path: str) {
+    let expr = sup.wire.json_string("$git_ref:$path")
+    fields.push(" $alias: object(expression: $expr) { ... on Blob { byteSize } }")
+}
+
+/// Before and after blob sizes for binary files, 25 files per request.
+pub fn fetch_binary_file_sizes(pr: sup.model.PR, base_ref: str, head_ref: str, files: Vec<BinaryFile>) -> Map<str, FileByteSizes> needs { Http, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let out: Map<str, FileByteSizes> = Map.new()
+    let owner = sup.wire.json_string(pr.repository.owner.login)
+    let repo = sup.wire.json_string(pr.repository.name)
+    let start: u64 = 0
+    while start < files.len() {
+        let end: u64 = std.num.min(start + 25, files.len())
+        let fields: str = ""
+        for i in start..end {
+            let f = files[i].clone()
+            let at: u64 = i - start
+            if f.status != "added" && !base_ref.is_empty() {
+                let p = if !f.old_path.is_empty() { f.old_path.clone() } else { f.new_path.clone() }
+                if !p.is_empty() { blob_field(mut fields, "b$at", base_ref, p) }
+            }
+            if f.status != "deleted" && !head_ref.is_empty() {
+                let p = if !f.new_path.is_empty() { f.new_path.clone() } else { f.old_path.clone() }
+                if !p.is_empty() { blob_field(mut fields, "h$at", head_ref, p) }
+            }
+        }
+        if !fields.is_empty() {
+            let raw = graphql_post("query { repository(owner: $owner, name: $repo) { $fields } }")?
+            graphql_errors(raw)?
+            for i in start..end {
+                let at: u64 = i - start
+                let sizes = FileByteSizes {
+                    before: sup.wire.json_number(raw, ["data", "repository", "b$at", "byteSize"]),
+                    after: sup.wire.json_number(raw, ["data", "repository", "h$at", "byteSize"]),
+                }
+                if sizes.before.is_some() || sizes.after.is_some() {
+                    let _ = out.insert(files[i].key_path.clone(), sizes)
+                }
+            }
+        }
+        start = end
+    }
+    out
+}

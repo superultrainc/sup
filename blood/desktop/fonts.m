@@ -63,14 +63,12 @@ uint64_t sup_fonts_set_ui(const uint8_t *name, size_t len) {
         NSString *want = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding];
         CTFontDescriptorRef desc = NULL;
         sup_ui_mono = want && [want caseInsensitiveCompare:@"SF Mono"] == NSOrderedSame;
+        // Matching by name reads one family; listing them all costs ~17 ms at launch.
         if (want.length && !sup_ui_mono) {
-            CFArrayRef names = CTFontManagerCopyAvailableFontFamilyNames();
-            for (NSString *family in (__bridge NSArray *)names) {
-                if ([family caseInsensitiveCompare:want] != NSOrderedSame) continue;
-                desc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)@{ (__bridge id)kCTFontFamilyNameAttribute: family });
-                break;
-            }
-            if (names) CFRelease(names);
+            CTFontDescriptorRef asked = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)@{ (__bridge id)kCTFontFamilyNameAttribute: want });
+            NSSet *must = [NSSet setWithObject:(__bridge id)kCTFontFamilyNameAttribute];
+            desc = CTFontDescriptorCreateMatchingFontDescriptor(asked, (__bridge CFSetRef)must);
+            CFRelease(asked);
         }
         // The old descriptor is left alone: a frame may still be reading it.
         sup_ui_desc = desc;

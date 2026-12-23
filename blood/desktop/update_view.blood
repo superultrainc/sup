@@ -1,0 +1,12 @@
+/// The update dialog. Checking, downloading and installing belong to the updater; this draws
+/// whatever phase it sets.
+namespace supd.update_view
+
+@derive(Copy, Eq)
+pub enum Phase {
+    Checking,
+    UpToDate,
+    Available,
+    /// Live builds: there is no updater yet, so nothing can be claimed about newer versions.
+    Unavailable,
+}

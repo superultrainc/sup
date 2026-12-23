@@ -3,8 +3,8 @@ Package {
     version: "0.1.0"
     entry: "supd.main"
     ffi: .Some { value: Ffi {
-        symbols: ["sup_probe_*"]
-        macos: Link { c_sources: ["probe.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "Metal", "QuartzCore"] }
+        symbols: ["sup_probe_*", "sup_fonts_*"]
+        macos: Link { c_sources: ["probe.m", "fonts.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "CoreText", "Metal", "QuartzCore"] }
     } }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

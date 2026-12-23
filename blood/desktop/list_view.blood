@@ -72,8 +72,8 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
                         split(a, mut v, w)
                     } else {
                         let c = columns(w)
-                        header(a, mut v, c)
-                        body(a, mut v, c)
+                        if a.net.error.is_empty() { header(a, mut v, c) }
+                        if a.list_blocked() { supd.state_screen(a, mut v) } else { body(a, mut v, c) }
                     }
                     footer(a, mut v)
                 }
@@ -425,7 +425,7 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                 v.text("sort", a.sort_label, st)
                 if !a.status.is_empty() {
                     dot(mut v, a, "d3", quiet)
-                    let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.blue)
+                    let st = ink(mut v, 12.0, ui.FACE_MEDIUM, supd.status_ink(a))
                     v.text("status", a.status, st)
                 }
             }

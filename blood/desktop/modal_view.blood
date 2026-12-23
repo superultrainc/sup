@@ -34,13 +34,15 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     if a.modal == .None { return }
     let t = a.theme
     let dim = v.style(ui.Style { bg: .Some(backdrop_color(t.is_dark)), pad: ui.Insets.zero() })
-    let top: f32 = match a.modal { .Palette => 88.0, .Themes => 84.0, _ => std.f32.max((a.win_h - 580.0) / 2.0, 0.0) }
-    v.col("backdrop", ui.Box { w: .Fill, h: .Fill, style: dim, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+    let top: f32 = match a.modal { .Palette => 88.0, .Themes | .Fonts => 84.0, .Help => std.f32.max((a.win_h - 580.0) / 2.0, 0.0), _ => 0.0 }
+    let justify: ui.Justify = if top == 0.0 { .Center } else { .Start }
+    v.col("backdrop", ui.Box { w: .Fill, h: .Fill, style: dim, align: .Center, justify, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
         match a.modal {
             .Palette => palette(a, mut v),
             .Themes => themes(a, mut v),
             .Help => help(a, mut v),
             .None => {}
+            _ => supd.dialog_view.draw(a, mut v),
         }
     }
     v.on_input { move e =>

@@ -1,0 +1,88 @@
+/// GitHub writes and checkout as values: `update` queues a `Job`, the run loop executes it
+/// (the net workers when live, the in-memory fake in demo mode) and feeds the `Done` back.
+namespace supd
+
+pub enum Work {
+    Merge { detail: sup.model.PrDetail, method: str, delete_branch: bool, auto: bool, admin: bool },
+    DeleteBranch { branch: str },
+    Approve,
+    Close,
+    SetDraft { draft: bool },
+    Review { action: str, body: str },
+    Reviewers { add: Vec<str>, remove: Vec<str> },
+    ApproveRuns { ids: Vec<i64> },
+    Checkout,
+    Candidates,
+    Feedback { category: str, title: str, details: str },
+    Star,
+}
+
+pub struct Job {
+    pub pr: sup.model.PR = sup.model.PR {},
+    pub work: Work = Work.Approve,
+}
+
+pub struct Done {
+    pub job: Job = Job {},
+    pub err: str = "",
+    pub queued: bool = false,
+    /// A head branch still to delete after a direct merge.
+    pub branch: str = "",
+    pub cands: Vec<sup.cache.ReviewerCandidate> = [],
+    pub dir: str = "",
+    pub issue: u64 = 0,
+    pub url: str = "",
+}
+
+fn work(job: Job, mut d: Done) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { sup.github.Error } {
+    let pr = job.pr
+    match job.work {
+        .Merge { detail, method, delete_branch, auto, admin } => {
+            let out = sup.github.merge_pr(pr, detail, method, delete_branch, auto, admin)?
+            d.queued = out.queued
+            if out.delete_ref is .Some(b) { d.branch = b.clone() }
+        }
+        .DeleteBranch { branch } => sup.github.delete_branch(pr, branch)?,
+        .Approve => sup.github.submit_review("approve", pr, "")?,
+        .Close => sup.github.close_pr(pr)?,
+        .SetDraft { draft } => sup.github.set_draft(pr, draft)?,
+        .Review { action, body } => sup.github.submit_review(action, pr, body)?,
+        .Reviewers { add, remove } => sup.github.save_reviewers(pr, add.clone(), remove.clone())?,
+        .ApproveRuns { ids } => sup.github.approve_workflow_runs(pr, ids.clone())?,
+        .Checkout => {
+            let dir = sup.github.checkout_pr(pr)?
+            sup.github.write_selection_if_env(dir)
+            d.dir = dir
+        }
+        .Candidates => {
+            let cands = sup.github.fetch_reviewer_candidates(pr)?
+            sup.cache.save_cached_people(pr.repository.owner.login, cands)
+            d.cands = move cands
+        }
+        .Feedback { category, title, details } => {
+            let (number, url) = sup.github.create_sup_feedback_issue(supd.VERSION, category, title, details)?
+            d.issue = number
+            d.url = url.clone()
+        }
+        .Star => sup.github.star_sup_repo()?,
+    }
+}
+
+pub fn run_job(move job: Job) -> Done needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let d = Done {}
+    try { work(job, mut d)? } catch { sup.github.Error { message } => d.err = message.clone() }
+    d.job = move job
+    d
+}
+
+/// Demo mode: the same GitHub calls against the in-memory fake, so nothing leaves the process
+/// and no token is read.
+pub fn run_demo_job(move job: Job) -> Done needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    provide { sup.github.Http.Fake } {
+        sup.github.Http.remember_token("demo")
+        // `set_draft` looks up the PR's node id first.
+        sup.github.Http.Control.on("POST /graphql", 200, "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"demo\"}}}}")
+        sup.github.Http.Control.on("POST /repos/superultrainc/sup/issues", 201, "{\"number\":0,\"html_url\":\"\"}")
+        run_job(move job)
+    }
+}

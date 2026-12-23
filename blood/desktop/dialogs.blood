@@ -1,0 +1,1060 @@
+/// Merge, confirm, comment, reviewer and feedback dialogs, palette actions and gallery:
+/// state, keys and effects. A port of baseline gpui/src/ui/{modals,mod}.rs.
+namespace supd
+
+pub const VERSION: str = "1.1.0"
+
+@derive(Copy, Eq)
+pub enum Confirm { Approve, Draft, Ready, Close }
+
+@derive(Copy, Eq)
+pub enum Ev {
+    Ok,
+    Cancel,
+    Method { ix: u64 },
+    ToggleBranch,
+    ToggleAuto,
+    ToggleAdmin,
+    Mention { ix: u64 },
+    PickRow { ix: u64 },
+    Category { ix: u64 },
+    Focus { details: bool },
+    FontTab { ui_font: bool },
+    FontRow { ix: u64 },
+    FontSearch,
+    Star,
+    FeedbackSend,
+    FeedbackClose { seq: u64 },
+    OpenMerge,
+    Gallery { step: i64 },
+    ExtensionCopy { path: bool },
+    ExtensionReveal,
+    Noop,
+}
+
+pub struct Person { pub id: str = "", pub name: str = "", pub team: bool = false, pub suggested: bool = false }
+
+pub struct Shot { pub url: str = "", pub alt: str = "" }
+
+pub struct Dialogs {
+    /// Writes reach GitHub only when set; demo mode leaves it false.
+    pub jobs: Vec<Job> = [],
+    /// Index into `prs` of the PR the open dialog is about.
+    pub pr: u64 = 0,
+    /// PRs merged or closed this session; rows keep their indices and are only hidden.
+    pub gone: Set<u64> = Set.new(),
+    /// Keys of PRs whose queued auto-merge or workflow approval is in flight.
+    pub approving: bool = false,
+    // merge
+    pub method: str = "",
+    pub delete_branch: bool = true,
+    pub auto: bool = false,
+    pub admin: bool = false,
+    pub confirm: Confirm = Confirm.Approve,
+    // comment
+    pub comment: supd.edit.Field = supd.edit.Field {},
+    pub request_changes: bool = false,
+    pub drafts: Map<str, str> = Map.new(),
+    pub people: Vec<Person> = [],
+    pub matches: Vec<u64> = [],
+    pub pick: u64 = 0,
+    // reviewers (the filter box is `modal_input`)
+    pub cands: Vec<Person> = [],
+    pub visible: Vec<u64> = [],
+    pub selected: Set<str> = Set.new(),
+    pub initial: Vec<str> = [],
+    pub cursor: u64 = 0,
+    pub loading: bool = false,
+    pub err: str = "",
+    // feedback
+    pub category: u64 = 2,
+    pub title: supd.edit.Field = supd.edit.Field {},
+    pub details: supd.edit.Field = supd.edit.Field {},
+    pub in_details: bool = false,
+    pub submitting: bool = false,
+    pub sent: bool = false,
+    pub feedback_err: str = "",
+    pub seq: u64 = 0,
+    pub starred: bool = false,
+    // fonts
+    pub fonts: supd.fonts.Fonts = supd.fonts.Fonts {},
+    // extension
+    pub home: str = "",
+    /// Results waiting to be applied by `update`.
+    pub finished: Vec<Done> = [],
+    /// First visible font row whose sample faces are registered.
+    pub sampled: Option<u64> = .None,
+    pub resample: bool = false,
+    pub copied_url: bool = false,
+    pub copied_path: bool = false,
+    pub reveal: str = "",
+    // update
+    pub update: supd.update_view.Phase = supd.update_view.Phase.Checking,
+    // gallery
+    pub shots: Vec<Shot> = [],
+    pub shot: u64 = 0,
+    pub want_shots: bool = false,
+    /// What is on disk, so a change is written once.
+    pub saved_theme: u64 = 0,
+}
+
+/// Index of the PR the screen is on.
+pub fn App.current_pr_ix(a: App) -> Option<u64> {
+    if a.detail_open { return .Some(a.open_ix) }
+    if a.cursor < a.shown.len() { .Some(a.shown[a.cursor]) } else { .None }
+}
+
+fn App.queue(mut a: App, ix: u64, move work: Work) {
+    a.dlg.jobs.push(Job { pr: a.prs[ix].clone(), work: move work })
+}
+
+// ---- merge rules (baseline merge.go port) ----
+
+pub const METHOD_IDS: [str; 3] = ["SQUASH", "MERGE", "REBASE"]
+pub const METHOD_LABELS: [str; 3] = ["Squash and merge", "Create a merge commit", "Rebase and merge"]
+
+fn branch_allows(d: sup.model.PrDetail, id: str) -> bool {
+    let .Some(b) = d.base_ref else { return true }
+    if id == "MERGE" && b.branch_protection_rule is .Some(r) && r.requires_linear_history { return false }
+    for r in b.rules.nodes {
+        if r.kind == "REQUIRED_LINEAR_HISTORY" && id == "MERGE" { return false }
+        if r.kind == "PULL_REQUEST" && r.parameters is .Some(p) && !p.allowed_merge_methods.is_empty() {
+            let found = false
+            for m in p.allowed_merge_methods { if m == id { found = true } }
+            if !found { return false }
+        }
+    }
+    true
+}
+
+/// Indices into `METHOD_IDS` this repository and branch allow.
+pub fn allowed_methods(d: sup.model.PrDetail) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if d.repository.squash_merge_allowed && branch_allows(d, "SQUASH") { out.push(0) }
+    if d.repository.merge_commit_allowed && branch_allows(d, "MERGE") { out.push(1) }
+    if d.repository.rebase_merge_allowed && branch_allows(d, "REBASE") { out.push(2) }
+    out
+}
+
+/// 1 ready, 0 caution, -1 blocked, and the sentence the status row shows.
+pub fn merge_state(d: sup.model.PrDetail) -> (i8, str) {
+    let s: view str = d.merge_state_status
+    if s == "CLEAN" { (1, "This branch has no conflicts and all requirements are met") }
+    else if s == "HAS_HOOKS" { (1, "Ready to merge (pre-receive hooks will run)") }
+    else if s == "UNSTABLE" { (0, "Some checks are failing or pending, but merging is allowed") }
+    else if s == "BEHIND" { (0, "This branch is out of date with the base branch") }
+    else if s == "BLOCKED" { (-1, "Merging is blocked: required reviews or checks aren't satisfied") }
+    else if s == "DIRTY" { (-1, "This branch has conflicts that must be resolved") }
+    else if s == "DRAFT" { (-1, "This pull request is still a draft") }
+    else { (0, "Checking whether this branch can be merged…") }
+}
+
+/// The selected method, else the repository's default, else the first allowed.
+pub fn App.selected_method(a: App) -> Option<u64> {
+    let methods = allowed_methods(a.details[a.dlg.pr])
+    let want: str = if a.dlg.method.is_empty() { a.details[a.dlg.pr].repository.viewer_default_merge_method.clone() } else { a.dlg.method.clone() }
+    for m in methods { if METHOD_IDS[m] == want { return .Some(m) } }
+    if methods.is_empty() { .None } else { .Some(methods[0]) }
+}
+
+/// Why the merge button is off, `""` when it is on.
+pub fn App.block_reason(a: App) -> str {
+    let ix = a.dlg.pr
+    let state: view str = a.details[ix].state
+    if state != "OPEN" { return "This pull request is ${sup.text.ascii_lowered(state)}" }
+    if a.details[ix].is_draft { return "Draft: press W to mark it ready for review first" }
+    if a.selected_method().is_none() { return "This repository doesn't allow any merge method you can use" }
+    let s: view str = a.details[ix].merge_state_status
+    if s == "DIRTY" { return "Resolve conflicts before merging" }
+    if s == "BLOCKED" && !a.dlg.auto && !a.dlg.admin { return "Blocked: enable auto-merge (a) or bypass as admin (!)" }
+    ""
+}
+
+pub fn App.open_merge(mut a: App) {
+    let .Some(ix) = a.current_pr_ix() else { return }
+    a.dlg.pr = ix
+    a.dlg.method = ""
+    a.dlg.delete_branch = true
+    a.dlg.admin = false
+    let blocked = a.details[ix].merge_state_status == "BLOCKED"
+    a.dlg.auto = blocked && !a.details[ix].viewer_can_merge_as_admin
+    a.status = ""
+    a.modal = .Merge
+}
+
+fn App.step_method(mut a: App, down: bool) {
+    let methods = allowed_methods(a.details[a.dlg.pr])
+    if methods.is_empty() { return }
+    let cur: u64 = 0
+    if a.selected_method() is .Some(sel) {
+        for i in 0..methods.len() { if methods[i] == sel { cur = i } }
+    }
+    let next = if down { std.num.min(cur + 1, methods.len() - 1) } else if cur > 0 { cur - 1 } else { 0 }
+    a.dlg.method = owned(METHOD_IDS[methods[next]])
+}
+
+pub fn App.can_admin(a: App) -> bool {
+    a.details[a.dlg.pr].viewer_can_merge_as_admin && a.details[a.dlg.pr].merge_state_status == "BLOCKED"
+}
+
+fn App.toggle_admin(mut a: App) {
+    if !a.details[a.dlg.pr].viewer_can_merge_as_admin { return }
+    a.dlg.admin = !a.dlg.admin
+    if a.dlg.admin { a.dlg.auto = false }
+}
+
+fn App.toggle_auto(mut a: App) {
+    a.dlg.auto = !a.dlg.auto
+    if a.dlg.auto { a.dlg.admin = false }
+}
+
+fn App.confirm_merge(mut a: App) {
+    if !a.block_reason().is_empty() { return }
+    let .Some(m) = a.selected_method() else { return }
+    let ix = a.dlg.pr
+    a.modal = .None
+    let n = a.prs[ix].number
+    a.status = "Merging #$n…"
+    let detail = a.details[ix].clone()
+    let delete_branch = a.dlg.delete_branch
+    let auto = a.dlg.auto
+    let admin = a.dlg.admin
+    a.queue(ix, .Merge { detail: move detail, method: owned(METHOD_IDS[m]), delete_branch, auto, admin })
+}
+
+// ---- confirm ----
+
+pub fn App.open_confirm(mut a: App, what: Confirm) {
+    let .Some(ix) = a.current_pr_ix() else { return }
+    a.dlg.pr = ix
+    a.dlg.confirm = what
+    a.modal = .Confirm
+}
+
+pub fn App.confirm_title(a: App) -> str {
+    let n = a.prs[a.dlg.pr].number
+    match a.dlg.confirm {
+        .Approve => "Approve PR #$n?",
+        .Draft => "Convert PR #$n to draft?",
+        .Ready => "Mark PR #$n ready for review?",
+        .Close => "Close PR #$n?",
+    }
+}
+
+pub fn App.confirm_label(a: App) -> str {
+    match a.dlg.confirm {
+        .Approve => "Approve",
+        .Draft => "Convert to draft",
+        .Ready => "Mark ready",
+        .Close => "Close pull request",
+    }
+}
+
+fn App.execute_confirm(mut a: App) {
+    let ix = a.dlg.pr
+    a.modal = .None
+    let n = a.prs[ix].number
+    let verb = match a.dlg.confirm { .Approve => "approve", .Draft => "draft", .Ready => "ready", .Close => "close" }
+    a.status = "Running $verb on #$n…"
+    let work: Work = match a.dlg.confirm {
+        .Approve => .Approve,
+        .Draft => .SetDraft { draft: true },
+        .Ready => .SetDraft { draft: false },
+        .Close => .Close,
+    }
+    a.queue(ix, move work)
+}
+
+// ---- comment / request changes ----
+
+fn person(id: str, name: str, team: bool, suggested: bool) -> Person {
+    let i: str = ""
+    i.push(id)
+    let n: str = ""
+    n.push(name)
+    Person { id: i, name: n, team, suggested }
+}
+
+/// The baseline's demo reviewer list.
+pub fn demo_candidates() -> Vec<Person> {
+    [
+        person("aparker", "Alex Parker", false, true),
+        person("kdubois", "Klara Dubois", false, true),
+        person("jrivera99", "Javier Rivera", false, false),
+        person("sam_patel", "Sam Patel", false, false),
+        person("tnguyen-eng", "Thanh Nguyen", false, false),
+        person("dwalsh", "Declan Walsh", false, false),
+        person("elena-k", "Elena Kovaleva", false, false),
+        person("kestrel-labs/core-audio", "Core Audio", true, false),
+        person("kestrel-labs/infra", "Infra", true, false),
+    ]
+}
+
+fn add_person(mut out: Vec<Person>, mut seen: Set<str>, id: str) {
+    let own: str = ""
+    own.push(id)
+    if own.is_empty() || !seen.insert(own.clone()) { return }
+    out.push(person(own, "", false, false))
+}
+
+/// People already on the PR first, then everyone else who can be mentioned.
+fn App.set_people(mut a: App, move cands: Vec<Person>) {
+    let ix = a.dlg.pr
+    let seen: Set<str> = Set.new()
+    if !a.me.is_empty() { let _ = seen.insert(a.me.clone()) }
+    let out: Vec<Person> = []
+    let author: str = ""
+    author.push(a.prs[ix].author_login())
+    add_person(mut out, mut seen, author)
+    for c in a.details[ix].comments.nodes { add_person(mut out, mut seen, sup.model.login(c.author)) }
+    for r in a.details[ix].reviews.nodes { add_person(mut out, mut seen, sup.model.login(r.author)) }
+    for t in a.details[ix].review_threads.nodes {
+        for c in t.comments.nodes { add_person(mut out, mut seen, sup.model.login(c.author)) }
+    }
+    for p in mut out {
+        for c in cands { if c.id == p.id { p.name = c.name.clone() } }
+    }
+    for c in move cands {
+        if !c.id.is_empty() && seen.insert(c.id.clone()) { out.push(c.clone()) }
+    }
+    a.dlg.people = move out
+}
+
+pub fn App.open_comment(mut a: App, request_changes: bool) {
+    let .Some(ix) = a.current_pr_ix() else { return }
+    a.dlg.pr = ix
+    a.dlg.request_changes = request_changes
+    let draft = a.dlg.drafts.lookup(a.draft_key()) ?? ""
+    a.dlg.comment = supd.edit.Field.with_text(draft, true)
+    let cands: Vec<Person> = if a.net.live { [] } else { demo_candidates() }
+    a.set_people(move cands)
+    if a.net.live { a.queue(ix, .Candidates) }
+    a.modal = .Comment
+    a.status = ""
+    a.after_comment_edit()
+}
+
+fn App.draft_key(a: App) -> str {
+    let kind = if a.dlg.request_changes { "request-changes" } else { "comment" }
+    "$kind ${a.prs[a.dlg.pr].key()}"
+}
+
+fn is_login_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '/' || b == '_'
+}
+
+/// Where the `@word` ending at the caret starts (after the `@`), if there is one.
+pub fn mention_start(text: str, cursor: u64) -> Option<u64> {
+    let cur = std.num.min(cursor, text.len())
+    let i = cur
+    while i > 0 && is_login_byte(text.byte(i - 1)) { i -= 1 }
+    if i == 0 || text.byte(i - 1) != '@' { return .None }
+    if i >= 2 {
+        let p = text.byte(i - 2)
+        if !(p == ' ' || p == '\n' || p == '\t' || p == '(' || p == '[' || p == '{' || p == '"' || p == '\'') { return .None }
+    }
+    .Some(i)
+}
+
+fn App.after_comment_edit(mut a: App) {
+    a.reflow_comment()
+    a.dlg.matches.clear()
+    a.dlg.pick = 0
+    let .Some(start) = mention_start(a.dlg.comment.text, a.dlg.comment.cursor) else { return }
+    let q = std.text.lower(a.dlg.comment.text[start..a.dlg.comment.cursor])
+    let rest: Vec<u64> = []
+    for i in 0..a.dlg.people.len() {
+        let id = std.text.lower(a.dlg.people[i].id)
+        if id.starts_with(q) {
+            a.dlg.matches.push(i)
+        } else if id.contains(q) || std.text.lower(a.dlg.people[i].name).contains(q) {
+            rest.push(i)
+        }
+    }
+    for i in rest { a.dlg.matches.push(i) }
+    while a.dlg.matches.len() > 5 { let _ = a.dlg.matches.pop() catch { std.NotFound => 0u64 } }
+}
+
+fn App.accept_mention(mut a: App) {
+    let .Some(start) = mention_start(a.dlg.comment.text, a.dlg.comment.cursor) else { return }
+    if a.dlg.pick >= a.dlg.matches.len() { return }
+    let id = a.dlg.people[a.dlg.matches[a.dlg.pick]].id.clone()
+    a.dlg.comment.anchor = start
+    let _ = a.dlg.comment.insert_str("$id ")
+    a.after_comment_edit()
+}
+
+fn App.submit_comment(mut a: App) {
+    let body: str = ""
+    body.push(sup.text.trim(a.dlg.comment.text))
+    if body.is_empty() { return }
+    let ix = a.dlg.pr
+    let _ = a.dlg.drafts.remove(a.draft_key())
+    a.modal = .None
+    let n = a.prs[ix].number
+    a.status = if a.dlg.request_changes { "Requested changes on PR #$n" } else { "Commented on PR #$n" }
+    let action: str = ""
+    action.push(if a.dlg.request_changes { "request-changes" } else { "comment" })
+    a.queue(ix, .Review { action: move action, body: move body })
+}
+
+// ---- reviewers ----
+
+fn has(all: Vec<str>, id: str) -> bool {
+    for x in all { if x == id { return true } }
+    false
+}
+
+/// 0 already requested, 1 suggested, 2 has reviewed, 3 person, 4 team.
+fn App.rank(a: App, i: u64, reviewed: Vec<str>) -> u64 {
+    if has(a.dlg.initial, a.dlg.cands[i].id) { 0 }
+    else if a.dlg.cands[i].suggested { 1 }
+    else if has(reviewed, a.dlg.cands[i].id) { 2 }
+    else if a.dlg.cands[i].team { 4 }
+    else { 3 }
+}
+
+fn App.set_candidates(mut a: App, move cands: Vec<Person>) {
+    let ix = a.dlg.pr
+    let author = a.prs[ix].author_login().clone()
+    let seen: Set<str> = Set.new()
+    let all: Vec<Person> = []
+    for c in move cands {
+        if c.id != author && seen.insert(c.id.clone()) { all.push(c.clone()) }
+    }
+    for id in a.dlg.initial {
+        if seen.insert(id.clone()) { all.push(person(id, "", id.contains("/"), false)) }
+    }
+    a.dlg.cands = move all
+    let reviewed: Vec<str> = []
+    for r in a.details[ix].reviews.nodes {
+        let who: view str = sup.model.login(r.author)
+        if r.state != "PENDING" && who != author { reviewed.push(owned(who)) }
+    }
+    let keys: Vec<str> = []
+    for i in 0..a.dlg.cands.len() {
+        let rank = a.rank(i, reviewed)
+        keys.push("$rank ${std.text.lower(a.dlg.cands[i].id)}")
+    }
+    // Insertion sort: the list is one organization's people.
+    let order: Vec<u64> = []
+    for i in 0..keys.len() {
+        order.push(i)
+        let j = i
+        while j > 0 && keys[order[j]] < keys[order[j - 1]] {
+            let t = order[j]
+            order[j] = order[j - 1]
+            order[j - 1] = t
+            j -= 1
+        }
+    }
+    let sorted: Vec<Person> = []
+    for i in order { sorted.push(a.dlg.cands[i].clone()) }
+    a.dlg.cands = move sorted
+    a.filter_people()
+}
+
+fn App.filter_people(mut a: App) {
+    let q = std.text.lower(sup.text.trim(a.modal_input.text))
+    a.dlg.visible.clear()
+    for i in 0..a.dlg.cands.len() {
+        if q.is_empty() || std.text.lower(a.dlg.cands[i].id).contains(q) || std.text.lower(a.dlg.cands[i].name).contains(q) {
+            a.dlg.visible.push(i)
+        }
+    }
+    if a.dlg.cursor >= a.dlg.visible.len() {
+        a.dlg.cursor = if a.dlg.visible.is_empty() { 0 } else { a.dlg.visible.len() - 1 }
+    }
+}
+
+pub fn App.open_picker(mut a: App) {
+    let .Some(ix) = a.current_pr_ix() else { return }
+    a.dlg.pr = ix
+    a.dlg.initial.clear()
+    for rr in a.details[ix].review_requests.nodes {
+        let .Some(r) = rr.requested_reviewer else { continue }
+        if !r.login.is_empty() {
+            a.dlg.initial.push(r.login.clone())
+        } else if !r.slug.is_empty() {
+            a.dlg.initial.push("${a.prs[ix].repository.owner.login}/${r.slug}")
+        }
+    }
+    a.dlg.selected = Set.new()
+    for id in a.dlg.initial { let _ = a.dlg.selected.insert(id.clone()) }
+    a.dlg.cursor = 0
+    a.dlg.err = ""
+    a.modal_input.set_text("")
+    a.modal = .Picker
+    a.dlg.loading = a.net.live
+    let cands: Vec<Person> = if a.net.live { [] } else { demo_candidates() }
+    a.set_candidates(move cands)
+    if a.net.live { a.queue(ix, .Candidates) }
+}
+
+/// Names to request and to remove, each sorted.
+pub fn App.picker_changes(a: App) -> (Vec<str>, Vec<str>) {
+    let add: Vec<str> = []
+    let remove: Vec<str> = []
+    for c in a.dlg.cands {
+        let on = a.dlg.selected.contains(c.id)
+        let was = has(a.dlg.initial, c.id)
+        if on && !was { add.push(c.id.clone()) }
+        if !on && was { remove.push(c.id.clone()) }
+    }
+    add.sort()
+    remove.sort()
+    (add, remove)
+}
+
+fn App.toggle_person(mut a: App, at: u64) {
+    if at >= a.dlg.visible.len() { return }
+    let id = a.dlg.cands[a.dlg.visible[at]].id.clone()
+    if !a.dlg.selected.remove(id) { let _ = a.dlg.selected.insert(move id) }
+}
+
+fn App.save_picker(mut a: App) {
+    let (add, remove) = a.picker_changes()
+    if add.is_empty() && remove.is_empty() {
+        if a.dlg.cursor < a.dlg.visible.len() {
+            let id = a.dlg.cands[a.dlg.visible[a.dlg.cursor]].id.clone()
+            let _ = a.dlg.selected.insert(move id)
+        }
+    }
+    let (add, remove) = a.picker_changes()
+    a.modal = .None
+    if add.is_empty() && remove.is_empty() { return }
+    let parts: Vec<str> = []
+    if !add.is_empty() { parts.push("requested ${std.text.join(add.clone(), ", ")}") }
+    if !remove.is_empty() { parts.push("removed ${std.text.join(remove.clone(), ", ")}") }
+    a.status = "Reviewers: ${std.text.join(parts, "; ")}"
+    let ix = a.dlg.pr
+    a.apply_reviewers(ix, add, remove)
+    a.queue(ix, .Reviewers { add: move add, remove: move remove })
+}
+
+/// Shows the change at once; a refetch replaces it with GitHub's answer.
+fn App.apply_reviewers(mut a: App, ix: u64, add: Vec<str>, remove: Vec<str>) {
+    let kept: Vec<sup.model.ReviewRequest> = []
+    for rr in a.details[ix].review_requests.nodes {
+        let drop = false
+        if rr.requested_reviewer is .Some(r) {
+            for id in remove {
+                let parts = id.split("/")
+                let slug: str = if parts.len() > 1 { parts[1].clone() } else { "" }
+                if (!r.login.is_empty() && r.login == id) || (!r.slug.is_empty() && r.slug == slug) { drop = true }
+            }
+        }
+        if !drop { kept.push(rr.clone()) }
+    }
+    for id in add {
+        let parts = id.split("/")
+        let r = if parts.len() > 1 {
+            sup.model.RequestedReviewer { name: parts[1].clone(), slug: parts[1].clone() }
+        } else {
+            sup.model.RequestedReviewer { login: id.clone() }
+        }
+        kept.push(sup.model.ReviewRequest { requested_reviewer: .Some(move r) })
+    }
+    a.details[ix].review_requests.nodes = move kept
+    a.refresh_screens()
+}
+
+// ---- feedback ----
+
+pub const CATEGORIES: [str; 3] = ["Bug", "Feature", "Feedback"]
+
+pub fn App.open_feedback(mut a: App) {
+    a.modal = .Feedback
+}
+
+fn App.reset_feedback(mut a: App) {
+    a.dlg.category = 2
+    a.dlg.title = supd.edit.Field {}
+    a.dlg.details = supd.edit.Field.with_text("", true)
+    a.dlg.in_details = false
+    a.dlg.submitting = false
+    a.dlg.sent = false
+    a.dlg.feedback_err = ""
+}
+
+fn App.queue_feedback(mut a: App) {
+    let category = owned(CATEGORIES[a.dlg.category])
+    let title = owned(sup.text.trim(a.dlg.title.text))
+    let details = a.dlg.details.text.clone()
+    a.dlg.jobs.push(Job { work: .Feedback { category: move category, title: move title, details: move details } })
+}
+
+fn App.submit_feedback(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    if a.dlg.submitting || a.dlg.sent { return }
+    if sup.text.trim(a.dlg.title.text).is_empty() {
+        a.dlg.feedback_err = "Please enter a short summary"
+        a.dlg.in_details = false
+        return
+    }
+    a.dlg.submitting = true
+    a.dlg.feedback_err = ""
+    if a.net.live {
+        a.queue_feedback()
+    } else {
+        // The demo waits as the baseline does, so the busy state is visible.
+        cmds.after(std.time.Duration { ns: 700_000_000 }, Msg.Dialog { ev: .FeedbackSend })
+    }
+}
+
+fn App.feedback_sent(mut a: App, status: str, mut cmds: ui.Cmds<Msg>) {
+    a.status = status.clone()
+    a.dlg.submitting = false
+    a.dlg.sent = true
+    a.dlg.seq += 1
+    let seq = a.dlg.seq
+    cmds.after(std.time.Duration { ns: 900_000_000 }, Msg.Dialog { ev: .FeedbackClose { seq } })
+}
+
+// ---- star, checkout, workflows, refresh ----
+
+pub fn App.star(mut a: App) {
+    if a.dlg.starred { return }
+    a.dlg.starred = true
+    a.dlg.jobs.push(Job { work: .Star })
+}
+
+pub fn App.checkout(mut a: App) {
+    let .Some(ix) = a.current_pr_ix() else { return }
+    let n = a.prs[ix].number
+    if !a.net.live {
+        a.status = "Checked out #$n (${a.prs[ix].head_ref_name}) in ~/Development/${a.prs[ix].repository.name}"
+        return
+    }
+    a.status = "Checking out #$n…"
+    a.queue(ix, .Checkout)
+}
+
+pub fn App.runs_to_approve(a: App) -> Vec<i64> {
+    let none: Vec<i64> = []
+    if !a.detail_open || a.dlg.approving { return none }
+    a.details[a.open_ix].runs_awaiting_approval()
+}
+
+pub fn App.approve_workflows(mut a: App) {
+    let ids = a.runs_to_approve()
+    if ids.is_empty() { return }
+    a.status = ""
+    a.dlg.approving = true
+    a.queue(a.open_ix, .ApproveRuns { ids: move ids })
+}
+
+pub fn App.refresh(mut a: App) {
+    if a.detail_open && !a.net.live {
+        a.status = "Reloaded demo PR"
+        return
+    }
+    if a.net.live {
+        a.net.want_refresh = true
+        return
+    }
+    let demo = sup.demo.load_demo()
+    let prs: Vec<sup.model.PR> = []
+    let details: Vec<sup.model.PrDetail> = []
+    let patches: Vec<str> = []
+    for e in move demo.prs {
+        prs.push(e.pr.clone())
+        details.push(e.detail.clone())
+        patches.push(e.patch.clone())
+    }
+    let rows: Vec<RowVM> = []
+    for i in 0..prs.len() { rows.push(RowVM.from_pr(prs[i])) }
+    a.filter.sync_repo_list(prs)
+    a.prs = move prs
+    a.rows = move rows
+    a.details = move details
+    a.patches = move patches
+    a.dlg.gone = Set.new()
+    a.refilter(true)
+    a.status = "Demo PR list refreshed"
+}
+
+// ---- applying finished writes ----
+
+/// Which row a finished job was about (rows can be reloaded while it runs).
+fn App.row_of_pr(a: App, pr: sup.model.PR) -> Option<u64> {
+    for i in 0..a.prs.len() { if a.prs[i].same(pr) { return .Some(i) } }
+    .None
+}
+
+/// Rebuilds what shows PR data: the row, the order and the open screen's header.
+fn App.refresh_screens(mut a: App) {
+    a.refilter(true)
+    if a.detail_open {
+        a.load_head()
+        a.layout_pages()
+    }
+    a.preview_for = 0
+}
+
+fn App.patch_row(mut a: App, ix: u64) {
+    a.rows[ix] = RowVM.from_pr(a.prs[ix])
+    a.refresh_screens()
+}
+
+fn App.hide_row(mut a: App, ix: u64) {
+    let _ = a.dlg.gone.insert(ix)
+    let left: Vec<sup.model.PR> = []
+    for i in 0..a.prs.len() { if !a.dlg.gone.contains(i) { left.push(a.prs[i].clone()) } }
+    a.filter.sync_repo_list(left)
+    a.refresh_screens()
+}
+
+pub fn App.apply_done(mut a: App, move d: Done, mut cmds: ui.Cmds<Msg>) {
+    let n = d.job.pr.number
+    match d.job.work {
+        .Feedback { category, title, details } => {
+            if !d.err.is_empty() {
+                a.dlg.submitting = false
+                a.dlg.feedback_err = d.err.clone()
+                if a.modal != .Feedback { a.status = "Error: ${d.err}" }
+            } else if a.net.live {
+                a.copy_out = .Some(d.url.clone())
+                a.feedback_sent("Feedback submitted (#${d.issue} in superultrainc/sup) — link copied", mut cmds)
+            } else {
+                a.feedback_sent("Demo mode — feedback issue simulated", mut cmds)
+            }
+            return
+        }
+        .Star => {
+            if !d.err.is_empty() {
+                a.dlg.starred = false
+                a.open_urls.push("https://github.com/superultrainc/sup")
+                a.status = "Opened superultrainc/sup to star on GitHub"
+            }
+            return
+        }
+        _ => {}
+    }
+    if !d.err.is_empty() {
+        a.status = "Error: ${d.err}"
+        a.dlg.approving = false
+        if a.modal == .Picker { a.dlg.err = d.err.clone(); a.dlg.loading = false }
+        return
+    }
+    let .Some(ix) = a.row_of_pr(d.job.pr) else { return }
+    match d.job.work {
+        .Merge { detail, method, delete_branch, auto, admin } => {
+            let how = if method == "MERGE" { "create a merge commit" } else if method == "REBASE" { "rebase and merge" } else { "squash and merge" }
+            if d.queued {
+                a.prs[ix].is_in_merge_queue = true
+                a.status = "Added #$n to the merge queue"
+                a.patch_row(ix)
+            } else if auto {
+                a.prs[ix].auto_merge_request = .Some("{}")
+                a.status = "Auto-merge enabled for #$n ($how)"
+                a.patch_row(ix)
+            } else {
+                a.status = "Merged #$n ($how)"
+                a.hide_row(ix)
+                if !d.branch.is_empty() { a.queue(ix, .DeleteBranch { branch: d.branch.clone() }) }
+            }
+        }
+        .Approve => {
+            a.prs[ix].review_decision = .Some("APPROVED")
+            a.status = "Approved PR #$n"
+            a.patch_row(ix)
+        }
+        .SetDraft { draft } => {
+            a.prs[ix].is_draft = draft
+            a.details[ix].is_draft = draft
+            a.status = if draft { "Converted #$n to draft" } else { "Marked #$n ready for review" }
+            a.patch_row(ix)
+        }
+        .Close => {
+            a.status = "Closed #$n"
+            a.hide_row(ix)
+        }
+        .ApproveRuns { ids } => {
+            a.dlg.approving = false
+            a.details[ix].queue_approved_runs()
+            let count = ids.len()
+            a.status = if count == 1 { "Approved workflow on #$n" } else { "Approved $count workflows on #$n" }
+            a.refresh_screens()
+        }
+        .Checkout => a.status = "Checked out #$n at ${d.dir}",
+        .Candidates => {
+            a.dlg.loading = false
+            let cands: Vec<Person> = []
+            for c in d.cands { cands.push(person(c.id, c.name, c.team, c.suggested)) }
+            if a.modal == .Picker && ix == a.dlg.pr { a.set_candidates(move cands) }
+            else if a.modal == .Comment && ix == a.dlg.pr { a.set_people(move cands); a.after_comment_edit() }
+        }
+        _ => {}
+    }
+}
+
+// ---- events and keys ----
+
+pub fn App.dialog_event(mut a: App, move ev: Ev, mut cmds: ui.Cmds<Msg>) {
+    match ev {
+        .Ok => match a.modal {
+            .Merge => a.confirm_merge(),
+            .Confirm => a.execute_confirm(),
+            .Comment => a.submit_comment(),
+            .Picker => a.save_picker(),
+            .Feedback => a.submit_feedback(mut cmds),
+            _ => a.modal = .None,
+        },
+        .Cancel => a.close_modal(),
+        .Method { ix } => a.dlg.method = owned(METHOD_IDS[ix]),
+        .ToggleBranch => a.dlg.delete_branch = !a.dlg.delete_branch,
+        .ToggleAuto => a.toggle_auto(),
+        .ToggleAdmin => a.toggle_admin(),
+        .Mention { ix } => { a.dlg.pick = ix; a.accept_mention() }
+        .PickRow { ix } => { a.dlg.cursor = ix; a.toggle_person(ix) }
+        .Category { ix } => if !a.dlg.submitting { a.dlg.category = ix },
+        .Focus { details } => a.dlg.in_details = details,
+        .FontTab { ui_font } => a.dlg.fonts.switch_to(ui_font),
+        .FontRow { ix } => { a.dlg.fonts.cursor = ix; a.apply_font(); a.modal = .None }
+        .FontSearch => a.dlg.fonts.searching = true,
+        .Star => a.star(),
+        .FeedbackSend => a.queue_feedback(),
+        .FeedbackClose { seq } => {
+            if seq == a.dlg.seq && a.dlg.sent {
+                if a.modal == .Feedback { a.modal = .None }
+                a.reset_feedback()
+            }
+        }
+        .OpenMerge => a.open_merge(),
+        .Gallery { step } => a.step_shot(step),
+        .ExtensionCopy { path } => a.extension_copy(path),
+        .ExtensionReveal => a.extension_reveal(),
+        .Noop => {}
+    }
+}
+
+/// What closing a dialog keeps: an unsent comment or report.
+pub fn App.dialog_closing(mut a: App) {
+    match a.modal {
+        .Comment => {
+            let key = a.draft_key()
+            if a.dlg.comment.text.is_empty() { let _ = a.dlg.drafts.remove(key) }
+            else { a.dlg.drafts.insert(move key, a.dlg.comment.text.clone()) }
+        }
+        .Fonts => a.dlg.fonts.revert(),
+        _ => {}
+    }
+}
+
+fn field_mods(mods: ui.Mods) -> supd.edit.Mods {
+    supd.edit.Mods { cmd: mods.cmd, alt: mods.opt, ctrl: mods.ctrl, shift: mods.shift }
+}
+
+/// Runs an editing key on one field; true if its text changed.
+fn App.edit(mut a: App, mut f: supd.edit.Field, name: str, mods: ui.Mods) -> bool {
+    let outcome = f.handle_key(name, field_mods(mods), "")
+    if std.mem.replace(mut f.copied, .None) is .Some(c) { a.copy_out = .Some(c.clone()) }
+    outcome == .Changed
+}
+
+fn App.comment_key(mut a: App, name: str, mods: ui.Mods) {
+    if (mods.ctrl && name == "s") || ((mods.cmd || mods.opt) && name == "enter") {
+        a.submit_comment()
+        return
+    }
+    if !a.dlg.matches.is_empty() {
+        if name == "tab" || name == "enter" { a.accept_mention(); return }
+        if name == "up" { if a.dlg.pick > 0 { a.dlg.pick -= 1 }; return }
+        if name == "down" { a.dlg.pick = std.num.min(a.dlg.pick + 1, a.dlg.matches.len() - 1); return }
+        if name == "escape" { a.dlg.matches.clear(); return }
+    }
+    if name == "escape" { a.close_modal(); return }
+    if mods.cmd && name == "v" { a.paste_wanted = true; return }
+    if name == "enter" {
+        let _ = a.dlg.comment.insert_str("\n")
+    } else {
+        let f = std.mem.replace(mut a.dlg.comment, supd.edit.Field {})
+        let _ = a.edit(mut f, name, mods)
+        a.dlg.comment = move f
+    }
+    a.after_comment_edit()
+}
+
+fn App.feedback_key(mut a: App, name: str, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+    if name == "escape" { a.close_modal(); return }
+    if a.dlg.submitting || a.dlg.sent { return }
+    if name == "tab" {
+        a.dlg.in_details = !a.dlg.in_details
+        if !a.dlg.in_details { a.dlg.title.select_all() }
+        return
+    }
+    if name == "enter" && (mods.cmd || mods.ctrl) { a.submit_feedback(mut cmds); return }
+    if mods.cmd && name == "v" { a.paste_wanted = true; return }
+    if name == "enter" {
+        if a.dlg.in_details { let _ = a.dlg.details.insert_str("\n"); a.reflow_details() } else { a.dlg.in_details = true }
+        return
+    }
+    let in_details = a.dlg.in_details
+    // In a one-line field up and down go to its ends.
+    let key = if !in_details && name == "up" { "left" } else if !in_details && name == "down" { "right" } else { name }
+    let m = if key != name { ui.Mods { cmd: true, shift: mods.shift } } else { mods }
+    if in_details {
+        let f = std.mem.replace(mut a.dlg.details, supd.edit.Field {})
+        if a.edit(mut f, key, m) { a.dlg.feedback_err = "" }
+        a.dlg.details = move f
+        a.reflow_details()
+    } else {
+        let f = std.mem.replace(mut a.dlg.title, supd.edit.Field {})
+        if a.edit(mut f, key, m) { a.dlg.feedback_err = "" }
+        a.dlg.title = move f
+    }
+}
+
+fn App.picker_key(mut a: App, name: str, mods: ui.Mods) {
+    if name == "escape" { a.modal = .None; return }
+    if name == "enter" { a.save_picker(); return }
+    let n = a.dlg.visible.len()
+    if (name == "up" && !mods.cmd) || (mods.ctrl && name == "p") {
+        if a.dlg.cursor > 0 { a.dlg.cursor -= 1 }
+    } else if (name == "down" && !mods.cmd) || (mods.ctrl && (name == "n" || name == "j")) {
+        if n > 0 { a.dlg.cursor = std.num.min(a.dlg.cursor + 1, n - 1) }
+    } else if name == "tab" || (name == "space" && a.modal_input.is_empty()) {
+        a.toggle_person(a.dlg.cursor)
+    } else if mods.cmd && name == "v" {
+        a.paste_wanted = true
+    } else {
+        let f = std.mem.replace(mut a.modal_input, supd.edit.Field {})
+        let changed = a.edit(mut f, name, mods)
+        a.modal_input = move f
+        if changed { a.dlg.cursor = 0; a.filter_people() }
+    }
+}
+
+/// Keys while one of this file's dialogs is up.
+pub fn App.dialog_key(mut a: App, name: str, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+    match a.modal {
+        .Merge => {
+            if name == "escape" { a.modal = .None }
+            else if name == "enter" { a.confirm_merge() }
+            else if name == "up" { a.step_method(false) }
+            else if name == "down" { a.step_method(true) }
+        }
+        .Confirm => {
+            if name == "enter" { a.execute_confirm() }
+            else if name == "escape" { a.modal = .None }
+        }
+        .Comment => a.comment_key(name, mods),
+        .Picker => a.picker_key(name, mods),
+        .Feedback => a.feedback_key(name, mods, mut cmds),
+        .Fonts => a.font_key(name, mods),
+        .Update => {
+            if name == "escape" { a.modal = .None }
+            else if name == "enter" { a.update_enter() }
+        }
+        .Extension => if name == "escape" { a.modal = .None },
+        .Gallery => {
+            if name == "escape" { a.modal = .None }
+            else if name == "right" || name == "space" { a.step_shot(1) }
+            else if name == "left" { a.step_shot(-1) }
+        }
+        _ => {}
+    }
+}
+
+/// Typed text while one of this file's dialogs is up.
+pub fn App.dialog_text(mut a: App, text: str) {
+    match a.modal {
+        .Merge => match text {
+            "q" | "n" => a.modal = .None,
+            "y" => a.confirm_merge(),
+            "k" => a.step_method(false),
+            "j" => a.step_method(true),
+            "b" => a.dlg.delete_branch = !a.dlg.delete_branch,
+            "a" => a.toggle_auto(),
+            "!" => a.toggle_admin(),
+            _ => {}
+        },
+        .Confirm => match text {
+            "y" | "Y" => a.execute_confirm(),
+            "n" | "N" | "q" => a.modal = .None,
+            _ => {}
+        },
+        .Comment => if a.dlg.comment.type_str(text) { a.after_comment_edit() },
+        .Picker => {
+            if text == " " && a.modal_input.is_empty() { a.toggle_person(a.dlg.cursor) }
+            else if a.modal_input.type_str(text) { a.dlg.cursor = 0; a.filter_people() }
+        }
+        .Feedback => {
+            if a.dlg.submitting || a.dlg.sent { return }
+            if a.dlg.in_details {
+                if a.dlg.details.type_str(text) { a.dlg.feedback_err = ""; a.reflow_details() }
+            } else if a.dlg.title.type_str(text) {
+                a.dlg.feedback_err = ""
+            }
+        }
+        .Fonts => a.font_text(text),
+        .Gallery => match text {
+            "q" | "i" => a.modal = .None,
+            "l" | " " => a.step_shot(1),
+            "h" => a.step_shot(-1),
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
+/// Pastes into a dialog's own field; false leaves the text to the shared boxes.
+pub fn App.dialog_paste(mut a: App, text: str) -> bool {
+    match a.modal {
+        .Comment => { if a.dlg.comment.insert_str(text) { a.after_comment_edit() }; true }
+        .Feedback => {
+            if a.dlg.in_details { if a.dlg.details.insert_str(text) { a.reflow_details() } }
+            else { let _ = a.dlg.title.insert_str(text) }
+            true
+        }
+        .Picker => { if a.modal_input.insert_str(text) { a.dlg.cursor = 0; a.filter_people() }; true }
+        .Fonts => { if a.modal_input.insert_str(text) { a.dlg.fonts.filter(a.modal_input.text) }; true }
+        .Merge | .Confirm | .Update | .Extension | .Gallery => true,
+        _ => false,
+    }
+}
+
+/// The single-letter PR actions of the list and PR screens. True if `text` was one.
+pub fn App.action_text(mut a: App, text: str) -> bool {
+    match text {
+        "M" => a.open_comment(false),
+        "D" => a.open_comment(true),
+        "A" => a.open_confirm(.Approve),
+        "X" => a.open_confirm(.Close),
+        "W" => {
+            let .Some(ix) = a.current_pr_ix() else { return true }
+            a.open_confirm(if a.prs[ix].is_draft { Confirm.Ready } else { Confirm.Draft })
+        }
+        "m" => a.open_merge(),
+        "R" => a.refresh(),
+        "r" => { if !a.detail_open { return false }; a.open_picker() }
+        "i" => { if !a.detail_open { return false }; a.open_gallery() }
+        "d" => { if !a.detail_open { return false }; a.tab = .Files }
+        _ => return false,
+    }
+    true
+}
+
+/// Palette entries whose work lives here.
+pub fn App.run_action(mut a: App, act: Act) {
+    match act {
+        .Merge => a.open_merge(),
+        .Approve => a.open_confirm(.Approve),
+        .RequestChanges => a.open_comment(true),
+        .Comment => a.open_comment(false),
+        .Draft => { let _ = a.action_text("W") }
+        .Close => a.open_confirm(.Close),
+        .Reviewers => a.open_picker(),
+        .Gallery => a.open_gallery(),
+        .Checkout => a.checkout(),
+        .Workflows => a.approve_workflows(),
+        .Refresh => a.refresh(),
+        .Feedback => a.open_feedback(),
+        .Star => a.star(),
+        .CodeFont => a.open_fonts(false),
+        .UiFont => a.open_fonts(true),
+        .Extension => a.open_extension(),
+        .Update => a.open_update(),
+        _ => a.status = "Not available in this build yet",
+    }
+}

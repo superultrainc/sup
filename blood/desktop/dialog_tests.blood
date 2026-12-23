@@ -1,0 +1,154 @@
+/// Dialog state and the requests each action builds, against the fake transport.
+namespace supd
+
+fn test_app() -> App needs { std.sys.Clock } {
+    let demo = sup.demo.load_demo()
+    let prs: Vec<sup.model.PR> = []
+    let details: Vec<sup.model.PrDetail> = []
+    for e in move demo.prs {
+        prs.push(e.pr.clone())
+        details.push(e.detail.clone())
+    }
+    let a = App.new(move prs, "mchen-dev", "demo", 0, std.sys.Clock.wall())
+    a.details = move details
+    a.net.live = false
+    a
+}
+
+fn run_all(mut a: App) -> Vec<str> needs { sup.github.Http, sup.github.Http.Control, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    sup.github.Http.remember_token("demo")
+    let queued = std.mem.replace(mut a.dlg.jobs, [])
+    for job in move queued {
+        let done = run_job(move job)
+        assert done.err.is_empty()
+    }
+    let out: Vec<str> = []
+    for i in 0..sup.github.Http.Control.count() { out.push("${sup.github.Http.Control.route(i)} ${sup.github.Http.Control.body(i)}") }
+    out
+}
+
+fn sent(log: Vec<str>, route: str, part: str) -> bool {
+    for line in log { if line.starts_with(route) && line.contains(part) { return true } }
+    false
+}
+
+test "merge sends the chosen method and then nothing else until it answers" {
+    provide { sup.github.Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test, std.sys.Clock.Test } {
+        let a = test_app()
+        a.open_merge()
+        assert a.modal == .Merge
+        a.dialog_text("j")
+        a.dialog_text("y")
+        assert a.modal == .None
+        assert a.dlg.jobs.len() == 1
+        let log = run_all(mut a)
+        assert sent(log, "PUT /repos/kestrel-labs/kestrel-desktop/pulls/1428/merge", "\"merge_method\":\"merge\"")
+    }
+}
+
+test "cancelling a confirm sends nothing; approving posts a review" {
+    provide { sup.github.Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test, std.sys.Clock.Test } {
+        let a = test_app()
+        assert a.action_text("A")
+        a.dialog_text("n")
+        assert a.dlg.jobs.is_empty()
+        assert a.action_text("A")
+        a.dialog_text("y")
+        let log = run_all(mut a)
+        assert log.len() == 1
+        assert sent(log, "POST /repos/kestrel-labs/kestrel-desktop/pulls/1428/reviews", "APPROVE")
+    }
+}
+
+test "close patches the PR state" {
+    provide { sup.github.Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test, std.sys.Clock.Test } {
+        let a = test_app()
+        assert a.action_text("X")
+        a.dialog_text("y")
+        let log = run_all(mut a)
+        assert sent(log, "PATCH /repos/kestrel-labs/kestrel-desktop/pulls/1428", "closed")
+    }
+}
+
+test "a comment keeps its draft, completes a mention and posts" {
+    provide { sup.github.Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test, std.sys.Clock.Test } {
+        let a = test_app()
+        assert a.action_text("M")
+        a.dialog_text("hi @kdu")
+        assert !a.dlg.matches.is_empty()
+        a.accept_mention()
+        assert a.dlg.comment.text == "hi @kdubois "
+        a.close_modal()
+        assert a.dlg.jobs.is_empty()
+        assert a.action_text("M")
+        assert a.dlg.comment.text == "hi @kdubois "
+        a.submit_comment()
+        let log = run_all(mut a)
+        assert sent(log, "POST /repos/kestrel-labs/kestrel-desktop/", "hi @kdubois")
+    }
+}
+
+test "reviewers: only the changes are sent" {
+    provide { sup.github.Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test, std.sys.Clock.Test } {
+        let a = test_app()
+        a.open_picker()
+        a.dialog_text("dwa")
+        a.dialog_text("l")
+        a.toggle_person(0)
+        a.save_picker()
+        let log = run_all(mut a)
+        assert sent(log, "POST /repos/kestrel-labs/kestrel-desktop/pulls/1428/requested_reviewers", "dwalsh")
+    }
+}
+
+test "text while a dialog is up never runs a list command" {
+    provide { std.sys.Clock.Test } {
+        let a = test_app()
+        a.open_feedback()
+        let before = a.shown.len()
+        a.dialog_text("a")
+        a.dialog_text("r")
+        assert a.dlg.title.text == "ar"
+        assert a.shown.len() == before
+    }
+}
+
+test "wrapped rows cover the text once, soft breaks at spaces" {
+    let m = supd.metrics.Metrics {}
+    let text = "one two three four five six seven eight nine ten"
+    let rows = wrap_rows(m, text, 80.0, 1.0)
+    assert rows.len() > 2
+    let at: u64 = 0
+    for r in rows {
+        assert r.start == at
+        at = r.end
+    }
+    assert at == text.len()
+}
+
+test "draft looks up the node id and converts; request changes posts the review" {
+    provide { sup.github.Http.Fake, std.sys.Env.Test, std.sys.MemFs(), std.sys.Process.Test, std.sys.Clock.Test } {
+        sup.github.Http.Control.on("POST /graphql", 200, "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"demo\"}}}}")
+        let a = test_app()
+        assert a.action_text("W")
+        a.dialog_text("y")
+        assert a.action_text("D")
+        a.dialog_text("needs a test")
+        a.submit_comment()
+        let log = run_all(mut a)
+        assert sent(log, "POST /graphql", "convertPullRequestToDraft")
+        assert sent(log, "POST /repos/kestrel-labs/kestrel-desktop/pulls/1428/reviews", "REQUEST_CHANGES")
+    }
+}
+
+test "delete branch and auto-merge toggles reach the queued merge" {
+    provide { std.sys.Clock.Test } {
+        let a = test_app()
+        a.open_merge()
+        a.dialog_text("b")
+        a.dialog_text("a")
+        a.dialog_text("y")
+        assert a.dlg.jobs.len() == 1
+        assert a.dlg.jobs[0].work is .Merge { delete_branch: false, auto: true, admin: false, .. }
+    }
+}

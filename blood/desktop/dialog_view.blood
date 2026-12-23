@@ -1,0 +1,738 @@
+/// Drawing for the dialogs in dialogs.blood, at the baseline's metrics.
+namespace supd.dialog_view
+
+fn ink(mut v: ui.View<supd.Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    supd.prview.ink(mut v, size, face, color)
+}
+
+/// Makes the node just closed clickable as a whole. `on_click` would only take its last child.
+pub fn click(mut v: ui.View<supd.Msg>, ev: supd.Ev) {
+    v.on_input { move e =>
+        match e.kind {
+            .Down { .. } => .Send(supd.Msg.Dialog { ev }),
+            _ => .Pass,
+        }
+    }
+}
+
+fn white(a: f32) -> ui.Color { ui.Color.srgb(255, 255, 255, a) }
+
+fn hex(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+fn pad(left: f32, top: f32, right: f32, bottom: f32) -> ui.Insets { ui.Insets { left, top, right, bottom } }
+
+fn card(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, radius: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(t.modal_surface), border_w: 1.0, border: .Some(t.border_strong), radius, squircle: true, pad: ui.Insets.zero(),
+        shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: if t.is_dark { 0.30 } else { 0.11 },
+    })
+}
+
+/// Keeps clicks on the card from reaching the backdrop.
+fn swallow(mut v: ui.View<supd.Msg>) {
+    v.on_input { move e =>
+        match e.kind {
+            .Down { .. } => .Take,
+            .Wheel { .. } => .Take,
+            _ => .Pass,
+        }
+    }
+}
+
+fn line(mut v: ui.View<supd.Msg>, key: str, s: str, h: f32, st: ui.StyleId) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: h }, align: .Center }) { mut v => v.text("t", s, st) }
+}
+
+/// The neutral capsule button.
+fn button(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, label: str, w: ui.Sizing, ev: supd.Ev) {
+    let st = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border), radius: 15.0, pad: ui.Insets.zero() })
+    v.row(key, ui.Box { w, h: .Fixed { pt: 30.0 }, style: st, align: .Center, justify: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.text_secondary)
+        v.text("label", label, st)
+    }
+    click(mut v, ev)
+}
+
+/// The tinted primary capsule: a top-lit gradient over `base`.
+fn pill(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, label: str, w: ui.Sizing, base: ui.Color, dim: bool, fg: ui.Color, ev: supd.Ev) {
+    let top = supd.theme.mix(base, hex(0xffffffu32), 0.16)
+    let bottom = supd.theme.mix(base, hex(0x000000u32), 0.14)
+    let edge = supd.theme.mix(hex(0xffffffu32), base, 0.25)
+    let st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true }),
+        border_w: 1.0, border: .Some(ui.Color.over_srgb(bottom, edge, if t.is_dark { 0.34 } else { 0.28 })),
+        radius: 15.0, pad: ui.Insets.zero(), opacity: if dim { 0.5 } else { 1.0 },
+        shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if t.is_dark { 0.22 } else { 0.10 },
+    })
+    v.row(key, ui.Box { w, h: .Fixed { pt: 30.0 }, style: st, align: .Center, justify: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, fg)
+        v.text("label", label, st)
+    }
+    click(mut v, ev)
+}
+
+fn green(t: supd.theme.Theme) -> ui.Color { supd.theme.mix(hex(0x289948u32), t.green, 0.30) }
+fn red(t: supd.theme.Theme) -> ui.Color { supd.theme.mix(hex(0xc9383au32), t.red, 0.35) }
+fn amber(t: supd.theme.Theme) -> ui.Color { supd.theme.mix(hex(0xc47b24u32), t.amber, 0.35) }
+
+fn keycap(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, s: str) {
+    let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.border), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 17.0 }, style: kc, align: .Center, justify: .Center, pad: ui.Insets.xy(5.0, 0.0) }) { mut v =>
+        let st = ink(mut v, 10.0, ui.FACE_MEDIUM, t.muted)
+        v.text("k", s, st)
+    }
+}
+
+fn check_box(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, on: bool) {
+    let st = v.style(ui.Style { bg: .Some(if on { t.add_bg } else { t.bg }), border_w: 1.0, border: .Some(if on { t.green } else { t.border_strong }), radius: 3.0, pad: ui.Insets.zero() })
+    v.row("box", ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, style: st, align: .Center, justify: .Center }) { mut v =>
+        if on { supd.icon.show(mut v, "tick", .CheckMark, 11.0, t.green_bright) }
+    }
+}
+
+fn title_of(a: supd.App) -> str { a.prs[a.dlg.pr].title.clone() }
+
+pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
+    match a.modal {
+        .Merge => merge(a, mut v),
+        .Confirm => confirm(a, mut v),
+        .Comment => comment(a, mut v),
+        .Picker => picker(a, mut v),
+        .Feedback => feedback(a, mut v),
+        .Fonts => fonts(a, mut v),
+        .Update => update(a, mut v),
+        .Extension => extension(a, mut v),
+        .Gallery => gallery(a, mut v),
+        _ => {}
+    }
+}
+
+// ---- merge ----
+
+fn method_row(a: supd.App, mut v: ui.View<supd.Msg>, m: u64, on: bool) {
+    let t = a.theme
+    let st = v.style(ui.Style { bg: .Some(if on { t.row_selected } else { t.bg }), border_w: 1.0, border: .Some(if on { t.accent } else { t.border }), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
+    v.row_ix(m, ui.Box { w: .Fill, h: .Fixed { pt: 37.0 }, style: st, gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        let ring = v.style(ui.Style { border_w: 1.0, border: .Some(if on { t.accent } else { t.border_strong }), radius: 7.0, pad: ui.Insets.zero() })
+        v.row("radio", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: ring, align: .Center, justify: .Center }) { mut v =>
+            if on {
+                let dot = v.style(ui.Style { bg: .Some(t.accent), radius: 3.5 })
+                v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot })
+            }
+        }
+        let st = ink(mut v, 13.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.text_secondary })
+        v.text("label", supd.METHOD_LABELS[m], st)
+    }
+    click(mut v, .Method { ix: m })
+}
+
+fn option_row(a: supd.App, mut v: ui.View<supd.Msg>, key: str, on: bool, label: str, shortcut: str, ev: supd.Ev) {
+    let t = a.theme
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 27.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            check_box(mut v, t, on)
+            let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.text)
+            v.text("label", label, st)
+        }
+        let st = ink(mut v, 12.0, supd.metrics.CODE_FACE, t.faint)
+        v.text("key", shortcut, st)
+    }
+    click(mut v, ev)
+}
+
+fn merge(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let ix = a.dlg.pr
+    let (ok, state_text) = supd.merge_state(a.details[ix])
+    let accent = if ok > 0 { t.green } else if ok < 0 { t.red } else { t.amber }
+    let methods = supd.allowed_methods(a.details[ix])
+    let selected: u64 = a.selected_method() ?? 3
+    let reason = a.block_reason()
+    let number = a.prs[ix].number
+    let st = card(mut v, t, 22.0)
+    v.col("merge-card", ui.Box { w: .Fixed { pt: 500.0 }, h: .Hug, style: st }) { mut v =>
+        v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: pad(24.0, 20.0, 24.0, 4.0) }) { mut v =>
+            let st = ink(mut v, 15.5, ui.FACE_SEMIBOLD, t.text_bright)
+            line(mut v, "title", "Merge PR #$number", 23.0, st)
+            let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+            line(mut v, "sub", "${title_of(a)} · ${a.prs[ix].slug()}", 16.0, st)
+        }
+        v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 16.0, pad: pad(20.0, 22.0, 20.0, 20.0) }) { mut v =>
+            let box = v.style(ui.Style { bg: .Some(t.bg), border_w: 1.0, border: .Some(t.border), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
+            v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: 39.0 }, style: box, gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                let dot = v.style(ui.Style { bg: .Some(accent), radius: 4.0 })
+                v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.text)
+                v.text("text", state_text, st)
+            }
+            if a.details[ix].auto_merge_request is .Some(am) {
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.green_bright)
+                line(mut v, "enabled", "Auto-merge is already enabled (${std.text.lower(am.merge_method)})", 16.0, st)
+            }
+            if !methods.is_empty() {
+                v.col("methods", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    for m in methods { method_row(a, mut v, m, m == selected) }
+                }
+            }
+            v.col("options", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                let head: view str = a.details[ix].head_ref_name
+                let branch: str = if head.is_empty() { a.prs[ix].head_ref_name.clone() } else { a.details[ix].head_ref_name.clone() }
+                option_row(a, mut v, "branch", a.dlg.delete_branch, "Delete branch $branch after merge", "b", .ToggleBranch)
+                option_row(a, mut v, "auto", a.dlg.auto, "Enable auto-merge", "a", .ToggleAuto)
+                if a.can_admin() { option_row(a, mut v, "admin", a.dlg.admin, "Bypass rules and merge as admin", "!", .ToggleAdmin) }
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, justify: .SpaceBetween, pad: pad(24.0, 4.0, 24.0, 20.0) }) { mut v =>
+            if !reason.is_empty() {
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.red_bright)
+                v.text("reason", reason, st)
+                button(mut v, t, "close", "Close", .Hug, .Cancel)
+            } else {
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.faint)
+                v.text("hint", "↑↓ method · Enter / y confirm", st)
+                v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                    button(mut v, t, "cancel", "Cancel", .Hug, .Cancel)
+                    pill(mut v, t, "ok", if a.dlg.auto { "Enable auto-merge" } else { "Merge pull request" }, .Hug, green(t), false, hex(0xffffffu32), .Ok)
+                }
+            }
+        }
+    }
+    swallow(mut v)
+}
+
+// ---- confirm ----
+
+fn confirm(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let ix = a.dlg.pr
+    let base = match a.dlg.confirm { .Approve => green(t), .Close => red(t), _ => amber(t) }
+    let st = card(mut v, t, 22.0)
+    v.col("confirm-card", ui.Box { w: .Fixed { pt: 416.0 }, h: .Hug, style: st, gap: 8.0, pad: pad(24.0, 24.0, 24.0, 20.0) }) { mut v =>
+        let st = ink(mut v, 16.0, ui.FACE_SEMIBOLD, t.text_bright)
+        line(mut v, "title", a.confirm_title(), 21.0, st)
+        let st = ink(mut v, 13.5, ui.FACE_REGULAR, t.text)
+        line(mut v, "pr", title_of(a), 19.0, st)
+        let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+        line(mut v, "meta", "${a.prs[ix].slug()} · ${a.prs[ix].author_login()}", 16.0, st)
+        v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: pad(0.0, 16.0, 0.0, 0.0) }) { mut v =>
+            button(mut v, t, "cancel", "Cancel", .Hug, .Cancel)
+            pill(mut v, t, "ok", a.confirm_label(), .Hug, base, false, hex(0xffffffu32), .Ok)
+        }
+    }
+    swallow(mut v)
+}
+
+// ---- multi-line text ----
+
+const LINE_H: f32 = 18.0
+
+fn caret(mut v: ui.View<supd.Msg>, t: supd.theme.Theme) {
+    let st = v.style(ui.Style { bg: .Some(t.accent) })
+    v.rect("caret", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 15.0 }, style: st })
+}
+
+fn piece(mut v: ui.View<supd.Msg>, key: str, s: str, st: ui.StyleId) {
+    if !s.is_empty() { v.text(key, s, st) }
+}
+
+/// The wrapped rows around the caret, with selection and caret.
+fn area(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: supd.edit.Field, placeholder: str, focused: bool, h: f32, top: f32) {
+    v.col("area", ui.Box { w: .Fill, h: .Fixed { pt: h }, pad: pad(14.0, top, 14.0, 0.0) }) { mut v =>
+        let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+        let text = v.style(ui.Style { font, color: .Some(t.text_bright), pad: ui.Insets.zero() })
+        let sel = v.style(ui.Style { font, color: .Some(t.text_bright), bg: .Some(t.accent_bg), pad: ui.Insets.zero() })
+        if f.text.is_empty() {
+            v.row("empty", ui.Box { w: .Fill, h: .Fixed { pt: LINE_H }, align: .Center }) { mut v =>
+                if focused { caret(mut v, t) }
+                let faint = v.style(ui.Style { font, color: .Some(t.faint), pad: ui.Insets.zero() })
+                v.text("placeholder", placeholder, faint)
+            }
+        } else {
+            let n = f.rows.len()
+            let at: u64 = 0
+            for i in 0..n {
+                if f.cursor >= f.rows[i].start && (f.cursor < f.rows[i].end || (f.cursor == f.rows[i].end && (!f.rows[i].soft || f.upstream))) { at = i; break }
+                if i + 1 == n { at = i }
+            }
+            let fit: u64 = ((h - top * 2.0) / LINE_H).to_u64()
+            let first: u64 = if at >= fit { at + 1 - fit } else { 0 }
+            let (a, b) = f.selection()
+            for i in first..std.num.min(first + fit, n) {
+                let s = std.num.min(f.rows[i].start, f.text.len())
+                let e = std.num.min(f.rows[i].end, f.text.len())
+                let lo = std.num.min(std.num.max(a, s), e)
+                let hi = std.num.min(std.num.max(b, s), e)
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: LINE_H }, align: .Center }) { mut v =>
+                    if focused && i == at && a != b && f.cursor == a {
+                        piece(mut v, "pre", f.text[s..lo], text)
+                        caret(mut v, t)
+                        piece(mut v, "sel", f.text[lo..hi], sel)
+                        piece(mut v, "post", f.text[hi..e], text)
+                    } else {
+                        piece(mut v, "pre", f.text[s..lo], text)
+                        piece(mut v, "sel", f.text[lo..hi], sel)
+                        if focused && i == at { caret(mut v, t) }
+                        piece(mut v, "post", f.text[hi..e], text)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- comment ----
+
+fn comment(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let number = a.prs[a.dlg.pr].number
+    let rc = a.dlg.request_changes
+    let st = card(mut v, t, 22.0)
+    v.col("comment-card", ui.Box { w: .Fixed { pt: 560.0 }, h: .Hug, style: st }) { mut v =>
+        v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 5.0, pad: pad(24.0, 20.0, 24.0, 14.0) }) { mut v =>
+            let st = ink(mut v, 15.5, ui.FACE_SEMIBOLD, t.text_bright)
+            line(mut v, "title", if rc { "Request changes on PR #$number" } else { "Comment on PR #$number" }, 23.0, st)
+            let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+            line(mut v, "sub", title_of(a), 16.0, st)
+        }
+        v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: pad(24.0, 0.0, 24.0, 16.0) }) { mut v =>
+            let box = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
+            v.col("box", ui.Box { w: .Fill, h: .Fixed { pt: 184.0 }, style: box }) { mut v =>
+                area(mut v, t, a.dlg.comment, "Write a comment… type @ to mention someone", true, 182.0, 12.0)
+            }
+            if !a.dlg.matches.is_empty() {
+                let list = v.style(ui.Style { bg: .Some(t.bg), border_w: 1.0, border: .Some(t.border), radius: 6.0, pad: ui.Insets.zero() })
+                v.col("mentions", ui.Box { w: .Fill, h: .Hug, style: list, pad: ui.Insets.all(1.0) }) { mut v =>
+                    for k in 0..a.dlg.matches.len() {
+                        let p = a.dlg.matches[k]
+                        let on = k == a.dlg.pick
+                        let row = v.style(ui.Style { bg: .Some(if on { t.row_selected } else { t.bg }), pad: ui.Insets.zero() })
+                        v.row_ix(k, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, style: row, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                            let st = ink(mut v, 12.0, ui.FACE_SEMIBOLD, if on { t.accent } else { t.text_bright })
+                            v.text("id", "@${a.dlg.people[p].id}", st)
+                            if !a.dlg.people[p].name.is_empty() {
+                                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+                                v.text("name", a.dlg.people[p].name, st)
+                            }
+                        }
+                        click(mut v, .Mention { ix: k })
+                    }
+                }
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, pad: pad(24.0, 0.0, 24.0, 20.0) }) { mut v =>
+            v.row("hint", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)
+                v.text("send", "Send", st)
+                keycap(mut v, t, "cap", "⌘↩")
+            }
+            v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                button(mut v, t, "cancel", "Cancel", .Hug, .Cancel)
+                pill(mut v, t, "ok", if rc { "Request changes" } else { "Post comment" }, .Hug, if rc { red(t) } else { green(t) }, false, hex(0xffffffu32), .Ok)
+            }
+        }
+    }
+    swallow(mut v)
+}
+
+// ---- reviewers ----
+
+fn person_row(a: supd.App, mut v: ui.View<supd.Msg>, at: u64) {
+    let t = a.theme
+    let c = a.dlg.visible[at]
+    let on = at == a.dlg.cursor
+    let checked = a.dlg.selected.contains(a.dlg.cands[c].id)
+    let author = a.prs[a.dlg.pr].author_login()
+    let review: str = ""
+    for r in a.details[a.dlg.pr].reviews.nodes {
+        if r.state == "PENDING" || sup.model.login(r.author) != a.dlg.cands[c].id || a.dlg.cands[c].id == author { continue }
+        if r.state != "COMMENTED" || review.is_empty() || review == "COMMENTED" { review = r.state.clone() }
+    }
+    let row = v.style(ui.Style { bg: .Some(if on { t.row_selected } else { ui.Color.clear() }), pad: ui.Insets.zero() })
+    v.row_ix(at, ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, style: row, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            check_box(mut v, t, checked)
+            let st = ink(mut v, 13.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.text_secondary })
+            v.text("id", a.dlg.cands[c].id, st)
+            if !a.dlg.cands[c].name.is_empty() {
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+                v.text("name", a.dlg.cands[c].name, st)
+            }
+        }
+        v.row("tags", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+            if !review.is_empty() {
+                let color = if review == "APPROVED" { t.green_bright } else if review == "CHANGES_REQUESTED" { t.red_bright } else { t.cyan }
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, color)
+                v.text("review", if review == "APPROVED" { "Approved" } else if review == "CHANGES_REQUESTED" { "Changes" } else { "Commented" }, st)
+            }
+            if a.dlg.cands[c].suggested {
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.amber)
+                v.text("suggested", "Suggested", st)
+            }
+            if a.dlg.cands[c].team {
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.purple)
+                v.text("team", "Team", st)
+            }
+        }
+    }
+    click(mut v, .PickRow { ix: at })
+}
+
+fn picker(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let n = a.dlg.visible.len()
+    let first: u64 = if a.dlg.cursor >= 10 { a.dlg.cursor - 9 } else { 0 }
+    let end = std.num.min(first + 10, n)
+    let (add, remove) = a.picker_changes()
+    let st = card(mut v, t, 22.0)
+    v.col("picker-card", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, style: st }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, align: .Center, justify: .SpaceBetween, pad: pad(20.0, 16.0, 20.0, 8.0) }) { mut v =>
+            let st = ink(mut v, 15.0, ui.FACE_SEMIBOLD, t.text_bright)
+            v.text("title", "Request reviewers", st)
+            if !a.dlg.err.is_empty() {
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.red_bright)
+                v.text("err", a.dlg.err, st)
+            }
+        }
+        v.col("search-pad", ui.Box { w: .Fill, h: .Hug, pad: pad(16.0, 0.0, 16.0, 8.0) }) { mut v =>
+            let box = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 17.0, squircle: true, pad: ui.Insets.zero() })
+            v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, style: box, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                supd.field.show(mut v, t, a.modal_input, "Filter people or teams…", 13.0)
+            }
+        }
+        v.col("list", ui.Box { w: .Fill, h: .Hug, min_h: 220.0, pad: ui.Insets.xy(1.0, 4.0) }) { mut v =>
+            if a.dlg.loading || n == 0 {
+                v.row("note", ui.Box { w: .Fill, h: .Fixed { pt: 68.0 }, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                    let st = ink(mut v, 14.0, ui.FACE_REGULAR, if a.dlg.loading { t.amber } else { t.muted })
+                    v.text("t", if a.dlg.loading { "Loading people…" } else { "No matches." }, st)
+                }
+            } else {
+                for at in first..end { person_row(a, mut v, at) }
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, pad: pad(20.0, 12.0, 20.0, 16.0) }) { mut v =>
+            v.row("changes", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                if !add.is_empty() {
+                    let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.green_bright)
+                    v.text("add", "+ ${std.text.join(add.clone(), ", ")}", st)
+                }
+                if !remove.is_empty() {
+                    let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.red_bright)
+                    v.text("remove", "− ${std.text.join(remove.clone(), ", ")}", st)
+                }
+            }
+            v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                button(mut v, t, "cancel", "Cancel", .Hug, .Cancel)
+                pill(mut v, t, "ok", "Save", .Hug, green(t), false, hex(0xffffffu32), .Ok)
+            }
+        }
+    }
+    swallow(mut v)
+}
+
+// ---- feedback ----
+
+fn field_box(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, on: bool) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(if on { t.accent } else { t.border }), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
+}
+
+fn feedback(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let st = card(mut v, t, 22.0)
+    v.col("feedback-card", ui.Box { w: .Fixed { pt: 540.0 }, h: .Hug, style: st }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, pad: pad(24.0, 20.0, 24.0, 14.0) }) { mut v =>
+            v.col("titles", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                let st = ink(mut v, 15.5, ui.FACE_SEMIBOLD, t.text_bright)
+                line(mut v, "title", "Send Feedback", 23.0, st)
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+                line(mut v, "sub", "Opens an issue in superultrainc/sup with your GitHub account", 16.0, st)
+            }
+            let box = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border), radius: 9.0, squircle: true, pad: ui.Insets.zero() })
+            v.row("star", ui.Box { w: .Fixed { pt: 92.0 }, h: .Fixed { pt: 28.0 }, style: box, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+                let color = if a.dlg.starred { t.amber } else { t.text_secondary }
+                let st = ink(mut v, 13.0, ui.FACE_REGULAR, if a.dlg.starred { t.amber } else { t.muted })
+                v.text("glyph", if a.dlg.starred { "★" } else { "☆" }, st)
+                let st = ink(mut v, 12.0, ui.FACE_MEDIUM, color)
+                v.text("label", if a.dlg.starred { "Starred" } else { "Star Sup" }, st)
+            }
+            click(mut v, .Star)
+        }
+        v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: pad(24.0, 0.0, 24.0, 16.0) }) { mut v =>
+            v.row("cats", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                for i in 0..3u64 {
+                    let on = a.dlg.category == i
+                    let chip = v.style(ui.Style { bg: .Some(if on { t.surface_alt } else { t.surface }), border_w: 1.0, border: .Some(if on { t.border_strong } else { t.border }), radius: 8.5, squircle: true, pad: ui.Insets.zero() })
+                    v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, style: chip, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
+                        v.text("label", supd.CATEGORIES[i], st)
+                    }
+                    click(mut v, .Category { ix: i })
+                }
+            }
+            let title_on = !a.dlg.in_details
+            let box = field_box(mut v, t, title_on)
+            v.row("title-box", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, style: box, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                if title_on {
+                    supd.field.show(mut v, t, a.dlg.title, "Short summary…", 13.0)
+                } else {
+                    let empty = a.dlg.title.text.is_empty()
+                    let st = ink(mut v, 13.0, ui.FACE_REGULAR, if empty { t.faint } else { t.text_bright })
+                    v.text("t", if empty { "Short summary…" } else { a.dlg.title.text }, st)
+                }
+            }
+            click(mut v, .Focus { details: false })
+            let box = field_box(mut v, t, a.dlg.in_details)
+            v.col("details-box", ui.Box { w: .Fill, h: .Fixed { pt: 148.0 }, style: box }) { mut v =>
+                area(mut v, t, a.dlg.details, "What happened, or what would make Sup better?", a.dlg.in_details, 146.0, 10.0)
+            }
+            click(mut v, .Focus { details: true })
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, pad: pad(24.0, 0.0, 24.0, 20.0) }) { mut v =>
+            if !a.dlg.feedback_err.is_empty() {
+                let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.red_bright)
+                v.row("err", ui.Box { w: .Fill, h: .Hug, pad: pad(0.0, 0.0, 12.0, 0.0) }) { mut v => v.text_box("t", a.dlg.feedback_err, .Fill, .Hug, st) }
+            } else {
+                v.row("hint", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)
+                    v.text("submit", "Submit", st)
+                    keycap(mut v, t, "cap", "⌘↩")
+                    let st = ink(mut v, 11.0, ui.FACE_REGULAR, t.faint)
+                    v.text("tab", "· Tab next field", st)
+                }
+            }
+            v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                button(mut v, t, "cancel", "Cancel", .Hug, .Cancel)
+                let label = if a.dlg.sent { "✓ Sent" } else if a.dlg.submitting { "Submitting…" } else { "Submit Issue" }
+                pill(mut v, t, "ok", label, .Fixed { pt: 112.0 }, green(t), sup.text.trim(a.dlg.title.text).is_empty(), hex(0xffffffu32), .Ok)
+            }
+        }
+    }
+    swallow(mut v)
+}
+
+// ---- fonts ----
+
+/// Face slots registered for the visible rows' samples.
+pub const SAMPLE_FACE: u8 = 24u8
+pub const FONT_ROWS: u64 = 12
+
+/// The first visible row of the font list.
+pub fn first_font(cursor: u64) -> u64 { if cursor >= FONT_ROWS { cursor + 1 - FONT_ROWS } else { 0 } }
+
+fn segment(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, label: str, on: bool, ui_font: bool) {
+    let st = v.style(ui.Style { bg: .Some(if on { t.row_selected } else { ui.Color.clear() }), border_w: 1.0, border: .Some(if on { t.border_strong } else { ui.Color.clear() }), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, style: st, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
+        v.text("label", label, st)
+    }
+    click(mut v, .FontTab { ui_font })
+}
+
+fn fonts(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let ui_target = a.dlg.fonts.ui_target
+    let n = a.dlg.fonts.hits.len()
+    let first = first_font(a.dlg.fonts.cursor)
+    let st = card(mut v, t, 22.0)
+    v.col("fonts-card", ui.Box { w: .Fixed { pt: 500.0 }, h: .Hug, style: st, pad: ui.Insets.all(2.0) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 50.0 }, align: .Center, justify: .SpaceBetween, pad: pad(20.0, 14.0, 16.0, 8.0) }) { mut v =>
+            let st = ink(mut v, 13.0, ui.FACE_SEMIBOLD, t.text_bright)
+            v.text("title", "Fonts", st)
+            let well = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 12.5, squircle: true, pad: ui.Insets.zero() })
+            v.row("seg", ui.Box { w: .Hug, h: .Hug, style: well, gap: 2.0, pad: ui.Insets.all(2.5) }) { mut v =>
+                segment(mut v, t, "code", "Code", !ui_target, false)
+                segment(mut v, t, "ui", "Interface", ui_target, true)
+            }
+        }
+        v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center, pad: pad(20.0, 4.0, 16.0, 8.0) }) { mut v =>
+            v.row("input", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v =>
+                if a.dlg.fonts.searching {
+                    supd.field.show(mut v, t, a.modal_input, "Filter installed fonts…", 13.5)
+                } else {
+                    let empty = a.modal_input.is_empty()
+                    let st = ink(mut v, 13.5, ui.FACE_REGULAR, if empty { t.faint } else { t.text_bright })
+                    v.text("t", if empty { "Press / to filter installed fonts…" } else { a.modal_input.text }, st)
+                }
+            }
+            click(mut v, .FontSearch)
+            if !a.dlg.fonts.searching { keycap(mut v, t, "slash", "/") }
+            let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.faint)
+            let total = a.dlg.fonts.len()
+            v.text("count", "$n/$total", st)
+        }
+        v.col("rows", ui.Box { w: .Fill, h: .Hug, min_h: 300.0, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+            if n == 0 {
+                v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: 64.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                    let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+                    v.text("t", "No matching fonts installed", st)
+                }
+            }
+            for i in first..std.num.min(first + FONT_ROWS, n) {
+                let k = a.dlg.fonts.hits[i]
+                let rec = a.dlg.fonts.recommended(k)
+                if i == first || a.dlg.fonts.recommended(a.dlg.fonts.hits[i - 1]) != rec {
+                    v.row_ix(1000 + i, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .End, pad: pad(6.0, 0.0, 0.0, 5.0) }) { mut v =>
+                        let st = ink(mut v, 10.0, ui.FACE_SEMIBOLD, t.faint)
+                        v.text("h", if rec { "RECOMMENDED" } else { "ALL INSTALLED FONTS" }, st)
+                    }
+                }
+                let on = i == a.dlg.fonts.cursor
+                let row = v.style(ui.Style { bg: .Some(if on { t.row_selected } else { ui.Color.clear() }), hover_bg: .Some(if on { t.row_selected } else { t.surface_hover }), border_w: 1.0, border: .Some(if on { t.border_strong } else { ui.Color.clear() }), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, style: row, align: .Center, justify: .SpaceBetween, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    let st = ink(mut v, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.text_secondary })
+                    v.text("name", a.dlg.fonts.name(k), st)
+                    let at: u8 = SAMPLE_FACE + (i - first).to_u8()
+                    let st = ink(mut v, 11.5, if a.dlg.fonts.family(k).is_empty() { ui.FACE_REGULAR } else { at }, if on { t.text_secondary } else { t.muted })
+                    v.text("sample", if ui_target { "Palette IM · #1289" } else { "fn diff() +42 -7" }, st)
+                }
+                click(mut v, .FontRow { ix: i })
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 37.0 }, align: .Center, justify: .SpaceBetween, pad: pad(16.0, 8.0, 16.0, 12.0) }) { mut v =>
+            let st = ink(mut v, 11.0, ui.FACE_REGULAR, t.faint)
+            v.text("keys", if a.dlg.fonts.searching { "↑/↓ preview · ↩ apply · Esc done searching" } else { "j/k preview · Tab switch · / search · ↩ apply · Esc revert" }, st)
+            let st = ink(mut v, 11.0, ui.FACE_REGULAR, t.muted)
+            v.text("active", a.dlg.fonts.current_name(ui_target), st)
+        }
+    }
+    swallow(mut v)
+}
+
+// ---- update ----
+
+const DEMO_NOTES: [str; 3] = ["Native macOS self-updating with SHA-256 and Developer ID verification", "Lower idle power draw and faster diff syntax highlighting", "Smooth 120Hz split preview transitions"]
+
+fn update(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let version = supd.VERSION
+    let st = card(mut v, t, 22.0)
+    v.col("update-card", ui.Box { w: .Fixed { pt: 360.0 }, h: .Hug, style: st, gap: 14.0, align: .Center, pad: pad(24.0, 24.0, 24.0, 20.0) }) { mut v =>
+        let icon = v.style(ui.Style { bg: .Some(t.bg), border_w: 1.0, border: .Some(t.border), radius: 11.0, squircle: true, pad: ui.Insets.zero() })
+        v.row("icon", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, style: icon, align: .Center, justify: .Center }) { mut v =>
+            v.image("logo", ui.Size { w: 40.0, h: 18.5 }, a.logo)
+        }
+        let title: str = match a.dlg.update { .Checking => "Checking for Updates…", .UpToDate => "Sup is Up to Date", .Available => "Sup 0.6.0 is available", .Unavailable => "Couldn't Check for Updates" }
+        let sub: str = match a.dlg.update { .Checking => "Current version $version", .UpToDate => "Version $version is the latest macOS release", .Available => "You're on $version · 6.05 MB", .Unavailable => "This build has no updater. You're on $version." }
+        v.col("titles", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let st = ink(mut v, 15.0, ui.FACE_SEMIBOLD, t.text_bright)
+            v.text("title", title, st)
+            let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+            v.text("sub", sub, st)
+        }
+        if a.dlg.update == .Available {
+            let box = v.style(ui.Style { bg: .Some(t.bg), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
+            v.col("notes", ui.Box { w: .Fill, h: .Hug, style: box, gap: 6.0, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
+                for i in 0..3u64 {
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.accent)
+                        v.text("dot", "•", st)
+                        let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.text)
+                        v.text_box("note", DEMO_NOTES[i], .Fill, .Hug, st)
+                    }
+                }
+            }
+        }
+        v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: pad(0.0, 4.0, 0.0, 0.0) }) { mut v =>
+            match a.dlg.update {
+                .Checking => button(mut v, t, "cancel", "Cancel", .Fill, .Cancel),
+                .UpToDate => pill(mut v, t, "done", "Done", .Fill, t.accent, false, hex(0xffffffu32), .Cancel),
+                .Available | .Unavailable => {
+                    button(mut v, t, "later", "Later", .Fixed { pt: 152.0 }, .Cancel)
+                    pill(mut v, t, "open", "Open Release", .Fixed { pt: 152.0 }, t.accent, false, hex(0xffffffu32), .Ok)
+                }
+            }
+        }
+    }
+    swallow(mut v)
+}
+
+// ---- browser extension ----
+
+fn step(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, n: str, title: str, sub: str, action: str, ev: supd.Ev) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 12.0, justify: .SpaceBetween }) { mut v =>
+        v.row("lead", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+            let badge = v.style(ui.Style { bg: .Some(t.surface_alt), radius: 10.0, pad: ui.Insets.zero() })
+            v.row("badge", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, style: badge, align: .Center, justify: .Center }) { mut v =>
+                let st = ink(mut v, 11.0, ui.FACE_SEMIBOLD, t.text_secondary)
+                v.text("n", n, st)
+            }
+            v.col("texts", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                let st = ink(mut v, 13.0, ui.FACE_SEMIBOLD, t.text_bright)
+                line(mut v, "title", title, 18.0, st)
+                let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.muted)
+                line(mut v, "sub", sub, 16.0, st)
+            }
+        }
+        if !action.is_empty() {
+            let box = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border), radius: 8.0, squircle: true, pad: ui.Insets.zero() })
+            v.row("act", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, style: box, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                let st = ink(mut v, 11.5, ui.FACE_MEDIUM, t.text_secondary)
+                v.text("t", action, st)
+            }
+            click(mut v, ev)
+        }
+    }
+}
+
+fn extension(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let st = card(mut v, t, 22.0)
+    v.col("ext-card", ui.Box { w: .Fixed { pt: 540.0 }, h: .Hug, style: st }) { mut v =>
+        v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 5.0, pad: pad(24.0, 20.0, 24.0, 16.0) }) { mut v =>
+            let st = ink(mut v, 15.5, ui.FACE_SEMIBOLD, t.text_bright)
+            line(mut v, "title", "Browser Extension", 23.0, st)
+            let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+            line(mut v, "sub", "Open GitHub PR links from Slack, Calendar, Mail, and Terminal in Sup", 16.0, st)
+        }
+        v.col("steps", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: pad(24.0, 0.0, 24.0, 14.0) }) { mut v =>
+            step(mut v, t, "s1", "1", "Open chrome://extensions in a Chromium browser", "Turn on Developer mode in the top right", if a.dlg.copied_url { "✓ Copied" } else { "Copy URL" }, .ExtensionCopy { path: false })
+            step(mut v, t, "s2", "2", "Drag the extension folder onto that tab", "Or click Load unpacked and paste the copied path", if a.dlg.copied_path { "✓ Copied" } else { "Copy Path" }, .ExtensionCopy { path: true })
+            step(mut v, t, "s3", "3", "Click any GitHub PR link", "Check Always allow on the first browser prompt", "", .Noop)
+            let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.muted)
+            line(mut v, "supports", "Supports Chrome, Helium, Arc, Dia, Brave, Edge, Vivaldi, and Firefox.", 16.0, st)
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, pad: pad(24.0, 4.0, 24.0, 20.0) }) { mut v =>
+            let st = ink(mut v, 11.0, ui.FACE_REGULAR, t.faint)
+            v.text("esc", "Esc to close", st)
+            v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                button(mut v, t, "done", "Done", .Hug, .Cancel)
+                pill(mut v, t, "reveal", "Reveal in Finder", .Hug, t.purple, false, hex(0xffffffu32), .ExtensionReveal)
+            }
+        }
+    }
+    swallow(mut v)
+}
+
+// ---- gallery ----
+
+fn gallery(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let total = a.dlg.shots.len()
+    if a.dlg.shot >= total { return }
+    let img = supd.images.find(a.images, a.dlg.shots[a.dlg.shot].url)
+    let max_w = std.f32.min(1040.0, a.win_w - 80.0)
+    let max_h = std.f32.min(640.0, a.win_h - 140.0)
+    let scale = if img.w > 0.0 { std.f32.min(std.f32.min(max_w / img.w, max_h / img.h), 1.0) } else { 1.0 }
+    let w = if img.w > 0.0 { std.f32.max(img.w * scale, 120.0) } else { 360.0 }
+    let h = if img.w > 0.0 { std.f32.max(img.h * scale, 80.0) } else { 80.0 }
+    let st = card(mut v, t, 20.0)
+    v.col("gallery-card", ui.Box { w: .Fixed { pt: w + 48.0 }, h: .Hug, style: st, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 16.0 }) { mut v =>
+            let alt = a.dlg.shots[a.dlg.shot].alt.clone()
+            let st = ink(mut v, 14.0, ui.FACE_SEMIBOLD, t.text_bright)
+            if alt.is_empty() { v.text("alt", "Image Preview", st) } else { v.text("alt", alt, st) }
+            let at = a.dlg.shot + 1
+            let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+            v.text("esc", if total > 1 { "$at / $total   Esc to close" } else { "Esc to close" }, st)
+        }
+        let well = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.zero() })
+        v.col("well", ui.Box { w: .Fill, h: .Hug, style: well, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
+            if img.w > 0.0 {
+                v.image("img", ui.Size { w, h }, img.id)
+            } else {
+                let st = ink(mut v, 14.0, ui.FACE_REGULAR, t.amber)
+                v.text("loading", "Loading full-resolution image…", st)
+            }
+        }
+    }
+    swallow(mut v)
+}

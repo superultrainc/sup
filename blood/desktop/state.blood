@@ -38,6 +38,10 @@ pub enum Msg {
     PreviewWheel { dy: f32 },
     OpenSelected,
     CopyTitle,
+    Net { act: NetAct },
+    Dialog { ev: supd.Ev },
+    /// A finished write or checkout.
+    Finished { done: supd.Done },
 }
 
 pub struct Chip { pub prefix: str, pub text: str, pub status: Option<sup.model.StatusKind> = .None }
@@ -165,6 +169,8 @@ pub struct App {
     /// The clock relative times are worded against, and the local UTC offset in seconds.
     pub now: std.time.Timestamp,
     pub tz: i64 = 0,
+    pub net: Net = Net {},
+    pub dlg: supd.Dialogs = supd.Dialogs {},
 }
 
 /// Height of the list viewport: window minus top bar, table header and footer.
@@ -209,10 +215,16 @@ pub fn App.scope(a: App) -> Scope {
 /// Rebuilds the shown order and its labels after a filter or sort change.
 pub fn App.refilter(mut a: App, keep_cursor: bool) {
     a.filter.apply_into(a.prs, mut a.shown)
+    // Merged and closed rows stay in the arrays; they are only hidden.
+    if !a.dlg.gone.is_empty() {
+        let left: Vec<u64> = []
+        for i in a.shown { if !a.dlg.gone.contains(i) { left.push(i) } }
+        a.shown = move left
+    }
     sup.sort.sort_indices(a.prs, mut a.shown, a.sort)
     if !keep_cursor || a.cursor >= a.shown.len() { a.cursor = 0 }
     let n = a.shown.len()
-    let total = a.prs.len()
+    let total = a.prs.len() - a.dlg.gone.len()
     a.count_label = if n != total { "$n / $total PRs" } else if total == 1 { "1 PR" } else { "$total PRs" }
     let by = a.sort.by.name()
     a.sync_chips()

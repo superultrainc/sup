@@ -13,6 +13,8 @@ pub struct Metrics {
     pub adv: Vec<f32> = [],
     /// The renderer's monospace advance per point of size.
     pub mono: f32 = 0.6182,
+    /// The code font chosen in the picker.
+    pub family: str = "",
 }
 
 fn style(k: u64) -> (f32, u8) {
@@ -25,7 +27,7 @@ pub fn Metrics.ready(m: Metrics) -> bool { !m.adv.is_empty() }
 
 pub fn Metrics.load(mut m: Metrics, mut sh: ui.Window) needs { ui.WindowHost } {
     // The baseline prefers an installed SF Mono; without it the slot falls back to the system mono.
-    let ok = sh.font(supd.metrics.CODE_FACE, "SF Mono", 0)
+    let ok = sh.font(supd.metrics.CODE_FACE, if m.family.is_empty() { "SF Mono" } else { m.family }, 0)
     if !ok { let _ = sh.font(supd.metrics.CODE_FACE, "/System/Library/Fonts/SFNSMono.ttf", 0) }
     let w = sh.measure_text("0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 13.0, supd.metrics.CODE_FACE, "")
     if w > 0.0 { m.mono = w / 1300.0 }

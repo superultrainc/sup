@@ -1,0 +1,178 @@
+/// Code and interface font catalog and preference, a port of baseline gpui/src/fonts.rs.
+namespace supd.fonts
+
+@derive(abi.C)
+pub extern service Families {
+    fn read(mut out: [u8]) -> u64 = "sup_fonts_families"
+}
+
+pub struct Font { pub id: str = "", pub name: str = "", pub family: str = "", pub recommended: bool = false }
+
+pub struct Fonts {
+    pub code: Vec<Font> = [],
+    pub ui: Vec<Font> = [],
+    /// Which list the picker shows.
+    pub ui_target: bool = false,
+    pub cursor: u64 = 0,
+    pub searching: bool = false,
+    pub hits: Vec<u64> = [],
+    /// The faces in use, and what Esc goes back to.
+    pub code_family: str = "SF Mono",
+    pub ui_family: str = "",
+    pub code_id: str = "sf-mono",
+    pub ui_id: str = "system",
+    pub before_code: str = "sf-mono",
+    pub before_ui: str = "system",
+    /// The picker is open and the catalog still has to be read.
+    pub want_catalog: bool = false,
+    /// The code face changed, so glyph widths and diffs must be redone.
+    pub dirty: bool = false,
+    pub save_wanted: bool = false,
+}
+
+const CODE_PICKS: [str; 24] = ["berkeley mono", "berkeleymono", "jetbrains mono", "jetbrainsmono", "geist mono", "fira code", "firacode", "cascadia code", "cascadia mono", "ibm plex mono", "iosevka", "maple mono", "monaspace", "victor mono", "commit mono", "hack", "source code pro", "roboto mono", "meslolgs", "menlo", "monaco", "pt mono", "andale mono", "courier new"]
+
+const UI_PICKS: [str; 18] = ["inter", "geist", "sf pro", "sf compact", "new york", "ibm plex sans", "plus jakarta sans", "dm sans", "manrope", "helvetica neue", "avenir next", "optima", "georgia", "charter", "sf mono", "berkeley mono", "jetbrains mono", "menlo"]
+
+fn font(id: str, name: str, family: str, recommended: bool) -> Font {
+    let i: str = ""
+    i.push(id)
+    let n: str = ""
+    n.push(name)
+    let f: str = ""
+    f.push(family)
+    Font { id: i, name: n, family: f, recommended }
+}
+
+fn add_picks(mut out: Vec<Font>, mut seen: Set<str>, names: Vec<str>, lows: Vec<str>, pick: str) {
+    for i in 0..names.len() {
+        if !seen.contains(lows[i]) && (lows[i] == pick || lows[i].starts_with(pick)) {
+            let _ = seen.insert(lows[i].clone())
+            out.push(font(lows[i], names[i], names[i], true))
+        }
+    }
+}
+
+fn add_rest(mut out: Vec<Font>, mut seen: Set<str>, names: Vec<str>, lows: Vec<str>) {
+    for i in 0..names.len() {
+        if seen.insert(lows[i].clone()) { out.push(font(lows[i], names[i], names[i], false)) }
+    }
+}
+
+/// Builds both lists from the newline-separated family names, then re-finds the saved picks.
+pub fn Fonts.build(mut s: Fonts, listing: str) {
+    let names: Vec<str> = []
+    let lows: Vec<str> = []
+    for n in listing.split("\n") {
+        if n.is_empty() || n.starts_with(".") { continue }
+        names.push(n.clone())
+        lows.push(std.text.lower(n))
+    }
+    let order: Vec<u64> = []
+    for i in 0..names.len() {
+        order.push(i)
+        let j = i
+        while j > 0 && names[order[j]] < names[order[j - 1]] {
+            let t = order[j]
+            order[j] = order[j - 1]
+            order[j - 1] = t
+            j -= 1
+        }
+    }
+    let sorted: Vec<str> = []
+    let sorted_lows: Vec<str> = []
+    for i in order {
+        sorted.push(names[i].clone())
+        sorted_lows.push(lows[i].clone())
+    }
+
+    s.code.clear()
+    s.code.push(font("sf-mono", "SF Mono", "SF Mono", true))
+    let seen: Set<str> = Set.new()
+    let _ = seen.insert("sf mono")
+    for k in 0..24u64 { add_picks(mut s.code, mut seen, sorted, sorted_lows, CODE_PICKS[k]) }
+    add_rest(mut s.code, mut seen, sorted, sorted_lows)
+
+    s.ui.clear()
+    s.ui.push(font("system", "SF Pro (System)", "", true))
+    let seen: Set<str> = Set.new()
+    for k in 0..18u64 {
+        if UI_PICKS[k] == "sf mono" {
+            if seen.insert("sf mono") {
+                let _ = seen.insert("sf-mono")
+                s.ui.push(font("sf-mono", "SF Mono", "SF Mono", true))
+            }
+            continue
+        }
+        add_picks(mut s.ui, mut seen, sorted, sorted_lows, UI_PICKS[k])
+    }
+    add_rest(mut s.ui, mut seen, sorted, sorted_lows)
+}
+
+pub fn Fonts.len(s: Fonts) -> u64 { if s.ui_target { s.ui.len() } else { s.code.len() } }
+
+pub fn Fonts.name(s: Fonts, i: u64) -> str { if s.ui_target { s.ui[i].name.clone() } else { s.code[i].name.clone() } }
+
+pub fn Fonts.family(s: Fonts, i: u64) -> str { if s.ui_target { s.ui[i].family.clone() } else { s.code[i].family.clone() } }
+
+pub fn Fonts.recommended(s: Fonts, i: u64) -> bool { if s.ui_target { s.ui[i].recommended } else { s.code[i].recommended } }
+
+pub fn Fonts.current_name(s: Fonts, ui_target: bool) -> str {
+    let id: str = if ui_target { s.ui_id.clone() } else { s.code_id.clone() }
+    let n = if ui_target { s.ui.len() } else { s.code.len() }
+    for i in 0..n {
+        if ui_target { if s.ui[i].id == id { return s.ui[i].name.clone() } }
+        else if s.code[i].id == id { return s.code[i].name.clone() }
+    }
+    if ui_target { if id == "system" { "System Default" } else { id } } else if id == "sf-mono" { "SF Mono" } else { id }
+}
+
+/// Rows matching the filter, keeping the cursor on the font in use.
+pub fn Fonts.filter(mut s: Fonts, query: str) {
+    let q = std.text.lower(query.trim())
+    s.hits.clear()
+    let id: str = if s.ui_target { s.ui_id.clone() } else { s.code_id.clone() }
+    s.cursor = 0
+    for i in 0..s.len() {
+        let low = std.text.lower(s.name(i))
+        if q.is_empty() || low.contains(q) {
+            if (if s.ui_target { s.ui[i].id == id } else { s.code[i].id == id }) { s.cursor = s.hits.len() }
+            s.hits.push(i)
+        }
+    }
+}
+
+pub fn Fonts.switch_to(mut s: Fonts, ui_target: bool) {
+    if s.ui_target == ui_target { return }
+    s.ui_target = ui_target
+    s.searching = false
+    s.filter("")
+}
+
+/// Uses the font under the cursor.
+pub fn Fonts.apply(mut s: Fonts) {
+    if s.cursor >= s.hits.len() { return }
+    let i = s.hits[s.cursor]
+    if s.ui_target {
+        s.ui_id = s.ui[i].id.clone()
+        s.ui_family = s.ui[i].family.clone()
+    } else if s.code_id != s.code[i].id {
+        s.code_id = s.code[i].id.clone()
+        s.code_family = s.code[i].family.clone()
+        s.dirty = true
+    }
+}
+
+pub fn Fonts.revert(mut s: Fonts) {
+    if s.ui_id != s.before_ui {
+        s.ui_id = s.before_ui.clone()
+        s.ui_family = ""
+    }
+    if s.code_id != s.before_code {
+        s.code_id = s.before_code.clone()
+        s.code_family = ""
+        for f in s.code { if f.id == s.code_id { s.code_family = f.family.clone() } }
+        if s.code_family.is_empty() { s.code_family = "SF Mono" }
+        s.dirty = true
+    }
+}

@@ -2,13 +2,13 @@
 namespace supd
 
 @derive(Copy, Eq)
-pub enum Modal { None, Palette, Themes, Help }
+pub enum Modal { None, Palette, Themes, Help, Merge, Confirm, Comment, Picker, Feedback, Fonts, Update, Extension, Gallery }
 
 @derive(Copy, Eq)
 pub enum Act {
     OpenPr, OpenDiff, Checkout, Merge, Approve, RequestChanges, Comment, Draft, Close, Browser, OpenAll, CopyLink,
     Preview, Mine, Reviews, CycleStatus, CycleRepo, ClearFilters,
-    Tab { tab: Tab }, CycleLayout, Wrap, Reviewers, Gallery,
+    Tab { tab: Tab }, CycleLayout, Wrap, Reviewers, Gallery, Workflows,
     ThemePicker, CodeFont, UiFont, MatchIcon, Material { ix: u64 }, Theme { ix: u64 },
     Update, Extension, Feedback, Star, Refresh, Help, Quit,
     Sort { by: sup.sort.SortColumn }, JumpRepo { ix: u64 }, AllRepos,
@@ -50,6 +50,9 @@ fn App.build_items(a: App, query: str) -> Vec<Item> {
         actions.push(item("Actions", "Checkout PR locally", "", .Checkout))
         actions.push(item("Actions", "Merge pull request", "M", .Merge))
         actions.push(item("Actions", "Approve pull request", "⇧A", .Approve))
+        if in_detail && !a.runs_to_approve().is_empty() {
+            actions.push(item("Actions", "Approve workflows to run", "", .Workflows))
+        }
         actions.push(item("Actions", "Request changes", "⇧D", .RequestChanges))
         actions.push(item("Actions", "Comment on pull request", "⇧M", .Comment))
         if in_detail {
@@ -79,8 +82,10 @@ fn App.build_items(a: App, query: str) -> Vec<Item> {
     }
     let theme_name = supd.theme.THEME_NAMES[a.theme.spec]
     actions.push(item("Appearance", "Switch theme… ($theme_name)", "t", .ThemePicker))
-    actions.push(item("Appearance", "Change code font… (SF Mono)", "", .CodeFont))
-    actions.push(item("Appearance", "Change interface font… (System Default)", "", .UiFont))
+    let code_name = a.dlg.fonts.current_name(false)
+    let ui_name = a.dlg.fonts.current_name(true)
+    actions.push(item("Appearance", "Change code font… ($code_name)", "", .CodeFont))
+    actions.push(item("Appearance", "Change interface font… ($ui_name)", "", .UiFont))
     actions.push(item("Appearance", "Match app icon to theme", "", .MatchIcon))
     for i in 0..4u64 {
         let name = MATERIALS[i]
@@ -219,7 +224,7 @@ fn App.run_act(mut a: App, act: Act, mut cmds: ui.Cmds<Msg>) {
         .Sort { by } => { a.sort.pick(by); a.refilter(false); let _ = a.list.scroll_to(0) }
         .JumpRepo { ix } => { a.filter.repo_filter_index = .Some(ix); a.refilter(false) }
         .AllRepos => { a.filter.repo_filter_index = .None; a.refilter(false) }
-        _ => a.status = "Not available in this build yet",
+        _ => a.run_action(act),
     }
 }
 
@@ -255,6 +260,7 @@ fn App.preview_theme(mut a: App, i: u64) {
 }
 
 pub fn App.close_modal(mut a: App) {
+    a.dialog_closing()
     if a.modal == .Themes && a.theme.spec != a.theme_before { a.set_theme(a.theme_before) }
     a.modal = .None
 }
@@ -318,6 +324,7 @@ pub fn App.modal_key(mut a: App, name: str, mods: ui.Mods, mut cmds: ui.Cmds<Msg
             }
         }
         .None => {}
+        _ => a.dialog_key(name, mods, mut cmds),
     }
 }
 
@@ -345,5 +352,6 @@ pub fn App.modal_text(mut a: App, text: str) {
         }
         .Help => { if a.modal_input.type_str(text) { a.refresh_help() } }
         .None => {}
+        _ => a.dialog_text(text),
     }
 }

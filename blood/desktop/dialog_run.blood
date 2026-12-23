@@ -1,0 +1,108 @@
+/// The dialogs' share of the run loop: what needs the window, the disk or a worker.
+namespace supd
+
+/// Footer status: failures read red.
+pub fn status_ink(a: App) -> ui.Color { if a.status.starts_with("Error") { a.theme.red_bright } else { a.theme.blue } }
+
+/// Saved theme and fonts, applied before the first frame. `SUP_THEME` wins over the file.
+pub fn load_prefs(mut a: App) needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("HOME") is .Some(h) { a.dlg.home = h.clone() }
+    if env("SUP_THEME") is .None {
+        let saved = supd.prefs.read("theme")
+        if supd.theme.find(saved) is .Some(ix) { a.theme = supd.theme.Theme.from_index(ix) }
+    }
+    a.dlg.saved_theme = a.theme.spec
+    let code = supd.prefs.read("code-font")
+    if !code.is_empty() {
+        a.dlg.fonts.code_id = code.clone()
+        a.dlg.fonts.code_family = if code == "sf-mono" { "SF Mono" } else { code }
+    }
+    let face = supd.prefs.read("ui-font")
+    if !face.is_empty() { a.dlg.fonts.ui_id = move face }
+    a.metrics.family = a.dlg.fonts.code_family.clone()
+}
+
+fn font_catalog() -> str needs { supd.fonts.Families } {
+    let buf: Vec<u8> = []
+    for _ in 0..65536u64 { buf.push(0u8) }
+    let n = supd.fonts.Families.read(mut buf)
+    std.text.from_utf8_lossy(buf[0..std.num.min(n, buf.len())])
+}
+
+/// True if it laid the open screen out again.
+pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
+    let laid = false
+    // Demo writes run here against the fake; live ones go to the workers from `pump`.
+    if !a.net.live && !a.dlg.jobs.is_empty() {
+        let queued = std.mem.replace(mut a.dlg.jobs, [])
+        for job in move queued { a.dlg.finished.push(run_demo_job(move job)) }
+    }
+    if !a.dlg.finished.is_empty() {
+        let ready = std.mem.replace(mut a.dlg.finished, [])
+        for d in move ready {
+            r.send(mut a, .Main, Msg.Finished { done: move d }, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+        }
+        r.invalidate(.Main)
+    }
+    if a.modal == .Fonts {
+        if a.dlg.fonts.want_catalog {
+            a.dlg.fonts.want_catalog = false
+            a.dlg.fonts.build(font_catalog())
+            a.dlg.fonts.filter(a.modal_input.text)
+            r.invalidate(.Main)
+        }
+        let first = supd.dialog_view.first_font(a.dlg.fonts.cursor)
+        if a.dlg.sampled != .Some(first * 2 + if a.dlg.fonts.ui_target { 1 } else { 0 }) || a.dlg.resample {
+            a.dlg.resample = false
+            a.dlg.sampled = .Some(first * 2 + if a.dlg.fonts.ui_target { 1 } else { 0 })
+            let _ = r.with_window(.Main) { mut sh =>
+                for i in first..std.num.min(first + supd.dialog_view.FONT_ROWS, a.dlg.fonts.hits.len()) {
+                    let family = a.dlg.fonts.family(a.dlg.fonts.hits[i])
+                    if family.is_empty() { continue }
+                    let face = supd.dialog_view.SAMPLE_FACE + (i - first).to_u8()
+                    // SF Mono ships as a file, not as an installed family, and asking by name "succeeds" with a sans.
+                    if family == "SF Mono" && sh.font(face, "/System/Library/Fonts/SFNSMono.ttf", 0) { continue }
+                    let _ = sh.font(face, family, 0)
+                }
+            }
+            r.invalidate(.Main)
+        }
+    } else {
+        a.dlg.sampled = .None
+    }
+    if a.metrics.ready() && a.metrics.family != a.dlg.fonts.code_family {
+        a.metrics.family = a.dlg.fonts.code_family.clone()
+        a.metrics.adv.clear()
+        let _ = r.with_window(.Main) { mut sh => a.metrics.load(mut sh) }
+        if a.detail_open { let tab = a.tab; a.open_detail(tab) }
+        a.preview_for = 0
+        r.invalidate(.Main)
+        laid = true
+    }
+    if a.dlg.fonts.save_wanted {
+        a.dlg.fonts.save_wanted = false
+        supd.prefs.write("code-font", a.dlg.fonts.code_id)
+        supd.prefs.write("ui-font", a.dlg.fonts.ui_id)
+    }
+    // A theme under preview in the picker is not a choice yet.
+    if a.modal != .Themes && a.dlg.saved_theme != a.theme.spec {
+        a.dlg.saved_theme = a.theme.spec
+        supd.prefs.write("theme", supd.theme.THEME_IDS[a.theme.spec])
+    }
+    if a.dlg.want_shots {
+        a.dlg.want_shots = false
+        if !a.net.live {
+            let body: str = ""
+            for s in a.dlg.shots { body.push("![](${s.url})\n\n") }
+            let _ = r.with_window(.Main) { mut sh => supd.images.load(mut a.images, mut sh, body) }
+        }
+        r.invalidate(.Main)
+    }
+    if !a.dlg.reveal.is_empty() {
+        let cmd = std.sys.command("/usr/bin/open")
+        std.sys.arg(mut cmd, "-R")
+        std.sys.arg(mut cmd, std.mem.replace(mut a.dlg.reveal, ""))
+        let _ = std.sys.Process.run(cmd) catch { _ => return laid }
+    }
+    laid
+}

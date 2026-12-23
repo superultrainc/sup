@@ -99,6 +99,9 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .DividerHover { on } => a.resize_cursor = .Some(on),
         .PreviewWheel { dy } => { let _ = a.conv_page.list.scroll_by(dy) }
         .OpenSelected => { a.open_detail(.Conversation); cmds.focus(root_id()) }
+        .Net { act } => { a.net_act(act); cmds.focus(root_id()) }
+        .Finished { done } => a.apply_done(done, mut cmds),
+        .Dialog { ev } => { a.dialog_event(ev, mut cmds); cmds.focus(root_id()) }
         .CopyTitle => {
             if a.cursor < a.shown.len() {
                 a.copy_out = .Some(a.prs[a.shown[a.cursor]].title.clone())
@@ -193,6 +196,7 @@ fn App.edit_filter(mut a: App, name: str, mods: ui.Mods) {
 }
 
 pub fn App.paste(mut a: App, text: str) {
+    if a.dialog_paste(text) { return }
     if a.modal != .None {
         if a.modal_input.insert_str(text) {
             if a.modal == .Palette { a.refresh_palette() }
@@ -292,6 +296,7 @@ fn App.route_text(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         if a.search.input.type_str(text) { a.sync_tab_search() }
         return
     }
+    if !a.filter_mode && a.action_text(text) { return }
     if !a.filter_mode && text == "t" {
         a.open_themes()
         return
@@ -331,6 +336,7 @@ fn App.route_text(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "v" => a.open_detail(.Conversation),
         "d" => a.open_detail(.Files),
         "o" => a.open_current(),
+        "R" => a.net.want_refresh = true,
         "O" => a.open_all(),
         "c" => a.copy_current(),
         _ => ()
@@ -441,6 +447,7 @@ fn App.detail_text(mut a: App, text: str) {
     match text {
         "q" => a.close_detail(),
         "/" => a.open_tab_search(),
+        "R" => a.net.want_refresh = true,
         " " => a.scroll_tab(22, 460.0),
         "j" => a.scroll_tab(3, 72.0),
         "k" => a.scroll_tab(-3, -72.0),

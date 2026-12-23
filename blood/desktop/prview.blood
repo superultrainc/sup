@@ -41,6 +41,7 @@ fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
                         supd.icon.show(mut v, "chev", .ChevronDown, 11.0, if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text_bright })
                     }
                 }
+                supd.dialog_view.click(mut v, .OpenMerge)
                 v.row("github", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v =>
                     v.on_click(supd.Msg.OpenBrowser)
                     supd.icon.show(mut v, "gh", .Github, 19.0, t.muted)
@@ -136,7 +137,7 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
         v.row("in", ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
             v.row("left", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 if !a.status.is_empty() {
-                    let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.blue)
+                    let st = ink(mut v, 12.0, ui.FACE_MEDIUM, supd.status_ink(a))
                     v.text("status", a.status, st)
                 } else if a.search.open {
                     let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.text_secondary)
@@ -162,6 +163,11 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
 pub fn conversation(a: supd.App, mut v: ui.View<supd.Msg>) {
     let at = a.conv_page.list.shown()
     v.col("conv", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if a.net.live && a.detail_open && a.details[a.open_ix].title.is_empty() {
+            let failed = !a.net.detail_error.is_empty()
+            let st = ink(mut v, 13.0, ui.FACE_REGULAR, if failed { a.theme.red } else { a.theme.muted })
+            v.text("net", if failed { "Failed to load pull request: ${a.net.detail_error}" } else { "Loading conversation…" }, st)
+        }
         v.list("items", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
             for i in at.first..at.end {
                 let it = a.conv_page.items[i]

@@ -1,0 +1,19 @@
+/// Theme and font choices in the cache directory, in the files the baseline reads.
+namespace supd.prefs
+
+fn path(name: str) -> str needs { std.sys.Env, std.sys.Fs } { "${sup.cache.cache_dir()}/$name" }
+
+pub fn read(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let none: str = ""
+    let text = std.sys.Fs.read_text(path(name)) catch { _ => return none }
+    let out: str = ""
+    out.push(sup.text.trim(text))
+    out
+}
+
+pub fn write(name: str, value: str) needs { std.sys.Env, std.sys.Fs } {
+    let bytes: Vec<u8> = []
+    for i in 0..value.len() { bytes.push(value.byte(i)) }
+    // A choice that cannot be saved is only lost at the next launch.
+    std.sys.Fs.write(path(name), bytes) catch { _ => {} }
+}

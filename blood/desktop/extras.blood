@@ -1,0 +1,231 @@
+/// Font picker, update and extension dialogs, gallery and multi-line text layout.
+namespace supd
+
+// ---- fonts ----
+
+pub fn App.open_fonts(mut a: App, ui_target: bool) {
+    a.dlg.fonts.ui_target = ui_target
+    a.dlg.fonts.searching = false
+    a.dlg.fonts.before_code = a.dlg.fonts.code_id.clone()
+    a.dlg.fonts.before_ui = a.dlg.fonts.ui_id.clone()
+    a.dlg.fonts.want_catalog = a.dlg.fonts.code.is_empty()
+    a.modal_input.set_text("")
+    a.dlg.fonts.filter("")
+    a.modal = .Fonts
+}
+
+fn App.apply_font(mut a: App) {
+    a.dlg.fonts.apply()
+    a.dlg.fonts.before_code = a.dlg.fonts.code_id.clone()
+    a.dlg.fonts.before_ui = a.dlg.fonts.ui_id.clone()
+    a.dlg.fonts.save_wanted = true
+    let kind = if a.dlg.fonts.ui_target { "Interface font" } else { "Code font" }
+    a.status = "$kind: ${a.dlg.fonts.current_name(a.dlg.fonts.ui_target)}"
+}
+
+fn App.move_font(mut a: App, to: i64) {
+    let n = a.dlg.fonts.hits.len()
+    if n == 0 { return }
+    let at: u64 = if to < 0 { 0 } else { std.num.min(to.to_u64(), n - 1) }
+    a.dlg.fonts.cursor = at
+    a.dlg.fonts.apply()
+}
+
+fn App.font_key(mut a: App, name: str, mods: ui.Mods) {
+    if name == "escape" {
+        if a.dlg.fonts.searching {
+            a.dlg.fonts.searching = false
+        } else if !a.modal_input.is_empty() {
+            a.modal_input.set_text("")
+            a.dlg.fonts.filter("")
+            a.dlg.fonts.apply()
+        } else {
+            a.close_modal()
+        }
+        return
+    }
+    if name == "tab" {
+        a.modal_input.set_text("")
+        a.dlg.fonts.switch_to(!a.dlg.fonts.ui_target)
+    } else if name == "enter" {
+        a.apply_font()
+        a.modal = .None
+    } else if (name == "up" && !mods.cmd) || (mods.ctrl && (name == "p" || name == "k")) {
+        a.move_font(a.dlg.fonts.cursor.to_i64() - 1)
+    } else if (name == "down" && !mods.cmd) || (mods.ctrl && (name == "n" || name == "j")) {
+        a.move_font(a.dlg.fonts.cursor.to_i64() + 1)
+    } else if a.dlg.fonts.searching {
+        if mods.cmd && name == "v" { a.paste_wanted = true; return }
+        let f = std.mem.replace(mut a.modal_input, supd.edit.Field {})
+        let changed = a.edit(mut f, name, mods)
+        a.modal_input = move f
+        if changed { a.dlg.fonts.filter(a.modal_input.text); a.dlg.fonts.apply() }
+    }
+}
+
+fn App.font_text(mut a: App, text: str) {
+    if a.dlg.fonts.searching {
+        if a.modal_input.type_str(text) { a.dlg.fonts.filter(a.modal_input.text); a.dlg.fonts.apply() }
+        return
+    }
+    match text {
+        "j" => a.move_font(a.dlg.fonts.cursor.to_i64() + 1),
+        "k" => a.move_font(a.dlg.fonts.cursor.to_i64() - 1),
+        "g" => a.move_font(0),
+        "G" => a.move_font(std.i64.MAX),
+        "/" => { a.dlg.fonts.searching = true; a.modal_input.to_end() }
+        _ => {}
+    }
+}
+
+// ---- update ----
+
+pub fn App.open_update(mut a: App) {
+    a.modal = .Update
+    // Demo mode shows the baseline's sample release.
+    a.dlg.update = if a.net.live { .Unavailable } else { .Available }
+}
+
+fn App.update_enter(mut a: App) {
+    match a.dlg.update {
+        .UpToDate => a.modal = .None,
+        .Available | .Unavailable => {
+            // Installing belongs to the updater; until it lands, open the release page.
+            a.open_urls.push("https://github.com/superultrainc/sup/releases/latest")
+            a.modal = .None
+        }
+        _ => {}
+    }
+}
+
+// ---- browser extension ----
+
+pub fn App.open_extension(mut a: App) {
+    a.dlg.copied_url = false
+    a.dlg.copied_path = false
+    a.modal = .Extension
+}
+
+pub fn extension_dir(home: str) -> str { "$home/Library/Application Support/Sup/extension" }
+
+fn App.extension_copy(mut a: App, path: bool) {
+    if path {
+        a.copy_out = .Some(extension_dir(a.dlg.home))
+        a.dlg.copied_path = true
+        a.status = "Copied the extension folder path"
+    } else {
+        a.copy_out = .Some("chrome://extensions")
+        a.dlg.copied_url = true
+        a.status = "Copied chrome://extensions — paste in address bar"
+    }
+}
+
+fn App.extension_reveal(mut a: App) {
+    a.dlg.reveal = extension_dir(a.dlg.home)
+    a.status = "Revealed extension folder — drag it into your browser"
+}
+
+// ---- image gallery ----
+
+fn badge(url: str, alt: str) -> bool {
+    let u = std.text.lower(url)
+    let t = std.text.lower(alt)
+    u.contains("shields.io") || u.contains("badge") || t.contains("badge")
+}
+
+/// Images of the open PR's description and conversation, in order.
+pub fn App.open_gallery(mut a: App) {
+    if !a.detail_open { return }
+    let ix = a.open_ix
+    let seen: Set<str> = Set.new()
+    let shots: Vec<Shot> = []
+    add_shots(mut shots, mut seen, a.details[ix].body)
+    for c in a.details[ix].comments.nodes { add_shots(mut shots, mut seen, c.body) }
+    for r in a.details[ix].reviews.nodes { add_shots(mut shots, mut seen, r.body) }
+    for t in a.details[ix].review_threads.nodes {
+        for c in t.comments.nodes { add_shots(mut shots, mut seen, c.body) }
+    }
+    if shots.is_empty() { return }
+    a.dlg.shots = move shots
+    a.dlg.shot = 0
+    a.dlg.want_shots = true
+    a.modal = .Gallery
+}
+
+fn add_shots(mut out: Vec<Shot>, mut seen: Set<str>, body: str) {
+    if body.is_empty() { return }
+    for b in sup.markdown.parse_markdown(body) {
+        let .Image { url, alt, .. } = b else { continue }
+        if badge(url, alt) || !seen.insert(url.clone()) { continue }
+        out.push(Shot { url: url.clone(), alt: alt.clone() })
+    }
+}
+
+fn App.step_shot(mut a: App, by: i64) {
+    let n = a.dlg.shots.len()
+    if n == 0 { return }
+    a.dlg.shot = if by > 0 { (a.dlg.shot + 1) % n } else { (a.dlg.shot + n - 1) % n }
+}
+
+// ---- multi-line fields ----
+
+pub const COMMENT_TEXT_W: f32 = 484.0
+pub const DETAILS_TEXT_W: f32 = 464.0
+
+/// Wraps at spaces and records each caret stop, which the editor's vertical moves and the
+/// drawing both read.
+pub fn wrap_rows(m: supd.metrics.Metrics, text: str, width: f32, scale: f32) -> Vec<supd.edit.Row> {
+    let out: Vec<supd.edit.Row> = []
+    let n = text.len()
+    let start: u64 = 0
+    loop {
+        let i = start
+        let x: f32 = 0.0
+        let space: u64 = 0
+        let cut: u64 = n
+        let soft = false
+        while i < n && text.byte(i) != '\n' {
+            let e = supd.edit.grapheme_end(text, i)
+            let w = m.width(supd.metrics.BODY, text[i..e]) * scale
+            if x + w > width && i > start && text.byte(i) != ' ' {
+                cut = if space > start { space } else { i }
+                soft = true
+                break
+            }
+            x += w
+            if text.byte(i) == ' ' { space = e }
+            i = e
+        }
+        if !soft { cut = i }
+        let row = supd.edit.Row { start, end: cut, soft }
+        let at = start
+        let px: f32 = 0.0
+        loop {
+            row.stops.push(at)
+            row.xs.push(px)
+            if at >= cut { break }
+            let e = supd.edit.grapheme_end(text, at)
+            px += m.width(supd.metrics.BODY, text[at..e]) * scale
+            at = e
+        }
+        out.push(move row)
+        if soft {
+            start = cut
+        } else if cut < n {
+            start = cut + 1
+        } else {
+            break
+        }
+    }
+    out
+}
+
+fn App.reflow_comment(mut a: App) {
+    a.dlg.comment.rows = wrap_rows(a.metrics, a.dlg.comment.text, COMMENT_TEXT_W, 13.0 / 14.0)
+    a.dlg.comment.rows_text = a.dlg.comment.text.clone()
+}
+
+fn App.reflow_details(mut a: App) {
+    a.dlg.details.rows = wrap_rows(a.metrics, a.dlg.details.text, DETAILS_TEXT_W, 13.0 / 14.0)
+    a.dlg.details.rows_text = a.dlg.details.text.clone()
+}

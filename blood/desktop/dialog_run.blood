@@ -71,7 +71,19 @@ pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs 
     // Demo writes run here against the fake; live ones go to the workers from `pump`.
     if !a.net.live && !a.dlg.jobs.is_empty() {
         let queued = std.mem.replace(mut a.dlg.jobs, [])
-        for job in move queued { a.dlg.finished.push(run_demo_job(move job)) }
+        for job in move queued {
+            if job.work is .Merge {
+                a.dlg.held.push(move job)
+                r.send(mut a, .Main, Msg.Dialog { ev: .MergeHold }, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+                r.invalidate(.Main)
+            } else {
+                a.dlg.finished.push(run_demo_job(move job))
+            }
+        }
+    }
+    if !a.dlg.landed.is_empty() {
+        let landed = std.mem.replace(mut a.dlg.landed, [])
+        for job in move landed { a.dlg.finished.push(run_demo_job(move job)) }
     }
     if !a.dlg.finished.is_empty() {
         let ready = std.mem.replace(mut a.dlg.finished, [])

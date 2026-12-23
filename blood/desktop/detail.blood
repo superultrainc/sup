@@ -17,6 +17,8 @@ pub struct Head {
     pub checks_tone: u8 = 0,
     pub merge_label: str = "Squash and merge",
     pub can_merge: bool = false,
+    /// What the merge button says instead of offering a merge: empty while it does.
+    pub settled: str = "",
 }
 
 pub const PR_MAX_W: f32 = 1280.0
@@ -183,7 +185,9 @@ fn App.load_head(mut a: App) {
     h.merge_label = if preferred == "MERGE" { "Merge pull request" } else if preferred == "REBASE" { "Rebase and merge" } else { "Squash and merge" }
     let merge_state: view str = a.details[ix].merge_state_status
     let decision = if a.details[ix].review_decision is .Some(d) { d == "CHANGES_REQUESTED" } else { false }
-    h.can_merge = state == "OPEN" && !a.details[ix].is_draft && merge_state == "CLEAN" && !decision && failed == 0
+    let merging = a.merging.contains(a.prs[ix].key())
+    h.settled = if state == "MERGED" { "Merged" } else if state == "CLOSED" { "Closed" } else if merging { "Merging…" } else { "" }
+    h.can_merge = !merging && state == "OPEN" && !a.details[ix].is_draft && merge_state == "CLEAN" && !decision && failed == 0
     a.head = move h
 }
 

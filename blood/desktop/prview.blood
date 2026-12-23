@@ -37,22 +37,38 @@ pub fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
                 let bottom = if a.head.can_merge { supd.theme.mix(fill, ui.Color.from_rgb(0x000000u32, 1.0), 0.14) } else { fill }
                 let edge = if a.head.can_merge { ui.Color.over_srgb(bottom, supd.theme.mix(white, fill, 0.25), if t.is_dark { 0.34 } else { 0.28 }) } else { t.border }
                 let pill = v.style(ui.Style { gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true }), border_w: 1.0, border: .Some(edge), radius: 9.0, squircle: true, shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if t.is_dark { 0.22 } else { 0.10 }, pad: ui.Insets.zero() })
-                v.row("merge", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, style: pill, align: .Center }) { mut v =>
-                    v.row("go", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
-                        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text_bright })
-                        v.text("label", a.head.merge_label, st)
-                    }
-                    v.row("menu", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                        supd.icon.show(mut v, "chev", .ChevronDown, 11.0, if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text_bright })
+                if a.head.settled.is_empty() {
+                    v.row("merge", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, style: pill, align: .Center }) { mut v => merge_parts(a, mut v, true) }
+                    supd.dialog_view.click(mut v, .OpenMerge)
+                } else {
+                    // The parts are hidden, not removed, so the header doesn't shift.
+                    v.stack("merge", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 } }) { mut v =>
+                        v.row("parts", ui.Box { w: .Hug, h: .Fill, style: pill, align: .Center }) { mut v => merge_parts(a, mut v, false) }
+                        v.row("settled", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+                            if a.head.settled == "Merging…" { supd.spinner(mut v, "spin", 12.0, state_color(a), a.stars.spin) }
+                            let st = ink(mut v, 12.0, ui.FACE_MEDIUM, state_color(a))
+                            v.text("label", a.head.settled, st)
+                        }
                     }
                 }
-                supd.dialog_view.click(mut v, .OpenMerge)
                 v.row("github", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v =>
                     v.on_click(supd.Msg.OpenBrowser)
                     v.image("gh", ui.Size { w: 19.0, h: 19.0 }, a.github_mark)
                 }
             }
         }
+    }
+}
+
+fn merge_parts(a: supd.App, mut v: ui.View<supd.Msg>, shown: bool) {
+    let t = a.theme
+    let ink_color = if !shown { ui.Color.clear() } else if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text_bright }
+    v.row("go", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, ink_color)
+        v.text("label", a.head.merge_label, st)
+    }
+    v.row("menu", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        supd.icon.show(mut v, "chev", .ChevronDown, 11.0, ink_color)
     }
 }
 
@@ -142,8 +158,12 @@ pub fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
     v.col("footer", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, style: bg }) { mut v =>
         supd.ui_list.hline(mut v, "line", t.seam())
         v.row("in", ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(if t.glass { 16.0 } else { 24.0 }, 0.0) }) { mut v =>
-            v.row("left", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.row("left", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 if !a.status.is_empty() {
+                    let fg = supd.status_ink(a)
+                    if a.status.starts_with("Error") { supd.icon.show(mut v, "mark", .XMark, 11.0, fg) }
+                    else if supd.in_progress(a.status) { supd.spinner(mut v, "mark", 12.0, fg, a.stars.spin) }
+                    else { supd.icon.show(mut v, "mark", .CheckMark, 11.0, fg) }
                     let st = ink(mut v, 12.0, ui.FACE_MEDIUM, supd.status_ink(a))
                     v.text("status", a.status, st)
                 } else if a.search.open {

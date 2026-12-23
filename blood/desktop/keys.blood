@@ -117,13 +117,15 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 pub fn App.select_row(mut a: App, row: u64) {
     if row >= a.shown.len() { return }
     a.cursor = row
+    a.left_row = .None
     a.reveal()
 }
 
 fn App.step(mut a: App, down: bool) {
     let n = a.shown.len()
     if n == 0 { return }
-    let next = if down { if a.cursor + 1 < n { a.cursor + 1 } else { n - 1 } } else if a.cursor > 0 { a.cursor - 1 } else { 0 }
+    let from = a.left_row ?? a.cursor
+    let next = if down { std.num.min(from + 1, n - 1) } else if from > 0 { from - 1 } else { 0 }
     a.select_row(next)
 }
 

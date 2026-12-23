@@ -455,7 +455,14 @@ fn cells(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, r: u64, selected: bool,
             let title_color = if selected { t.text_bright } else if a.rows[r].is_draft { t.muted } else { t.text }
             let dim = if selected { t.text_secondary } else { t.muted }
             let st = ink(mut v, 12.5, ui.FACE_MEDIUM, status_color(t, a.rows[r].kind))
-            cell(mut v, "status", a.rows[r].kind.label(), COL_STATUS, st)
+            if a.rows[r].kind == .Merging && a.merging.contains(a.prs[r].key()) {
+                v.row("status", ui.Box { w: .Fixed { pt: COL_STATUS }, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("label", a.rows[r].kind.label(), st)
+                    supd.spinner(mut v, "spin", 11.0, status_color(t, .Merging), a.stars.spin)
+                }
+            } else {
+                cell(mut v, "status", a.rows[r].kind.label(), COL_STATUS, st)
+            }
             let st = ink(mut v, 12.5, ui.FACE_REGULAR, dim)
             cell(mut v, "repo", a.rows[r].repo, COL_REPO, st)
             let st = right(mut v, 12.5, ui.FACE_TABULAR_MONO, if selected { t.text_secondary } else { t.faint })
@@ -539,6 +546,7 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                 v.text("sort", a.sort_label, st)
                 if !a.status.is_empty() {
                     dot(mut v, a, "d3", quiet)
+                    if supd.in_progress(a.status) { supd.spinner(mut v, "status-spin", 12.0, t.blue, a.stars.spin) }
                     let st = ink(mut v, 12.0, ui.FACE_MEDIUM, supd.status_ink(a))
                     v.text("status", a.status, st)
                 } else if a.net.refreshing {

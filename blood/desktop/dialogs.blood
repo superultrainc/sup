@@ -25,6 +25,9 @@ pub enum Ev {
     Star,
     FeedbackSend,
     FeedbackClose { seq: u64 },
+    /// A demo merge starts, and about as long as GitHub takes later, is answered.
+    MergeHold,
+    MergeLand,
     OpenMerge,
     ApproveRuns,
     Gallery { step: i64 },
@@ -40,6 +43,9 @@ pub struct Shot { pub url: str = "", pub alt: str = "" }
 pub struct Dialogs {
     /// Writes reach GitHub only when set; demo mode leaves it false.
     pub jobs: Vec<Job> = [],
+    /// Demo merges waiting out their delay, and those ready to be answered.
+    pub held: Vec<Job> = [],
+    pub landed: Vec<Job> = [],
     /// Index into `prs` of the PR the open dialog is about.
     pub pr: u64 = 0,
     /// PRs merged or closed this session; rows keep their indices and are only hidden.
@@ -180,6 +186,11 @@ pub fn App.block_reason(a: App) -> str {
 
 pub fn App.open_merge(mut a: App) {
     let .Some(ix) = a.current_pr_ix() else { return }
+    if a.merging.contains(a.prs[ix].key()) {
+        let n = a.prs[ix].number
+        a.status = "#$n is already merging"
+        return
+    }
     a.dlg.pr = ix
     a.dlg.method = ""
     a.dlg.delete_branch = true
@@ -228,6 +239,8 @@ fn App.confirm_merge(mut a: App) {
     let auto = a.dlg.auto
     let admin = a.dlg.admin
     a.queue(ix, .Merge { detail: move detail, method: owned(METHOD_IDS[m]), delete_branch, auto, admin })
+    let _ = a.merging.insert(a.prs[ix].key())
+    a.refresh_screens()
 }
 
 // ---- confirm ----
@@ -742,6 +755,10 @@ pub fn App.apply_done(mut a: App, move d: Done, mut cmds: ui.Cmds<Msg>) {
         }
         _ => {}
     }
+    if d.job.work is .Merge {
+        let _ = a.merging.remove(d.job.pr.key())
+        if a.row_of_pr(d.job.pr) is .Some(i) { a.rows[i] = RowVM.from_pr(a.prs[i]); a.refresh_screens() }
+    }
     if !d.err.is_empty() {
         a.status = "Error: ${d.err}"
         a.dlg.approving = false
@@ -762,6 +779,7 @@ pub fn App.apply_done(mut a: App, move d: Done, mut cmds: ui.Cmds<Msg>) {
                 a.patch_row(ix)
             } else {
                 a.status = "Merged #$n ($how)"
+                a.details[ix].state = "MERGED"
                 a.hide_row(ix)
                 if !d.branch.is_empty() { a.queue(ix, .DeleteBranch { branch: d.branch.clone() }) }
             }
@@ -826,6 +844,11 @@ pub fn App.dialog_event(mut a: App, move ev: Ev, mut cmds: ui.Cmds<Msg>) {
         .FontSearch => a.dlg.fonts.searching = true,
         .Star => a.star(),
         .FeedbackSend => a.queue_feedback(),
+        .MergeHold => cmds.after(std.time.Duration { ns: 1_500_000_000 }, Msg.Dialog { ev: .MergeLand }),
+        .MergeLand => {
+            let job = try { a.dlg.held.remove(0)? } catch { std.NotFound => return }
+            a.dlg.landed.push(move job)
+        }
         .FeedbackClose { seq } => {
             if seq == a.dlg.seq && a.dlg.sent {
                 if a.modal == .Feedback { a.modal = .None }

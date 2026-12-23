@@ -169,6 +169,10 @@ pub struct App {
     pub diff_pending: bool = false,
     /// PRs whose fallback fonts have been asked for: once each.
     pub warmed: Set<str> = Set.new(),
+    /// Keys of PRs whose merge GitHub has not answered yet.
+    pub merging: Set<str> = Set.new(),
+    /// Row the cursor's PR sat on before a re-sort moved it out of view; j and k go on from here.
+    pub left_row: Option<u64> = .None,
     pub tree: supd.page.Page,
     pub file_adds: Vec<str> = [],
     pub file_dels: Vec<str> = [],
@@ -232,12 +236,13 @@ pub struct Place {
     pub keys: Vec<str> = [],
     pub cursor: u64 = 0,
     pub offset: i64 = 0,
+    pub left: Option<u64> = .None,
 }
 
 pub fn App.list_place(a: App) -> Place {
     let keys: Vec<str> = []
     for i in a.shown { keys.push(a.prs[i].key()) }
-    Place { keys: move keys, cursor: a.cursor, offset: a.list.offset() }
+    Place { keys: move keys, cursor: a.cursor, offset: a.list.offset(), left: a.left_row }
 }
 
 /// Filters again after the data changed: the cursor stays on its PR, or takes the next one still
@@ -266,9 +271,19 @@ pub fn App.refilter_in_place(mut a: App, old: Place) {
         }
         let _ = a.list.scroll_to(above * row + old.offset % row)
     }
-    // A cursor scrolled out of view doesn't pull the list back.
-    let top = row * old.cursor.to_i64()
-    if top < old.offset + ui.engine.units(a.list_h()) && top + row > old.offset { a.reveal() }
+    // Don't pull the list to a cursor that was scrolled out of view, or to a PR that a re-sort
+    // just moved away: approving one sends it to the top on the next refresh.
+    let old_first = (old.offset / row).to_u64()
+    let end = ((old.offset + ui.engine.units(a.list_h()) + row - 1) / row).to_u64()
+    let in_view = std.num.min(end, old.keys.len()) - std.num.min(old_first, old.keys.len())
+    let first = (a.list.offset() / row).to_u64()
+    let last = a.shown.len() - 1
+    if old.cursor >= old_first && old.cursor < old_first + in_view {
+        if a.cursor >= first && a.cursor < first + in_view { a.reveal() }
+        else { a.left_row = .Some(std.num.min(first + (old.cursor - old_first), last)) }
+    } else if old.left is .Some(l) {
+        a.left_row = .Some(std.num.min(l, last))
+    }
 }
 
 /// Rebuilds the shown order and its labels after a filter or sort change.
@@ -281,6 +296,8 @@ pub fn App.refilter(mut a: App, keep_cursor: bool) {
         a.shown = move left
     }
     sup.sort.sort_indices(a.prs, mut a.shown, a.sort)
+    a.mark_merging()
+    a.left_row = .None
     if !keep_cursor || a.cursor >= a.shown.len() { a.cursor = 0 }
     let n = a.shown.len()
     let total = a.prs.len() - a.dlg.gone.len()
@@ -290,6 +307,20 @@ pub fn App.refilter(mut a: App, keep_cursor: bool) {
     a.sort_label = if a.sort.reverse { "Sorted by $by ↑" } else { "Sorted by $by" }
     a.list = a.new_list()
 }
+
+/// Rows whose merge has not been answered say so.
+fn App.mark_merging(mut a: App) {
+    if a.merging.is_empty() { return }
+    for i in 0..std.num.min(a.prs.len(), a.rows.len()) {
+        if a.merging.contains(a.prs[i].key()) { a.rows[i].kind = sup.model.StatusKind.Merging }
+    }
+}
+
+/// A status for work still running ends in an ellipsis and gets a spinner.
+pub fn in_progress(status: str) -> bool { status.ends_with("…") }
+
+/// True while a spinner is on screen.
+pub fn App.spinning(a: App) -> bool { a.net.refreshing || !a.merging.is_empty() || in_progress(a.status) }
 
 pub fn App.resize(mut a: App, w: f32, h: f32) {
     a.win_w = w
@@ -330,6 +361,7 @@ pub fn App.reveal(mut a: App) {
 pub fn App.move_to(mut a: App, row: u64) {
     if a.shown.is_empty() { return }
     a.cursor = if row >= a.shown.len() { a.shown.len() - 1 } else { row }
+    a.left_row = .None
     a.reveal()
 }
 

@@ -53,3 +53,60 @@ test "a cursor scrolled out of view does not pull the list back" {
         assert a.cursor == 0 && a.list.offset() == off - ui.engine.units(a.row_h())
     }
 }
+
+test "a re-sort leaves the view still, and j goes on from the row the PR left" {
+    provide { std.sys.Clock.Test } {
+        let a = kept_app()
+        a.move_to(30)
+        a.list.scroll_to(ui.engine.units(a.row_h()) * 25)
+        let off = a.list.offset()
+        let ix = a.shown[30]
+        let next = a.shown[31]
+        let place = a.list_place()
+        // Newer than every other row (the test clock is behind the demo's dates).
+        let newest = a.prs[a.shown[0]].updated_at
+        if newest is .Some(t) { a.prs[ix].updated_at = .Some(std.time.Timestamp { ns: t.ns + 1 }) }
+        a.refilter_in_place(place)
+        assert a.cursor == 0 && a.shown[0] == ix && a.list.offset() == off && a.left_row == .Some(30)
+        a.step(true)
+        assert a.cursor == 31 && a.shown[31] == next && a.left_row == .None
+    }
+}
+
+fn merge_app() -> (App, u64) needs { std.sys.Clock } {
+    let demo = sup.demo.load_demo()
+    let prs: Vec<sup.model.PR> = []
+    let details: Vec<sup.model.PrDetail> = []
+    for e in move demo.prs {
+        prs.push(e.pr.clone())
+        details.push(e.detail.clone())
+    }
+    let a = App.new(move prs, "mchen-dev", "demo", 0, std.sys.Clock.wall())
+    a.details = move details
+    a.net.live = false
+    a.resize(1360.0, 860.0)
+    for i in 0..a.shown.len() {
+        a.move_to(i)
+        a.open_merge()
+        if a.modal == .Merge && a.block_reason().is_empty() && !a.dlg.auto {
+            let ix = a.shown[i]
+            return (a, ix)
+        }
+        a.modal = .None
+    }
+    (a, 0)
+}
+
+test "a merge shows as in progress until it is answered, then as merged" {
+    provide { std.sys.Clock.Test } {
+        let (a, ix) = merge_app()
+        a.confirm_merge()
+        let key = a.prs[ix].key()
+        assert a.merging.contains(key) && a.rows[ix].kind == .Merging && a.spinning()
+        a.open_merge()
+        assert a.modal == .None && a.status.ends_with("is already merging")
+        a.open_ix = ix
+        a.load_head()
+        assert a.head.settled == "Merging…" && !a.head.can_merge
+    }
+}

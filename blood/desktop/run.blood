@@ -15,6 +15,8 @@ fn load_icon_pref() -> bool needs { std.sys.Env, std.sys.Fs } {
 /// Menu clicks and links post their own wake, so nothing is polled for.
 fn idle_ms(a: App, l: Live) -> u64 needs { std.sys.Clock } {
     if l.pending > 0 || l.polling || !a.stars.shots.is_empty() { return 8 }
+    // The spinner steps every 80 ms.
+    if a.spinning() { return 40 }
     // Demo mode has no timers.
     if l.demo { return 60_000 }
     let due = if l.next_refresh != 0 { std.num.min(l.next_refresh, l.next_clock) } else { l.next_clock }
@@ -92,7 +94,7 @@ fn dump_menus(path: str) needs { Mac, std.sys.Fs } {
 /// mark that keeps the browser extension from bouncing our own links back.
 fn system(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) needs { ui.WindowHost, std.sys.Env, std.sys.Clock, supd.fonts.Families, Mac } {
     let clicked = a.stars.asked
-    if a.stars.tick(std.sys.Clock.now(), a.modal == .Feedback, a.net.refreshing) {
+    if a.stars.tick(std.sys.Clock.now(), a.modal == .Feedback, a.spinning()) {
         // Test hook: freeze a burst this many milliseconds in.
         if env("SUP_STAR_AT") is .Some(ms) {
             if !a.stars.shots.is_empty() { a.stars.now = a.stars.shots[a.stars.shots.len() - 1].at + (std.num.parse_u64(ms) ?? 0) * 1000000 }

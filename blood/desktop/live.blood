@@ -343,7 +343,13 @@ fn got_picture(mut a: App, mut l: Live, mut sh: ui.Window, url: str, w: u64, h: 
 pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut sh: ui.Window, move d: supd.net.Done) -> bool needs { ui.WindowHost, std.sys.Clock, Mac } {
     match move d {
         .Quiet => { l.pending -= 1; return false }
-        .Acted { done } => { l.pending -= 1; l.writes_out -= 1; a.dlg.finished.push(done) }
+        .Acted { done } => {
+            l.pending -= 1
+            l.writes_out -= 1
+            // A merged PR is asked for again, so an open one gets its new timeline.
+            if done.err.is_empty() && !done.queued && done.job.work is .Merge { auto: false, .. } { let _ = l.asked.remove(done.job.pr.key()) }
+            a.dlg.finished.push(done)
+        }
         .Viewer { gen, login, orgs, err } => {
             l.pending -= 1
             if gen != l.gen { return false }

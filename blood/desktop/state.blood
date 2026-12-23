@@ -3,15 +3,22 @@ namespace supd
 @derive(Copy, Eq)
 pub enum Scope { All, Mine, Reviews }
 
-@derive(Eq, Copy)
+@derive(Copy, Eq)
+pub enum Tab { Conversation, Files, Commits, Checks }
+
 pub enum Msg {
-    Down, Up, PageDown, PageUp, Top, Bottom,
+    /// A named key or a ⌘/⌃ chord, and typed text: both go through `route_key`/`route_text`.
+    Key { key: ui.KeyIn, mods: ui.Mods },
+    Text { text: str },
+    /// The root lost keyboard focus to a click; take it back.
+    Refocus,
     Click { row: u64 },
     Sort { by: sup.sort.SortColumn },
-    CycleSort, ReverseSort,
     SetScope { scope: Scope },
     Wheel { dy: f32 },
-    Quit,
+    FocusSearch,
+    ClearSearch,
+    TogglePreview,
 }
 
 pub const ROW_H: f32 = 38.0
@@ -33,6 +40,19 @@ pub struct App {
     pub list: ui.VList,
     pub win_w: f32 = 1360.0,
     pub win_h: f32 = 860.0,
+    pub preview_on: bool = false,
+    pub preview_scroll: f32 = 0.0,
+    pub detail_open: bool = false,
+    pub tab: Tab = Tab.Conversation,
+    pub filter_mode: bool = false,
+    pub filter_input: supd.edit.Field = supd.edit.Field {},
+    pub help_mode: bool = false,
+    /// Transient footer line ("Opened PR #1428 in browser").
+    pub status: str = "",
+    /// Effects for the run loop, which owns the window: pasteboard and URL opening.
+    pub copy_out: Option<str> = .None,
+    pub paste_wanted: bool = false,
+    pub open_urls: Vec<str> = [],
 }
 
 /// Height of the list viewport: window minus top bar, table header and footer.
@@ -109,45 +129,3 @@ pub fn App.move_to(mut a: App, row: u64) {
     a.reveal()
 }
 
-fn sort_index(c: sup.sort.SortColumn) -> u64 {
-    for i in 0..9u64 {
-        if sup.sort.COLUMNS[i] == c { return i }
-    }
-    0
-}
-
-pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
-    let page = (list_height(a.win_h) / ROW_H).to_u64()
-    match m {
-        .Down => a.move_to(a.cursor + 1),
-        .Up => a.move_to(if a.cursor == 0 { 0 } else { a.cursor - 1 }),
-        .PageDown => a.move_to(a.cursor + page),
-        .PageUp => a.move_to(if a.cursor < page { 0 } else { a.cursor - page }),
-        .Top => a.move_to(0),
-        .Bottom => a.move_to(a.shown.len()),
-        .Click { row } => a.move_to(row),
-        .Sort { by } => {
-            a.sort.pick(by)
-            a.refilter(false)
-        }
-        .CycleSort => {
-            a.sort.by = sup.sort.COLUMNS[(sort_index(a.sort.by) + 1) % 9]
-            a.sort.reverse = false
-            a.refilter(false)
-        }
-        .ReverseSort => {
-            a.sort.reverse = !a.sort.reverse
-            a.refilter(false)
-        }
-        .SetScope { scope } => {
-            match scope {
-                .All => a.filter.clear_all(),
-                .Mine => a.filter.toggle_my_prs(a.me),
-                .Reviews => a.filter.toggle_my_reviews(a.me),
-            }
-            a.refilter(false)
-        }
-        .Wheel { dy } => { let _ = a.list.scroll_by(dy) }
-        .Quit => cmds.quit(),
-    }
-}

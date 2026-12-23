@@ -25,44 +25,105 @@ fn upload_logo(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
     if !px.is_empty() { a.logo = sh.upload_image(px.view_of(), 134, 62) }
 }
 
-/// Renders one frame offscreen through Metal and writes it to `path`.
-fn screenshot(mut a: App, path: str, w: f32, h: f32) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
-    let sh = ui.Window.open(w, h, "Sup", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless)
-    if !sh.is_open() { return 2 }
-    a.resize(w, h)
-    upload_logo(mut a, mut sh)
-    let scene = ui.Scene.open<Msg>(4096, w, h)
-    // The same phases ui.app.Runner runs, so text is measured by CoreText as in the live window.
-    scene.invalidate()
-    let ht = scene.slab.laid.begin_host(sh)
-    ui.prepare_host_measure_window(mut scene, ht)
-    let ctx = ui.step_begin(mut scene, mut sh)
-    ui.swap_draw_target(mut scene)
-    let pass: u8 = 0
-    loop {
-        supd.ui_list.draw(a, mut scene.draft)
-        if !ui.finish_or_retry_measure_window(mut scene.draft, pass) { break }
-        pass += 1
+fn key_code(name: str) -> u32 {
+    match name {
+        "tab" => 9u32, "enter" => 13u32, "escape" => 27u32, "space" => 32u32, "backspace" => 127u32,
+        "up" => 0xf700u32, "down" => 0xf701u32, "left" => 0xf702u32, "right" => 0xf703u32,
+        _ => { let c: u32 = std.text.decode_char(name, 0).c; c },
     }
-    ui.swap_draw_target(mut scene)
-    ui.step_end_draw(mut scene, ctx.kind)
-    let kind = ui.engine.step_finish_host(mut scene, mut sh, ht, ctx)
-    scene.slab.laid.end_host()
-    let _ = sh.present_offscreen(mut scene, kind, false)
-    let ok = sh.screenshot(path)
-    sh.close()
+}
+
+/// Sends one scripted key ("j", "down", "cmd-a") through the window's own event queue.
+pub fn post_key(sh: ui.Window, spec: str) needs { ui.WindowHost } {
+    let mods: u32 = 0
+    let name = spec.clone()
+    if spec.len() > 1 && spec.contains("-") {
+        let p = spec.split("-")
+        mods = match p[0] { "cmd" => 1u32, "shift" => 2u32, "alt" => 4u32, "ctrl" => 8u32, _ => 0u32 }
+        name = p[1].clone()
+    }
+    let text = mods == 0u32 && (std.text.char_count(name) == 1 || name == "space")
+    let code = key_code(name)
+    let _ = if text { sh.post_event(ui.engine.EV_TEXT, mods, 0i32, code.to_i32()) } else { sh.post_event(ui.engine.EV_KEY, mods, code.to_i32(), 0i32) }
+}
+
+/// Runs the real event loop on an offscreen window, replays `SUP_KEYS`, and writes the last frame.
+fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32) -> u8 needs { ui.WindowHost, std.sys.Process } {
+    let r = ui.app.Runner.open_headless<Win, Msg>()
+    defer r.close()
+    a.resize(w, h)
+    let ready = false
+    let script: Vec<str> = []
+    if !keys.is_empty() { script = keys.split(" ") }
+    let at: u64 = 0
+    let ok = false
+    let settle: u64 = 0
+    r.set_idle_wait_ms(5)
+    loop {
+        let more = r.next(mut a,
+            { _, mut sh => sh.window(.Main, "Sup", w, h) },
+            { _, s, mut v => supd.ui_list.draw(s, mut v) },
+            { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+        if !more { break }
+        if !r.is_open(.Main) { continue }
+        if !ready {
+            let _ = r.with_window(.Main) { mut sh => upload_logo(mut a, mut sh) }
+            r.send(mut a, .Main, .Refocus, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+            r.invalidate(.Main)
+            ready = true
+            continue
+        }
+        effects(mut r, mut a)
+        settle += 1
+        if settle < 4 { continue }
+        settle = 0
+        if at < script.len() {
+            let _ = r.with_window(.Main) { mut sh => post_key(sh, script[at]) }
+            at += 1
+            continue
+        }
+        let _ = r.with_window(.Main) { mut sh => ok = sh.screenshot(path) }
+        break
+    }
     if ok { 0 } else { 1 }
 }
 
-fn run_window(mut a: App) -> u8 needs { ui.WindowHost } {
+/// Work `update` asked for that needs the window: pasteboard and opening links.
+fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, std.sys.Process } {
+    if a.copy_out is .None && !a.paste_wanted && a.open_urls.is_empty() { return }
+    let copy = a.copy_out.take()
+    let paste = a.paste_wanted
+    a.paste_wanted = false
+    let urls = std.mem.replace(mut a.open_urls, [])
+    for url in urls {
+        let cmd = std.sys.command("/usr/bin/open")
+        std.sys.arg(mut cmd, url.clone())
+        let _ = std.sys.Process.run(cmd) catch { _ => continue }
+    }
+    let _ = r.with_window(.Main) { mut sh =>
+        if copy is .Some(c) { let _ = sh.clipboard_write(c) }
+        if paste {
+            if sh.clipboard_read() is .Some(text) { a.paste(text) }
+        }
+    }
+    r.invalidate(.Main)
+}
+
+fn run_window(mut a: App) -> u8 needs { ui.WindowHost, std.sys.Process } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let theme_uploaded = false
+    let focused = false
     loop {
         let more = r.next(mut a,
             { _, mut sh => sh.window(.Main, "Sup", 1360.0, 860.0) },
             { _, s, mut v => supd.ui_list.draw(s, mut v) },
             { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+        if !focused && r.is_open(.Main) {
+            r.send(mut a, .Main, .Refocus, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+            focused = true
+        }
+        effects(mut r, mut a)
         if !theme_uploaded && r.is_open(.Main) {
             let _ = r.with_window(.Main) { mut sh => upload_logo(mut a, mut sh) }
             r.invalidate(.Main)
@@ -90,7 +151,7 @@ pub fn main() -> u8 {
         if env("SUP_SCREENSHOT") is .Some(path) {
             let w = env_size("SUP_WINDOW_W", 1360.0)
             let h = env_size("SUP_WINDOW_H", 860.0)
-            return screenshot(mut a, path, w, h)
+            return screenshot(mut a, path, env("SUP_KEYS") ?? "", w, h)
         }
         run_window(mut a)
     }

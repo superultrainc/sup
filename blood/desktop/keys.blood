@@ -1,0 +1,261 @@
+/// Keyboard routing and `update`: a port of baseline ui/mod.rs `route_key`.
+namespace supd
+
+fn root_id() -> ui.Id { ui.key("root") }
+
+fn page_rows(a: App) -> u64 { (list_height(a.win_h) / ROW_H).to_u64() }
+
+pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    match m {
+        .Key { key, mods } => a.route_key(key, mods, mut cmds),
+        .Text { text } => a.route_text(text, mut cmds),
+        .Refocus => cmds.focus(root_id()),
+        .Click { row } => {
+            // A second click on the selected row opens it, which also covers double-click.
+            let was = a.cursor == row
+            a.select_row(row)
+            if was { a.open_selected(.Conversation) }
+            cmds.focus(root_id())
+        }
+        .Sort { by } => {
+            a.sort.pick(by)
+            a.refilter(false)
+            let _ = a.list.scroll_to(0)
+            cmds.focus(root_id())
+        }
+        .SetScope { scope } => {
+            match scope {
+                .All => a.clear_all_filters(),
+                .Mine => a.toggle_mine(),
+                .Reviews => a.toggle_reviews(),
+            }
+            cmds.focus(root_id())
+        }
+        .Wheel { dy } => { let _ = a.list.scroll_by(dy) }
+        .FocusSearch => { a.focus_search(); cmds.focus(root_id()) }
+        .ClearSearch => {
+            a.filter_input.set_text("")
+            a.sync_filter()
+            cmds.focus(root_id())
+        }
+        .TogglePreview => { a.toggle_preview(); cmds.focus(root_id()) }
+    }
+}
+
+pub fn App.select_row(mut a: App, row: u64) {
+    if row >= a.shown.len() { return }
+    a.cursor = row
+    a.preview_scroll = 0.0
+    a.reveal()
+}
+
+fn App.step(mut a: App, down: bool) {
+    let n = a.shown.len()
+    if n == 0 { return }
+    let next = if down { if a.cursor + 1 < n { a.cursor + 1 } else { n - 1 } } else if a.cursor > 0 { a.cursor - 1 } else { 0 }
+    a.select_row(next)
+}
+
+pub fn App.open_selected(mut a: App, tab: Tab) {
+    if a.cursor >= a.shown.len() { return }
+    a.detail_open = true
+    a.tab = tab
+}
+
+pub fn App.toggle_preview(mut a: App) {
+    a.preview_on = !a.preview_on
+    a.preview_scroll = 0.0
+}
+
+fn App.clear_all_filters(mut a: App) {
+    a.filter_mode = false
+    a.filter_input.set_text("")
+    a.filter.clear_all()
+    a.refilter(false)
+}
+
+fn App.toggle_mine(mut a: App) {
+    a.filter.toggle_my_prs(a.me)
+    a.refilter(false)
+}
+
+fn App.toggle_reviews(mut a: App) {
+    a.filter.toggle_my_reviews(a.me)
+    a.refilter(false)
+}
+
+pub fn App.focus_search(mut a: App) {
+    if a.filter_input.text != a.filter.filter_text {
+        let t = a.filter.filter_text.clone()
+        a.filter_input.set_text(t)
+    } else if !a.filter_mode {
+        a.filter_input.to_end()
+    }
+    a.filter_mode = true
+}
+
+fn App.sync_filter(mut a: App) {
+    let t = a.filter_input.text.clone()
+    a.filter.filter_text = move t
+    a.refilter(false)
+}
+
+fn key_name(key: ui.KeyIn) -> str {
+    match key {
+        .Tab => "tab", .Enter => "enter", .Escape => "escape", .Backspace => "backspace", .Space => "space",
+        .Delete => "delete", .Home => "home", .End => "end", .PageUp => "pageup", .PageDown => "pagedown",
+        .Left => "left", .Right => "right", .Up => "up", .Down => "down",
+        .Char { ch } => std.text.from_scalar(ch),
+        _ => "",
+    }
+}
+
+fn App.current_url(a: App) -> str {
+    if a.cursor >= a.shown.len() { return "" }
+    a.prs[a.shown[a.cursor]].url()
+}
+
+fn App.current_number(a: App) -> i64 {
+    if a.cursor >= a.shown.len() { return 0 }
+    a.prs[a.shown[a.cursor]].number
+}
+
+fn App.edit_filter(mut a: App, name: str, mods: ui.Mods) {
+    if mods.cmd && name == "v" {
+        a.paste_wanted = true
+        return
+    }
+    let m = supd.edit.Mods { cmd: mods.cmd, alt: mods.opt, ctrl: mods.ctrl, shift: mods.shift }
+    let outcome = a.filter_input.handle_key(name, m, "")
+    if std.mem.replace(mut a.filter_input.copied, .None) is .Some(c) { a.copy_out = .Some(c.clone()) }
+    if outcome == .Changed { a.sync_filter() }
+}
+
+pub fn App.paste(mut a: App, text: str) {
+    if a.filter_mode && a.filter_input.insert_str(text) { a.sync_filter() }
+}
+
+fn App.route_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+    let name = key_name(key)
+    let typing = a.filter_mode
+    if mods.ctrl && name == "c" && !typing {
+        cmds.quit()
+        return
+    }
+    if mods.cmd {
+        // The menu shortcuts that work without a menu.
+        if name == "f" && !a.detail_open { a.focus_search(); return }
+        let nav = name == "backspace" || name == "delete" || name == "left" || name == "right" || name == "up"
+            || name == "down" || name == "home" || name == "end" || name == "a" || name == "c" || name == "x"
+            || name == "v" || name == "z"
+        if !(typing && nav) { return }
+    }
+    if a.detail_open {
+        if name == "escape" || name == "backspace" { a.detail_open = false }
+        return
+    }
+    if a.filter_mode {
+        if name == "escape" {
+            if a.filter_input.is_empty() {
+                a.filter_mode = false
+            } else {
+                a.filter_input.set_text("")
+                a.sync_filter()
+            }
+        } else if name == "enter" {
+            a.filter_mode = false
+        } else {
+            a.edit_filter(name, mods)
+        }
+        return
+    }
+    if a.preview_on && mods.ctrl && (name == "d" || name == "u") {
+        let next = a.preview_scroll + (if name == "d" { 260.0 } else { -260.0 })
+        a.preview_scroll = if next < 0.0 { 0.0 } else { next }
+        return
+    }
+    a.status = ""
+    if name == "escape" {
+        if a.preview_on {
+            a.toggle_preview()
+        } else if a.filter.is_active() {
+            a.clear_all_filters()
+        }
+        return
+    }
+    match key {
+        .Up => a.step(false),
+        .Down => a.step(true),
+        .Enter => a.open_selected(.Conversation),
+        .Space => a.toggle_preview(),
+        .Home => a.select_row(0),
+        .End => { if !a.shown.is_empty() { a.select_row(a.shown.len() - 1) } }
+        .PageUp => { let p = page_rows(a); a.select_row(if a.cursor < p { 0 } else { a.cursor - p }) }
+        .PageDown => {
+            let to = a.cursor + page_rows(a)
+            if !a.shown.is_empty() { a.select_row(if to < a.shown.len() { to } else { a.shown.len() - 1 }) }
+        }
+        _ => ()
+    }
+}
+
+/// Printable text: typed into the open field, otherwise a single-letter command.
+fn App.route_text(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
+    if a.detail_open {
+        if text == "q" { a.detail_open = false }
+        return
+    }
+    if a.filter_mode {
+        if a.filter_input.type_str(text) { a.sync_filter() }
+        return
+    }
+    if text == "s" || text == "S" {
+        a.filter.cycle_status(if text == "s" { 1 } else { -1 })
+        a.refilter(false)
+        return
+    }
+    if text == "p" || text == "P" {
+        a.filter.cycle_repo(if text == "p" { 1 } else { -1 })
+        a.refilter(false)
+        return
+    }
+    a.status = ""
+    match text {
+        " " => a.toggle_preview(),
+        "j" => a.step(true),
+        "k" => a.step(false),
+        "g" => a.select_row(0),
+        "G" => { if !a.shown.is_empty() { a.select_row(a.shown.len() - 1) } }
+        "/" => a.focus_search(),
+        "?" => a.help_mode = !a.help_mode,
+        "a" => a.toggle_mine(),
+        "r" => a.toggle_reviews(),
+        "v" => a.open_selected(.Conversation),
+        "d" => a.open_selected(.Files),
+        "o" => {
+            let url = a.current_url()
+            if !url.is_empty() {
+                a.open_urls.push(move url)
+                let n = a.current_number()
+                a.status = "Opened PR #$n in browser"
+            }
+        }
+        "O" => {
+            for i in 0..a.shown.len() {
+                let url = a.prs[a.shown[i]].url()
+                a.open_urls.push(move url)
+            }
+            let n = a.shown.len()
+            a.status = "Opened $n PRs in browser"
+        }
+        "c" => {
+            let url = a.current_url()
+            if !url.is_empty() {
+                a.copy_out = .Some(move url)
+                let n = a.current_number()
+                a.status = "Copied PR #$n link"
+            }
+        }
+        _ => ()
+    }
+}

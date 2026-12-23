@@ -61,32 +61,21 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let w = v.width()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.zero() })
-    v.col("list-screen", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
-        keys(mut v)
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         top_bar(a, mut v, w)
         header(a, mut v, w)
         body(a, mut v, w)
         footer(a, mut v)
     }
-}
-
-fn keys(mut v: ui.View<supd.Msg>) {
-    let none = ui.Mods {}
-    v.key(ui.KeyIn.Down, none, supd.Msg.Down)
-    v.key(ui.KeyIn.Up, none, supd.Msg.Up)
-    v.key(ui.KeyIn.Char { ch: 106u32 }, none, supd.Msg.Down)
-    v.key(ui.KeyIn.Char { ch: 107u32 }, none, supd.Msg.Up)
-    v.key(ui.KeyIn.PageDown, none, supd.Msg.PageDown)
-    v.key(ui.KeyIn.PageUp, none, supd.Msg.PageUp)
-    v.key(ui.KeyIn.Home, none, supd.Msg.Top)
-    v.key(ui.KeyIn.End, none, supd.Msg.Bottom)
-    v.key(ui.KeyIn.Char { ch: 103u32 }, none, supd.Msg.Top)
-    v.key(ui.KeyIn.Char { ch: 71u32 }, ui.Mods { shift: true }, supd.Msg.Bottom)
-    v.key(ui.KeyIn.Char { ch: 115u32 }, none, supd.Msg.CycleSort)
-    v.key(ui.KeyIn.Char { ch: 83u32 }, ui.Mods { shift: true }, supd.Msg.ReverseSort)
-    v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, supd.Msg.SetScope { scope: .All })
-    v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true }, supd.Msg.SetScope { scope: .Mine })
-    v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true }, supd.Msg.SetScope { scope: .Reviews })
+    // One focused handler for the whole window, so keys go through `route_key` like the baseline.
+    v.on_input { move e =>
+        match e.kind {
+            .Key { key, .. } => .Send(supd.Msg.Key { key, mods: e.mods }),
+            .Text { text } => .Send(supd.Msg.Text { text: text.clone() }),
+            .Blur => .Send(supd.Msg.Refocus),
+            _ => .Pass,
+        }
+    }
 }
 
 fn scope_button(mut v: ui.View<supd.Msg>, a: supd.App, key: str, label: str, scope: supd.Scope) {
@@ -125,18 +114,39 @@ fn top_bar(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
 
 fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
-    let pill = v.style(ui.Style { bg: .Some(t.surface), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border), radius: 9.0, squircle: true, pad: ui.Insets { left: 11.0, top: 0.0, right: 6.0, bottom: 0.0 } })
-    v.row("search", ui.Box { w: .Fixed { pt: 228.0 }, h: .Fixed { pt: 30.0 }, style: pill, align: .Center, justify: .SpaceBetween }) { mut v =>
-        v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
-            supd.icon.show(mut v, "icon", .Search, 12.5, t.faint)
-            let st = ink(mut v, 12.5, ui.FACE_REGULAR, t.muted)
-            v.text("label", "Search", st)
-        }
-        let cap = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(cap_border(t)), radius: 4.0, squircle: true, pad: ui.Insets.zero() })
-        v.row("key", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: cap, align: .Center, justify: .Center }) { mut v =>
-            supd.icon.show(mut v, "slash", .SlashKey, 10.5, t.muted)
+    let pill = v.style(ui.Style { bg: .Some(t.surface), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(if a.filter_mode { t.accent } else { t.border }), radius: 9.0, squircle: true, pad: ui.Insets { left: 11.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+    let typed = std.text.char_count(a.filter_input.text).to_f32() * 7.6 + 98.0
+    let most = std.f32.min(std.f32.max(v.width() * 0.5 - 76.0, 240.0), 520.0)
+    let width = if a.filter_mode { std.f32.min(std.f32.max(typed, 276.0), most) } else { 228.0 }
+    v.row("search", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 30.0 }, style: pill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+        if a.filter_mode {
+            supd.icon.show(mut v, "icon", .Search, 12.5, t.text_secondary)
+            supd.field.show(mut v, t, a.filter_input, "Search PRs, #repo, @reviewer…", 12.5)
+            if a.filter_input.is_empty() {
+                let cap = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(cap_border(t)), radius: 5.5, squircle: true, pad: ui.Insets.zero() })
+                v.row("esc", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 18.0 }, style: cap, align: .Center, justify: .Center }) { mut v =>
+                    let st = ink(mut v, 10.0, ui.FACE_MEDIUM, t.muted)
+                    v.text("k", "Esc", st)
+                }
+            } else {
+                v.row("clear", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
+                    supd.icon.show(mut v, "x", .XMark, 10.0, t.muted)
+                }
+                v.on_click(supd.Msg.ClearSearch)
+            }
+        } else {
+            v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                supd.icon.show(mut v, "icon", .Search, 12.5, t.faint)
+                let st = ink(mut v, 12.5, ui.FACE_REGULAR, t.muted)
+                v.text("label", "Search", st)
+            }
+            let cap = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(cap_border(t)), radius: 4.0, squircle: true, pad: ui.Insets.zero() })
+            v.row("key", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: cap, align: .Center, justify: .Center }) { mut v =>
+                supd.icon.show(mut v, "slash", .SlashKey, 10.5, t.muted)
+            }
         }
     }
+    if !a.filter_mode { v.on_click(supd.Msg.FocusSearch) }
 }
 
 fn cap_border(t: supd.theme.Theme) -> ui.Color {
@@ -292,6 +302,11 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                 dot(mut v, a, "d2", quiet)
                 let st = ink(mut v, 11.5, ui.FACE_REGULAR, quiet)
                 v.text("sort", a.sort_label, st)
+                if !a.status.is_empty() {
+                    dot(mut v, a, "d3", quiet)
+                    let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.blue)
+                    v.text("status", a.status, st)
+                }
             }
             v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
                 v.row("feedback", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, gap: 4.5, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
@@ -302,6 +317,7 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                 dot(mut v, a, "d", t.border_strong)
                 hint(a, mut v, "commands", "Commands", "⌘K", 24.0)
                 hint(a, mut v, "preview", "Preview", "Space", 38.0)
+                v.on_click(supd.Msg.TogglePreview)
                 hint(a, mut v, "shortcuts", "Shortcuts", "?", 17.0)
             }
         }

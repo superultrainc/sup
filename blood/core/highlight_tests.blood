@@ -1,0 +1,50 @@
+namespace sup.highlight
+
+fn pal() -> Palette { Palette.soft(true, [120, 120, 120, 255]) }
+
+fn italic_any(f: sup.diff.DiffFile, l: sup.diff.DiffLine) -> bool {
+    for s in f.line_spans(l) {
+        if s.italic() { return true }
+    }
+    false
+}
+
+test "spans skip whitespace and carry block comments" {
+    let files = sup.diff.parse_unified_diff("diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,4 @@\n fn hello() {\n+    /* multi-line\n+       comment */\n+    let count: u32 = 42; // trailing\n")
+    highlight_files(mut files, pal())
+    let added = files[0].hunks[0].lines[3]
+    assert added.span_len > 0
+    let text: view str = files[0].line_text(added)
+    for sp in files[0].line_spans(added) {
+        assert !sup.text.trim(text[sp.start.to_u64()..sp.end.to_u64()]).is_empty()
+    }
+    assert italic_any(files[0], files[0].hunks[0].lines[2])
+}
+
+test "hunk boundaries reset multiline state" {
+    let files = sup.diff.parse_unified_diff("diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n+/* unclosed comment in hunk 1\n+   still comment\n@@ -50,1 +50,2 @@\n fn real_code() {\n+    let x = 123;\n")
+    highlight_files(mut files, pal())
+    assert !italic_any(files[0], files[0].hunks[1].lines[1])
+}
+
+fn check_line(path: str, line: str) {
+    let spans = highlight_line(line, Lang.from_path(path), pal())
+    assert !spans.is_empty()
+    for sp in spans {
+        assert sp.start < sp.end
+        assert line.is_char_boundary(sp.start.to_u64()) && line.is_char_boundary(sp.end.to_u64())
+    }
+}
+
+test "highlights many languages without splitting characters" {
+    check_line("app.swift", "@MainActor final class App: ObservableObject { let s = \"héllo \\é 🚀\" }")
+    check_line("index.tsx", "export async function render(x: string): Promise<void> { return `hi \\— $${x}`; }")
+    check_line("main.py", "@dataclass\ndef run(name: str = \"\"\"α\\βγ\"\"\") -> None: # comment")
+    check_line("lib.rs", "let c = 'é'; let e = '🚀'; let s = \"\\—\"; let r: &'static str = r#\"ok\"#;")
+    check_line("config.json", "  \"version\": \"0.3.0\", \"enabled\": true, \"count\": 42")
+    check_line("README.md", "## Heading with `code` and [link](https://example.com)")
+    check_line("q.sql", "select * from t where a is null -- why")
+    check_line("index.html", "<a href=\"x\">text</a> <!-- note")
+    check_line("a.yaml", "- key: true # yes")
+    check_line("Dockerfile", "RUN echo $${HOME} $$\"x\"")
+}

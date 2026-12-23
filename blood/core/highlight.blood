@@ -1,0 +1,1014 @@
+/// Syntax highlighter for diff lines, without a regex engine. Carries multi-line state
+/// (nested block comments, triple, raw and template strings, HTML comments, Markdown
+/// fences) independently along the old and new sides of each file.
+namespace sup.highlight
+
+const MAX_HIGHLIGHT_LINE_BYTES: u64 = 2048
+
+@derive(Copy, Eq)
+pub enum Lang {
+    Rust
+    Swift
+    TsJs
+    Python
+    Go
+    CLike
+    Ruby
+    Shell
+    Json
+    Yaml
+    Toml
+    Markup
+    Css
+    Sql
+    Markdown
+    Plain
+}
+
+pub fn Lang.from_path(path: str) -> Lang {
+    let b: [u8] = path
+    let end: u64 = b.len()
+    while end > 0 && b[end - 1] == '/' { end -= 1 }
+    let start = end
+    while start > 0 && b[start - 1] != '/' { start -= 1 }
+    let name: view str = path[start..end]
+    let base: view str = if name.is_empty() || name == ".." || name == "." { path } else { name }
+    let lower = sup.text.ascii_lowered(base)
+    let by_name: view str = lower
+    if by_name == "dockerfile" || by_name == "makefile" || by_name == "gnumakefile" || by_name == "justfile"
+        || by_name == ".bashrc" || by_name == ".zshrc" || by_name == ".profile" || by_name.starts_with("dockerfile.") {
+        return .Shell
+    }
+    if by_name == "podfile" || by_name == "gemfile" || by_name == "rakefile" || by_name == "fastfile" { return .Ruby }
+    if by_name == "cmakelists.txt" { return .Shell }
+    // A leading dot is part of the name, not an extension.
+    let n: [u8] = by_name
+    let dot: u64 = n.len()
+    while dot > 1 && n[dot - 1] != '.' { dot -= 1 }
+    if dot <= 1 { return .Plain }
+    Lang.from_token(by_name[dot..])
+}
+
+pub fn Lang.from_token(tok: str) -> Lang {
+    match tok {
+        "rs" | "rust" => .Rust,
+        "swift" => .Swift,
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" | "typescript" | "javascript" => .TsJs,
+        "py" | "pyi" | "pyw" | "python" => .Python,
+        "go" | "golang" => .Go,
+        "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" | "m" | "mm" | "metal" | "java" | "kt" | "kts"
+            | "cs" | "zig" | "proto" | "glsl" | "wgsl" | "objc" => .CLike,
+        "rb" | "ruby" | "gemspec" => .Ruby,
+        "sh" | "bash" | "zsh" | "fish" | "mk" | "shell" | "env" => .Shell,
+        "json" | "jsonc" | "json5" | "jsonl" => .Json,
+        "yml" | "yaml" => .Yaml,
+        "toml" | "ini" | "cfg" | "conf" => .Toml,
+        "html" | "htm" | "xml" | "svg" | "plist" | "xib" | "storyboard" | "entitlements" | "xhtml" => .Markup,
+        "css" | "scss" | "sass" | "less" => .Css,
+        "sql" => .Sql,
+        "md" | "markdown" | "mdx" => .Markdown,
+        _ => .Plain,
+    }
+}
+
+priv fn c_comments(l: Lang) -> bool { l is .Rust | .Swift | .TsJs | .Go | .CLike | .Json | .Css }
+
+priv fn nested_comments(l: Lang) -> bool { l is .Rust | .Swift }
+
+priv fn hash_comments(l: Lang) -> bool { l is .Python | .Ruby | .Shell | .Yaml | .Toml }
+
+@derive(Copy)
+priv enum TokKind {
+    Keyword
+    Type
+    String
+    Comment
+    Number
+    Function
+    Attribute
+    Property
+    Constant
+    Tag
+}
+
+/// Token colors as straight sRGB8 + alpha.
+@derive(Copy)
+pub struct Palette {
+    pub keyword: [u8; 4]
+    pub ty: [u8; 4]
+    pub string: [u8; 4]
+    pub comment: [u8; 4]
+    pub number: [u8; 4]
+    pub function: [u8; 4]
+    pub attribute: [u8; 4]
+    pub property: [u8; 4]
+    pub constant: [u8; 4]
+    pub tag: [u8; 4]
+}
+
+/// The desktop app's soft token colors; comments take the theme's own faint color.
+pub fn Palette.soft(is_dark: bool, comment: [u8; 4]) -> Palette {
+    if is_dark {
+        Palette {
+            keyword: [198, 152, 238, 255],
+            ty: [236, 198, 128, 255],
+            string: [158, 210, 146, 255],
+            comment,
+            number: [232, 162, 122, 255],
+            function: [130, 186, 242, 255],
+            attribute: [122, 206, 204, 255],
+            property: [148, 204, 224, 255],
+            constant: [232, 158, 134, 255],
+            tag: [234, 138, 152, 255],
+        }
+    } else {
+        Palette {
+            keyword: [136, 57, 186, 255],
+            ty: [164, 102, 16, 255],
+            string: [44, 126, 56, 255],
+            comment,
+            number: [182, 84, 28, 255],
+            function: [28, 102, 188, 255],
+            attribute: [22, 122, 128, 255],
+            property: [36, 108, 142, 255],
+            constant: [176, 74, 46, 255],
+            tag: [186, 48, 72, 255],
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum State {
+    Normal
+    BlockComment(u8)
+    HtmlComment
+    /// `"` or `'`.
+    TripleString(u8)
+    BacktickString
+    /// Number of `#` delimiters.
+    RustRawString(u8)
+    MdFence(Lang)
+}
+
+/// Where the current line's spans go: the tail of the file's pool from `base`.
+@derive(Copy)
+priv struct Out {
+    base: u64
+    pal: Palette
+}
+
+priv fn emit(mut spans: Vec<sup.diff.HighlightSpan>, o: Out, line: [u8], start: u64, end: u64, kind: TokKind) {
+    if end <= start || end > line.len() { return }
+    // Whitespace-only spans are skipped.
+    let i = start
+    while i < end && (line[i] == ' ' || line[i] == '\t' || line[i] == '\n' || line[i] == '\r' || line[i] == 12) { i += 1 }
+    if i == end { return }
+    let rgba: [u8; 4] = match kind {
+        .Keyword => o.pal.keyword,
+        .Type => o.pal.ty,
+        .String => o.pal.string,
+        .Comment => o.pal.comment,
+        .Number => o.pal.number,
+        .Function => o.pal.function,
+        .Attribute => o.pal.attribute,
+        .Property => o.pal.property,
+        .Constant => o.pal.constant,
+        .Tag => o.pal.tag,
+    }
+    let flags: u8 = if kind is .Comment { sup.diff.ITALIC } else { 0 }
+    let s: u32 = start.to_u32()
+    let e: u32 = end.to_u32()
+    let n: u64 = spans.len()
+    if n > o.base && spans[n - 1].end == s && spans[n - 1].rgba == rgba && spans[n - 1].flags == flags {
+        spans[n - 1].end = e
+    } else {
+        spans.push(sup.diff.HighlightSpan { start: s, end: e, rgba, flags })
+    }
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn alpha(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+priv fn alnum(c: u8) -> bool { alpha(c) || digit(c) }
+
+priv fn hexdigit(c: u8) -> bool { digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+priv fn space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12 }
+
+priv fn ident_start(c: u8) -> bool { alpha(c) || c == '_' }
+
+priv fn ident_cont(c: u8) -> bool { alnum(c) || c == '_' }
+
+priv fn next_char(b: [u8], i: u64) -> u64 { i + sup.text.scalar_len(b[i]) }
+
+priv fn at(b: [u8], i: u64) -> u8 { if i < b.len() { b[i] } else { 0 } }
+
+priv fn find(b: [u8], from: u64, needle: str) -> Option<u64> {
+    let i = std.bytes.find(b, from, b.len(), needle)
+    if i == b.len() { .None } else { .Some(i) }
+}
+
+priv fn find_byte(b: [u8], from: u64, c: u8) -> Option<u64> {
+    let i = std.bytes.find_byte(b, from, b.len(), c)
+    if i == b.len() { .None } else { .Some(i) }
+}
+
+priv fn is_keyword(lang: Lang, w: str) -> bool {
+    match lang {
+        .Rust => match w {
+            "as" | "async" | "await" | "break" | "const" | "continue" | "crate" | "dyn" | "else" | "enum" | "extern" | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match" | "mod" | "move" | "mut" | "pub" | "ref" | "return" | "self" | "Self" | "static" | "struct" | "super" | "trait" | "type" | "unsafe" | "use" | "where" | "while" => true,
+            _ => false,
+        },
+        .Swift => match w {
+            "actor" | "any" | "as" | "associatedtype" | "async" | "await" | "break" | "case" | "catch" | "class" | "continue" | "default" | "defer" | "deinit" | "do" | "else" | "enum" | "extension" | "fallthrough" | "fileprivate" | "final" | "for" | "func" | "get" | "guard" | "if" | "import" | "in" | "init" | "inout" | "internal" | "is" | "lazy" | "let" | "mutating" | "nonisolated" | "open" | "operator" | "override" | "private" | "protocol" | "public" | "repeat" | "required" | "rethrows" | "return" | "self" | "Self" | "set" | "some" | "static" | "struct" | "subscript" | "super" | "switch" | "throw" | "throws" | "try" | "typealias" | "unowned" | "var" | "weak" | "where" | "while" => true,
+            _ => false,
+        },
+        .TsJs => match w {
+            "abstract" | "as" | "async" | "await" | "break" | "case" | "catch" | "class" | "const" | "continue" | "debugger" | "declare" | "default" | "delete" | "do" | "else" | "enum" | "export" | "extends" | "finally" | "for" | "from" | "function" | "get" | "if" | "implements" | "import" | "in" | "instanceof" | "interface" | "is" | "keyof" | "let" | "namespace" | "new" | "of" | "override" | "private" | "protected" | "public" | "readonly" | "return" | "satisfies" | "set" | "static" | "super" | "switch" | "this" | "throw" | "try" | "type" | "typeof" | "var" | "void" | "while" | "with" | "yield" => true,
+            _ => false,
+        },
+        .Python => match w {
+            "and" | "as" | "assert" | "async" | "await" | "break" | "case" | "class" | "continue" | "def" | "del" | "elif" | "else" | "except" | "finally" | "for" | "from" | "global" | "if" | "import" | "in" | "is" | "lambda" | "match" | "nonlocal" | "not" | "or" | "pass" | "raise" | "return" | "self" | "try" | "while" | "with" | "yield" => true,
+            _ => false,
+        },
+        .Go => match w {
+            "break" | "case" | "chan" | "const" | "continue" | "default" | "defer" | "else" | "fallthrough" | "for" | "func" | "go" | "goto" | "if" | "import" | "interface" | "map" | "package" | "range" | "return" | "select" | "struct" | "switch" | "type" | "var" => true,
+            _ => false,
+        },
+        .CLike => match w {
+            "abstract" | "auto" | "break" | "case" | "catch" | "class" | "const" | "constexpr" | "continue" | "default" | "defer" | "delete" | "do" | "else" | "enum" | "explicit" | "export" | "extends" | "extern" | "final" | "finally" | "fn" | "for" | "friend" | "fun" | "goto" | "if" | "implements" | "import" | "in" | "inline" | "interface" | "internal" | "kernel" | "message" | "namespace" | "new" | "noexcept" | "operator" | "optional" | "override" | "package" | "private" | "protected" | "pub" | "public" | "register" | "repeated" | "return" | "sealed" | "service" | "sizeof" | "static" | "struct" | "super" | "switch" | "syntax" | "template" | "this" | "throw" | "throws" | "try" | "typedef" | "typename" | "union" | "using" | "val" | "var" | "vertex" | "fragment" | "virtual" | "volatile" | "when" | "while" => true,
+            _ => false,
+        },
+        .Ruby => match w {
+            "alias" | "and" | "begin" | "break" | "case" | "class" | "def" | "do" | "else" | "elsif" | "end" | "ensure" | "for" | "if" | "in" | "module" | "next" | "not" | "or" | "redo" | "rescue" | "retry" | "return" | "self" | "super" | "then" | "undef" | "unless" | "until" | "when" | "while" | "yield" | "require" | "require_relative" | "include" | "extend" | "attr_reader" | "attr_writer" | "attr_accessor" => true,
+            _ => false,
+        },
+        .Shell => match w {
+            "if" | "then" | "else" | "elif" | "fi" | "for" | "in" | "do" | "done" | "while" | "until" | "case" | "esac" | "function" | "return" | "exit" | "export" | "local" | "readonly" | "set" | "unset" | "shift" | "source" | "trap" | "FROM" | "RUN" | "CMD" | "COPY" | "ADD" | "ENV" | "ARG" | "WORKDIR" | "EXPOSE" | "ENTRYPOINT" | "USER" | "LABEL" => true,
+            _ => false,
+        },
+        .Sql => match std.text.ascii_upper_str(w) {
+            "SELECT" | "FROM" | "WHERE" | "JOIN" | "LEFT" | "RIGHT" | "INNER" | "OUTER" | "ON" | "AS" | "AND" | "OR" | "NOT" | "IN" | "IS" | "NULL" | "INSERT" | "INTO" | "VALUES" | "UPDATE" | "SET" | "DELETE" | "CREATE" | "ALTER" | "DROP" | "TABLE" | "INDEX" | "VIEW" | "ORDER" | "BY" | "GROUP" | "HAVING" | "LIMIT" | "OFFSET" | "DISTINCT" | "UNION" | "CASE" | "WHEN" | "THEN" | "ELSE" | "END" | "PRIMARY" | "KEY" | "FOREIGN" | "REFERENCES" | "DEFAULT" | "CONSTRAINT" | "WITH" | "RETURNING" | "BEGIN" | "COMMIT" | "ROLLBACK" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+priv fn is_builtin_type(lang: Lang, w: str) -> bool {
+    match lang {
+        .Rust => match w {
+            "bool" | "char" | "str" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" => true,
+            _ => false,
+        },
+        .Go => match w {
+            "any" | "bool" | "byte" | "comparable" | "error" | "float32" | "float64" | "int" | "int8" | "int16" | "int32" | "int64" | "rune" | "string" | "uint" | "uint8" | "uint16" | "uint32" | "uint64" | "uintptr" => true,
+            _ => false,
+        },
+        .TsJs => match w {
+            "any" | "bigint" | "boolean" | "never" | "number" | "object" | "string" | "symbol" | "unknown" => true,
+            _ => false,
+        },
+        .Python => match w {
+            "bool" | "bytes" | "dict" | "float" | "int" | "list" | "set" | "str" | "tuple" => true,
+            _ => false,
+        },
+        .CLike => match w {
+            "bool" | "byte" | "char" | "double" | "float" | "int" | "long" | "short" | "signed" | "size_t" | "uint8_t" | "uint16_t" | "uint32_t" | "uint64_t" | "int8_t" | "int16_t" | "int32_t" | "int64_t" | "unsigned" | "void" | "float2" | "float3" | "float4" | "half" | "half4" | "uint" | "ushort" | "BOOL" | "NSInteger" | "NSUInteger" | "CGFloat" | "id" | "instancetype" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+priv fn is_constant(lang: Lang, w: str) -> bool {
+    match lang {
+        .Rust => match w {
+            "true" | "false" | "Some" | "None" | "Ok" | "Err" => true,
+            _ => false,
+        },
+        .Swift => match w {
+            "true" | "false" | "nil" => true,
+            _ => false,
+        },
+        .TsJs => match w {
+            "true" | "false" | "null" | "undefined" | "NaN" | "Infinity" => true,
+            _ => false,
+        },
+        .Python => match w {
+            "True" | "False" | "None" => true,
+            _ => false,
+        },
+        .Go => match w {
+            "true" | "false" | "nil" | "iota" => true,
+            _ => false,
+        },
+        .CLike => match w {
+            "true" | "false" | "null" | "nullptr" | "NULL" | "YES" | "NO" | "nil" => true,
+            _ => false,
+        },
+        .Ruby => match w {
+            "true" | "false" | "nil" => true,
+            _ => false,
+        },
+        .Json | .Yaml | .Toml => match w {
+            "true" | "false" | "null" | "nil" => true,
+            _ => false,
+        },
+        .Sql => match std.text.ascii_upper_str(w) {
+            "TRUE" | "FALSE" | "NULL" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+priv fn screaming_const(w: str) -> bool {
+    let b: [u8] = w
+    if b.len() < 2 { return false }
+    let upper = false
+    for c in b {
+        if c >= 'A' && c <= 'Z' {
+            upper = true
+        } else if !digit(c) && c != '_' {
+            return false
+        }
+    }
+    upper
+}
+
+priv fn pascal_type(w: str) -> bool {
+    let b: [u8] = w
+    if b.len() < 2 || b[0] < 'A' || b[0] > 'Z' { return false }
+    for i in 1..b.len() {
+        if b[i] >= 'a' && b[i] <= 'z' { return true }
+    }
+    false
+}
+
+priv fn scan_number(b: [u8], start: u64) -> u64 {
+    let i = start
+    let n: u64 = b.len()
+    let radix = at(b, i + 1)
+    if i + 1 < n && b[i] == '0' && (radix == 'x' || radix == 'X' || radix == 'b' || radix == 'B' || radix == 'o' || radix == 'O') {
+        i += 2
+        while i < n && (hexdigit(b[i]) || b[i] == '_') { i += 1 }
+    } else {
+        while i < n && (digit(b[i]) || b[i] == '_') { i += 1 }
+        if i + 1 < n && b[i] == '.' && digit(b[i + 1]) {
+            i += 1
+            while i < n && (digit(b[i]) || b[i] == '_') { i += 1 }
+        }
+        if i < n && (b[i] == 'e' || b[i] == 'E') {
+            let j = i + 1
+            if j < n && (b[j] == '+' || b[j] == '-') { j += 1 }
+            if j < n && digit(b[j]) {
+                i = j
+                while i < n && (digit(b[i]) || b[i] == '_') { i += 1 }
+            }
+        }
+    }
+    // Optional numeric suffix (`u32`, `px`, `ms`, `%`).
+    while i < n && (ident_cont(b[i]) || b[i] == '%') { i += 1 }
+    i
+}
+
+priv fn scan_quoted(b: [u8], start: u64, quote: u8, escape: bool) -> u64 {
+    let i = start + 1
+    let n: u64 = b.len()
+    while i < n {
+        if escape && b[i] == '\\' && i + 1 < n {
+            i = next_char(b, i + 1)
+            continue
+        }
+        if b[i] == quote { return i + 1 }
+        i = next_char(b, i)
+    }
+    n
+}
+
+/// Matches `r"..."`, `r#"..."#` and the `br` forms; returns the offset after the quote.
+priv fn rust_raw_start(b: [u8], start: u64) -> Option<(u64, u8)> {
+    let i = start
+    if at(b, i) == 'b' { i += 1 }
+    if at(b, i) != 'r' { return .None }
+    i += 1
+    let hashes: u8 = 0
+    while at(b, i) == '#' && hashes < 16 {
+        hashes += 1
+        i += 1
+    }
+    if at(b, i) == '"' { .Some((i + 1, hashes)) } else { .None }
+}
+
+priv fn rust_raw_end(b: [u8], from: u64, hashes: u8) -> Option<u64> {
+    let i = from
+    let n: u64 = b.len()
+    while i < n {
+        if b[i] == '"' {
+            let h: u8 = 0
+            let j = i + 1
+            while h < hashes && j < n && b[j] == '#' {
+                h += 1
+                j += 1
+            }
+            if h == hashes { return .Some(j) }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// The end of a triple-quoted string whose body starts at `from`.
+priv fn triple_end(b: [u8], from: u64, q: u8) -> Option<u64> {
+    let j = from
+    let n: u64 = b.len()
+    while j + 2 < n {
+        if b[j] == '\\' && j + 1 < n {
+            j = next_char(b, j + 1)
+            continue
+        }
+        if b[j] == q && b[j + 1] == q && b[j + 2] == q { return .Some(j + 3) }
+        j = next_char(b, j)
+    }
+    .None
+}
+
+priv fn backtick_end(b: [u8], from: u64, escapes: bool) -> Option<u64> {
+    let j = from
+    let n: u64 = b.len()
+    while j < n {
+        if escapes && b[j] == '\\' && j + 1 < n {
+            j = next_char(b, j + 1)
+            continue
+        }
+        if b[j] == '`' { return .Some(j + 1) }
+        j = next_char(b, j)
+    }
+    .None
+}
+
+priv fn markdown_line(line: str, mut state: State, mut spans: Vec<sup.diff.HighlightSpan>, o: Out) {
+    let b: [u8] = line
+    let n: u64 = b.len()
+    let indent = sup.text.start_of_text(line)
+    let trimmed: view str = line[indent..]
+    if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        emit(mut spans, o, b, 0, n, .Comment)
+        if state is .MdFence(_) {
+            state = .Normal
+        } else {
+            let rest: view str = trimmed[3..]
+            let from = sup.text.start_of_text(rest)
+            let to = from
+            while to < rest.len() {
+                let (is_space, len) = sup.text.is_space_at(rest, to)
+                if is_space { break }
+                to += len
+            }
+            state = .MdFence(Lang.from_token(sup.text.ascii_lowered(rest[from..to])))
+        }
+        return
+    }
+    if state is .MdFence(inner) {
+        if inner is .Plain | .Markdown {
+            emit(mut spans, o, b, 0, n, .String)
+            return
+        }
+        let inner_state: State = .Normal
+        code_line(line, inner, mut inner_state, mut spans, o)
+        return
+    }
+    if trimmed.starts_with("#") {
+        emit(mut spans, o, b, indent, n, .Keyword)
+        return
+    }
+    if trimmed.starts_with(">") {
+        emit(mut spans, o, b, indent, n, .Comment)
+        return
+    }
+
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        if c == '`' {
+            let start = i
+            i += 1
+            while i < n && b[i] != '`' { i += 1 }
+            if i < n { i += 1 }
+            emit(mut spans, o, b, start, i, .String)
+        } else if c == '[' {
+            let start = i
+            if find(b, i + 1, "](") is .Some(close) {
+                emit(mut spans, o, b, start, close + 1, .Function)
+                let url = close + 1
+                if find_byte(b, url + 1, ')') is .Some(paren) {
+                    emit(mut spans, o, b, url, paren + 1, .Attribute)
+                    i = paren + 1
+                    continue
+                }
+            }
+            i += 1
+        } else if (c == '*' || c == '_') && at(b, i + 1) == c {
+            let j = i + 2
+            let found: u64 = 0
+            while j + 1 < n {
+                if b[j] == c && b[j + 1] == c {
+                    found = j + 2
+                    break
+                }
+                j += 1
+            }
+            if found != 0 {
+                emit(mut spans, o, b, i, found, .Type)
+                i = found
+            } else {
+                i += 2
+            }
+        } else {
+            i = next_char(b, i)
+        }
+    }
+}
+
+priv fn markup_line(line: str, mut state: State, mut spans: Vec<sup.diff.HighlightSpan>, o: Out) {
+    let b: [u8] = line
+    let n: u64 = b.len()
+    let i: u64 = 0
+
+    if state is .HtmlComment {
+        if find(b, 0, "-->") is .Some(rel) {
+            let end = rel + 3
+            emit(mut spans, o, b, 0, end, .Comment)
+            state = .Normal
+            i = end
+        } else {
+            emit(mut spans, o, b, 0, n, .Comment)
+            return
+        }
+    }
+
+    while i < n {
+        if b[i] == '<' && at(b, i + 1) == '!' && at(b, i + 2) == '-' && at(b, i + 3) == '-' {
+            if find(b, i + 4, "-->") is .Some(rel) {
+                emit(mut spans, o, b, i, rel + 3, .Comment)
+                i = rel + 3
+            } else {
+                emit(mut spans, o, b, i, n, .Comment)
+                state = .HtmlComment
+                return
+            }
+            continue
+        }
+        if b[i] == '<' {
+            let j = i + 1
+            let lead = at(b, j)
+            if lead == '/' || lead == '!' || lead == '?' { j += 1 }
+            let name = j
+            while j < n && (alnum(b[j]) || b[j] == '-' || b[j] == '_' || b[j] == ':') { j += 1 }
+            if j > name {
+                emit(mut spans, o, b, name, j, .Tag)
+                i = j
+                // Attributes until `>`.
+                while i < n && b[i] != '>' {
+                    if b[i] == '"' || b[i] == '\'' {
+                        let s = i
+                        i = scan_quoted(b, i, b[i], false)
+                        emit(mut spans, o, b, s, i, .String)
+                    } else if ident_start(b[i]) {
+                        let s = i
+                        while i < n && (alnum(b[i]) || b[i] == '-' || b[i] == '_' || b[i] == ':') { i += 1 }
+                        emit(mut spans, o, b, s, i, .Property)
+                    } else {
+                        i = next_char(b, i)
+                    }
+                }
+                if i < n { i += 1 }
+                continue
+            }
+        }
+        i = next_char(b, i)
+    }
+}
+
+priv fn yaml_toml_line(line: str, lang: Lang, mut spans: Vec<sup.diff.HighlightSpan>, o: Out) {
+    let b: [u8] = line
+    let n: u64 = b.len()
+    let indent = sup.text.start_of_text(line)
+    if indent == n { return }
+    if b[indent] == '#' {
+        emit(mut spans, o, b, indent, n, .Comment)
+        return
+    }
+    if lang is .Toml && b[indent] == '[' {
+        if find_byte(b, indent, ']') is .Some(close) {
+            emit(mut spans, o, b, indent, close + 1, .Keyword)
+            if find_byte(b, close + 1, '#') is .Some(hash) { emit(mut spans, o, b, hash, n, .Comment) }
+            return
+        }
+    }
+
+    let i = indent
+    if lang is .Yaml && at(b, i) == '-' && at(b, i + 1) == ' ' {
+        i += 2
+        while i < n && b[i] == ' ' { i += 1 }
+    }
+
+    // A `key:` (YAML) or `key =` (TOML).
+    let sep: u8 = if lang is .Yaml { ':' } else { '=' }
+    let key = i
+    while i < n && (alnum(b[i]) || b[i] == '_' || b[i] == '-' || b[i] == '.' || b[i] == '/') { i += 1 }
+    let key_end = i
+    while i < n && b[i] == ' ' { i += 1 }
+    if key_end > key && i < n && b[i] == sep && (lang is .Toml || i + 1 == n || space(b[i + 1])) {
+        emit(mut spans, o, b, key, key_end, .Property)
+        i += 1
+    } else {
+        i = indent
+    }
+
+    while i < n {
+        let c = b[i]
+        if c == '#' {
+            emit(mut spans, o, b, i, n, .Comment)
+            break
+        } else if c == '"' || c == '\'' {
+            let s = i
+            i = scan_quoted(b, i, c, c == '"')
+            emit(mut spans, o, b, s, i, .String)
+        } else if digit(c) || (c == '-' && digit(at(b, i + 1))) {
+            let s = i
+            if c == '-' { i += 1 }
+            i = scan_number(b, i)
+            emit(mut spans, o, b, s, i, .Number)
+        } else if ident_start(c) {
+            let s = i
+            while i < n && (ident_cont(b[i]) || b[i] == '-') { i += 1 }
+            if is_constant(lang, line[s..i]) { emit(mut spans, o, b, s, i, .Constant) }
+        } else {
+            i = next_char(b, i)
+        }
+    }
+}
+
+/// Finishes a construct the previous line left open. Returns where to carry on,
+/// or past the end when the whole line was consumed.
+priv fn continue_state(b: [u8], lang: Lang, mut state: State, mut spans: Vec<sup.diff.HighlightSpan>, o: Out) -> u64 {
+    let n: u64 = b.len()
+    let done: u64 = n + 1
+    let end: u64 = 0
+    match state {
+        .BlockComment(open) => {
+            let depth = open
+            let nested = nested_comments(lang)
+            let i: u64 = 0
+            while i + 1 < n {
+                if nested && b[i] == '/' && b[i + 1] == '*' {
+                    depth = depth.saturating_add(1)
+                    i += 2
+                } else if b[i] == '*' && b[i + 1] == '/' {
+                    depth -= 1
+                    i += 2
+                    if depth == 0 {
+                        state = .Normal
+                        emit(mut spans, o, b, 0, i, .Comment)
+                        break
+                    }
+                } else {
+                    i += 1
+                }
+            }
+            if state is .Normal { return i }
+            state = .BlockComment(depth)
+            emit(mut spans, o, b, 0, n, .Comment)
+            return done
+        },
+        .TripleString(q) => {
+            let .Some(e) = triple_end(b, 0, q) else {
+                emit(mut spans, o, b, 0, n, .String)
+                return done
+            }
+            end = e
+        },
+        .BacktickString => {
+            let .Some(e) = backtick_end(b, 0, lang is .TsJs) else {
+                emit(mut spans, o, b, 0, n, .String)
+                return done
+            }
+            end = e
+        },
+        .RustRawString(hashes) => {
+            let .Some(e) = rust_raw_end(b, 0, hashes) else {
+                emit(mut spans, o, b, 0, n, .String)
+                return done
+            }
+            end = e
+        },
+        _ => return 0,
+    }
+    emit(mut spans, o, b, 0, end, .String)
+    state = .Normal
+    end
+}
+
+/// Scans comments and strings at `i`; returns the next position, or `i` when none starts here.
+priv fn comment_or_string(b: [u8], lang: Lang, i: u64, mut state: State, mut spans: Vec<sup.diff.HighlightSpan>, o: Out) -> u64 {
+    let n: u64 = b.len()
+    let c = b[i]
+    if c == '/' && c_comments(lang) && i + 1 < n {
+        if b[i + 1] == '/' {
+            emit(mut spans, o, b, i, n, .Comment)
+            return n
+        }
+        if b[i + 1] == '*' {
+            let nested = nested_comments(lang)
+            let depth: u8 = 1
+            let j = i + 2
+            while j + 1 < n && depth > 0 {
+                if nested && b[j] == '/' && b[j + 1] == '*' {
+                    depth = depth.saturating_add(1)
+                    j += 2
+                } else if b[j] == '*' && b[j + 1] == '/' {
+                    depth -= 1
+                    j += 2
+                } else {
+                    j += 1
+                }
+            }
+            if depth > 0 {
+                state = .BlockComment(depth)
+                emit(mut spans, o, b, i, n, .Comment)
+                return n
+            }
+            emit(mut spans, o, b, i, j, .Comment)
+            return j
+        }
+    }
+    if (c == '#' && hash_comments(lang)) || (c == '-' && lang is .Sql && at(b, i + 1) == '-') {
+        emit(mut spans, o, b, i, n, .Comment)
+        return n
+    }
+
+    // Rust raw strings.
+    if lang is .Rust && (c == 'r' || c == 'b') {
+        if rust_raw_start(b, i) is .Some(open) {
+            let (after, hashes) = open
+            if rust_raw_end(b, after, hashes) is .Some(end) {
+                emit(mut spans, o, b, i, end, .String)
+                return end
+            }
+            emit(mut spans, o, b, i, n, .String)
+            state = .RustRawString(hashes)
+            return n
+        }
+    }
+
+    // Triple-quoted strings (Python, Swift, Kotlin).
+    if (c == '"' || c == '\'') && lang is .Python | .Swift | .CLike && i + 2 < n && b[i + 1] == c && b[i + 2] == c {
+        if triple_end(b, i + 3, c) is .Some(end) {
+            emit(mut spans, o, b, i, end, .String)
+            return end
+        }
+        emit(mut spans, o, b, i, n, .String)
+        state = .TripleString(c)
+        return n
+    }
+
+    // Backtick strings (template literals, Go raw strings).
+    if c == '`' && lang is .TsJs | .Go | .Shell {
+        if backtick_end(b, i + 1, lang is .TsJs) is .Some(end) {
+            emit(mut spans, o, b, i, end, .String)
+            return end
+        }
+        emit(mut spans, o, b, i, n, .String)
+        if lang is .TsJs | .Go { state = .BacktickString }
+        return n
+    }
+
+    // Double-quoted strings, with JSON key detection.
+    if c == '"' {
+        let end = scan_quoted(b, i, '"', true)
+        let kind: TokKind = .String
+        if lang is .Json {
+            let k = end
+            while k < n && space(b[k]) { k += 1 }
+            if k < n && b[k] == ':' { kind = .Property }
+        }
+        emit(mut spans, o, b, i, end, kind)
+        return end
+    }
+    i
+}
+
+/// Single quotes, decorators, shell variables and CSS colors; returns `i` when none starts here.
+priv fn sigil(b: [u8], lang: Lang, i: u64, mut spans: Vec<sup.diff.HighlightSpan>, o: Out) -> u64 {
+    let n: u64 = b.len()
+    let c = b[i]
+    if c == '\'' {
+        if lang is .Rust {
+            // Char literal `'x'` or `'\n'` against lifetime `'a`.
+            if i + 2 < n && b[i + 1] == '\\' {
+                let end = scan_quoted(b, i, '\'', true)
+                emit(mut spans, o, b, i, end, .String)
+                return end
+            }
+            if i + 1 < n {
+                let after = next_char(b, i + 1)
+                if at(b, after) == '\'' {
+                    emit(mut spans, o, b, i, after + 1, .String)
+                    return after + 1
+                }
+                if ident_start(b[i + 1]) {
+                    let j = i + 1
+                    while j < n && ident_cont(b[j]) { j += 1 }
+                    emit(mut spans, o, b, i, j, .Attribute)
+                    return j
+                }
+            }
+            return i
+        }
+        let end = scan_quoted(b, i, '\'', !(lang is .Shell | .Sql))
+        emit(mut spans, o, b, i, end, .String)
+        return end
+    }
+
+    // Decorators (`@objc`, `@dataclass`).
+    if c == '@' && lang is .Swift | .Python | .TsJs | .CLike | .Css && i + 1 < n && ident_start(b[i + 1]) {
+        let j = i + 1
+        while j < n && (ident_cont(b[j]) || b[j] == '-') { j += 1 }
+        emit(mut spans, o, b, i, j, .Attribute)
+        return j
+    }
+    if c == '#' && lang is .Rust && (at(b, i + 1) == '[' || (at(b, i + 1) == '!' && at(b, i + 2) == '[')) {
+        if find_byte(b, i, ']') is .Some(close) {
+            emit(mut spans, o, b, i, close + 1, .Attribute)
+            return close + 1
+        }
+    }
+
+    // Shell `$VAR` / `${VAR}`.
+    if c == '$' && lang is .Shell && i + 1 < n {
+        let j = i + 1
+        if b[j] == '{' {
+            while j < n && b[j] != '}' { j += 1 }
+            if j < n { j += 1 }
+        } else {
+            while j < n && ident_cont(b[j]) { j += 1 }
+        }
+        if j > i + 1 {
+            emit(mut spans, o, b, i, j, .Property)
+            return j
+        }
+        // A lone `$` also swallows the next character, as the Rust scanner does.
+        return next_char(b, j)
+    }
+
+    // CSS hex colors.
+    if c == '#' && lang is .Css && i + 1 < n && hexdigit(b[i + 1]) {
+        let j = i + 1
+        while j < n && hexdigit(b[j]) { j += 1 }
+        emit(mut spans, o, b, i, j, .Number)
+        return j
+    }
+    i
+}
+
+priv fn word(line: str, lang: Lang, start: u64, mut spans: Vec<sup.diff.HighlightSpan>, o: Out) -> u64 {
+    let b: [u8] = line
+    let n: u64 = b.len()
+    let i = start + 1
+    while i < n && (ident_cont(b[i]) || (lang is .Css && b[i] == '-')) { i += 1 }
+    let w: view str = line[start..i]
+    if lang is .Rust && i < n && b[i] == '!' {
+        emit(mut spans, o, b, start, i + 1, .Attribute)
+        return i + 1
+    }
+    if is_keyword(lang, w) {
+        emit(mut spans, o, b, start, i, .Keyword)
+    } else if is_constant(lang, w) {
+        emit(mut spans, o, b, start, i, .Constant)
+    } else if is_builtin_type(lang, w) {
+        emit(mut spans, o, b, start, i, .Type)
+    } else {
+        let k = i
+        while k < n && b[k] == ' ' { k += 1 }
+        if lang is .Css {
+            if k < n && b[k] == ':' { emit(mut spans, o, b, start, i, .Property) }
+        } else if k < n && b[k] == '(' {
+            emit(mut spans, o, b, start, i, .Function)
+        } else if pascal_type(w) {
+            emit(mut spans, o, b, start, i, .Type)
+        } else if screaming_const(w) {
+            emit(mut spans, o, b, start, i, .Constant)
+        }
+    }
+    i
+}
+
+priv fn code_line(line: str, lang: Lang, mut state: State, mut spans: Vec<sup.diff.HighlightSpan>, o: Out) {
+    if lang is .Plain { return }
+    if lang is .Markdown {
+        markdown_line(line, mut state, mut spans, o)
+        return
+    }
+    if lang is .Markup {
+        markup_line(line, mut state, mut spans, o)
+        return
+    }
+    if lang is .Yaml | .Toml {
+        yaml_toml_line(line, lang, mut spans, o)
+        return
+    }
+
+    let b: [u8] = line
+    let n: u64 = b.len()
+    let i = continue_state(b, lang, mut state, mut spans, o)
+    if i > n { return }
+
+    // A C or Swift `#directive` at the start of the line.
+    if i == 0 && lang is .CLike | .Swift {
+        let indent = sup.text.start_of_text(line)
+        if at(b, indent) == '#' {
+            let end = indent + 1
+            while end < n && b[end] == ' ' { end += 1 }
+            while end < n && ident_cont(b[end]) { end += 1 }
+            emit(mut spans, o, b, indent, end, .Attribute)
+            i = end
+        }
+    }
+
+    while i < n {
+        let c = b[i]
+        if digit(c) {
+            let end = scan_number(b, i)
+            emit(mut spans, o, b, i, end, .Number)
+            i = end
+            continue
+        }
+        if ident_start(c) {
+            if (c == 'r' || c == 'b') && lang is .Rust {
+                let next = comment_or_string(b, lang, i, mut state, mut spans, o)
+                if next != i {
+                    i = next
+                    continue
+                }
+            }
+            i = word(line, lang, i, mut spans, o)
+            continue
+        }
+        if c == ' ' {
+            i += 1
+            continue
+        }
+        let next = comment_or_string(b, lang, i, mut state, mut spans, o)
+        if next != i {
+            i = next
+            continue
+        }
+        let after = sigil(b, lang, i, mut spans, o)
+        i = if after != i { after } else { next_char(b, i) }
+    }
+}
+
+/// Walks one side of every hunk; `keep` is the line kind whose spans are stored
+/// besides which the other side's are only computed for their state.
+priv fn side(mut f: sup.diff.DiffFile, lang: Lang, pal: Palette, skip: sup.diff.DiffLineKind, only_dels: bool) {
+    for h in 0..f.hunks.len() {
+        let state: State = .Normal
+        for i in 0..f.hunks[h].lines.len() {
+            let l = f.hunks[h].lines[i]
+            if l.kind == skip || (l.end - l.start).to_u64() > MAX_HIGHLIGHT_LINE_BYTES { continue }
+            let base: u64 = f.highlights.len()
+            let text: view str = f.text[l.start.to_u64()..l.end.to_u64()]
+            code_line(text, lang, mut state, mut f.highlights, Out { base, pal })
+            if only_dels && !(l.kind is .Del) {
+                f.highlights.truncate(base)
+            } else {
+                f.hunks[h].lines[i].span_at = base.to_u32()
+                f.hunks[h].lines[i].span_len = (f.highlights.len() - base).to_u32()
+            }
+        }
+    }
+}
+
+/// Highlights one file.
+pub fn highlight_file(mut f: sup.diff.DiffFile, pal: Palette) {
+    if f.binary || f.hunks.is_empty() || f.is_generated() { return }
+    let lang = Lang.from_path(f.path())
+    if lang is .Plain { return }
+    if f.deletions > 0 { side(mut f, lang, pal, .Add, true) }
+    if f.status != "deleted" { side(mut f, lang, pal, .Del, false) }
+}
+
+pub fn highlight_files(mut files: Vec<sup.diff.DiffFile>, pal: Palette) {
+    for f in mut files { highlight_file(mut f, pal) }
+}
+
+/// The spans one line gets on its own, for text outside a diff.
+pub fn highlight_line(line: str, lang: Lang, pal: Palette) -> Vec<sup.diff.HighlightSpan> {
+    let spans: Vec<sup.diff.HighlightSpan> = []
+    let state: State = .Normal
+    code_line(line, lang, mut state, mut spans, Out { base: 0, pal })
+    spans
+}

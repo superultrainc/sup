@@ -208,7 +208,7 @@ pub fn FilterState.build_filter(mut s: FilterState) -> PrFilter {
         f.reviewer = std.text.lower(s.author_filter[1..])
     }
 
-    let t = std.text.lower(s.filter_text.trim())
+    let t = std.text.lower(sup.text.trim(s.filter_text))
     if t.is_empty() { return f }
     if t.starts_with("#") {
         f.repo = t[1..].clone()

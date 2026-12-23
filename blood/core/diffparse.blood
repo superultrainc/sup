@@ -352,15 +352,35 @@ priv fn dev_null_path(p: str, prefix: str) -> str {
     if p.starts_with(prefix) { owned(p[prefix.len()..]) } else { owned(p) }
 }
 
+/// The next run of non-space at or after `from`, empty at the end.
+priv fn next_word(s: str, from: u64) -> (u64, u64) {
+    let i = from
+    let n: u64 = s.len()
+    while i < n {
+        let (space, len) = sup.text.is_space_at(s, i)
+        if !space { break }
+        i += len
+    }
+    let start = i
+    while i < n {
+        let (space, len) = sup.text.is_space_at(s, i)
+        if space { break }
+        i += len
+    }
+    (start, i)
+}
+
 priv fn parse_hunk_header(l: str) -> Option<DiffHunk> {
     if !l.starts_with("@@") { return .None }
     let after: view str = l[2..]
     let .Some(end) = std.text.find_sub_in(after, 0, after.len(), "@@") else { return .None }
-    let fields = after[..end].split_whitespace()
-    if fields.len() < 2 { return .None }
-    let (old_start, old_count) = parse_range(fields[0], '-')
-    let (new_start, new_count) = parse_range(fields[1], '+')
-    let header = after[end + 2..].trim()
+    let ranges = after[..end]
+    let first = next_word(ranges, 0)
+    let second = next_word(ranges, first.1)
+    if second.0 == second.1 { return .None }
+    let (old_start, old_count) = parse_range(ranges[first.0..first.1], '-')
+    let (new_start, new_count) = parse_range(ranges[second.0..second.1], '+')
+    let header = owned(sup.text.trim(after[end + 2..]))
     .Some(DiffHunk { old_start, old_count, new_start, new_count, header: move header })
 }
 

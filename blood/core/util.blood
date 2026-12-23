@@ -1,0 +1,57 @@
+/// Unicode-aware helpers matching Rust's `str` methods; `str.trim()` here is ASCII only.
+namespace sup.text
+
+pub fn is_space_at(s: str, i: u64) -> (bool, u64) {
+    let b: [u8] = s
+    let c = b[i]
+    if c < 128 {
+        (c == ' ' || (c >= 9 && c <= 13), 1)
+    } else {
+        let d = std.text.decode_char(s, i)
+        (std.text.is_whitespace(d.c), d.len)
+    }
+}
+
+/// Byte offset of the first non-space, or `s.len()`.
+pub fn start_of_text(s: str) -> u64 {
+    let i: u64 = 0
+    let n: u64 = s.len()
+    while i < n {
+        let (space, len) = is_space_at(s, i)
+        if !space { break }
+        i += len
+    }
+    i
+}
+
+/// Byte offset past the last non-space.
+pub fn end_of_text(s: str) -> u64 {
+    let b: [u8] = s
+    let end: u64 = b.len()
+    while end > 0 {
+        let i = end - 1
+        while i > 0 && b[i] >= 128 && b[i] < 192 { i -= 1 }
+        let (space, _) = is_space_at(s, i)
+        if !space { break }
+        end = i
+    }
+    end
+}
+
+pub fn trim(s: str) -> view str {
+    let from = start_of_text(s)
+    let to = std.num.max(from, end_of_text(s))
+    s[from..to]
+}
+
+/// The byte length of the scalar whose lead byte is `c`.
+pub fn scalar_len(c: u8) -> u64 {
+    if c < 192 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+}
+
+/// An owned ASCII-lowercased copy, detached from `s`.
+pub fn ascii_lowered(s: str) -> str {
+    let out: str = ""
+    out.push(s)
+    std.text.ascii_lower_str(out)
+}

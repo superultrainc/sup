@@ -1,0 +1,855 @@
+=== list
+
+
+  STATUS      #      REPO            TITLE                                                           AUTHOR           +/-
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+» [Approved]  #1428  kestrel-deskt…  feat(imk): live text streaming + AX clipboard fallback guard    mchen-dev         +1284  -341
+  [Denied]    #1426  audio-engine    fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP…  kdubois            +248   -67
+  [Review]    #891   billing-v2      KES-1842: deduplicate stripe invoice.paid webhooks via pg tx …  sam_patel          +412   -58
+  [Open]      #1104  kestrel-win     fix(windows): cancel recording startup cleanly after S3/Moder…  tnguyen-eng         +94   -31
+  [Review]    #742   kestrel-api     feat(proto): regenerate gRPC v3 streaming schemas + bump toni…  jrivera99        +14820 -9412
+  [Merging]   #1429  kestrel-deskt…  [HOTFIX] don't crash on malformed UTF-8 in clipboard paste fr…  aparker              +3    -1
+  [Open]      #388   sync-worker     chore(deps): bump rustls from 0.23.18 to 0.23.22 in /crates/s…  dependabot[bot]     +14   -14
+  [Merging]   #519   eval-harness    chore: nuke legacy v1 Whisper REST worker & dead fixtures       elena-k             +12 -3842
+  [Open]      #612   kestrel-ios     fix(keyboard): stop swipe-left delete from eating two words o…  lpark              +163   -49
+  [Denied]    #1417  kestrel-deskt…  menubar: show live mic level meter + quick model switcher       r_morales          +518  -142
+  [Review]    #409   terraform-prod  INFRA-409: bump prod NAT gateway + NLB idle timeout for strea…  dwalsh              +28    -7
+  [Approved]  #934   kestrel-web     feat(docs): dark mode parity + interactive pricing calculator   ohenderson         +892  -214
+  [Review]    #1411  kestrel-deskt…  fix(meetings): allow resuming a finished recording within 10 …  mchen-dev          +437   -88
+  [Approved]  #1409  audio-engine    Revert "feat: switch VAD threshold to adaptive RMS" (#1402)     kdubois             +19  -187
+  [Review]    #929   kestrel-web     chore(marketing): swap hero video poster + compress webp asse…  ohenderson          +41   -39
+  [Approved]  #1405  kestrel-deskt…  fix(sparkle): don't prompt for restart while a recording is a…  aparker             +64   -18
+  [Review]    #1401  kestrel-deskt…  chore: drop unused x86_64 WhisperKit slices from debug builds…  mchen-dev           +29    -8
+  [Approved]  #1099  kestrel-win     fix(tray): blurry system tray icon at 150% and 175% DPI scali…  tnguyen-eng         +78   -22
+  [Review]    #1096  kestrel-win     feat(updater): delta patches via Velopack instead of full 140…  tnguyen-eng        +942  -381
+  [Review]    #1091  kestrel-win     fix: hotkey hook stops responding after UAC elevation prompt    bkovacs            +118   -19
+  [Review]    #609   kestrel-ios     feat(share-ext): transcribe voice memos directly from iOS Sha…  lpark             +1480   -92
+  [Approved]  #604   kestrel-ios     fix(iap): handle StoreKit2 ask-to-buy pending state without i…  lpark               +53   -14
+  [Denied]    #739   kestrel-api     KES-1819: rate-limit /v2/transcribe per-org token bucket inst…  jrivera99          +349  -112
+  [Approved]  #735   kestrel-api     fix(auth): reject expired refresh tokens with 401 instead of …  sam_patel           +18    -6
+  [Open]      #731   kestrel-api     chore(deps): bump sqlx from 0.8.2 to 0.8.5                      dependabot[bot]     +42   -38
+  [Review]    #726   kestrel-api     feat(webhooks): sign outbound payloads with HMAC-SHA256 + tim…  jrivera99          +274   -15
+  [Review]    #1403  audio-engine    perf(vad): SIMD-accelerate Silero mel filterbank on NEON (+3.…  bkovacs            +589  -141
+  [Approved]  #1397  audio-engine    fix(cohere): raise repetition guard threshold from 14 -> 22 t…  elena-k             +11    -4
+  [Approved]  #1384  audio-engine    fix(resample): off-by-one frame drop when converting 44.1kHz …  kdubois             +34   -12
+  [Review]    #385   sync-worker     fix(crdt): prevent tombstone resurrection when offline iOS cl…  mchen-dev          +287   -73
+  [Open]      #381   sync-worker     chore(deps): bump tokio from 1.42.0 to 1.43.1                   renovate[bot]       +19   -19
+  [Approved]  #377   sync-worker     feat(metrics): export per-tenant queue lag histogram to Prome…  dwalsh             +142    -9
+  [Review]    #888   billing-v2      fix(seats): prorate mid-cycle seat removals cleanly on annual…  sam_patel          +219   -84
+  [Approved]  #884   billing-v2      chore: remove deprecated Paddle v1 migration scripts            sam_patel            +4 -1290
+  [Denied]    #879   billing-v2      KES-1790: support EU VAT reverse-charge validation via VIES w…  sam_patel          +488   -31
+  [Approved]  #925   kestrel-web     fix(dashboard): don't re-fetch 2000 transcript rows when togg…  ohenderson          +24   -19
+
+  65 PRs  ✓ up to date
+  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help
+
+=== down
+
+
+  STATUS      #      REPO            TITLE                                                           AUTHOR           +/-
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [Approved]  #1428  kestrel-deskt…  feat(imk): live text streaming + AX clipboard fallback guard    mchen-dev         +1284  -341
+  [Denied]    #1426  audio-engine    fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP…  kdubois            +248   -67
+  [Review]    #891   billing-v2      KES-1842: deduplicate stripe invoice.paid webhooks via pg tx …  sam_patel          +412   -58
+» [Open]      #1104  kestrel-win     fix(windows): cancel recording startup cleanly after S3/Moder…  tnguyen-eng         +94   -31
+  [Review]    #742   kestrel-api     feat(proto): regenerate gRPC v3 streaming schemas + bump toni…  jrivera99        +14820 -9412
+  [Merging]   #1429  kestrel-deskt…  [HOTFIX] don't crash on malformed UTF-8 in clipboard paste fr…  aparker              +3    -1
+  [Open]      #388   sync-worker     chore(deps): bump rustls from 0.23.18 to 0.23.22 in /crates/s…  dependabot[bot]     +14   -14
+  [Merging]   #519   eval-harness    chore: nuke legacy v1 Whisper REST worker & dead fixtures       elena-k             +12 -3842
+  [Open]      #612   kestrel-ios     fix(keyboard): stop swipe-left delete from eating two words o…  lpark              +163   -49
+  [Denied]    #1417  kestrel-deskt…  menubar: show live mic level meter + quick model switcher       r_morales          +518  -142
+  [Review]    #409   terraform-prod  INFRA-409: bump prod NAT gateway + NLB idle timeout for strea…  dwalsh              +28    -7
+  [Approved]  #934   kestrel-web     feat(docs): dark mode parity + interactive pricing calculator   ohenderson         +892  -214
+  [Review]    #1411  kestrel-deskt…  fix(meetings): allow resuming a finished recording within 10 …  mchen-dev          +437   -88
+  [Approved]  #1409  audio-engine    Revert "feat: switch VAD threshold to adaptive RMS" (#1402)     kdubois             +19  -187
+  [Review]    #929   kestrel-web     chore(marketing): swap hero video poster + compress webp asse…  ohenderson          +41   -39
+  [Approved]  #1405  kestrel-deskt…  fix(sparkle): don't prompt for restart while a recording is a…  aparker             +64   -18
+  [Review]    #1401  kestrel-deskt…  chore: drop unused x86_64 WhisperKit slices from debug builds…  mchen-dev           +29    -8
+  [Approved]  #1099  kestrel-win     fix(tray): blurry system tray icon at 150% and 175% DPI scali…  tnguyen-eng         +78   -22
+  [Review]    #1096  kestrel-win     feat(updater): delta patches via Velopack instead of full 140…  tnguyen-eng        +942  -381
+  [Review]    #1091  kestrel-win     fix: hotkey hook stops responding after UAC elevation prompt    bkovacs            +118   -19
+  [Review]    #609   kestrel-ios     feat(share-ext): transcribe voice memos directly from iOS Sha…  lpark             +1480   -92
+  [Approved]  #604   kestrel-ios     fix(iap): handle StoreKit2 ask-to-buy pending state without i…  lpark               +53   -14
+  [Denied]    #739   kestrel-api     KES-1819: rate-limit /v2/transcribe per-org token bucket inst…  jrivera99          +349  -112
+  [Approved]  #735   kestrel-api     fix(auth): reject expired refresh tokens with 401 instead of …  sam_patel           +18    -6
+  [Open]      #731   kestrel-api     chore(deps): bump sqlx from 0.8.2 to 0.8.5                      dependabot[bot]     +42   -38
+  [Review]    #726   kestrel-api     feat(webhooks): sign outbound payloads with HMAC-SHA256 + tim…  jrivera99          +274   -15
+  [Review]    #1403  audio-engine    perf(vad): SIMD-accelerate Silero mel filterbank on NEON (+3.…  bkovacs            +589  -141
+  [Approved]  #1397  audio-engine    fix(cohere): raise repetition guard threshold from 14 -> 22 t…  elena-k             +11    -4
+  [Approved]  #1384  audio-engine    fix(resample): off-by-one frame drop when converting 44.1kHz …  kdubois             +34   -12
+  [Review]    #385   sync-worker     fix(crdt): prevent tombstone resurrection when offline iOS cl…  mchen-dev          +287   -73
+  [Open]      #381   sync-worker     chore(deps): bump tokio from 1.42.0 to 1.43.1                   renovate[bot]       +19   -19
+  [Approved]  #377   sync-worker     feat(metrics): export per-tenant queue lag histogram to Prome…  dwalsh             +142    -9
+  [Review]    #888   billing-v2      fix(seats): prorate mid-cycle seat removals cleanly on annual…  sam_patel          +219   -84
+  [Approved]  #884   billing-v2      chore: remove deprecated Paddle v1 migration scripts            sam_patel            +4 -1290
+  [Denied]    #879   billing-v2      KES-1790: support EU VAT reverse-charge validation via VIES w…  sam_patel          +488   -31
+  [Approved]  #925   kestrel-web     fix(dashboard): don't re-fetch 2000 transcript rows when togg…  ohenderson          +24   -19
+
+  65 PRs  ✓ up to date
+  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help
+
+=== filter
+
+  / fix█
+  STATUS      #      REPO            TITLE                                                     AUTHOR       REVIEWER    +/-
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+» [Denied]    #1426  audio-engine    fix(coreaudio): stop leaking ProcessTap when AirPods fl…  kdubois      mchen-dev   +248   -67
+  [Open]      #1104  kestrel-win     fix(windows): cancel recording startup cleanly after S3…  tnguyen-eng  greptile-…   +94   -31
+  [Merging]   #1429  kestrel-deskt…  [HOTFIX] don't crash on malformed UTF-8 in clipboard pa…  aparker      mchen-dev     +3    -1
+  [Merging]   #519   eval-harness    chore: nuke legacy v1 Whisper REST worker & dead fixtur…  elena-k      bkovacs      +12 -3842
+  [Open]      #612   kestrel-ios     fix(keyboard): stop swipe-left delete from eating two w…  lpark        mchen-dev   +163   -49
+  [Review]    #1411  kestrel-deskt…  fix(meetings): allow resuming a finished recording with…  mchen-dev    kdubois     +437   -88
+  [Approved]  #1405  kestrel-deskt…  fix(sparkle): don't prompt for restart while a recordin…  aparker      mchen-dev    +64   -18
+  [Approved]  #1099  kestrel-win     fix(tray): blurry system tray icon at 150% and 175% DPI…  tnguyen-eng  lpark        +78   -22
+  [Review]    #1091  kestrel-win     fix: hotkey hook stops responding after UAC elevation p…  bkovacs      tnguyen-e…  +118   -19
+  [Approved]  #604   kestrel-ios     fix(iap): handle StoreKit2 ask-to-buy pending state wit…  lpark        sam_patel    +53   -14
+  [Approved]  #735   kestrel-api     fix(auth): reject expired refresh tokens with 401 inste…  sam_patel    jrivera99    +18    -6
+  [Approved]  #1397  audio-engine    fix(cohere): raise repetition guard threshold from 14 -…  elena-k      kdubois      +11    -4
+  [Approved]  #1384  audio-engine    fix(resample): off-by-one frame drop when converting 44…  kdubois      bkovacs      +34   -12
+  [Review]    #385   sync-worker     fix(crdt): prevent tombstone resurrection when offline …  mchen-dev    jrivera99   +287   -73
+  [Review]    #888   billing-v2      fix(seats): prorate mid-cycle seat removals cleanly on …  sam_patel    dwalsh      +219   -84
+  [Approved]  #925   kestrel-web     fix(dashboard): don't re-fetch 2000 transcript rows whe…  ohenderson   elena-k      +24   -19
+  [Approved]  #211   cli             fix(cli): respect NO_COLOR and non-TTY stdout piping      bkovacs      mchen-dev    +47   -23
+  [Review]    #401   terraform-prod  fix(dns): add CAA record for Let's Encrypt staging certs  dwalsh       infra         +8    -2
+  [Approved]  #512   eval-harness    fix(ci): cache HuggingFace tokenizer weights in GitHub …  elena-k      dwalsh       +31    -9
+  [Open]      #507   eval-harness    chore: pin pytest-xdist + fix flaky GPU OOM teardown      bkovacs                   +22   -11
+  [Approved]  #1392  kestrel-deskt…  fix(modes): custom prompt regex replacement drops trail…  r_morales    aparker      +27    -9
+  [Review]    #1381  kestrel-deskt…  fix(shortcuts): don't swallow Cmd+Space when Spotlight …  aparker      mchen-dev    +45   -16
+  [Approved]  #1087  kestrel-win     fix(paste): restore clipboard CF_HDROP file lists inste…  tnguyen-eng  bkovacs     +184   -52
+  [Approved]  #593   kestrel-ios     fix(widgets): Lock Screen widget crashes when App Group…  lpark        aparker      +39   -11
+  [Approved]  #906   kestrel-web     fix(stripe): show localized currency symbol for EUR/GBP…  ohenderson   sam_patel    +68   -41
+  [Approved]  #372   sync-worker     fix(s3): retry 503 SlowDown with jittered exponential b…  jrivera99    dwalsh       +96   -24
+  [Review]    #1379  audio-engine    fix(bluetooth): force 16kHz SCO fallback when Sony WH-1…  kdubois      bkovacs      +52    -8
+  [Approved]  #872   billing-v2      fix(invoices): include PO number on PDF receipt when se…  sam_patel    ohenderson   +44    -7
+
+  28 of 65 PRs  ✓ up to date
+  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help
+
+
+
+
+
+
+
+
+
+=== filtered off
+
+
+  STATUS      #      REPO            TITLE                                                           AUTHOR           +/-
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+» [Approved]  #1428  kestrel-deskt…  feat(imk): live text streaming + AX clipboard fallback guard    mchen-dev         +1284  -341
+  [Denied]    #1426  audio-engine    fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP…  kdubois            +248   -67
+  [Review]    #891   billing-v2      KES-1842: deduplicate stripe invoice.paid webhooks via pg tx …  sam_patel          +412   -58
+  [Open]      #1104  kestrel-win     fix(windows): cancel recording startup cleanly after S3/Moder…  tnguyen-eng         +94   -31
+  [Review]    #742   kestrel-api     feat(proto): regenerate gRPC v3 streaming schemas + bump toni…  jrivera99        +14820 -9412
+  [Merging]   #1429  kestrel-deskt…  [HOTFIX] don't crash on malformed UTF-8 in clipboard paste fr…  aparker              +3    -1
+  [Open]      #388   sync-worker     chore(deps): bump rustls from 0.23.18 to 0.23.22 in /crates/s…  dependabot[bot]     +14   -14
+  [Merging]   #519   eval-harness    chore: nuke legacy v1 Whisper REST worker & dead fixtures       elena-k             +12 -3842
+  [Open]      #612   kestrel-ios     fix(keyboard): stop swipe-left delete from eating two words o…  lpark              +163   -49
+  [Denied]    #1417  kestrel-deskt…  menubar: show live mic level meter + quick model switcher       r_morales          +518  -142
+  [Review]    #409   terraform-prod  INFRA-409: bump prod NAT gateway + NLB idle timeout for strea…  dwalsh              +28    -7
+  [Approved]  #934   kestrel-web     feat(docs): dark mode parity + interactive pricing calculator   ohenderson         +892  -214
+  [Review]    #1411  kestrel-deskt…  fix(meetings): allow resuming a finished recording within 10 …  mchen-dev          +437   -88
+  [Approved]  #1409  audio-engine    Revert "feat: switch VAD threshold to adaptive RMS" (#1402)     kdubois             +19  -187
+  [Review]    #929   kestrel-web     chore(marketing): swap hero video poster + compress webp asse…  ohenderson          +41   -39
+  [Approved]  #1405  kestrel-deskt…  fix(sparkle): don't prompt for restart while a recording is a…  aparker             +64   -18
+  [Review]    #1401  kestrel-deskt…  chore: drop unused x86_64 WhisperKit slices from debug builds…  mchen-dev           +29    -8
+  [Approved]  #1099  kestrel-win     fix(tray): blurry system tray icon at 150% and 175% DPI scali…  tnguyen-eng         +78   -22
+  [Review]    #1096  kestrel-win     feat(updater): delta patches via Velopack instead of full 140…  tnguyen-eng        +942  -381
+  [Review]    #1091  kestrel-win     fix: hotkey hook stops responding after UAC elevation prompt    bkovacs            +118   -19
+  [Review]    #609   kestrel-ios     feat(share-ext): transcribe voice memos directly from iOS Sha…  lpark             +1480   -92
+  [Approved]  #604   kestrel-ios     fix(iap): handle StoreKit2 ask-to-buy pending state without i…  lpark               +53   -14
+  [Denied]    #739   kestrel-api     KES-1819: rate-limit /v2/transcribe per-org token bucket inst…  jrivera99          +349  -112
+  [Approved]  #735   kestrel-api     fix(auth): reject expired refresh tokens with 401 instead of …  sam_patel           +18    -6
+  [Open]      #731   kestrel-api     chore(deps): bump sqlx from 0.8.2 to 0.8.5                      dependabot[bot]     +42   -38
+  [Review]    #726   kestrel-api     feat(webhooks): sign outbound payloads with HMAC-SHA256 + tim…  jrivera99          +274   -15
+  [Review]    #1403  audio-engine    perf(vad): SIMD-accelerate Silero mel filterbank on NEON (+3.…  bkovacs            +589  -141
+  [Approved]  #1397  audio-engine    fix(cohere): raise repetition guard threshold from 14 -> 22 t…  elena-k             +11    -4
+  [Approved]  #1384  audio-engine    fix(resample): off-by-one frame drop when converting 44.1kHz …  kdubois             +34   -12
+  [Review]    #385   sync-worker     fix(crdt): prevent tombstone resurrection when offline iOS cl…  mchen-dev          +287   -73
+  [Open]      #381   sync-worker     chore(deps): bump tokio from 1.42.0 to 1.43.1                   renovate[bot]       +19   -19
+  [Approved]  #377   sync-worker     feat(metrics): export per-tenant queue lag histogram to Prome…  dwalsh             +142    -9
+  [Review]    #888   billing-v2      fix(seats): prorate mid-cycle seat removals cleanly on annual…  sam_patel          +219   -84
+  [Approved]  #884   billing-v2      chore: remove deprecated Paddle v1 migration scripts            sam_patel            +4 -1290
+  [Denied]    #879   billing-v2      KES-1790: support EU VAT reverse-charge validation via VIES w…  sam_patel          +488   -31
+  [Approved]  #925   kestrel-web     fix(dashboard): don't re-fetch 2000 transcript rows when togg…  ohenderson          +24   -19
+
+  65 PRs  ✓ up to date
+  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help
+
+=== help
+
+
+  STATUS      #      REPO            TITLE                                                           AUTHOR           +/-
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+» [Approved]  #1428  kestrel-deskt…  feat(imk): live text streaming + AX clipboard fallback guard    mchen-dev         +1284  -341
+  [Denied]    #1426  audio-engine    fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP…  kdubois            +248   -67
+  [Review]    #891   billing-v2      KES-1842: deduplicate stripe invoice.paid webhooks via pg tx …  sam_patel          +412   -58
+  [Open]      #1104  kestrel-win     fix(windows): cancel recording startup cleanly after S3/Moder…  tnguyen-eng         +94   -31
+  [Review]    #742   ╭──────────────────────────────────────────────────────────────────────────────────────╮9        +14820 -9412
+  [Merging]   #1429  │                                                                                      │             +3    -1
+  [Open]      #388   │  Keybindings                                                                         │ot[bot]     +14   -14
+  [Merging]   #519   │                                                                                      │            +12 -3842
+  [Open]      #612   │  Navigation                                  Actions                                 │           +163   -49
+  [Denied]    #1417  │  j / ↓       Move down                       Enter   Open PR view                    │s          +518  -142
+  [Review]    #409   │  k / ↑       Move up                         m       Merge PR                        │            +28    -7
+  [Approved]  #934   │  g / G       Top / bottom                    d       Open the PR's diff              │on         +892  -214
+  [Review]    #1411  │  space       Toggle preview pane             A       Approve                         │v          +437   -88
+  [Approved]  #1409  │  ctrl+d / u  Scroll preview                  D       Request changes                 │            +19  -187
+  [Review]    #929   │                                              M       Comment                         │on          +41   -39
+  [Approved]  #1405  │  Filter                                      o       Open in browser                 │            +64   -18
+  [Review]    #1401  │  /           Open filter (preview closed)    O       Open all listed PRs in browser  │v           +29    -8
+  [Approved]  #1099  │  s / S       Cycle status (fwd / back)       c       Copy PR link                    │eng         +78   -22
+  [Review]    #1096  │  p / P       Cycle repo (fwd / back)         W       Convert to draft / mark ready   │eng        +942  -381
+  [Review]    #1091  │  #repo       Filter by repo                  X       Close PR                        │           +118   -19
+  [Review]    #609   │  @user       Filter by reviewer                                                      │          +1480   -92
+  [Approved]  #604   │  !user       Filter by author                Other                                   │            +53   -14
+  [Denied]    #739   │  a           My PRs                          R       Refresh PR list                 │9          +349  -112
+  [Approved]  #735   │  r           My reviews                      ?       Toggle this help                │l           +18    -6
+  [Open]      #731   │                                              ctrl+k  Command palette                 │ot[bot]     +42   -38
+  [Review]    #726   │                                              esc     Clear filter (or quit)          │9          +274   -15
+  [Review]    #1403  │                                              q       Quit                            │           +589  -141
+  [Approved]  #1397  │                                                                                      │            +11    -4
+  [Approved]  #1384  │  ? · esc · q to close                                                                │            +34   -12
+  [Review]    #385   │                                                                                      │v          +287   -73
+  [Open]      #381   ╰──────────────────────────────────────────────────────────────────────────────────────╯[bot]       +19   -19
+  [Approved]  #377   sync-worker     feat(metrics): export per-tenant queue lag histogram to Prome…  dwalsh             +142    -9
+  [Review]    #888   billing-v2      fix(seats): prorate mid-cycle seat removals cleanly on annual…  sam_patel          +219   -84
+  [Approved]  #884   billing-v2      chore: remove deprecated Paddle v1 migration scripts            sam_patel            +4 -1290
+  [Denied]    #879   billing-v2      KES-1790: support EU VAT reverse-charge validation via VIES w…  sam_patel          +488   -31
+  [Approved]  #925   kestrel-web     fix(dashboard): don't re-fetch 2000 transcript rows when togg…  ohenderson          +24   -19
+
+  65 PRs  ✓ up to date
+  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help
+
+=== help off
+
+
+  STATUS      #      REPO            TITLE                                                           AUTHOR           +/-
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+» [Approved]  #1428  kestrel-deskt…  feat(imk): live text streaming + AX clipboard fallback guard    mchen-dev         +1284  -341
+  [Denied]    #1426  audio-engine    fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP…  kdubois            +248   -67
+  [Review]    #891   billing-v2      KES-1842: deduplicate stripe invoice.paid webhooks via pg tx …  sam_patel          +412   -58
+  [Open]      #1104  kestrel-win     fix(windows): cancel recording startup cleanly after S3/Moder…  tnguyen-eng         +94   -31
+  [Review]    #742   kestrel-api     feat(proto): regenerate gRPC v3 streaming schemas + bump toni…  jrivera99        +14820 -9412
+  [Merging]   #1429  kestrel-deskt…  [HOTFIX] don't crash on malformed UTF-8 in clipboard paste fr…  aparker              +3    -1
+  [Open]      #388   sync-worker     chore(deps): bump rustls from 0.23.18 to 0.23.22 in /crates/s…  dependabot[bot]     +14   -14
+  [Merging]   #519   eval-harness    chore: nuke legacy v1 Whisper REST worker & dead fixtures       elena-k             +12 -3842
+  [Open]      #612   kestrel-ios     fix(keyboard): stop swipe-left delete from eating two words o…  lpark              +163   -49
+  [Denied]    #1417  kestrel-deskt…  menubar: show live mic level meter + quick model switcher       r_morales          +518  -142
+  [Review]    #409   terraform-prod  INFRA-409: bump prod NAT gateway + NLB idle timeout for strea…  dwalsh              +28    -7
+  [Approved]  #934   kestrel-web     feat(docs): dark mode parity + interactive pricing calculator   ohenderson         +892  -214
+  [Review]    #1411  kestrel-deskt…  fix(meetings): allow resuming a finished recording within 10 …  mchen-dev          +437   -88
+  [Approved]  #1409  audio-engine    Revert "feat: switch VAD threshold to adaptive RMS" (#1402)     kdubois             +19  -187
+  [Review]    #929   kestrel-web     chore(marketing): swap hero video poster + compress webp asse…  ohenderson          +41   -39
+  [Approved]  #1405  kestrel-deskt…  fix(sparkle): don't prompt for restart while a recording is a…  aparker             +64   -18
+  [Review]    #1401  kestrel-deskt…  chore: drop unused x86_64 WhisperKit slices from debug builds…  mchen-dev           +29    -8
+  [Approved]  #1099  kestrel-win     fix(tray): blurry system tray icon at 150% and 175% DPI scali…  tnguyen-eng         +78   -22
+  [Review]    #1096  kestrel-win     feat(updater): delta patches via Velopack instead of full 140…  tnguyen-eng        +942  -381
+  [Review]    #1091  kestrel-win     fix: hotkey hook stops responding after UAC elevation prompt    bkovacs            +118   -19
+  [Review]    #609   kestrel-ios     feat(share-ext): transcribe voice memos directly from iOS Sha…  lpark             +1480   -92
+  [Approved]  #604   kestrel-ios     fix(iap): handle StoreKit2 ask-to-buy pending state without i…  lpark               +53   -14
+  [Denied]    #739   kestrel-api     KES-1819: rate-limit /v2/transcribe per-org token bucket inst…  jrivera99          +349  -112
+  [Approved]  #735   kestrel-api     fix(auth): reject expired refresh tokens with 401 instead of …  sam_patel           +18    -6
+  [Open]      #731   kestrel-api     chore(deps): bump sqlx from 0.8.2 to 0.8.5                      dependabot[bot]     +42   -38
+  [Review]    #726   kestrel-api     feat(webhooks): sign outbound payloads with HMAC-SHA256 + tim…  jrivera99          +274   -15
+  [Review]    #1403  audio-engine    perf(vad): SIMD-accelerate Silero mel filterbank on NEON (+3.…  bkovacs            +589  -141
+  [Approved]  #1397  audio-engine    fix(cohere): raise repetition guard threshold from 14 -> 22 t…  elena-k             +11    -4
+  [Approved]  #1384  audio-engine    fix(resample): off-by-one frame drop when converting 44.1kHz …  kdubois             +34   -12
+  [Review]    #385   sync-worker     fix(crdt): prevent tombstone resurrection when offline iOS cl…  mchen-dev          +287   -73
+  [Open]      #381   sync-worker     chore(deps): bump tokio from 1.42.0 to 1.43.1                   renovate[bot]       +19   -19
+  [Approved]  #377   sync-worker     feat(metrics): export per-tenant queue lag histogram to Prome…  dwalsh             +142    -9
+  [Review]    #888   billing-v2      fix(seats): prorate mid-cycle seat removals cleanly on annual…  sam_patel          +219   -84
+  [Approved]  #884   billing-v2      chore: remove deprecated Paddle v1 migration scripts            sam_patel            +4 -1290
+  [Denied]    #879   billing-v2      KES-1790: support EU VAT reverse-charge validation via VIES w…  sam_patel          +488   -31
+  [Approved]  #925   kestrel-web     fix(dashboard): don't re-fetch 2000 transcript rows when togg…  ohenderson          +24   -19
+
+  65 PRs  ✓ up to date
+  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help
+
+=== preview
+                                                    │ feat(imk): live text streaming + AX clipboard fallback
+                                                    │ guard #1428                                    kestrel-labs/kestrel-desktop
+  STATUS       #      TITLE                         │  Open   mchen-dev wants to merge 4 commits into  main  from  mchen-dev/imk-
+  ──────────────────────────────────────────────────│ Conversation  6    Files changed  2    Commits  4    Checks  4
+» [Approved]   #1428  feat(imk): live text streamin…│ ━━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────
+  [Denied]     #1426  fix(coreaudio): stop leaking …│ ✓ aparker  ● greptile-apps   macos    imk    p1                   r to edit
+  [Review]     #891   KES-1842: deduplicate stripe …│
+  [Open]       #1104  fix(windows): cancel recordin…│ ╭─────────────────────────────────────────────────────────────────────────╮
+  [Review]     #742   feat(proto): regenerate gRPC …│ │ mchen-dev commented 12h ago                                      Author │
+  [Merging]    #1429  [HOTFIX] don't crash on malfo…│ ├─────────────────────────────────────────────────────────────────────────┤
+  [Open]       #388   chore(deps): bump rustls from…│ │ Consolidates the experimental Input Method Kit streaming work onto one  │
+  [Merging]    #519   chore: nuke legacy v1 Whisper…│ │ branch against  main . Off by default behind  DirectInput.liveStreaming │
+  [Open]       #612   fix(keyboard): stop swipe-lef…│ │ in Debug settings so we can dogfood without blocking 3.9.               │
+  [Denied]     #1417  menubar: show live mic level …│ │                                                                         │
+  [Review]     #409   INFRA-409: bump prod NAT gate…│ │ What's actually in here                                                 │
+  [Approved]   #934   feat(docs): dark mode parity …│ │                                                                         │
+  [Review]     #1411  fix(meetings): allow resuming…│ │ •  IMKLiveSession  marked-text underline + secure-field guard (won't    │
+  [Approved]   #1409  Revert "feat: switch VAD thre…│ │ leak partial hypotheses into 1Password / macOS password prompts)        │
+  [Review]     #929   chore(marketing): swap hero v…│ │ •  AXFallback : check  pb.changeCount  before restoring saved           │
+  [Approved]   #1405  fix(sparkle): don't prompt fo…│ │ pasteboard items so we stop overwriting things the user copied in the   │
+  [Review]     #1401  chore: drop unused x86_64 Whi…│ │ 120ms window                                                            │
+  [Approved]   #1099  fix(tray): blurry system tray…│ │ • Drops the old  DirectInputDebugFlag  env var                          │
+  [Review]     #1096  feat(updater): delta patches …│ │                                                                         │
+  [Review]     #1091  fix: hotkey hook stops respon…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #609   feat(share-ext): transcribe v…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #604   fix(iap): handle StoreKit2 as…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Denied]     #739   KES-1819: rate-limit /v2/tran…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #735   fix(auth): reject expired ref…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Open]       #731   chore(deps): bump sqlx from 0…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #726   feat(webhooks): sign outbound…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #1403  perf(vad): SIMD-accelerate Si…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #1397  fix(cohere): raise repetition…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #1384  fix(resample): off-by-one fra…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #385   fix(crdt): prevent tombstone …│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Open]       #381   chore(deps): bump tokio from …│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #377   feat(metrics): export per-ten…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #888   fix(seats): prorate mid-cycle…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #884   chore: remove deprecated Padd…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Denied]     #879   KES-1790: support EU VAT reve…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #925   fix(dashboard): don't re-fetc…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+                                                    │ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  65 PRs  ✓ up to date                              │ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  space: close · ctrl+d/u: scroll · v: open         │
+                                                    │
+=== preview next
+                                                    │ fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP <->
+                                                    │ A2DP #1426                                        kestrel-labs/audio-engine
+  STATUS       #      TITLE                         │  Open   kdubois wants to merge 3 commits into  main  from  kdubois/fix-airp
+  ──────────────────────────────────────────────────│ Conversation  3    Files changed  3    Commits  3    Checks  4
+  [Approved]   #1428  feat(imk): live text streamin…│ ━━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────
+» [Denied]     #1426  fix(coreaudio): stop leaking …│ ○ mchen-dev   bug    audio                                        r to edit
+  [Review]     #891   KES-1842: deduplicate stripe …│
+  [Open]       #1104  fix(windows): cancel recordin…│ ╭─────────────────────────────────────────────────────────────────────────╮
+  [Review]     #742   feat(proto): regenerate gRPC …│ │ kdubois commented 12h ago                                        Author │
+  [Merging]    #1429  [HOTFIX] don't crash on malfo…│ ├─────────────────────────────────────────────────────────────────────────┤
+  [Open]       #388   chore(deps): bump rustls from…│ │ After ~6 hours of Zoom/Meet calls with AirPods Pro,  coreaudiod  RSS    │
+  [Merging]    #519   chore: nuke legacy v1 Whisper…│ │ climbs to 1.4 GB and every new recording fails with                     │
+  [Open]       #612   fix(keyboard): stop swipe-lef…│ │  kAudioHardwareBadObjectError (-66748)  until you kill coreaudiod.      │
+  [Denied]     #1417  menubar: show live mic level …│ │                                                                         │
+  [Review]     #409   INFRA-409: bump prod NAT gate…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #934   feat(docs): dark mode parity …│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #1411  fix(meetings): allow resuming…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #1409  Revert "feat: switch VAD thre…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #929   chore(marketing): swap hero v…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #1405  fix(sparkle): don't prompt fo…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #1401  chore: drop unused x86_64 Whi…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #1099  fix(tray): blurry system tray…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #1096  feat(updater): delta patches …│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #1091  fix: hotkey hook stops respon…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #609   feat(share-ext): transcribe v…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #604   fix(iap): handle StoreKit2 as…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Denied]     #739   KES-1819: rate-limit /v2/tran…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Approved]   #735   fix(auth): reject expired ref…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Open]       #731   chore(deps): bump sqlx from 0…│ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+  [Review]     #726   feat(webhooks): sign outbound…│ │                                                                         │
+  [Review]     #1403  perf(vad): SIMD-accelerate Si…│ │ Root cause: when macOS switches AirPods from A2DP (48kHz) to HFP        │
+  [Approved]   #1397  fix(cohere): raise repetition…│ │ (16kHz),  start()  early-returned because  self.running  was still      │
+  [Approved]   #1384  fix(resample): off-by-one fra…│ │ true, or overwrote  self.tap_id  without calling                        │
+  [Review]     #385   fix(crdt): prevent tombstone …│ │  AudioHardwareDestroyProcessTap  on the previous tap.                   │
+  [Open]       #381   chore(deps): bump tokio from …│ │                                                                         │
+  [Approved]   #377   feat(metrics): export per-ten…│ │ Also fixed a missing Acquire/Release pair in  PcmRing::push_samples     │
+  [Review]     #888   fix(seats): prorate mid-cycle…│ │ that was dropping frames on ARM64 under load.                           │
+  [Approved]   #884   chore: remove deprecated Padd…│ │                                                                         │
+  [Denied]     #879   KES-1790: support EU VAT reve…│ │   thread 'audio-io' panicked at crates/audio-tap/src/ringbuf.rs:46:     │
+  [Approved]   #925   fix(dashboard): don't re-fetc…│ │   overrun counter jumped by 19200 frames after route change             │
+                                                    │ ╰─────────────────────────────────────────────────────────────────────────╯
+  65 PRs  ✓ up to date                              │  │
+  space: close · ctrl+d/u: scroll · v: open         │
+                                                    │
+=== preview off
+
+
+  STATUS      #      REPO            TITLE                                                           AUTHOR           +/-
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [Approved]  #1428  kestrel-deskt…  feat(imk): live text streaming + AX clipboard fallback guard    mchen-dev         +1284  -341
+» [Denied]    #1426  audio-engine    fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP…  kdubois            +248   -67
+  [Review]    #891   billing-v2      KES-1842: deduplicate stripe invoice.paid webhooks via pg tx …  sam_patel          +412   -58
+  [Open]      #1104  kestrel-win     fix(windows): cancel recording startup cleanly after S3/Moder…  tnguyen-eng         +94   -31
+  [Review]    #742   kestrel-api     feat(proto): regenerate gRPC v3 streaming schemas + bump toni…  jrivera99        +14820 -9412
+  [Merging]   #1429  kestrel-deskt…  [HOTFIX] don't crash on malformed UTF-8 in clipboard paste fr…  aparker              +3    -1
+  [Open]      #388   sync-worker     chore(deps): bump rustls from 0.23.18 to 0.23.22 in /crates/s…  dependabot[bot]     +14   -14
+  [Merging]   #519   eval-harness    chore: nuke legacy v1 Whisper REST worker & dead fixtures       elena-k             +12 -3842
+  [Open]      #612   kestrel-ios     fix(keyboard): stop swipe-left delete from eating two words o…  lpark              +163   -49
+  [Denied]    #1417  kestrel-deskt…  menubar: show live mic level meter + quick model switcher       r_morales          +518  -142
+  [Review]    #409   terraform-prod  INFRA-409: bump prod NAT gateway + NLB idle timeout for strea…  dwalsh              +28    -7
+  [Approved]  #934   kestrel-web     feat(docs): dark mode parity + interactive pricing calculator   ohenderson         +892  -214
+  [Review]    #1411  kestrel-deskt…  fix(meetings): allow resuming a finished recording within 10 …  mchen-dev          +437   -88
+  [Approved]  #1409  audio-engine    Revert "feat: switch VAD threshold to adaptive RMS" (#1402)     kdubois             +19  -187
+  [Review]    #929   kestrel-web     chore(marketing): swap hero video poster + compress webp asse…  ohenderson          +41   -39
+  [Approved]  #1405  kestrel-deskt…  fix(sparkle): don't prompt for restart while a recording is a…  aparker             +64   -18
+  [Review]    #1401  kestrel-deskt…  chore: drop unused x86_64 WhisperKit slices from debug builds…  mchen-dev           +29    -8
+  [Approved]  #1099  kestrel-win     fix(tray): blurry system tray icon at 150% and 175% DPI scali…  tnguyen-eng         +78   -22
+  [Review]    #1096  kestrel-win     feat(updater): delta patches via Velopack instead of full 140…  tnguyen-eng        +942  -381
+  [Review]    #1091  kestrel-win     fix: hotkey hook stops responding after UAC elevation prompt    bkovacs            +118   -19
+  [Review]    #609   kestrel-ios     feat(share-ext): transcribe voice memos directly from iOS Sha…  lpark             +1480   -92
+  [Approved]  #604   kestrel-ios     fix(iap): handle StoreKit2 ask-to-buy pending state without i…  lpark               +53   -14
+  [Denied]    #739   kestrel-api     KES-1819: rate-limit /v2/transcribe per-org token bucket inst…  jrivera99          +349  -112
+  [Approved]  #735   kestrel-api     fix(auth): reject expired refresh tokens with 401 instead of …  sam_patel           +18    -6
+  [Open]      #731   kestrel-api     chore(deps): bump sqlx from 0.8.2 to 0.8.5                      dependabot[bot]     +42   -38
+  [Review]    #726   kestrel-api     feat(webhooks): sign outbound payloads with HMAC-SHA256 + tim…  jrivera99          +274   -15
+  [Review]    #1403  audio-engine    perf(vad): SIMD-accelerate Silero mel filterbank on NEON (+3.…  bkovacs            +589  -141
+  [Approved]  #1397  audio-engine    fix(cohere): raise repetition guard threshold from 14 -> 22 t…  elena-k             +11    -4
+  [Approved]  #1384  audio-engine    fix(resample): off-by-one frame drop when converting 44.1kHz …  kdubois             +34   -12
+  [Review]    #385   sync-worker     fix(crdt): prevent tombstone resurrection when offline iOS cl…  mchen-dev          +287   -73
+  [Open]      #381   sync-worker     chore(deps): bump tokio from 1.42.0 to 1.43.1                   renovate[bot]       +19   -19
+  [Approved]  #377   sync-worker     feat(metrics): export per-tenant queue lag histogram to Prome…  dwalsh             +142    -9
+  [Review]    #888   billing-v2      fix(seats): prorate mid-cycle seat removals cleanly on annual…  sam_patel          +219   -84
+  [Approved]  #884   billing-v2      chore: remove deprecated Paddle v1 migration scripts            sam_patel            +4 -1290
+  [Denied]    #879   billing-v2      KES-1790: support EU VAT reverse-charge validation via VIES w…  sam_patel          +488   -31
+  [Approved]  #925   kestrel-web     fix(dashboard): don't re-fetch 2000 transcript rows when togg…  ohenderson          +24   -19
+
+  65 PRs  ✓ up to date
+  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help
+
+=== detail
+ fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP <-> A2DP #1426                           kestrel-labs/audio-engine
+  Open   kdubois wants to merge 3 commits into  main  from  kdubois/fix-airpods-tap-leak-3
+ Conversation  3    Files changed  3    Commits  3    Checks  4                                                   +248 −67 ■■■■■
+ ━━━━━━━━━━━━━━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ╭───────────────────────────────────────────────────────────────────────────────────────────╮  Reviewers                r to edit
+ │ kdubois commented 12h ago                                                          Author │  mchen-dev                  pending
+ ├───────────────────────────────────────────────────────────────────────────────────────────┤  ──────────────────────────────────
+ │ After ~6 hours of Zoom/Meet calls with AirPods Pro,  coreaudiod  RSS climbs to 1.4 GB and │  Assignees
+ │ every new recording fails with  kAudioHardwareBadObjectError (-66748)  until you kill     │  kdubois
+ │ coreaudiod.                                                                               │  ──────────────────────────────────
+ │                                                                                           │  Labels
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │   bug   audio
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  ──────────────────────────────────
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │                                                                                           │
+ │ Root cause: when macOS switches AirPods from A2DP (48kHz) to HFP (16kHz),  start()        │
+ │ early-returned because  self.running  was still true, or overwrote  self.tap_id  without  │
+ │ calling  AudioHardwareDestroyProcessTap  on the previous tap.                             │
+ │                                                                                           │
+ │ Also fixed a missing Acquire/Release pair in  PcmRing::push_samples  that was dropping    │
+ │ frames on ARM64 under load.                                                               │
+ │                                                                                           │
+ │   thread 'audio-io' panicked at crates/audio-tap/src/ringbuf.rs:46:                       │
+ │   overrun counter jumped by 19200 frames after route change                               │
+ ╰───────────────────────────────────────────────────────────────────────────────────────────╯
+  │
+  ○  kdubois added 3 commits · 2h ago
+
+ ctrl+k commands · / search · tab next tab · esc back · ? help  0%
+=== scrolled
+ fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP <-> A2DP #1426                           kestrel-labs/audio-engine
+  Open   kdubois wants to merge 3 commits into  main  from  kdubois/fix-airpods-tap-leak-3
+ Conversation  3    Files changed  3    Commits  3    Checks  4                                                   +248 −67 ■■■■■
+ ━━━━━━━━━━━━━━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ │                                                                                           │  Reviewers                r to edit
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  mchen-dev                  pending
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  ──────────────────────────────────
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  Assignees
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  kdubois
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  ──────────────────────────────────
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  Labels
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │   bug   audio
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  ──────────────────────────────────
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │                                                                                           │
+ │ Root cause: when macOS switches AirPods from A2DP (48kHz) to HFP (16kHz),  start()        │
+ │ early-returned because  self.running  was still true, or overwrote  self.tap_id  without  │
+ │ calling  AudioHardwareDestroyProcessTap  on the previous tap.                             │
+ │                                                                                           │
+ │ Also fixed a missing Acquire/Release pair in  PcmRing::push_samples  that was dropping    │
+ │ frames on ARM64 under load.                                                               │
+ │                                                                                           │
+ │   thread 'audio-io' panicked at crates/audio-tap/src/ringbuf.rs:46:                       │
+ │   overrun counter jumped by 19200 frames after route change                               │
+ ╰───────────────────────────────────────────────────────────────────────────────────────────╯
+  │
+  ○  kdubois added 3 commits · 2h ago
+     9f201aa  re-arm tap when device_id changes + destroy previous tap
+     8a11c3e  use Acquire/Release on ringbuf write_pos
+     7e004b2  add tracing dep
+  │
+ ╭───────────────────────────────────────────────────────────────────────────────────────────╮
+ │ crates/audio-tap/src/coreaudio.rs:126                                                     │
+
+ ctrl+k commands · / search · tab next tab · esc back · ? help  12%
+=== files
+ fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP <-> A2DP #1426                           kestrel-labs/audio-engine
+  Open   kdubois wants to merge 3 commits into  main  from  kdubois/fix-airpods-tap-leak-3
+ Conversation  3    Files changed  3    Commits  3    Checks  4                                                   +248 −67 ■■■■■
+ ───────────────────━━━━━━━━━━━━━━━━━────────────────────────────────────────────────────────────────────────────────────────────
+ ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Files changed 3                                                                                                       +25 −8 │
+ ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+ │ M  +19 -6  crates/audio-tap/src/coreaudio.rs  ◆ 1                                                                            │
+ │ M   +5 -2  crates/audio-tap/src/ringbuf.rs                                                                                   │
+ │ M   +1 -0  crates/audio-tap/Cargo.toml                                                                                       │
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ╭─ M crates/audio-tap/src/coreaudio.rs  +19 -6  ◆ 1 ───────────────────────────────────────────────────────────────────────────╮
+ │  ⋯ 111 unchanged lines   impl CoreAudioTap {                                                                                 │
+ │  112 112      pub fn start(&mut self, device_id: AudioObjectID) -> Result<(), TapError> {                                    │
+ │  113 113          if self.running.load(Ordering::Acquire) {                                                                  │
+ │▌ 114                  return Ok(());                                                                                         │
+ │▌     114              // Re-arm when AirPods switch HFP <-> A2DP instead of silently staying wedged                          │
+ │▌     115              if self.active_device == Some(device_id) {                                                             │
+ │▌     116                  return Ok(());                                                                                     │
+ │▌     117              }                                                                                                      │
+ │▌     118              self.stop_inner();                                                                                     │
+ │  115 119          }                                                                                                          │
+ │▌ 116              let fmt = query_stream_format(device_id)?;                                                                 │
+ │▌     120          let fmt = query_stream_format(device_id).map_err(|e| {                                                     │
+ │▌     121              tracing::warn!(device_id, ?e, "stream format query failed; falling back to 48kHz mono");               │
+ │▌     122              e                                                                                                      │
+ │▌     123          })?;                                                                                                       │
+ │  117 124          let tap_id = unsafe { create_process_tap(device_id, &fmt)? };                                              │
+ │▌ 118              self.tap_id = Some(tap_id);                                                                                │
+ │▌     125          let prev = self.tap_id.replace(tap_id);                                                                    │
+ │▌     126          if let Some(leaked) = prev {                                                                               │
+ │                                                                                                                              │
+ │  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  │
+ │  │ mchen-dev commented 32m ago                                                                                            │  │
+ │  ├────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤  │
+ │  │ Wait — if the old IOProc is still running on the CoreAudio HAL thread, destroying  leaked  here before                 │  │
+ │  │  AudioDeviceStop  +  AudioDeviceDestroyIOProcID  returns can race and crash  coreaudiod .                              │  │
+ │  │ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │  │
+ │  │ kdubois 27m ago                                                                                                        │  │
+ │  │ yep 100%, moving teardown into  stop_inner()  with  AudioDeviceStop  + atomic drain flag.                              │  │
+ │  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  │
+
+ ctrl+k commands · / search · tab next tab · esc back · ? help  0%
+=== files scrolled
+ fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP <-> A2DP #1426                           kestrel-labs/audio-engine
+  Open   kdubois wants to merge 3 commits into  main  from  kdubois/fix-airpods-tap-leak-3
+ Conversation  3    Files changed  3    Commits  3    Checks  4                                                   +248 −67 ■■■■■
+ ───────────────────━━━━━━━━━━━━━━━━━────────────────────────────────────────────────────────────────────────────────────────────
+ ╭─ M crates/audio-tap/src/coreaudio.rs  +19 -6  ◆ 1 ───────────────────────────────────────────────────────────────────────────╮
+ │  ⋯ 111 unchanged lines   impl CoreAudioTap {                                                                                 │
+ │  112 112      pub fn start(&mut self, device_id: AudioObjectID) -> Result<(), TapError> {                                    │
+ │  113 113          if self.running.load(Ordering::Acquire) {                                                                  │
+ │▌ 114                  return Ok(());                                                                                         │
+ │▌     114              // Re-arm when AirPods switch HFP <-> A2DP instead of silently staying wedged                          │
+ │▌     115              if self.active_device == Some(device_id) {                                                             │
+ │▌     116                  return Ok(());                                                                                     │
+ │▌     117              }                                                                                                      │
+ │▌     118              self.stop_inner();                                                                                     │
+ │  115 119          }                                                                                                          │
+ │▌ 116              let fmt = query_stream_format(device_id)?;                                                                 │
+ │▌     120          let fmt = query_stream_format(device_id).map_err(|e| {                                                     │
+ │▌     121              tracing::warn!(device_id, ?e, "stream format query failed; falling back to 48kHz mono");               │
+ │▌     122              e                                                                                                      │
+ │▌     123          })?;                                                                                                       │
+ │  117 124          let tap_id = unsafe { create_process_tap(device_id, &fmt)? };                                              │
+ │▌ 118              self.tap_id = Some(tap_id);                                                                                │
+ │▌     125          let prev = self.tap_id.replace(tap_id);                                                                    │
+ │▌     126          if let Some(leaked) = prev {                                                                               │
+ │                                                                                                                              │
+ │  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  │
+ │  │ mchen-dev commented 32m ago                                                                                            │  │
+ │  ├────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤  │
+ │  │ Wait — if the old IOProc is still running on the CoreAudio HAL thread, destroying  leaked  here before                 │  │
+ │  │  AudioDeviceStop  +  AudioDeviceDestroyIOProcID  returns can race and crash  coreaudiod .                              │  │
+ │  │ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │  │
+ │  │ kdubois 27m ago                                                                                                        │  │
+ │  │ yep 100%, moving teardown into  stop_inner()  with  AudioDeviceStop  + atomic drain flag.                              │  │
+ │  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  │
+ │                                                                                                                              │
+ │▌     127              unsafe { AudioHardwareDestroyProcessTap(leaked) };                                                     │
+ │▌     128          }                                                                                                          │
+ │  119 129          self.active_device = Some(device_id);                                                                      │
+ │  120 130          self.running.store(true, Ordering::Release);                                                               │
+ │  121 131          Ok(())                                                                                                     │
+ │  122 132      }                                                                                                              │
+ │  123 133                                                                                                                     │
+
+ ctrl+k commands · / search · tab next tab · esc back · ? help  14%
+=== split
+ fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP <-> A2DP #1426                           kestrel-labs/audio-engine
+  Open   kdubois wants to merge 3 commits into  main  from  kdubois/fix-airpods-tap-leak-3
+ Conversation  3    Files changed  3    Commits  3    Checks  4                                                   +248 −67 ■■■■■
+ ───────────────────━━━━━━━━━━━━━━━━━────────────────────────────────────────────────────────────────────────────────────────────
+ ╭─ M crates/audio-tap/src/coreaudio.rs  +19 -6  ◆ 1 ───────────────────────────────────────────────────────────────────────────╮
+ │  ⋯ 111 unchanged lines   impl CoreAudioTap {                                                                                 │
+ │  112      pub fn start(&mut self, device_id: AudioObjectID) -│  112      pub fn start(&mut self, device_id: AudioObjectID) ->│
+ │       > Result<(), TapError> {                               │        Result<(), TapError> {                                 │
+ │  113          if self.running.load(Ordering::Acquire) {      │  113          if self.running.load(Ordering::Acquire) {       │
+ │▌ 114              return Ok(());                             │▌ 114              // Re-arm when AirPods switch HFP <-> A2DP i│
+ │                                                              │▌      nstead of silently staying wedged                       │
+ │                                                              │▌ 115              if self.active_device == Some(device_id) {  │
+ │                                                              │▌ 116                  return Ok(());                          │
+ │                                                              │▌ 117              }                                           │
+ │                                                              │▌ 118              self.stop_inner();                          │
+ │  115          }                                              │  119          }                                               │
+ │▌ 116          let fmt = query_stream_format(device_id)?;     │▌ 120          let fmt = query_stream_format(device_id).map_err│
+ │                                                              │▌      (|e| {                                                  │
+ │                                                              │▌ 121              tracing::warn!(device_id, ?e, "stream format│
+ │                                                              │▌       query failed; falling back to 48kHz mono");            │
+ │                                                              │▌ 122              e                                           │
+ │                                                              │▌ 123          })?;                                            │
+ │  117          let tap_id = unsafe { create_process_tap(device│  124          let tap_id = unsafe { create_process_tap(device_│
+ │       _id, &fmt)? };                                         │       id, &fmt)? };                                           │
+ │▌ 118          self.tap_id = Some(tap_id);                    │▌ 125          let prev = self.tap_id.replace(tap_id);         │
+ │                                                              │▌ 126          if let Some(leaked) = prev {                    │
+ │                                                                                                                              │
+ │  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  │
+ │  │ mchen-dev commented 32m ago                                                                                            │  │
+ │  ├────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤  │
+ │  │ Wait — if the old IOProc is still running on the CoreAudio HAL thread, destroying  leaked  here before                 │  │
+ │  │  AudioDeviceStop  +  AudioDeviceDestroyIOProcID  returns can race and crash  coreaudiod .                              │  │
+ │  │ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │  │
+ │  │ kdubois 27m ago                                                                                                        │  │
+ │  │ yep 100%, moving teardown into  stop_inner()  with  AudioDeviceStop  + atomic drain flag.                              │  │
+ │  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  │
+ │                                                                                                                              │
+ │                                                              │▌ 127              unsafe { AudioHardwareDestroyProcessTap(leak│
+ │                                                              │▌      ed) };                                                  │
+ │                                                              │▌ 128          }                                               │
+ │  119          self.active_device = Some(device_id);          │  129          self.active_device = Some(device_id);           │
+ │  120          self.running.store(true, Ordering::Release);   │  130          self.running.store(true, Ordering::Release);    │
+
+ ctrl+k commands · / search · tab next tab · esc back · ? help  13%
+=== checks
+ fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP <-> A2DP #1426                           kestrel-labs/audio-engine
+  Open   kdubois wants to merge 3 commits into  main  from  kdubois/fix-airpods-tap-leak-3
+ Conversation  3    Files changed  3    Commits  3    Checks  4                                                   +248 −67 ■■■■■
+ ─────────────────────────────────────────────────────━━━━━━━━━━─────────────────────────────────────────────────────────────────
+
+ ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ● Some checks were not successful                                                                    2 failing, 2 successful │
+ ├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+ │ ✗  E2E / E2E / Playwright (chromium)                                                                                 Failing │
+ │ ✗  CI / Windows / MSVC x64                                                                                           Failing │
+ │ ✓  CI / Rust / clippy & unit tests                                                                                Successful │
+ │ ✓  Security / CodeQL                                                                                              Successful │
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ctrl+k commands · / search · tab next tab · esc back · ? help  all
+=== conversation
+ fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP <-> A2DP #1426                           kestrel-labs/audio-engine
+  Open   kdubois wants to merge 3 commits into  main  from  kdubois/fix-airpods-tap-leak-3
+ Conversation  3    Files changed  3    Commits  3    Checks  4                                                   +248 −67 ■■■■■
+ ━━━━━━━━━━━━━━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ │                                                                                           │  Reviewers                r to edit
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  mchen-dev                  pending
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  ──────────────────────────────────
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  Assignees
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  kdubois
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  ──────────────────────────────────
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  Labels
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │   bug   audio
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │  ──────────────────────────────────
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │
+ │                                                                                           │
+ │ Root cause: when macOS switches AirPods from A2DP (48kHz) to HFP (16kHz),  start()        │
+ │ early-returned because  self.running  was still true, or overwrote  self.tap_id  without  │
+ │ calling  AudioHardwareDestroyProcessTap  on the previous tap.                             │
+ │                                                                                           │
+ │ Also fixed a missing Acquire/Release pair in  PcmRing::push_samples  that was dropping    │
+ │ frames on ARM64 under load.                                                               │
+ │                                                                                           │
+ │   thread 'audio-io' panicked at crates/audio-tap/src/ringbuf.rs:46:                       │
+ │   overrun counter jumped by 19200 frames after route change                               │
+ ╰───────────────────────────────────────────────────────────────────────────────────────────╯
+  │
+  ○  kdubois added 3 commits · 2h ago
+     9f201aa  re-arm tap when device_id changes + destroy previous tap
+     8a11c3e  use Acquire/Release on ringbuf write_pos
+     7e004b2  add tracing dep
+  │
+ ╭───────────────────────────────────────────────────────────────────────────────────────────╮
+ │ crates/audio-tap/src/coreaudio.rs:126                                                     │
+
+ ctrl+k commands · / search · tab next tab · esc back · ? help  12%
+=== back
+
+
+  STATUS      #      REPO            TITLE                                                           AUTHOR           +/-
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [Approved]  #1428  kestrel-deskt…  feat(imk): live text streaming + AX clipboard fallback guard    mchen-dev         +1284  -341
+» [Denied]    #1426  audio-engine    fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP…  kdubois            +248   -67
+  [Review]    #891   billing-v2      KES-1842: deduplicate stripe invoice.paid webhooks via pg tx …  sam_patel          +412   -58
+  [Open]      #1104  kestrel-win     fix(windows): cancel recording startup cleanly after S3/Moder…  tnguyen-eng         +94   -31
+  [Review]    #742   kestrel-api     feat(proto): regenerate gRPC v3 streaming schemas + bump toni…  jrivera99        +14820 -9412
+  [Merging]   #1429  kestrel-deskt…  [HOTFIX] don't crash on malformed UTF-8 in clipboard paste fr…  aparker              +3    -1
+  [Open]      #388   sync-worker     chore(deps): bump rustls from 0.23.18 to 0.23.22 in /crates/s…  dependabot[bot]     +14   -14
+  [Merging]   #519   eval-harness    chore: nuke legacy v1 Whisper REST worker & dead fixtures       elena-k             +12 -3842
+  [Open]      #612   kestrel-ios     fix(keyboard): stop swipe-left delete from eating two words o…  lpark              +163   -49
+  [Denied]    #1417  kestrel-deskt…  menubar: show live mic level meter + quick model switcher       r_morales          +518  -142
+  [Review]    #409   terraform-prod  INFRA-409: bump prod NAT gateway + NLB idle timeout for strea…  dwalsh              +28    -7
+  [Approved]  #934   kestrel-web     feat(docs): dark mode parity + interactive pricing calculator   ohenderson         +892  -214
+  [Review]    #1411  kestrel-deskt…  fix(meetings): allow resuming a finished recording within 10 …  mchen-dev          +437   -88
+  [Approved]  #1409  audio-engine    Revert "feat: switch VAD threshold to adaptive RMS" (#1402)     kdubois             +19  -187
+  [Review]    #929   kestrel-web     chore(marketing): swap hero video poster + compress webp asse…  ohenderson          +41   -39
+  [Approved]  #1405  kestrel-deskt…  fix(sparkle): don't prompt for restart while a recording is a…  aparker             +64   -18
+  [Review]    #1401  kestrel-deskt…  chore: drop unused x86_64 WhisperKit slices from debug builds…  mchen-dev           +29    -8
+  [Approved]  #1099  kestrel-win     fix(tray): blurry system tray icon at 150% and 175% DPI scali…  tnguyen-eng         +78   -22
+  [Review]    #1096  kestrel-win     feat(updater): delta patches via Velopack instead of full 140…  tnguyen-eng        +942  -381
+  [Review]    #1091  kestrel-win     fix: hotkey hook stops responding after UAC elevation prompt    bkovacs            +118   -19
+  [Review]    #609   kestrel-ios     feat(share-ext): transcribe voice memos directly from iOS Sha…  lpark             +1480   -92
+  [Approved]  #604   kestrel-ios     fix(iap): handle StoreKit2 ask-to-buy pending state without i…  lpark               +53   -14
+  [Denied]    #739   kestrel-api     KES-1819: rate-limit /v2/transcribe per-org token bucket inst…  jrivera99          +349  -112
+  [Approved]  #735   kestrel-api     fix(auth): reject expired refresh tokens with 401 instead of …  sam_patel           +18    -6
+  [Open]      #731   kestrel-api     chore(deps): bump sqlx from 0.8.2 to 0.8.5                      dependabot[bot]     +42   -38
+  [Review]    #726   kestrel-api     feat(webhooks): sign outbound payloads with HMAC-SHA256 + tim…  jrivera99          +274   -15
+  [Review]    #1403  audio-engine    perf(vad): SIMD-accelerate Silero mel filterbank on NEON (+3.…  bkovacs            +589  -141
+  [Approved]  #1397  audio-engine    fix(cohere): raise repetition guard threshold from 14 -> 22 t…  elena-k             +11    -4
+  [Approved]  #1384  audio-engine    fix(resample): off-by-one frame drop when converting 44.1kHz …  kdubois             +34   -12
+  [Review]    #385   sync-worker     fix(crdt): prevent tombstone resurrection when offline iOS cl…  mchen-dev          +287   -73
+  [Open]      #381   sync-worker     chore(deps): bump tokio from 1.42.0 to 1.43.1                   renovate[bot]       +19   -19
+  [Approved]  #377   sync-worker     feat(metrics): export per-tenant queue lag histogram to Prome…  dwalsh             +142    -9
+  [Review]    #888   billing-v2      fix(seats): prorate mid-cycle seat removals cleanly on annual…  sam_patel          +219   -84
+  [Approved]  #884   billing-v2      chore: remove deprecated Paddle v1 migration scripts            sam_patel            +4 -1290
+  [Denied]    #879   billing-v2      KES-1790: support EU VAT reverse-charge validation via VIES w…  sam_patel          +488   -31
+  [Approved]  #925   kestrel-web     fix(dashboard): don't re-fetch 2000 transcript rows when togg…  ohenderson          +24   -19
+
+  65 PRs  ✓ up to date
+  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help
+
+=== palette
+
+
+  STATUS      #      REPO            TITLE                                                           AUTHOR           +/-
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [Approved]  #1428  kestrel-deskt…  feat(imk): live text streaming + AX clipboard fallback guard    mchen-dev         +1284  -341
+» [Denied]    #1426  audio-engine    fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP…  kdubois            +248   -67
+  [Review]    #891   billing-v2      KES-1842: deduplicate stripe invoice.paid webhooks via pg tx …  sam_patel          +412   -58
+  [Open]      #1104  kestrel-win ╭─ Commands ───────────────────────────────────────────────────╮r…  tnguyen-eng         +94   -31
+  [Review]    #742   kestrel-api │ ❯ ▏Search commands…                                          │i…  jrivera99        +14820 -9412
+  [Merging]   #1429  kestrel-desk├──────────────────────────────────────────────────────────────┤r…  aparker              +3    -1
+  [Open]      #388   sync-worker │  ACTIONS                                                     │s…  dependabot[bot]     +14   -14
+  [Merging]   #519   eval-harness│▌ Open PR view                                         Enter  │    elena-k             +12 -3842
+  [Open]      #612   kestrel-ios │  Merge PR                                                 m  │o…  lpark              +163   -49
+  [Denied]    #1417  kestrel-desk│  Open the PR's diff                                       d  │    r_morales          +518  -142
+  [Review]    #409   terraform-pr│  Approve                                                  A  │a…  dwalsh              +28    -7
+  [Approved]  #934   kestrel-web │  Request changes                                          D  │r   ohenderson         +892  -214
+  [Review]    #1411  kestrel-desk│  Comment                                                  M  │ …  mchen-dev          +437   -88
+  [Approved]  #1409  audio-engine│  Open in browser                                          o  │    kdubois             +19  -187
+  [Review]    #929   kestrel-web │  Open all listed PRs in browser                           O  │e…  ohenderson          +41   -39
+  [Approved]  #1405  kestrel-desk│  Copy PR link                                             c  │a…  aparker             +64   -18
+  [Review]    #1401  kestrel-desk│  Convert to draft / mark ready                            W  │s…  mchen-dev           +29    -8
+  [Approved]  #1099  kestrel-win │  Close PR                                                 X  │i…  tnguyen-eng         +78   -22
+  [Review]    #1096  kestrel-win │  Copy PR title                                               │0…  tnguyen-eng        +942  -381
+  [Review]    #1091  kestrel-win │  Checkout PR                                                 │    bkovacs            +118   -19
+  [Review]    #609   kestrel-ios ├──────────────────────────────────────────────────────────────┤a…  lpark             +1480   -92
+  [Approved]  #604   kestrel-ios │ 44 commands                      ↑↓ select  ↵ run  esc close │i…  lpark               +53   -14
+  [Denied]    #739   kestrel-api ╰──────────────────────────────────────────────────────────────╯t…  jrivera99          +349  -112
+  [Approved]  #735   kestrel-api     fix(auth): reject expired refresh tokens with 401 instead of …  sam_patel           +18    -6
+  [Open]      #731   kestrel-api     chore(deps): bump sqlx from 0.8.2 to 0.8.5                      dependabot[bot]     +42   -38
+  [Review]    #726   kestrel-api     feat(webhooks): sign outbound payloads with HMAC-SHA256 + tim…  jrivera99          +274   -15
+  [Review]    #1403  audio-engine    perf(vad): SIMD-accelerate Silero mel filterbank on NEON (+3.…  bkovacs            +589  -141
+  [Approved]  #1397  audio-engine    fix(cohere): raise repetition guard threshold from 14 -> 22 t…  elena-k             +11    -4
+  [Approved]  #1384  audio-engine    fix(resample): off-by-one frame drop when converting 44.1kHz …  kdubois             +34   -12
+  [Review]    #385   sync-worker     fix(crdt): prevent tombstone resurrection when offline iOS cl…  mchen-dev          +287   -73
+  [Open]      #381   sync-worker     chore(deps): bump tokio from 1.42.0 to 1.43.1                   renovate[bot]       +19   -19
+  [Approved]  #377   sync-worker     feat(metrics): export per-tenant queue lag histogram to Prome…  dwalsh             +142    -9
+  [Review]    #888   billing-v2      fix(seats): prorate mid-cycle seat removals cleanly on annual…  sam_patel          +219   -84
+  [Approved]  #884   billing-v2      chore: remove deprecated Paddle v1 migration scripts            sam_patel            +4 -1290
+  [Denied]    #879   billing-v2      KES-1790: support EU VAT reverse-charge validation via VIES w…  sam_patel          +488   -31
+  [Approved]  #925   kestrel-web     fix(dashboard): don't re-fetch 2000 transcript rows when togg…  ohenderson          +24   -19
+
+  65 PRs  ✓ up to date
+  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help
+
+=== palette off
+
+
+  STATUS      #      REPO            TITLE                                                           AUTHOR           +/-
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [Approved]  #1428  kestrel-deskt…  feat(imk): live text streaming + AX clipboard fallback guard    mchen-dev         +1284  -341
+» [Denied]    #1426  audio-engine    fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP…  kdubois            +248   -67
+  [Review]    #891   billing-v2      KES-1842: deduplicate stripe invoice.paid webhooks via pg tx …  sam_patel          +412   -58
+  [Open]      #1104  kestrel-win     fix(windows): cancel recording startup cleanly after S3/Moder…  tnguyen-eng         +94   -31
+  [Review]    #742   kestrel-api     feat(proto): regenerate gRPC v3 streaming schemas + bump toni…  jrivera99        +14820 -9412
+  [Merging]   #1429  kestrel-deskt…  [HOTFIX] don't crash on malformed UTF-8 in clipboard paste fr…  aparker              +3    -1
+  [Open]      #388   sync-worker     chore(deps): bump rustls from 0.23.18 to 0.23.22 in /crates/s…  dependabot[bot]     +14   -14
+  [Merging]   #519   eval-harness    chore: nuke legacy v1 Whisper REST worker & dead fixtures       elena-k             +12 -3842
+  [Open]      #612   kestrel-ios     fix(keyboard): stop swipe-left delete from eating two words o…  lpark              +163   -49
+  [Denied]    #1417  kestrel-deskt…  menubar: show live mic level meter + quick model switcher       r_morales          +518  -142
+  [Review]    #409   terraform-prod  INFRA-409: bump prod NAT gateway + NLB idle timeout for strea…  dwalsh              +28    -7
+  [Approved]  #934   kestrel-web     feat(docs): dark mode parity + interactive pricing calculator   ohenderson         +892  -214
+  [Review]    #1411  kestrel-deskt…  fix(meetings): allow resuming a finished recording within 10 …  mchen-dev          +437   -88
+  [Approved]  #1409  audio-engine    Revert "feat: switch VAD threshold to adaptive RMS" (#1402)     kdubois             +19  -187
+  [Review]    #929   kestrel-web     chore(marketing): swap hero video poster + compress webp asse…  ohenderson          +41   -39
+  [Approved]  #1405  kestrel-deskt…  fix(sparkle): don't prompt for restart while a recording is a…  aparker             +64   -18
+  [Review]    #1401  kestrel-deskt…  chore: drop unused x86_64 WhisperKit slices from debug builds…  mchen-dev           +29    -8
+  [Approved]  #1099  kestrel-win     fix(tray): blurry system tray icon at 150% and 175% DPI scali…  tnguyen-eng         +78   -22
+  [Review]    #1096  kestrel-win     feat(updater): delta patches via Velopack instead of full 140…  tnguyen-eng        +942  -381
+  [Review]    #1091  kestrel-win     fix: hotkey hook stops responding after UAC elevation prompt    bkovacs            +118   -19
+  [Review]    #609   kestrel-ios     feat(share-ext): transcribe voice memos directly from iOS Sha…  lpark             +1480   -92
+  [Approved]  #604   kestrel-ios     fix(iap): handle StoreKit2 ask-to-buy pending state without i…  lpark               +53   -14
+  [Denied]    #739   kestrel-api     KES-1819: rate-limit /v2/transcribe per-org token bucket inst…  jrivera99          +349  -112
+  [Approved]  #735   kestrel-api     fix(auth): reject expired refresh tokens with 401 instead of …  sam_patel           +18    -6
+  [Open]      #731   kestrel-api     chore(deps): bump sqlx from 0.8.2 to 0.8.5                      dependabot[bot]     +42   -38
+  [Review]    #726   kestrel-api     feat(webhooks): sign outbound payloads with HMAC-SHA256 + tim…  jrivera99          +274   -15
+  [Review]    #1403  audio-engine    perf(vad): SIMD-accelerate Silero mel filterbank on NEON (+3.…  bkovacs            +589  -141
+  [Approved]  #1397  audio-engine    fix(cohere): raise repetition guard threshold from 14 -> 22 t…  elena-k             +11    -4
+  [Approved]  #1384  audio-engine    fix(resample): off-by-one frame drop when converting 44.1kHz …  kdubois             +34   -12
+  [Review]    #385   sync-worker     fix(crdt): prevent tombstone resurrection when offline iOS cl…  mchen-dev          +287   -73
+  [Open]      #381   sync-worker     chore(deps): bump tokio from 1.42.0 to 1.43.1                   renovate[bot]       +19   -19
+  [Approved]  #377   sync-worker     feat(metrics): export per-tenant queue lag histogram to Prome…  dwalsh             +142    -9
+  [Review]    #888   billing-v2      fix(seats): prorate mid-cycle seat removals cleanly on annual…  sam_patel          +219   -84
+  [Approved]  #884   billing-v2      chore: remove deprecated Paddle v1 migration scripts            sam_patel            +4 -1290
+  [Denied]    #879   billing-v2      KES-1790: support EU VAT reverse-charge validation via VIES w…  sam_patel          +488   -31
+  [Approved]  #925   kestrel-web     fix(dashboard): don't re-fetch 2000 transcript rows when togg…  ohenderson          +24   -19
+
+  65 PRs  ✓ up to date
+  ctrl+k: commands · /: filter · space: preview · enter: open · ?: help
+

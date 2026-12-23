@@ -94,6 +94,25 @@ pub fn curl_reply(mut out: Vec<u8>, error: str) -> Reply {
     Reply { status, body: out.clone(), error: error.clone() }
 }
 
+/// The oldest curl that knows every option the config uses (`data-raw` is the newest).
+pub const CURL_NEEDS: str = "sup needs curl 7.43 or newer"
+
+/// Why curl's run can't be trusted, `""` if it ended well. An HTTP error status still ends
+/// well; a transfer cut off after a 200 does not.
+pub fn curl_failure(status: std.sys.Exit, stderr: str) -> str {
+    let said: str = sup.text.trim(stderr).to_owned()
+    match status {
+        .Code { code } => {
+            if code == 0 { return "" }
+            // 2 is curl refusing to start, which is how an old one answers a new option.
+            if code == 2 { return "$said ($CURL_NEEDS)" }
+            if said.is_empty() { "curl exited with status $code" } else { said }
+        },
+        .Signal { number } => "curl was killed by signal $number",
+        .Unknown => "curl ended without a status",
+    }
+}
+
 /// Takes the redirect target that an authenticated request's `write-out` left
 /// after the body; `""` when there was none.
 pub fn take_redirect(mut reply: Reply) -> str {
@@ -160,11 +179,16 @@ priv fn run_from(requests: Vec<Request>, i: u64, mut replies: Vec<Reply>) needs 
             std.sys.IoError { .. } => failed = "curl stopped early",
         }
         let done = child.close()?
-        if failed.is_empty() { failed.push(sup.text.trim(done.stderr)) }
-        replies[i] = curl_reply(mut out, failed)
+        let broke: str = curl_failure(done.status, done.stderr)
+        if !broke.is_empty() {
+            replies[i] = Reply { error: move broke }
+        } else {
+            if failed.is_empty() { failed.push(sup.text.trim(done.stderr)) }
+            replies[i] = curl_reply(mut out, failed)
+        }
     } catch {
         std.sys.IoError { .. } => {
-            replies[i] = Reply { error: "could not run curl" }
+            replies[i] = Reply { error: "could not run curl; $CURL_NEEDS" }
             run_from(requests, i + 1, mut replies)
         },
     }

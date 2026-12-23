@@ -241,7 +241,7 @@ priv fn download(url: str, seen: |u64| -> bool) -> Vec<u8> needs { std.sys.Proce
     cmd.args.push("--config")
     cmd.args.push("-")
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }
-    let failed: str = "download $url: could not run curl"
+    let failed: str = "download $url: could not run curl; ${sup.github.CURL_NEEDS}"
     try {
         let child = std.sys.spawn_io(cmd, options)?
         let out: Vec<u8> = []
@@ -255,9 +255,12 @@ priv fn download(url: str, seen: |u64| -> bool) -> Vec<u8> needs { std.sys.Proce
         }
         // Dropping the pipe ends a download nobody wants.
         let done = child.close()?
+        let broke: str = sup.github.curl_failure(done.status, done.stderr)
         if why.is_empty() { why.push(sup.text.trim(done.stderr)) }
         if stopped {
             failed = "cancelled"
+        } else if !broke.is_empty() {
+            failed = "download $url: $broke"
         } else {
             let reply = sup.github.curl_reply(mut out, why)
             if reply.status == 200 { return reply.body.clone() }

@@ -608,6 +608,33 @@ def hostile_write_errors():
             s.close()
 
 
+@case
+def curl_failures():
+    """curl gone, too old, killed, or cut off: each says so, none shows an empty list."""
+    stubs = {
+        "missing": (None, "could not run curl; sup needs curl"),
+        "old": ('echo "curl: option --data-raw: is unknown" >&2; exit 2', "needs curl 7.43"),
+        "killed": ("printf '{\"data\":'; kill -9 $$", "curl was killed by signal 9"),
+        "cut off": ("printf '{\"data\":\\n200'; echo 'curl: (18) transfer closed' >&2; exit 18", "curl: (18) transfer closed"),
+    }
+    for name, (body, said) in stubs.items():
+        tmp = tempfile.mkdtemp(prefix="sup-curl-")
+        if body:
+            with open(tmp + "/curl", "w") as f:
+                f.write("#!/bin/sh\ncat >/dev/null\n" + body + "\n")
+            os.chmod(tmp + "/curl", 0o755)
+        s = Session(env={"PATH": tmp + ":/bin"}, size=(160, 40))
+        try:
+            s.wait("Error:")
+            s.wait("Press R to retry")
+            assert said in s.text(), (name, s.text())
+            s.send("q")
+            assert s.exit() == 0
+        finally:
+            s.close()
+            shutil.rmtree(tmp)
+
+
 # The Rust build, which the terminal behaviour is compared with.
 BASELINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../bin/rust/sup")
 

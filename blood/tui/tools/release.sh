@@ -2,8 +2,9 @@
 # Release build of the committed TUI. release.sh OUT [TARGET]
 #
 # x86-64 and Linux builds use the baseline CPU, as the Rust releases do; Blood would
-# otherwise require AVX2 on x86-64 and armv8.2 on arm64 Linux. A build for this Mac's own
-# CPU is profile-guided (PGO=0 turns that off). Linux targets link with the musl files and
+# otherwise require AVX2 on x86-64 and armv8.2 on arm64 Linux. PGO=1 profiles a build for
+# this Mac's own CPU; it is off because it moved instructions by under 1% (and with
+# `--lto full` the profile changes no code at all; use OPT="--opt 3 --lto thin"). Linux targets link with the musl files and
 # rust-lld of an installed Rust toolchain (`rustup target add <target>`).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,8 +39,8 @@ esac
 
 cd "$ws"
 blood pkg lock >/dev/null
-flags=(--release --lto full --target "$target")
-if [ "$target" = "$host" ] && [ "${PGO:-1}" = 1 ]; then
+flags=(--release ${OPT:---lto full} --target "$target")
+if [ "$target" = "$host" ] && [ "${PGO:-0}" = 1 ]; then
     mkdir "$work/raw"
     blood build sup.tui.main -o "$work/train" "${flags[@]}" --pgo "generate=$work/raw"
     python3 -I "$repo/blood/tui/tools/pgo_train.py" "$work/train" "$work/raw"

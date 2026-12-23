@@ -565,6 +565,8 @@ struct UiMetal {
     // A worker's result lands only while its (key, seq) is still here: an evict or reset that
     // drops the entry turns a worker already running into a no-op instead of a resurrection.
     uint32_t                   inflight_icon_count;
+    IconRun                   *sup_icons; // SUP: a frame's icons plus its emoji
+    uint32_t                   sup_icon_cap;
     uint32_t                   icon_seq;
     struct { uint64_t key; uint64_t khash; uint32_t seq; bool urgent; } inflight_icons[ICON_INFLIGHT_CAP];
 
@@ -3065,7 +3067,8 @@ static bool emit_ct_line_glyphs(
     const _Float16 col[4],
     uint32_t clip_ix,
     InstanceBuffer *out_glyphs,
-    uint32_t *out_count
+    uint32_t *out_count,
+    bool skip_color // SUP: emoji_icons draws these in color
 ) {
     CFArrayRef runs = CTLineGetGlyphRuns(line);
     CFIndex nruns = runs ? CFArrayGetCount(runs) : 0;
@@ -3084,6 +3087,10 @@ static bool emit_ct_line_glyphs(
         }
         // No run font and no fallback face: nothing can be measured or rasterized for this run.
         if (!rf) continue;
+        if (skip_color && (CTFontGetSymbolicTraits(rf) & kCTFontColorGlyphsTrait) != 0u) {
+            if (owned_rf) CFRelease(owned_rf);
+            continue;
+        }
         uint32_t font_id = font_id_for_ctfont(m, rf);
         bool single_bin = CTFontGetSize(rf) * sc > GLYPH_SINGLE_BIN_PX;
 
@@ -3539,7 +3546,7 @@ static bool shape_runs_to_glyphs(
                             bx += (float)CTLineGetPenOffsetForFlush(ln, al == 1u ? 0.5 : 1.0, (double)tr->rect[2]);
                         }
                         float by = tr->rect[1] + tr->rect[3] - (float)origins[li].y;
-                        ok = emit_ct_line_glyphs(m, ln, tr->size_milli, tr->face, bx, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count);
+                        ok = emit_ct_line_glyphs(m, ln, tr->size_milli, tr->face, bx, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count, false);
                         if (!ok) break;
                     }
                 }
@@ -3569,7 +3576,7 @@ static bool shape_runs_to_glyphs(
                         ox = tr->rect[0] + (float)((tr->rect[2] - gb.size.width) * 0.5 - gb.origin.x);
                     }
                 }
-                ok = emit_ct_line_glyphs(m, draw_line, tr->size_milli, tr->face, ox, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count);
+                ok = emit_ct_line_glyphs(m, draw_line, tr->size_milli, tr->face, ox, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count, true);
                 if (draw_line != line) CFRelease(draw_line);
                 CFRelease(line);
             }
@@ -4140,7 +4147,8 @@ static const AtlasEntry *lookup_or_raster_icon(
     uint8_t key_w = weight;
     uint16_t key_sm = size_milli;
     if (kind == UI_ICON_EMOJI) {
-        uint16_t side = (pw > 80u || ph > 80u) ? 128u : 80u;
+        // SUP: a 80 px raster shrunk four times over aliases.
+        uint16_t side = (pw > 80u || ph > 80u) ? 128u : (pw > 40u || ph > 40u) ? 80u : (pw > ph ? pw : ph);
         pw = side; ph = side; key_w = 0u; key_sm = 0u;
     } else if (kind == UI_ICON_FILE) {
         uint16_t side = (pw > 64u || ph > 64u) ? 128u : 64u;
@@ -4362,6 +4370,107 @@ static void shape_icons_prewarm(
     }
 }
 #endif
+
+// SUP: color glyphs cannot go through the R8 glyph atlas, so each emoji cluster in a single-line run
+// becomes a color icon at the place the shaped line gives it.
+static bool may_hold_emoji(const uint8_t *s, uint32_t len) {
+    for (uint32_t i = 0; i < len; i++) {
+        if (s[i] >= 0xF0u) return true;
+        if (s[i] == 0xEFu && i + 2u < len && s[i + 1] == 0xB8u && s[i + 2] == 0x8Fu) return true;
+        if (s[i] == 0xE2u && i + 1u < len && s[i + 1] >= 0x8Cu && s[i + 1] <= 0xADu) return true;
+    }
+    return false;
+}
+
+static uint32_t utf8_at_utf16(const uint8_t *s, uint32_t len, CFIndex units) {
+    CFIndex seen = 0;
+    uint32_t i = 0;
+    while (i < len && seen < units) {
+        uint32_t n = s[i] < 0x80u ? 1u : s[i] < 0xE0u ? 2u : s[i] < 0xF0u ? 3u : 4u;
+        seen += n == 4u ? 2 : 1;
+        i += n;
+    }
+    return i < len ? i : len;
+}
+
+static bool push_emoji_icon(UiMetal *m, const IconRun *ic, uint32_t *count) {
+    if (*count == m->sup_icon_cap) {
+        uint32_t cap = m->sup_icon_cap ? m->sup_icon_cap * 2u : 64u;
+        IconRun *grown = realloc(m->sup_icons, (size_t)cap * sizeof(IconRun));
+        if (!grown) return false;
+        m->sup_icons = grown;
+        m->sup_icon_cap = cap;
+    }
+    m->sup_icons[(*count)++] = *ic;
+    return true;
+}
+
+static void emoji_icons(UiMetal *m, const TextRun *tr, const uint8_t *text_bytes, uint32_t *count) {
+    float size_pt = (float)tr->size_milli / 16.0f;
+    bool trim_cap = (tr->align & UI_RUN_TRIM_CAP) != 0u;
+    if (!trim_cap && tr->rect[3] > size_pt * 2.2f) return; // wrapped frames keep their gray glyphs
+    bool system_mono = false, has_features = false;
+    CTFontRef font = copy_font_with_meta(m, tr->size_milli, tr->face, &system_mono, &has_features);
+    if (!font) return;
+    double tw = 0;
+    Label *slot = NULL;
+    CTLineRef line = copy_label(m, font, tr, text_bytes + tr->byte_off, &tw, &slot);
+    if (line) {
+        float ox = 0.0f, by = 0.0f;
+        single_line_origin(tr, trim_cap, tr->align & 0x03u, tw, (float)CTFontGetAscent(font),
+                           (float)CTFontGetDescent(font), (float)CTFontGetCapHeight(font), &ox, &by);
+        float side = size_pt / 0.75f; // raster_emoji_bgra sets the font to three quarters of the square
+        CFArrayRef runs = CTLineGetGlyphRuns(line);
+        CFIndex nruns = runs ? CFArrayGetCount(runs) : 0;
+        for (CFIndex r = 0; r < nruns; r++) {
+            CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
+            CTFontRef rf = (CTFontRef)CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+            if (!rf || (CTFontGetSymbolicTraits(rf) & kCTFontColorGlyphsTrait) == 0u) continue;
+            CFIndex gn = CTRunGetGlyphCount(run);
+            CFRange whole = CTRunGetStringRange(run);
+            for (CFIndex i = 0; i < gn; i++) {
+                CFRange one = CFRangeMake(i, 1);
+                CGGlyph g;
+                CGPoint p;
+                CFIndex at, next = whole.location + whole.length;
+                CTRunGetGlyphs(run, one, &g);
+                CTRunGetPositions(run, one, &p);
+                CTRunGetStringIndices(run, one, &at);
+                if (i + 1 < gn) {
+                    CFIndex after;
+                    CTRunGetStringIndices(run, CFRangeMake(i + 1, 1), &after);
+                    if (after > at) next = after;
+                }
+                uint32_t from = utf8_at_utf16(text_bytes + tr->byte_off, tr->byte_len, at);
+                uint32_t to = utf8_at_utf16(text_bytes + tr->byte_off, tr->byte_len, next);
+                if (to <= from) continue;
+                CGRect box = CTFontGetBoundingRectsForGlyphs(rf, kCTFontOrientationHorizontal, &g, NULL, 1);
+                float cx = ox + (float)p.x + (float)(box.origin.x + box.size.width * 0.5);
+                float cy = by - (float)p.y - (float)(box.origin.y + box.size.height * 0.5);
+                if (cx + side * 0.25f > tr->rect[0] + tr->rect[2] + 1.0f) continue; // past the cut
+                IconRun ic;
+                memset(&ic, 0, sizeof(ic));
+                ic.rect[0] = cx - side * 0.5f + tr->shift[0];
+                ic.rect[1] = cy - side * 0.5f + tr->shift[1];
+                ic.rect[2] = side;
+                ic.rect[3] = side;
+                memcpy(&ic.clip, &tr->clip, sizeof(ic.clip));
+                ic.byte_off = tr->byte_off + from;
+                ic.byte_len = to - from;
+                uint32_t band = ui_run_band(tr);
+                ic.kind = (uint8_t)(UI_ICON_EMOJI | ((band << UI_ICON_BAND_LO_SHIFT) & UI_ICON_BAND_LO_MASK)
+                    | ((tr->align & 0x80u) ? UI_ICON_OVERLAY : 0u)
+                    | ((tr->align & UI_RUN_CLIP_INDEX) ? UI_ICON_CLIP_INDEX : 0u));
+                ic.weight = (uint8_t)(band & UI_ICON_BAND_HI_MASK);
+                ic.rgba[0] = ic.rgba[1] = ic.rgba[2] = 255u;
+                ic.rgba[3] = tr->rgba[3];
+                if (!push_emoji_icon(m, &ic, count)) break;
+            }
+        }
+        CFRelease(line);
+    }
+    CFRelease(font);
+}
 
 static void shape_icons_to_insts(
     UiMetal *m,
@@ -5731,6 +5840,98 @@ void ui_metal_test_reset_icon_atlas_idle(UiMetal *m) {
 
 // The host only borrows the input slices. Every submitted instance belongs
 // to this frame's ring slot.
+// Sup content check (CONTRACT v1.13): SUP_BENCH_TEXT=<file> keeps the text of the last frame as
+// "x\ty\twidth\ttext" rows, one per drawn line. Unset in every measured run.
+static void sup_dump_line(FILE *f, float x, float y, double w, NSString *s) {
+    s = [[s componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\t\r\n"]] componentsJoinedByString:@" "];
+    if ([s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length == 0) return;
+    fprintf(f, "%.1f\t%.1f\t%.1f\t%s\n", x, y, w, s.UTF8String);
+}
+
+static void sup_dump_text(UiMetal *m, const TextRun *runs, uint32_t run_count, const uint8_t *text_bytes,
+                          uint64_t text_len, const ClipRect *clips, uint32_t clip_count) {
+    static const char *path; static bool asked;
+    if (!asked) { asked = true; path = getenv("SUP_BENCH_TEXT"); }
+    if (!path || !text_bytes) return;
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    @autoreleasepool {
+        for (uint32_t i = 0; i < run_count; i++) {
+            const TextRun *tr = &runs[i];
+            if (!tr->size_milli || !tr->byte_len || (uint64_t)tr->byte_off + tr->byte_len > text_len) continue;
+            if (!(tr->rect[2] > 1.0f) || !(tr->rect[3] > 1.0f) || tr->rgba[3] == 0) continue;
+            float c[4] = { tr->clip[0], tr->clip[1], tr->clip[2], tr->clip[3] };
+            if (tr->align & UI_RUN_CLIP_INDEX) {
+                uint32_t ix; memcpy(&ix, &tr->clip, sizeof(ix));
+                c[0] = c[1] = c[2] = c[3] = 0.0f;
+                if (!run_clip_is_unclipped((tr->align & UI_RUN_BANDED) != 0u, ix) && clips && ix < clip_count)
+                    for (int k = 0; k < 4; k++) c[k] = clips[ix].rect[k];
+            }
+            bool clipped = c[0] != 0.0f || c[1] != 0.0f || c[2] != 0.0f || c[3] != 0.0f;
+            bool mono = false, features = false;
+            CTFontRef font = copy_font_with_meta(m, tr->size_milli, tr->face, &mono, &features);
+            if (!font) continue;
+            float x = tr->rect[0] + tr->shift[0], y = tr->rect[1] + tr->shift[1];
+            NSString *str = [[NSString alloc] initWithBytes:text_bytes + tr->byte_off length:tr->byte_len encoding:NSUTF8StringEncoding];
+            CFDictionaryRef attrs = font_attrs_for_ctfont(m, font);
+            float size_pt = (float)tr->size_milli / 16.0f;
+            #define SUP_SHOWN(mid, lx) (!clipped || ((mid) >= c[1] && (mid) < c[1] + c[3] && (lx) < c[0] + c[2]))
+            if (str && attrs && !(tr->align & UI_RUN_TRIM_CAP) && tr->rect[3] > size_pt * 2.2f) {
+                CGFloat line_h = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font);
+                NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
+                ps.minimumLineHeight = line_h; ps.maximumLineHeight = line_h;
+                NSMutableDictionary *d = [(__bridge NSDictionary *)attrs mutableCopy];
+                d[NSParagraphStyleAttributeName] = ps;
+                NSAttributedString *as = [[NSAttributedString alloc] initWithString:str attributes:d];
+                CTFramesetterRef fs = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)as);
+                CGPathRef box = CGPathCreateWithRect(CGRectMake(0, 0, tr->rect[2], tr->rect[3]), NULL);
+                CTFrameRef frame = CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), box, NULL);
+                NSArray *lines = (__bridge NSArray *)CTFrameGetLines(frame);
+                for (NSUInteger li = 0; li < lines.count; li++) {
+                    CTLineRef ln = (__bridge CTLineRef)lines[li];
+                    CFRange r = CTLineGetStringRange(ln);
+                    float top = y + (float)li * (float)line_h;
+                    if (SUP_SHOWN(top + line_h * 0.5, x))
+                        sup_dump_line(f, x, top, CTLineGetTypographicBounds(ln, NULL, NULL, NULL), [str substringWithRange:NSMakeRange(r.location, r.length)]);
+                }
+                CFRelease(frame); CGPathRelease(box); CFRelease(fs);
+            } else if (str && attrs && SUP_SHOWN(y + tr->rect[3] * 0.5f, x)) {
+                NSAttributedString *as = [[NSAttributedString alloc] initWithString:str attributes:(__bridge NSDictionary *)attrs];
+                CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
+                double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+                NSString *shown = str;
+                if (w > tr->rect[2] + 1.0 && tr->rect[2] > 20.0f) {
+                    CFDictionaryRef ea = attrs;
+                    NSAttributedString *es = [[NSAttributedString alloc] initWithString:@"\u2026" attributes:(__bridge NSDictionary *)ea];
+                    CTLineRef tok = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)es);
+                    CTLineRef cut = CTLineCreateTruncatedLine(line, tr->rect[2], kCTLineTruncationEnd, tok);
+                    if (cut) {
+                        // Every run but the last (the ellipsis) still indexes the original string.
+                        NSArray *gr = (__bridge NSArray *)CTLineGetGlyphRuns(cut);
+                        CFIndex end = 0;
+                        for (NSUInteger k = 0; k + 1 < gr.count; k++) {
+                            CFRange r = CTRunGetStringRange((__bridge CTRunRef)gr[k]);
+                            if (r.location + r.length > end) end = r.location + r.length;
+                        }
+                        shown = [[str substringToIndex:MIN((NSUInteger)end, str.length)] stringByAppendingString:@"\u2026"];
+                        w = CTLineGetTypographicBounds(cut, NULL, NULL, NULL);
+                        CFRelease(cut);
+                    }
+                    CFRelease(tok);
+                }
+                // Centred and right-aligned runs start inside their box.
+                uint8_t al = tr->align & 0x03u;
+                float lx = al == 1u ? x + (tr->rect[2] - (float)w) * 0.5f : al == 2u ? x + tr->rect[2] - (float)w : x;
+                sup_dump_line(f, lx, y, w, shown);
+                CFRelease(line);
+            }
+            #undef SUP_SHOWN
+            CFRelease(font);
+        }
+    }
+    fclose(f);
+}
+
 uint64_t ui_metal_render_frame(
     UiMetal *m,
     const QuadInst *quads, uint32_t quad_count,
@@ -5748,6 +5949,7 @@ uint64_t ui_metal_render_frame(
     bool offscreen_only = (flags & UI_METAL_FRAME_OFFSCREEN) != 0u;
     bool no_glyph_budget = (flags & UI_METAL_FRAME_NO_GLYPH_BUDGET) != 0u;
     if (!m) return 0;
+    sup_dump_text(m, runs, run_count, text_bytes, text_len, clips, clip_count);
     // Without a queue and its permits every frame would wait forever for a signal nothing sends.
     if (!m->queue || !m->inflight) return 0;
     @autoreleasepool {
@@ -5840,6 +6042,25 @@ uint64_t ui_metal_render_frame(
         bool sidebar = use_offscreen && isfinite(sidebar_w_pt) && sidebar_w_pt > 0.0f;
         uint32_t sn = strokes ? stroke_count : 0u;
         uint32_t fb_cn = clips ? MIN(clip_count, MAX_CLIPS) : 0u;
+        // SUP: emoji in text join the frame's icons.
+        if (runs && text_bytes) {
+            uint32_t n = 0u;
+            bool added = false;
+            for (uint32_t i = 0; i < run_count; i++) {
+                const TextRun *tr = &runs[i];
+                if (tr->size_milli == 0u || tr->rgba[3] == 0u || (uint64_t)tr->byte_off + tr->byte_len > text_len) continue;
+                if (!may_hold_emoji(text_bytes + tr->byte_off, tr->byte_len)) continue;
+                if (!added) {
+                    for (uint32_t k = 0; icons && k < icon_count; k++) push_emoji_icon(m, &icons[k], &n);
+                    added = true;
+                }
+                emoji_icons(m, tr, text_bytes, &n);
+            }
+            if (added) {
+                icons = m->sup_icons;
+                icon_count = n;
+            }
+        }
         // Each shaped run appends at most one clip. Even unclipped strokes
         // and triangles require a bound clip buffer for their fragment shader.
         uint64_t clip_slots = (uint64_t)fb_cn + icon_count + run_count;
@@ -6783,6 +7004,7 @@ void ui_metal_destroy(UiMetal *m) {
         m->txb_raster_ctx = NULL;
     }
     free(m->txb_raster_buf);
+    free(m->sup_icons);
     m->txb_raster_buf = NULL;
     if (m->txb_gray_space) {
         CGColorSpaceRelease(m->txb_gray_space);

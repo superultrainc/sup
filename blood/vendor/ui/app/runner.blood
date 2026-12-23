@@ -382,6 +382,8 @@ pub struct Runner<WinId, Msg> {
     priv quit_flag: bool = false
     priv quit_req: bool = false
     priv wake_now_flag: bool = false
+    /// SUP: a window's scene was left unbuilt because it had no drawable to go to.
+    priv sup_held: bool = false
     priv had_any_window: bool = false
     priv degraded_fd: bool = false
     // Turn driver state (reused across turns with zero steady-state allocations).
@@ -930,6 +932,12 @@ priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.Tur
             r.cur_slot += 1u64
             continue
         }
+        // SUP: the host wakes the poll once a drawable is shown; the slot stays dirty until then.
+        if ui.WindowHost.gpu_fence(r.live[ix].sh.host_handle(), std.u64.MAX) != 0u64 {
+            r.sup_held = true
+            r.cur_slot += 1u64
+            continue
+        }
         ui.engine.sync_field_clipboard_out(mut r.live[ix].session.scene, r.live[ix].sh.host_handle())
         let ht = r.live[ix].session.scene.slab.laid.begin_host(r.live[ix].sh)
         ui.prepare_host_measure_window(mut r.live[ix].session.scene, ht)
@@ -957,6 +965,7 @@ priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.Tur
 /// Internal turn-machine step 3a: begins stepping dirty/newly opened/pending live windows.
 pub fn Runner.begin_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
     r.shell_then_step = false
+    r.sup_held = false
     r.cur_slot = 0u64
     r.phase = .Stepping
     advance_step(mut r)
@@ -1189,12 +1198,14 @@ pub fn Runner.reconcile_wakes<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) need
 }
 
 priv fn compute_wait_ms<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
-    if r.wake_now_flag || (r.sh.wakeup() is .Now) { return 0u64 }
+    if !r.sup_held && (r.wake_now_flag || (r.sh.wakeup() is .Now)) { return 0u64 }
     let cap = if r.degraded_fd && ui.app.DEGRADED_FD_WAIT_MS < r.idle_wait_ms {
         ui.app.DEGRADED_FD_WAIT_MS
     } else {
         r.idle_wait_ms
     }
+    // SUP: a held scene must be retried even if no drawable is ever shown.
+    if r.sup_held && cap > 100u64 { cap = 100u64 }
     // Cap multi-window wait so secondary windows without a shared wake queue do not stall indefinitely.
     if r.live.len() > 1u64 && cap > ui.app.ACTIVE_WAIT_MS {
         cap = ui.app.ACTIVE_WAIT_MS
@@ -1202,7 +1213,7 @@ priv fn compute_wait_ms<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
     let best = ui.Wakeup.wait_ms(r.sh.wakeup(), r.now_ns(), cap)
     let i: u64 = 0u64
     while i < r.live.len() {
-        if r.live[i].session.has_work() || r.live[i].sh.has_pending_submit() {
+        if !r.sup_held && (r.live[i].session.has_work() || r.live[i].sh.has_pending_submit()) {
             return 0u64
         }
         // Active animations/scrolls/drift wait for the next host display-link EV_TICK; do not

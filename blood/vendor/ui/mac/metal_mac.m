@@ -34,6 +34,7 @@
 #include <dispatch/dispatch.h>
 #include "ui_abi.h"
 #include "../ui_clips.h"
+#include "sup_gate.h"
 
 // C23 embeds the guarded types followed by the shaders as one NUL-terminated MSL string.
 #include "shaders_msl.h"
@@ -406,6 +407,7 @@ struct UiMetal {
     CAMetalLayer              *layer;
     // Optional transparent overlay CAMetalLayer drawn above hosted sibling NSViews when live.
     CAMetalLayer              *overlay_layer;
+    SupGate                   *sup_gate; // SUP
     bool                       overlay_dirty;
     bool                       overlay_allocated;
     id<MTLTexture>             offscreen_tex;
@@ -5384,6 +5386,34 @@ static void draw_strokes(UiMetal *m, id<MTLRenderPipelineState> stroke_pso, id<M
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:count baseInstance:start];
 }
 
+@implementation SupGate
+@end
+
+// SUP: the shell reads this to hold the next scene until a drawable is free.
+SupGate *ui_metal_sup_gate(UiMetal *m) {
+    if (!m || !m->layer) return nil;
+    if (!m->sup_gate) m->sup_gate = [SupGate new];
+    // Two queued is full. Fewer halves the frame rate in a burst; a third drawable measured no better.
+    m->sup_gate->limit = 2;
+    return m->sup_gate;
+}
+
+void sup_post_wakeup(void);
+
+// SUP: count a drawable until Core Animation shows or drops it.
+static void sup_gate_track(SupGate *g, id<CAMetalDrawable> drawable) {
+    if (!g) return;
+    atomic_store(&g->moved_ns, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+    atomic_fetch_add(&g->inflight, 1);
+    [drawable addPresentedHandler:^(id<MTLDrawable> d) {
+        // The fallback may have zeroed the count already.
+        int n = atomic_load(&g->inflight);
+        while (n > 0 && !atomic_compare_exchange_weak(&g->inflight, &n, n - 1)) {}
+        atomic_store(&g->moved_ns, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+        if (atomic_exchange(&g->waiting, false)) sup_post_wakeup();
+    }];
+}
+
 uint64_t ui_metal_render(
     UiMetal *m,
     const QuadInst *quads, uint32_t quad_count,
@@ -6671,6 +6701,7 @@ uint64_t ui_metal_render_frame(
                 [drawable present];
                 if (ov_drawable) [ov_drawable present];
             } else {
+                sup_gate_track(m->sup_gate, drawable);
                 [cb presentDrawable:drawable];
                 if (ov_drawable) [cb presentDrawable:ov_drawable];
                 [cb commit];

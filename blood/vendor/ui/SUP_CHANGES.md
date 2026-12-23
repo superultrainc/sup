@@ -12,5 +12,13 @@ test files are left out, and `package.blood` paths and sources are rewritten so 
 
 | a8fa52b, d4a7634 | `mac/metal_mac.m` | `SUP_BENCH_TEXT=<file>` writes the last frame's text rows (bench content check; unset in every measured run). |
 
+- `mac/metal_mac.m`, `mac/shell_mac.m`, `mac/sup_gate.h`, `app/runner.blood`: the runner leaves a
+  window's scene unbuilt while two drawables are queued, and keeps handling input. It used to build
+  and then sit in `nextDrawable`, so a fast scroll ended on stale frames. The question goes through
+  `blood_ui_gpu_fence` with ticket `UINT64_MAX`, to leave the host service's shape alone. A scene
+  held 100 ms with nothing presented is built anyway. 30 Hz, 20 bursts: last wheel input to screen
+  115 -> 91 ms, input delivered late 21 -> 1 ms. Holding at one queued frame halved the frame rate;
+  a third drawable measured no better. 120 Hz is untested: the bench build takes
+  `SUP_GATE_DRAWABLES=3` to compare.
 - Images composite in sRGB space in `image_fs` (framebuffer fetch, no fixed-function blending), as browsers do.
 - `mac/metal_mac.m`: a face spec `plain:name` keeps the system face but gives it the plain Apple fallback list, for gpui's emoji and CJK advances.

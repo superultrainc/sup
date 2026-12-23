@@ -43,6 +43,7 @@
 #include "../ui_shell_core.h"
 #include "../ui_ime.h"
 #include "../ui_inbox.h"
+#include "sup_gate.h"
 
 #define INBOX_CAP 256
 #define BENCH_MAX 512
@@ -3269,8 +3270,24 @@ void blood_ui_wait(uint64_t wait_ms) {
     (void)poll(NULL, 0, (int)capped);
 }
 
+SupGate *ui_metal_sup_gate(UiMetal *m);
+
+void sup_post_wakeup(void) { post_wakeup_event(); }
+
+// SUP: whether a scene built now would have no drawable. Never blocks; arms a wake for when one is shown.
+static bool sup_drawables_full(SupGate *g) {
+    if (!g || atomic_load(&g->inflight) < g->limit) return false;
+    atomic_store(&g->waiting, true);
+    if (atomic_load(&g->inflight) < g->limit) return false;
+    if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - atomic_load(&g->moved_ns) < 100000000ull) return true;
+    atomic_store(&g->inflight, 0); // hidden window or sleeping display: nothing will present
+    return false;
+}
+
 uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) {
     BORROW_SHELL(s, host);
+    // SUP: an impossible ticket asks the drawable question, so the host service keeps its shape.
+    if (token == UINT64_MAX) return s && !s->headless && s->metal && sup_drawables_full(ui_metal_sup_gate(s->metal));
     return s ? ui_metal_gpu_fence(s->metal, token) : 0;
 }
 

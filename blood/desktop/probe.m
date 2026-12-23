@@ -69,6 +69,17 @@ uint64_t sup_probe_install(void) {
     done = true;
     @autoreleasepool {
         static IMP next, present, commit;
+        // Bench build only: 2 or 3 drawables, to settle on a 120 Hz display which the app should use.
+        const char *want = getenv("SUP_GATE_DRAWABLES");
+        if (want && (*want == '2' || *want == '3') && !want[1]) {
+            static IMP set;
+            static NSUInteger count;
+            count = (NSUInteger)(*want - '0');
+            set = swap([CAMetalLayer class], @selector(setMaximumDrawableCount:), ^void(id self_, NSUInteger asked) {
+                (void)asked;
+                ((void (*)(id, SEL, NSUInteger))set)(self_, @selector(setMaximumDrawableCount:), count);
+            });
+        }
         next = swap([CAMetalLayer class], @selector(nextDrawable), ^id(id self_) {
             uint64_t t = now_ns();
             id d = ((id (*)(id, SEL))next)(self_, @selector(nextDrawable));

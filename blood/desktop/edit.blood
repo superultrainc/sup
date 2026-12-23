@@ -1,0 +1,585 @@
+/// Text field editing that behaves like AppKit: a port of baseline gpui/src/ui/text_input.rs.
+/// `appkit_text.tsv` (recorded from a real NSTextView) is the test table.
+namespace supd.edit
+
+@derive(Copy, Eq)
+pub enum Outcome { NotHandled, Moved, Changed }
+
+@derive(Copy, Eq)
+pub enum Kind { None, Typing, Deleting, Other }
+
+@derive(std.Default)
+pub struct Snap { pub text: str, pub cursor: u64, pub anchor: u64 }
+
+/// One visual row from the last paint: byte span and the x of each caret stop.
+pub struct Row { pub start: u64, pub end: u64, pub soft: bool, pub stops: Vec<u64> = [], pub xs: Vec<f32> = [] }
+
+pub struct Field {
+    pub text: str = "",
+    pub cursor: u64 = 0,
+    pub anchor: u64 = 0,
+    pub upstream: bool = false,
+    pub goal_x: Option<f32> = .None,
+    pub last: Kind = Kind.None,
+    pub undo: Vec<Snap> = [],
+    pub redo: Vec<Snap> = [],
+    pub multiline: bool = false,
+    pub rows: Vec<Row> = [],
+    pub rows_text: str = "",
+    pub kill: str = "",
+    /// Set by copy and cut; the caller puts it on the pasteboard.
+    pub copied: Option<str> = .None,
+}
+
+@derive(Copy)
+pub struct Mods { pub cmd: bool = false, pub alt: bool = false, pub ctrl: bool = false, pub shift: bool = false }
+
+pub fn Field.single_line() -> Field { Field {} }
+
+pub fn Field.with_text(text: str, multiline: bool) -> Field {
+    let n = text.len()
+    Field { text: text.clone(), cursor: n, anchor: n, multiline }
+}
+
+pub fn Field.is_empty(f: Field) -> bool { f.text.is_empty() }
+
+pub fn Field.set_text(mut f: Field, next: str) {
+    f.text = next.clone()
+    f.undo.clear()
+    f.redo.clear()
+    f.to_end()
+}
+
+pub fn Field.to_end(mut f: Field) {
+    f.settle(f.text.len())
+    f.anchor = f.cursor
+}
+
+pub fn Field.clamp(f: Field, idx: u64) -> u64 {
+    let i = if idx > f.text.len() { f.text.len() } else { idx }
+    while i > 0 && !f.text.is_char_boundary(i) { i -= 1 }
+    i
+}
+
+fn Field.settle(mut f: Field, cursor: u64) {
+    f.cursor = f.clamp(cursor)
+    f.upstream = false
+    f.goal_x = .None
+    f.last = .None
+}
+
+/// The selection, or an empty range at the caret.
+pub fn Field.selection(f: Field) -> (u64, u64) {
+    let a = f.clamp(f.anchor)
+    let c = f.clamp(f.cursor)
+    if a < c { (a, c) } else { (c, a) }
+}
+
+pub fn Field.has_selection(f: Field) -> bool {
+    let (a, b) = f.selection()
+    a != b
+}
+
+fn Field.snapshot(f: Field) -> Snap { Snap { text: f.text.clone(), cursor: f.cursor, anchor: f.anchor } }
+
+fn Field.restore(mut f: Field, move s: Snap) {
+    let Snap { text, cursor, anchor } = move s
+    f.text = move text
+    f.settle(cursor)
+    f.anchor = f.clamp(anchor)
+}
+
+fn Field.push_undo(mut f: Field, kind: Kind) {
+    f.redo.clear()
+    let joins = kind != .Other && f.last == kind && !f.has_selection()
+    f.last = kind
+    if joins { return }
+    if f.undo.len() >= 200 {
+        let _ = std.Vec.take(mut f.undo, 0) ?? Snap { text: "", cursor: 0, anchor: 0 }
+    }
+    let s = f.snapshot()
+    f.undo.push(move s)
+}
+
+pub fn Field.undo(mut f: Field) -> bool {
+    let prev: Snap = f.undo.pop() catch { _ => return false }
+    let now = f.snapshot()
+    f.redo.push(move now)
+    f.restore(move prev)
+    true
+}
+
+pub fn Field.redo(mut f: Field) -> bool {
+    let next: Snap = f.redo.pop() catch { _ => return false }
+    let now = f.snapshot()
+    f.undo.push(move now)
+    f.restore(move next)
+    true
+}
+
+pub fn Field.select_all(mut f: Field) {
+    f.settle(f.text.len())
+    f.anchor = 0
+}
+
+fn splice_str(s: str, a: u64, b: u64, with: str) -> str {
+    let head: view str = s[0..a]
+    let tail: view str = s[b..s.len()]
+    "$head$with$tail"
+}
+
+fn Field.splice(mut f: Field, a: u64, b: u64, with: str, kind: Kind) {
+    f.push_undo(kind)
+    let next = splice_str(f.text, a, b, with)
+    f.text = move next
+    f.settle(a + with.len())
+    f.anchor = f.cursor
+    // A new line starts a new undo step.
+    f.last = if with.contains("\n") { .None } else { kind }
+}
+
+fn Field.delete_range(mut f: Field, a: u64, b: u64, kind: Kind) -> Outcome {
+    if a >= b { return .Moved }
+    f.splice(a, b, "", kind)
+    .Changed
+}
+
+/// Deletes the selection, or `a..b` when nothing is selected, keeping it for ⌃Y.
+fn Field.kill_range(mut f: Field, a: u64, b: u64) -> Outcome {
+    let (x, y) = if f.has_selection() { f.selection() } else { (a, b) }
+    if x < y { f.kill = f.text[x..y].clone() }
+    f.delete_range(x, y, .Other)
+}
+
+fn clean(s: str, multiline: bool) -> str {
+    let out: str = ""
+    let cr = false
+    for c in s.chars() {
+        if c == 13u32 {
+            std.text.push_scalar(mut out, if multiline { 10u32 } else { 32u32 })
+            cr = true
+            continue
+        }
+        if c == 10u32 {
+            if !cr { std.text.push_scalar(mut out, if multiline { 10u32 } else { 32u32 }) }
+        } else if c == 9u32 || !(c < 32u32 || (c >= 127u32 && c < 160u32) || (c >= 0xf700u32 && c <= 0xf8ffu32)) {
+            std.text.push_scalar(mut out, c)
+        }
+        cr = false
+    }
+    out
+}
+
+/// Replaces the selection, as one undo step (paste, Return, an accepted suggestion).
+pub fn Field.insert_str(mut f: Field, s: str) -> bool {
+    let c = clean(s, f.multiline)
+    let (a, b) = f.selection()
+    if c.is_empty() && a == b { return false }
+    f.splice(a, b, c, .Other)
+    true
+}
+
+/// Typed text: joins the current typing undo step.
+pub fn Field.type_str(mut f: Field, s: str) -> bool {
+    let c = clean(s, f.multiline)
+    let (a, b) = f.selection()
+    if c.is_empty() && a == b { return false }
+    f.splice(a, b, c, .Typing)
+    true
+}
+
+// ---- boundaries (a compact subset of UAX 29) ----
+
+fn scalar_at(s: str, i: u64) -> (u32, u64) {
+    let d = std.text.decode_char(s, i)
+    let c: u32 = d.c
+    (c, i + d.len)
+}
+
+fn is_extend(c: u32) -> bool {
+    (c >= 0x300u32 && c <= 0x36fu32) || (c >= 0x1ab0u32 && c <= 0x1affu32) || (c >= 0x1dc0u32 && c <= 0x1dffu32)
+        || (c >= 0x20d0u32 && c <= 0x20ffu32) || (c >= 0xfe00u32 && c <= 0xfe0fu32) || (c >= 0xfe20u32 && c <= 0xfe2fu32)
+        || (c >= 0x1f3fbu32 && c <= 0x1f3ffu32) || (c >= 0xe0020u32 && c <= 0xe007fu32) || c == 0x200du32
+}
+
+fn is_regional(c: u32) -> bool { c >= 0x1f1e6u32 && c <= 0x1f1ffu32 }
+
+/// End of the grapheme cluster starting at `i`.
+pub fn grapheme_end(s: str, i: u64) -> u64 {
+    let n = s.len()
+    if i >= n { return n }
+    let (first, at) = scalar_at(s, i)
+    let p = at
+    if first == 13u32 && p < n {
+        let (c, q) = scalar_at(s, p)
+        if c == 10u32 { return q }
+    }
+    if first == 10u32 || first == 13u32 { return p }
+    if is_regional(first) && p < n {
+        let (c, q) = scalar_at(s, p)
+        if is_regional(c) { p = q }
+    }
+    let joined = false
+    while p < n {
+        let (c, q) = scalar_at(s, p)
+        if is_extend(c) {
+            joined = c == 0x200du32
+        } else if joined {
+            joined = false
+        } else {
+            break
+        }
+        p = q
+    }
+    p
+}
+
+pub fn Field.next_char(f: Field, pos: u64) -> u64 { grapheme_end(f.text, f.clamp(pos)) }
+
+pub fn Field.prev_char(f: Field, pos: u64) -> u64 {
+    let p = f.clamp(pos)
+    let prev: u64 = 0
+    let i: u64 = 0
+    while i < p {
+        prev = i
+        i = grapheme_end(f.text, i)
+    }
+    prev
+}
+
+fn is_han(c: u32) -> bool { (c >= 0x2e80u32 && c <= 0x303fu32) || (c >= 0x3040u32 && c <= 0x309fu32) || (c >= 0x3400u32 && c <= 0x9fffu32) || (c >= 0xf900u32 && c <= 0xfaffu32) }
+
+fn is_wordish(c: u32) -> bool {
+    if c < 128u32 {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+    }
+    if c < 0xc0u32 { return c == 0xaau32 || c == 0xb5u32 || c == 0xbau32 }
+    if c == 0xd7u32 || c == 0xf7u32 { return false }
+    !((c >= 0x2000u32 && c <= 0x2bffu32) || (c >= 0x3000u32 && c <= 0x303fu32) || (c >= 0xfe30u32 && c <= 0xfe6fu32)
+        || (c >= 0xff00u32 && c <= 0xff0fu32) || (c >= 0x1f000u32))
+}
+
+fn is_digit(c: u32) -> bool { c >= '0' && c <= '9' }
+
+/// Characters that join two letters (or two digits) into one word.
+fn joins(c: u32, before: u32, after: u32) -> bool {
+    let letters = !is_digit(before) && !is_digit(after) && before != '_' && after != '_'
+    let digits = is_digit(before) && is_digit(after)
+    if c == '\'' || c == '.' || c == 0x2019u32 { return letters || digits }
+    if c == ':' { return letters }
+    if c == ',' || c == ';' { return digits }
+    false
+}
+
+fn is_hspace(c: u32) -> bool { c == 32u32 || c == 9u32 || c == 0xa0u32 || c == 0x3000u32 }
+
+/// End of the word-bound segment starting at `i`, and whether it is a word.
+pub fn segment(s: str, i: u64) -> (u64, bool) {
+    let n = s.len()
+    let (first, at) = scalar_at(s, i)
+    let p = at
+    if is_wordish(first) && !is_han(first) {
+        let last = first
+        while p < n {
+            let (c, q) = scalar_at(s, p)
+            if (is_wordish(c) && !is_han(c)) || is_extend(c) {
+                if !is_extend(c) { last = c }
+                p = q
+                continue
+            }
+            if q < n {
+                let (d, _) = scalar_at(s, q)
+                if is_wordish(d) && joins(c, last, d) {
+                    p = q
+                    continue
+                }
+            }
+            break
+        }
+        return (p, true)
+    }
+    if is_hspace(first) {
+        while p < n {
+            let (c, q) = scalar_at(s, p)
+            if !is_hspace(c) { break }
+            p = q
+        }
+        return (p, false)
+    }
+    (grapheme_end(s, i), is_han(first))
+}
+
+pub fn Field.prev_word(f: Field, pos: u64) -> u64 {
+    let found: u64 = 0
+    let i: u64 = 0
+    while i < f.text.len() && i < pos {
+        let (e, word) = segment(f.text, i)
+        if word { found = i }
+        i = e
+    }
+    found
+}
+
+pub fn Field.next_word(f: Field, pos: u64) -> u64 {
+    let i: u64 = 0
+    while i < f.text.len() {
+        let (e, word) = segment(f.text, i)
+        if word && e > pos { return e }
+        i = e
+    }
+    f.text.len()
+}
+
+pub fn Field.paragraph_start(f: Field, pos: u64) -> u64 {
+    let i = f.clamp(pos)
+    while i > 0 && f.text.byte(i - 1) != '\n' { i -= 1 }
+    i
+}
+
+pub fn Field.paragraph_end(f: Field, pos: u64) -> u64 {
+    let i = f.clamp(pos)
+    while i < f.text.len() && f.text.byte(i) != '\n' { i += 1 }
+    i
+}
+
+// ---- visual rows ----
+
+/// One row per paragraph, a grapheme per x unit: what moves use before the first paint.
+pub fn paragraph_rows(text: str) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let start: u64 = 0
+    let row = Row { start: 0, end: 0, soft: false }
+    let n = text.len()
+    let i: u64 = 0
+    let col: u64 = 0
+    while i <= n {
+        row.stops.push(i)
+        row.xs.push(col.to_f32())
+        if i == n || text.byte(i) == '\n' {
+            row.start = start
+            row.end = i
+            let done = std.mem.replace(mut row, Row { start: 0, end: 0, soft: false })
+            out.push(move done)
+            start = i + 1
+            i += 1
+            col = 0
+            continue
+        }
+        i = grapheme_end(text, i)
+        col += 1
+    }
+    out
+}
+
+fn Field.sync_rows(mut f: Field) {
+    if f.rows.is_empty() || f.rows_text != f.text {
+        f.rows = paragraph_rows(f.text)
+        f.rows_text = f.text.clone()
+    }
+}
+
+fn Field.row_of(f: Field, idx: u64) -> u64 {
+    let n = f.rows.len()
+    for i in 0..n {
+        if idx < f.rows[i].end { return i }
+        if idx == f.rows[i].end && (!f.rows[i].soft || f.upstream) { return i }
+    }
+    if n == 0 { 0 } else { n - 1 }
+}
+
+fn x_of(r: Row, idx: u64) -> f32 {
+    for i in 0..r.stops.len() {
+        if r.stops[i] >= idx { return r.xs[i] }
+    }
+    if r.xs.is_empty() { 0.0 } else { r.xs[r.xs.len() - 1] }
+}
+
+fn idx_at(r: Row, x: f32) -> u64 {
+    let best = r.start
+    let dist: f32 = 1.0e30
+    for i in 0..r.stops.len() {
+        let d = std.f32.abs(r.xs[i] - x)
+        if d < dist {
+            dist = d
+            best = r.stops[i]
+        }
+    }
+    best
+}
+
+fn Field.move_to(mut f: Field, next: u64, extend: bool) -> Outcome {
+    f.settle(next)
+    if !extend { f.anchor = f.cursor }
+    // Arrow keys at the ends still belong to the field, never to the list behind it.
+    .Moved
+}
+
+fn Field.move_vertical(mut f: Field, down: bool, extend: bool) -> Outcome {
+    f.sync_rows()
+    let (a, b) = f.selection()
+    let from = if a != b && !extend { if down { b } else { a } } else { f.cursor }
+    let ix = f.row_of(from)
+    // From a selection, both directions aim at the column it starts in.
+    let x: f32 = if f.goal_x is .Some(g) { g } else {
+        let at = if extend { from } else { a }
+        let r = f.row_of(at)
+        x_of(f.rows[r], at)
+    }
+    let idx: u64 = 0
+    let upstream = false
+    if down && ix + 1 < f.rows.len() {
+        idx = idx_at(f.rows[ix + 1], x)
+        upstream = f.rows[ix + 1].soft && idx == f.rows[ix + 1].end
+    } else if !down && ix > 0 {
+        idx = idx_at(f.rows[ix - 1], x)
+        upstream = f.rows[ix - 1].soft && idx == f.rows[ix - 1].end
+    } else if down {
+        idx = f.text.len()
+    }
+    let _ = f.move_to(idx, extend)
+    f.goal_x = .Some(x)
+    f.upstream = upstream
+    .Moved
+}
+
+fn Field.row_start(mut f: Field, at: u64) -> u64 {
+    f.sync_rows()
+    let r = f.row_of(at)
+    f.rows[r].start
+}
+
+/// The unit a multi-click selects: 2 = word, 3 = paragraph.
+pub fn Field.unit_at(f: Field, idx: u64, granularity: u64) -> (u64, u64) {
+    if granularity <= 1 { return (idx, idx) }
+    if granularity == 2 {
+        let i: u64 = 0
+        let last: u64 = 0
+        while i < f.text.len() {
+            let (e, _) = segment(f.text, i)
+            if idx < e { return (i, e) }
+            last = i
+            i = e
+        }
+        return (last, f.text.len())
+    }
+    (f.paragraph_start(idx), f.paragraph_end(idx))
+}
+
+/// NSTextView editing, movement, selection and clipboard keys. `key` is the lower-case key name
+/// ("left", "backspace", "a"); printable text arrives through `type_str` instead.
+pub fn Field.handle_key(mut f: Field, key: str, m: Mods, clipboard: str) -> Outcome {
+    f.cursor = f.clamp(f.cursor)
+    f.anchor = f.clamp(f.anchor)
+    let cmd = m.cmd && !m.ctrl && !m.alt
+    let ctrl = m.ctrl && !m.cmd
+    let shift = m.shift
+    let cur = f.cursor
+    // Without shift, moving starts from the edge of the selection it moves towards.
+    let (a, b) = f.selection()
+    let sel = a != b
+    let back = if shift { cur } else { a }
+    let ahead = if shift { cur } else { b }
+    let collapsing = !shift && sel
+
+    if cmd && key == "a" { f.select_all(); return .Moved }
+    if cmd && key == "c" {
+        if sel { f.copied = .Some(f.text[a..b].clone()) }
+        return .Moved
+    }
+    if cmd && key == "x" {
+        if !sel { return .Moved }
+        f.copied = .Some(f.text[a..b].clone())
+        f.splice(a, b, "", .Other)
+        return .Changed
+    }
+    if cmd && key == "v" {
+        return if !clipboard.is_empty() && f.insert_str(clipboard) { .Changed } else { .Moved }
+    }
+    if cmd && key == "z" {
+        let ok = if shift { f.redo() } else { f.undo() }
+        return if ok { .Changed } else { .Moved }
+    }
+    if key == "left" {
+        if m.cmd { let s = f.row_start(back); return f.move_to(s, shift) }
+        if m.alt { return f.move_to(f.prev_word(back), shift) }
+        if collapsing { return f.move_to(back, false) }
+        return f.move_to(f.prev_char(back), shift)
+    }
+    if key == "right" {
+        if m.cmd {
+            f.sync_rows()
+            let r = f.row_of(ahead)
+            let end = f.rows[r].end
+            let soft = f.rows[r].soft
+            let _ = f.move_to(end, shift)
+            f.upstream = soft
+            return .Moved
+        }
+        if m.alt { return f.move_to(f.next_word(ahead), shift) }
+        if collapsing { return f.move_to(ahead, false) }
+        return f.move_to(f.next_char(ahead), shift)
+    }
+    if key == "up" {
+        if m.cmd { return f.move_to(0, shift) }
+        if f.multiline && m.alt {
+            let start = f.paragraph_start(back)
+            let t = if start == back { f.paragraph_start(f.prev_char(back)) } else { start }
+            return f.move_to(t, shift)
+        }
+        if f.multiline { return f.move_vertical(false, shift) }
+    }
+    if key == "down" {
+        if m.cmd { return f.move_to(f.text.len(), shift) }
+        if f.multiline && m.alt {
+            let end = f.paragraph_end(ahead)
+            let t = if end == ahead { f.paragraph_end(f.next_char(ahead)) } else { end }
+            return f.move_to(t, shift)
+        }
+        if f.multiline { return f.move_vertical(true, shift) }
+    }
+    if ctrl && f.multiline && key == "p" { return f.move_vertical(false, shift) }
+    if ctrl && f.multiline && key == "n" { return f.move_vertical(true, shift) }
+    if key == "home" || (ctrl && key == "a") { return f.move_to(f.paragraph_start(back), shift) }
+    if key == "end" || (ctrl && key == "e") { return f.move_to(f.paragraph_end(ahead), shift) }
+    if ctrl && key == "b" { return f.move_to(f.prev_char(cur), shift) }
+    if ctrl && key == "f" { return f.move_to(f.next_char(cur), shift) }
+    if key == "backspace" || (ctrl && key == "h") {
+        if sel { return f.delete_range(a, b, .Other) }
+        if key == "backspace" && m.cmd { let s = f.row_start(cur); return f.delete_range(s, cur, .Other) }
+        if key == "backspace" && m.alt { return f.delete_range(f.prev_word(cur), cur, .Other) }
+        return f.delete_range(f.prev_char(cur), cur, .Deleting)
+    }
+    if key == "delete" || (ctrl && key == "d") {
+        if sel { return f.delete_range(a, b, .Other) }
+        if key == "delete" && m.cmd {
+            f.sync_rows()
+            let r = f.row_of(cur)
+            return f.delete_range(cur, f.rows[r].end, .Other)
+        }
+        if key == "delete" && m.alt { return f.delete_range(cur, f.next_word(cur), .Other) }
+        return f.delete_range(cur, f.next_char(cur), .Deleting)
+    }
+    if ctrl && key == "w" { return f.kill_range(f.prev_word(cur), cur) }
+    if ctrl && key == "u" { return f.kill_range(f.paragraph_start(cur), cur) }
+    if ctrl && key == "k" {
+        let end = f.paragraph_end(cur)
+        // At the end of a line ⌃K joins it with the next one.
+        return f.kill_range(cur, if end == cur { f.next_char(cur) } else { end })
+    }
+    if ctrl && key == "y" {
+        let k = f.kill.clone()
+        return if f.insert_str(k) { .Changed } else { .Moved }
+    }
+    if ctrl && key == "t" {
+        let mid = if cur == f.paragraph_end(cur) { f.prev_char(cur) } else { cur }
+        let x = f.prev_char(mid)
+        let y = f.next_char(mid)
+        if x == mid || y == mid || sel { return .Moved }
+        let second: view str = f.text[mid..y]
+        let first: view str = f.text[x..mid]
+        let swapped = "$second$first"
+        f.splice(x, y, swapped, .Other)
+        return .Changed
+    }
+    .NotHandled
+}

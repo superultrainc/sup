@@ -1,0 +1,251 @@
+/// Generated: every row of baseline gpui/src/ui/appkit_text.tsv, recorded from a real NSTextView.
+namespace supd.edit
+
+const TABLE: [str; 129] = [
+    "alt-left\tone two|\tone |two",
+    "alt-backspace\tone two|\tone |",
+    "alt-left\tone two |\tone |two ",
+    "alt-backspace\tone two |\tone |",
+    "alt-left\tone⏎|two\t|one⏎two",
+    "alt-backspace\tone⏎|two\t|two",
+    "alt-left\tone|⏎two\t|one⏎two",
+    "alt-backspace\tone|⏎two\t|⏎two",
+    "alt-left\tfoo-bar|\tfoo-|bar",
+    "alt-backspace\tfoo-bar|\tfoo-|",
+    "alt-left\tfoo_bar|\t|foo_bar",
+    "alt-backspace\tfoo_bar|\t|",
+    "alt-left\tdon't|\t|don't",
+    "alt-backspace\tdon't|\t|",
+    "alt-left\ta.b|\t|a.b",
+    "alt-backspace\ta.b|\t|",
+    "alt-left\tx [two] y\t|x two y",
+    "alt-backspace\tx [two] y\tx | y",
+    "alt-left\t  |one\t|  one",
+    "alt-backspace\t  |one\t|one",
+    "alt-left\thello, |world\t|hello, world",
+    "alt-backspace\thello, |world\t|world",
+    "alt-left\thttps://a.com/b|\thttps://a.com/|b",
+    "alt-backspace\thttps://a.com/b|\thttps://a.com/|",
+    "alt-right\t|one two\tone| two",
+    "alt-delete\t|one two\t| two",
+    "alt-right\tone| two\tone two|",
+    "alt-delete\tone| two\tone|",
+    "alt-right\tone|⏎two\tone⏎two|",
+    "alt-delete\tone|⏎two\tone|",
+    "alt-right\t|foo-bar\tfoo|-bar",
+    "alt-delete\t|foo-bar\t|-bar",
+    "alt-right\t|foo_bar\tfoo_bar|",
+    "alt-delete\t|foo_bar\t|",
+    "alt-right\t|don't x\tdon't| x",
+    "alt-delete\t|don't x\t| x",
+    "alt-right\tx [two] yy\tx two yy|",
+    "alt-delete\tx [two] yy\tx | yy",
+    "alt-right\tone|, two\tone, two|",
+    "alt-delete\tone|, two\tone|",
+    "alt-right\tone  |  \tone    |",
+    "alt-delete\tone  |  \tone  |",
+    "cmd-left\tone two|\t|one two",
+    "cmd-backspace\tone two|\t|",
+    "cmd-left\tone⏎|two\tone⏎|two",
+    "cmd-backspace\tone⏎|two\tone⏎|two",
+    "cmd-left\ta [b] c\t|a b c",
+    "cmd-backspace\ta [b] c\ta | c",
+    "cmd-left\tone⏎two|\tone⏎|two",
+    "cmd-backspace\tone⏎two|\tone⏎|",
+    "cmd-right\t|one\tone|",
+    "ctrl-k\t|one\t|",
+    "cmd-right\ta [b] c\ta b c|",
+    "ctrl-k\ta [b] c\ta | c",
+    "cmd-right\tone|⏎two\tone|⏎two",
+    "ctrl-k\tone|⏎two\tone|two",
+    "up\tab⏎c[de]f⏎gh\ta|b⏎cdef⏎gh",
+    "up up\tab⏎c[de]f⏎gh\t|ab⏎cdef⏎gh",
+    "down\tab⏎c[de]f⏎gh\tab⏎cdef⏎g|h",
+    "down down\tab⏎c[de]f⏎gh\tab⏎cdef⏎gh|",
+    "up\tabcdef⏎ab⏎abcde|f\tabcdef⏎ab|⏎abcdef",
+    "up up\tabcdef⏎ab⏎abcde|f\tabcde|f⏎ab⏎abcdef",
+    "down\tabcdef⏎ab⏎abcde|f\tabcdef⏎ab⏎abcdef|",
+    "down down\tabcdef⏎ab⏎abcde|f\tabcdef⏎ab⏎abcdef|",
+    "up\tab|c\t|abc",
+    "up up\tab|c\t|abc",
+    "down\tab|c\tabc|",
+    "down down\tab|c\tabc|",
+    "up\tabcdef⏎ab|\tab|cdef⏎ab",
+    "up up\tabcdef⏎ab|\t|abcdef⏎ab",
+    "down\tabcdef⏎ab|\tabcdef⏎ab|",
+    "down down\tabcdef⏎ab|\tabcdef⏎ab|",
+    "up\tabcde|f⏎ab⏎abcdef\t|abcdef⏎ab⏎abcdef",
+    "up up\tabcde|f⏎ab⏎abcdef\t|abcdef⏎ab⏎abcdef",
+    "down\tabcde|f⏎ab⏎abcdef\tabcdef⏎ab|⏎abcdef",
+    "down down\tabcde|f⏎ab⏎abcdef\tabcdef⏎ab⏎abcde|f",
+    "backspace\ta👩‍👩‍👧|\ta|",
+    "backspace\té|\t|",
+    "backspace\t🇨🇦|\t|",
+    "backspace\t👍🏽|\t|",
+    "backspace\ta|\t|",
+    "ctrl-t\tab|\tba|",
+    "ctrl-t\ta|b\tba|",
+    "ctrl-t\t|ab\t|ab",
+    "ctrl-t\tab|⏎c\tba|⏎c",
+    "wrap cmd-left\taaaa bbbb cccc| dddd\taaaa bbbb |cccc dddd",
+    "wrap cmd-right\taaaa bbbb cccc| dddd\taaaa bbbb cccc dddd|",
+    "wrap cmd-backspace\taaaa bbbb cccc| dddd\taaaa bbbb | dddd",
+    "wrap cmd-right cmd-backspace\taaaa bbbb cccc| dddd\taaaa bbbb |",
+    "wrap cmd-right right\taaaa bbbb cccc| dddd\taaaa bbbb cccc dddd|",
+    "wrap up\taaaa bbbb cccc| dddd\taaaa| bbbb cccc dddd",
+    "wrap down\taaaa bbbb cccc| dddd\taaaa bbbb cccc dddd|",
+    "wrap cmd-right down\taaaa bbbb cccc| dddd\taaaa bbbb cccc dddd|",
+    "wrap cmd-left\taaaa bbbb |cccc dddd\t|aaaa bbbb cccc dddd",
+    "wrap cmd-right\taaaa bbbb |cccc dddd\taaaa bbbb |cccc dddd",
+    "wrap cmd-backspace\taaaa bbbb |cccc dddd\t|cccc dddd",
+    "wrap cmd-right cmd-backspace\taaaa bbbb |cccc dddd\t|cccc dddd",
+    "wrap cmd-right right\taaaa bbbb |cccc dddd\taaaa bbbb c|ccc dddd",
+    "wrap up\taaaa bbbb |cccc dddd\t|aaaa bbbb cccc dddd",
+    "wrap down\taaaa bbbb |cccc dddd\taaaa bbbb cccc dddd|",
+    "wrap cmd-right down\taaaa bbbb |cccc dddd\taaaa bbbb cccc dddd|",
+    "wrap cmd-left\taaaa |bbbb cccc dddd\t|aaaa bbbb cccc dddd",
+    "wrap cmd-right\taaaa |bbbb cccc dddd\taaaa bbbb |cccc dddd",
+    "wrap cmd-backspace\taaaa |bbbb cccc dddd\t|bbbb cccc dddd",
+    "wrap cmd-right cmd-backspace\taaaa |bbbb cccc dddd\t|cccc dddd",
+    "wrap cmd-right right\taaaa |bbbb cccc dddd\taaaa bbbb c|ccc dddd",
+    "wrap up\taaaa |bbbb cccc dddd\t|aaaa bbbb cccc dddd",
+    "wrap down\taaaa |bbbb cccc dddd\taaaa bbbb cccc |dddd",
+    "wrap cmd-right down\taaaa |bbbb cccc dddd\taaaa bbbb cccc dddd|",
+    "wrap cmd-left\taaaa bbbb cccc dddd|\taaaa bbbb |cccc dddd",
+    "wrap cmd-right\taaaa bbbb cccc dddd|\taaaa bbbb cccc dddd|",
+    "wrap cmd-backspace\taaaa bbbb cccc dddd|\taaaa bbbb |",
+    "wrap cmd-right cmd-backspace\taaaa bbbb cccc dddd|\taaaa bbbb |",
+    "wrap cmd-right right\taaaa bbbb cccc dddd|\taaaa bbbb cccc dddd|",
+    "wrap up\taaaa bbbb cccc dddd|\taaaa bbbb| cccc dddd",
+    "wrap down\taaaa bbbb cccc dddd|\taaaa bbbb cccc dddd|",
+    "wrap cmd-right down\taaaa bbbb cccc dddd|\taaaa bbbb cccc dddd|",
+    "wrap left*4 cmd-backspace\taaaa bbbb cccc| dddd\taaaa bbbb |cccc dddd",
+    "wrap left*4 cmd-left\taaaa bbbb cccc| dddd\taaaa bbbb |cccc dddd",
+    "wrap left*4 cmd-right\taaaa bbbb cccc| dddd\taaaa bbbb cccc dddd|",
+    "wrap cmd-left cmd-backspace\taaaa bbbb cccc| dddd\taaaa bbbb |cccc dddd",
+    "wrap cmd-left cmd-left\taaaa bbbb cccc| dddd\taaaa bbbb |cccc dddd",
+    "wrap cmd-left up\taaaa bbbb cccc| dddd\t|aaaa bbbb cccc dddd",
+    "wrap cmd-left left\taaaa bbbb cccc| dddd\taaaa bbbb| cccc dddd",
+    "wrap cmd-right cmd-right\taaaa bbbb cccc| dddd\taaaa bbbb cccc dddd|",
+    "wrap cmd-right cmd-right\taaaa |bbbb cccc dddd\taaaa bbbb |cccc dddd",
+    "wrap cmd-right cmd-left\taaaa |bbbb cccc dddd\t|aaaa bbbb cccc dddd",
+    "wrap cmd-right left\taaaa |bbbb cccc dddd\taaaa bbbb| cccc dddd",
+    "wrap cmd-right up\taaaa |bbbb cccc dddd\t|aaaa bbbb cccc dddd",
+]
+
+fn parse(marked: str) -> Field {
+    let text: str = ""
+    let cursor: u64 = 0
+    let anchor: Option<u64> = .None
+    for c in marked.chars() {
+        if c == '|' || c == ']' { cursor = text.len() }
+        else if c == '[' { anchor = .Some(text.len()) }
+        else if c == 0x23ceu32 { text.push("\n") }
+        else { std.text.push_scalar(mut text, c) }
+    }
+    Field { text: move text, cursor, anchor: anchor ?? cursor, multiline: true }
+}
+
+fn show(f: Field) -> str {
+    let (a, b) = f.selection()
+    let head: view str = f.text[0..a]
+    let mid: view str = f.text[a..b]
+    let tail: view str = f.text[b..f.text.len()]
+    let out = if a == b { "$head|$tail" } else { "$head[$mid]$tail" }
+    out.replace("\n", "⏎")
+}
+
+/// The rows a paint would give, wrapped after the space nearest `cols`.
+fn wrap(mut f: Field, cols: u64) {
+    let rows: Vec<Row> = []
+    let start: u64 = 0
+    let n = f.text.len()
+    let done = false
+    while !done {
+        let end = n
+        let soft = false
+        if n - start > cols {
+            let i = start + cols
+            while f.text.byte(i - 1) != ' ' { i -= 1 }
+            end = i
+            soft = true
+        } else {
+            done = true
+        }
+        let r = Row { start, end, soft }
+        for i in start..=end {
+            r.stops.push(i)
+            r.xs.push((i - start).to_f32())
+        }
+        rows.push(move r)
+        start = end
+    }
+    f.rows = move rows
+    f.rows_text = f.text.clone()
+}
+
+test "keys do what AppKit does" {
+    let bad: u64 = 0
+    for line in TABLE {
+        let parts = line.split("\t")
+        let keys = parts[0].clone()
+        let f = parse(parts[1])
+        let wrapped = keys.starts_with("wrap ")
+        if wrapped {
+            wrap(mut f, 10)
+            // Where the recording's caret started when set exactly on a wrap.
+            f.upstream = true
+            keys = keys[5..keys.len()].clone()
+        }
+        for word in keys.split(" ") {
+            let key: str = word.clone()
+            let times: u64 = 1
+            if word.contains("*") {
+                let p = word.split("*")
+                key = p[0].clone()
+                times = std.num.parse_u64(p[1]) ?? 1
+            }
+            let m = Mods {}
+            if key.contains("-") {
+                let p = key.split("-")
+                m = Mods { alt: p[0] == "alt", cmd: p[0] == "cmd", ctrl: p[0] == "ctrl" }
+                key = p[1].clone()
+            }
+            for _ in 0..times {
+                let _ = f.handle_key(key, m, "")
+                if wrapped { wrap(mut f, 10) }
+            }
+        }
+        let got = show(f)
+        if got != parts[2] {
+            bad += 1
+            dbg(line.clone())
+            dbg(got)
+        }
+    }
+    assert bad == 0
+}
+
+test "double click picks the unit AppKit picks" {
+    let cases: [(str, u64, str); 8] = [("one\ntwo", 3, "\n"), ("one two", 1, "one"), ("one two", 3, " "), ("foo-bar x", 1, "foo"),
+        ("foo_bar", 1, "foo_bar"), ("don't", 1, "don't"), ("a, b", 1, ","), ("one", 3, "one")]
+    for c in cases {
+        let f = Field.with_text(c.0, true)
+        let (a, b) = f.unit_at(c.1, 2)
+        assert f.text[a..b].clone() == c.2
+    }
+}
+
+test "typing undoes as one step until the caret moves" {
+    let f = Field { multiline: true }
+    for ch in ["h", "e", "y"] { let _ = f.type_str(ch) }
+    let _ = f.handle_key("left", Mods {}, "")
+    let _ = f.type_str("!")
+    assert f.text == "he!y"
+    assert f.undo()
+    assert f.text == "hey"
+    assert f.undo()
+    assert f.text == ""
+    assert f.redo() && f.redo()
+    assert f.text == "he!y"
+}

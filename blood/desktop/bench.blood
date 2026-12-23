@@ -46,6 +46,8 @@ struct Bench {
     /// Measured steps so far, for the spread of inputs over the refresh.
     steps: u64 = 0,
     focused: bool = false,
+    /// v1.11: where to save the window's own render after an `open_pr` step's first frame.
+    shot_first: str = "",
 }
 
 /// One turn of the app's run loop; true if `effects` laid something out, so another frame is due.
@@ -138,6 +140,9 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
         s.t_draw = start
     }
     s.t_submit = Probe.read(P_LAST_SUBMIT)
+    if open is .Some(_) && !b.shot_first.is_empty() {
+        let _ = b.r.with_window(.Main) { mut sh => let _ = sh.screenshot(b.shot_first) }
+    }
     s.wait = Probe.read(P_TOTAL_WAIT)
     // Everything the main thread did from the input to the frame, whatever turn it was in:
     // only the waits for a drawable and for events are not work.
@@ -213,6 +218,7 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
     let _ = Probe.arm()
     let b = Bench { r: ui.app.Runner.open<Win, Msg>() }
     defer b.r.close()
+    if std.sys.Env.var("SUP_BENCH_SHOT_FIRST") is .Some(path) { b.shot_first.push(path) }
     b.r.set_idle_wait_ms(1)
     let start = Probe.now()
     while !b.ready && Probe.now() - start < 5_000_000_000 { let _ = b.turn(mut a) }
@@ -276,6 +282,9 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
                 b.wait_idle(mut a)
             }
         }
+    }
+    if std.sys.Env.var("SUP_BENCH_SHOT") is .Some(path) {
+        let _ = b.r.with_window(.Main) { mut sh => let _ = sh.screenshot(path) }
     }
     let material = if a.material == supd.theme.OPAQUE { "opaque" } else { "liquid-glass" }
     let json = report(steps, material, t_main, first, first_gpu)

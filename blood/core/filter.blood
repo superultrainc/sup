@@ -1,0 +1,257 @@
+/// Composable PR list filtering. Matching allocates only for multi-word and non-ASCII queries.
+namespace sup.filter
+
+pub const STATUS_FILTERS: [str; 6] = ["approved", "denied", "review", "commented", "open", "draft"]
+
+pub fn index_of_status(name: str) -> Option<u64> {
+    for i in 0..6 {
+        if STATUS_FILTERS[i] == name { return .Some(i) }
+    }
+    .None
+}
+
+/// Resolved set of active constraints. Every non-empty field must match (AND).
+/// All but `status` are already lower case.
+@derive(Eq)
+pub struct PrFilter {
+    pub repo: str = ""
+    pub author: str = ""
+    pub reviewer: str = ""
+    pub status: str = ""
+    pub text: str = ""
+}
+
+priv fn both_ascii(a: [u8], b: [u8]) -> bool {
+    std.bytes.is_ascii(a) && std.bytes.is_ascii(b)
+}
+
+priv fn eq_ignore_case(a: str, b_lower: str) -> bool {
+    if both_ascii(a, b_lower) {
+        std.text.eq_ignore_ascii_case(a, b_lower)
+    } else {
+        std.text.lower(a) == b_lower
+    }
+}
+
+priv fn contains_ignore_case(haystack: str, needle_lower: str) -> bool {
+    if needle_lower.is_empty() { return true }
+    let h: [u8] = haystack
+    let n: [u8] = needle_lower
+    if !both_ascii(h, n) {
+        return std.text.lower(haystack).contains(needle_lower)
+    }
+    if n.len() > h.len() { return false }
+    let first = n[0]
+    for i in 0..=h.len() - n.len() {
+        if std.text.ascii_lower(h[i]) == first {
+            let j: u64 = 1
+            while j < n.len() && std.text.ascii_lower(h[i + j]) == std.text.ascii_lower(n[j]) { j += 1 }
+            if j == n.len() { return true }
+        }
+    }
+    false
+}
+
+/// Whether `#<number>` contains the query.
+priv fn pr_number_matches(number: i64, needle_lower: str) -> bool {
+    // A str of up to 23 bytes is inline, so this does not allocate.
+    let s: str = "#"
+    s.push_u64(std.num.max(number, -number).to_u64())
+    s.contains(needle_lower)
+}
+
+priv fn reviewer_hit(pr: sup.model.PR, q: str) -> bool {
+    for node in pr.review_requests.nodes {
+        if node.requested_reviewer is .Some(rr) {
+            let name: view str = if !rr.login.is_empty() { rr.login } else { rr.name }
+            if contains_ignore_case(name, q) { return true }
+        }
+    }
+    false
+}
+
+priv fn text_matches(pr: sup.model.PR, q: str) -> bool {
+    if contains_ignore_case(pr.title, q)
+        || contains_ignore_case(pr.repository.name, q)
+        || contains_ignore_case(pr.author_login(), q)
+        || contains_ignore_case(pr.head_ref_name, q)
+        || contains_ignore_case(sup.model.status_label_for_filter(pr), q)
+        || contains_ignore_case(pr.repository.owner.login, q)
+        || pr_number_matches(pr.number, q)
+        || reviewer_hit(pr, q) {
+        return true
+    }
+    for r in pr.reviews.nodes {
+        if r.author is .Some(a) && contains_ignore_case(a.login, q) { return true }
+    }
+    if !q.contains(" ") { return false }
+    let status = sup.model.status_label_for_filter(pr)
+    let names = sup.model.get_all_reviewer_names(pr)
+    let all = "${pr.repository.name} ${pr.title} ${pr.author_login()} ${pr.head_ref_name} $status ${pr.repository.owner.login} #${pr.number} ${pr.number} $names"
+    contains_ignore_case(all, q)
+}
+
+pub fn PrFilter.matches(f: PrFilter, pr: sup.model.PR) -> bool {
+    if !f.repo.is_empty() && !eq_ignore_case(pr.repository.name, f.repo) { return false }
+    if !f.author.is_empty() && !contains_ignore_case(pr.author_login(), f.author) { return false }
+    if !f.reviewer.is_empty() {
+        let matched = for node in pr.review_requests.nodes {
+            let name: view str = node.name()
+            if !name.is_empty() && contains_ignore_case(name, f.reviewer) { break true }
+        } else {
+            false
+        }
+        if !matched {
+            // The query may span several names.
+            let requested = sup.model.get_requested_reviewer_names(pr)
+            if requested.is_empty() || !contains_ignore_case(requested, f.reviewer) { return false }
+        }
+    }
+    if !f.status.is_empty() && sup.model.status_label_for_filter(pr) != f.status { return false }
+    f.text.is_empty() || text_matches(pr, f.text)
+}
+
+/// The user's filter state for the PR list.
+pub struct FilterState {
+    pub filter_text: str = ""
+    pub status_filter_index: Option<u64> = .None
+    pub author_filter: str = ""
+    pub repos: Vec<str> = []
+    pub repo_filter_index: Option<u64> = .None
+}
+
+pub fn build_repo_list(prs: [sup.model.PR]) -> Vec<str> {
+    let repos: Vec<str> = []
+    for pr in prs {
+        let name: view str = pr.repository.name
+        if !name.is_empty() && !repos.contains(name) { repos.push(name.to_owned()) }
+    }
+    repos.sort_by { a, b => std.bytes.cmp(a, b) }
+    repos
+}
+
+pub fn FilterState.new(prs: [sup.model.PR]) -> FilterState {
+    FilterState { repos: build_repo_list(prs) }
+}
+
+pub fn FilterState.is_active(s: FilterState) -> bool {
+    !s.author_filter.is_empty() || s.status_filter_index.is_some() || !s.filter_text.is_empty()
+        || s.repo_filter_index.is_some()
+}
+
+pub fn FilterState.clear_all(mut s: FilterState) {
+    s.author_filter = ""
+    s.status_filter_index = .None
+    s.repo_filter_index = .None
+    s.filter_text = ""
+}
+
+/// The pinned repo, or "".
+pub fn FilterState.current_repo(s: FilterState) -> str {
+    if s.repo_filter_index is .Some(i) && i < s.repos.len() { s.repos[i].clone() } else { "" }
+}
+
+pub fn FilterState.sync_repo_list(mut s: FilterState, prs: [sup.model.PR]) {
+    let pinned = s.current_repo()
+    s.repos = build_repo_list(prs)
+    let found: Option<u64> = .None
+    if !pinned.is_empty() {
+        for i in 0..s.repos.len() {
+            if s.repos[i] == pinned { found = .Some(i) }
+        }
+    }
+    s.repo_filter_index = found
+}
+
+/// Steps through `n` choices plus "none", wrapping.
+priv fn cycle(current: Option<u64>, n: u64, delta: i64) -> Option<u64> {
+    let slots: i64 = n.to_i64() + 1
+    let pos: i64 = if current is .Some(i) { i.to_i64() } else { n.to_i64() }
+    let next: i64 = ((pos + delta) % slots + slots) % slots
+    if next == n.to_i64() { .None } else { .Some(next.to_u64()) }
+}
+
+pub fn FilterState.cycle_repo(mut s: FilterState, delta: i64) {
+    if s.repos.is_empty() { return }
+    s.repo_filter_index = cycle(s.repo_filter_index, s.repos.len(), delta)
+}
+
+pub fn FilterState.cycle_status(mut s: FilterState, delta: i64) {
+    s.status_filter_index = cycle(s.status_filter_index, 6, delta)
+    if index_of_status(std.text.lower(s.filter_text)).is_some() { s.filter_text = "" }
+}
+
+priv fn toggle(mut s: FilterState, prefix: str, user: str) {
+    if user.is_empty() { return }
+    let want = "$prefix$user"
+    s.author_filter = if s.author_filter == want { "" } else { move want }
+}
+
+pub fn FilterState.toggle_my_prs(mut s: FilterState, current_user: str) {
+    toggle(mut s, "!", current_user)
+}
+
+pub fn FilterState.toggle_my_reviews(mut s: FilterState, current_user: str) {
+    toggle(mut s, "@", current_user)
+}
+
+/// Resolves the state into one constraint set. Text-box prefixes (`#repo`,
+/// `@reviewer`, `!author`) override the equivalent cycled filter.
+pub fn FilterState.build_filter(mut s: FilterState) -> PrFilter {
+    let f = PrFilter {}
+    let repo = s.current_repo()
+    if !repo.is_empty() { f.repo = std.text.lower(repo) }
+    if s.status_filter_index is .Some(i) && i < 6 { f.status = STATUS_FILTERS[i].clone() }
+    if s.author_filter.starts_with("!") {
+        f.author = std.text.lower(s.author_filter[1..])
+    } else if s.author_filter.starts_with("@") {
+        f.reviewer = std.text.lower(s.author_filter[1..])
+    }
+
+    let t = std.text.lower(s.filter_text.trim())
+    if t.is_empty() { return f }
+    if t.starts_with("#") {
+        f.repo = t[1..].clone()
+    } else if t.starts_with("@") {
+        f.reviewer = t[1..].clone()
+    } else if t.starts_with("!") {
+        f.author = t[1..].clone()
+    } else if index_of_status(t) is .Some(i) {
+        s.status_filter_index = .Some(i)
+        f.status = STATUS_FILTERS[i].clone()
+    } else {
+        f.text = t.clone()
+    }
+    f
+}
+
+/// Writes the indices of the matching rows into `out`, reusing its storage.
+pub fn FilterState.apply_into(mut s: FilterState, prs: [sup.model.PR], mut out: Vec<u64>) {
+    let f = s.build_filter()
+    out.clear()
+    for i in 0..prs.len() {
+        if f.matches(prs[i]) { out.push(i) }
+    }
+}
+
+/// Indices of the matching rows, in input order.
+pub fn FilterState.apply(mut s: FilterState, prs: [sup.model.PR]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    s.apply_into(prs, mut out)
+    out
+}
+
+pub fn FilterState.active_labels(s: FilterState) -> Vec<str> {
+    let parts: Vec<str> = []
+    let repo = s.current_repo()
+    if !repo.is_empty() && s.repo_filter_index is .Some(i) {
+        parts.push("#$repo (${i + 1}/${s.repos.len()})")
+    }
+    if !s.author_filter.is_empty() { parts.push(s.author_filter.clone()) }
+    if s.status_filter_index is .Some(i) && i < 6 { parts.push(STATUS_FILTERS[i].clone()) }
+    if s.filter_text.starts_with("#")
+        || (!s.filter_text.is_empty() && index_of_status(std.text.lower(s.filter_text)).is_none()) {
+        parts.push(s.filter_text.clone())
+    }
+    parts
+}

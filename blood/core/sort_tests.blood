@@ -1,0 +1,53 @@
+namespace sup.sort
+
+fn row(repo: str, author: str, num: i64, draft: bool, decision: str, reviewer: str, additions: i64) -> sup.model.PR {
+    let pr = sup.model.PR {
+        number: num,
+        is_draft: draft,
+        additions,
+        author: .Some(sup.model.Actor { login: author.clone() }),
+        repository: sup.model.Repository { name: repo.clone(), owner: sup.model.Owner { login: "acme" } },
+    }
+    if !decision.is_empty() { pr.review_decision = .Some(decision.clone()) }
+    if !reviewer.is_empty() {
+        pr.review_requests.nodes.push(sup.model.ReviewRequest {
+            requested_reviewer: .Some(sup.model.RequestedReviewer { login: reviewer.clone() }),
+        })
+    }
+    pr
+}
+
+fn order(col: SortColumn, reverse: bool) -> str {
+    let prs = [
+        row("web", "zed", 1, false, "", "amy", 10),
+        row("api", "bob", 3, true, "APPROVED", "", 500),
+        row("Cli", "amy", 2, false, "CHANGES_REQUESTED", "carl", 50),
+    ]
+    let idx: Vec<u64> = [0, 1, 2]
+    sort_indices(prs, mut idx, SortState { by: col, reverse })
+    let out: str = ""
+    for i in idx {
+        out.push_i64(prs[i].number)
+    }
+    out
+}
+
+test "sort by column" {
+    assert order(.Repo, false) == "321"
+    assert order(.Repo, true) == "123"
+    assert order(.Author, false) == "231"
+    assert order(.Number, false) == "321"
+    assert order(.Size, false) == "321"
+    assert order(.Reviewer, false) == "123"
+    assert order(.Status, false) == "123"
+}
+
+test "sort header toggle" {
+    let s = SortState {}
+    assert s.header_label("REPO") == "REPO"
+    s.pick(.Repo)
+    assert s.header_label("REPO") == "REPO ↓"
+    assert s.header_label("TITLE") == "TITLE"
+    s.pick(.Repo)
+    assert s.header_label("REPO") == "REPO ↑"
+}

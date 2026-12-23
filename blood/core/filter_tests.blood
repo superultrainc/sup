@@ -1,0 +1,147 @@
+namespace sup.filter
+
+fn test_pr(repo: str, author: str, num: i64, draft: bool, decision: str, reviewers: [str]) -> sup.model.PR {
+    let pr = sup.model.PR {
+        number: num,
+        is_draft: draft,
+        author: .Some(sup.model.Actor { login: author.clone() }),
+        repository: sup.model.Repository { name: repo.clone(), owner: sup.model.Owner { login: "acme" } },
+    }
+    if !decision.is_empty() { pr.review_decision = .Some(decision.clone()) }
+    for r in reviewers {
+        pr.review_requests.nodes.push(sup.model.ReviewRequest {
+            requested_reviewer: .Some(sup.model.RequestedReviewer { login: r.clone() }),
+        })
+        pr.review_requests.total_count += 1
+    }
+    pr
+}
+
+fn sample() -> Vec<sup.model.PR> {
+    [
+        test_pr("acme-ios", "alice", 1, false, "", ["bob"]),
+        test_pr("acme-ios", "bob", 2, true, "", []),
+        test_pr("sup", "alice", 3, false, "APPROVED", ["carol"]),
+        test_pr("acme-api", "carol", 4, false, "", ["alice"]),
+    ]
+}
+
+fn nums(mut fs: FilterState, prs: [sup.model.PR]) -> str {
+    let out: str = ""
+    for i in fs.apply(prs) {
+        out.push_i64(prs[i].number)
+    }
+    out
+}
+
+test "repo list is sorted and unique" {
+    let prs = sample()
+    let fs = FilterState.new(prs)
+    assert std.text.join(fs.repos, " ") == "acme-api acme-ios sup"
+}
+
+test "repo cycle visits every repo then clears" {
+    let prs = sample()
+    let fs = FilterState.new(prs)
+    fs.cycle_repo(1)
+    assert nums(mut fs, prs) == "4"
+    fs.cycle_repo(1)
+    assert nums(mut fs, prs) == "12"
+    fs.cycle_repo(1)
+    assert nums(mut fs, prs) == "3"
+    fs.cycle_repo(1)
+    assert fs.repo_filter_index.is_none()
+    assert nums(mut fs, prs) == "1234"
+}
+
+test "repo cycle backwards and without repos" {
+    let fs = FilterState.new(sample())
+    fs.cycle_repo(-1)
+    assert fs.current_repo() == "sup"
+    fs.cycle_repo(-1)
+    assert fs.current_repo() == "acme-ios"
+    let empty = FilterState {}
+    empty.cycle_repo(1)
+    assert empty.repo_filter_index.is_none()
+}
+
+test "hash prefix matches the exact repo" {
+    let prs = sample()
+    let fs = FilterState.new(prs)
+    fs.filter_text = "#acme-ios"
+    assert nums(mut fs, prs) == "12"
+    fs.filter_text = "#acme"
+    assert nums(mut fs, prs) == ""
+}
+
+test "repo composes with author and status" {
+    let prs = sample()
+    let fs = FilterState.new(prs)
+    fs.repo_filter_index = .Some(1)
+    fs.author_filter = "!bob"
+    fs.status_filter_index = index_of_status("draft")
+    assert nums(mut fs, prs) == "2"
+    fs.status_filter_index = index_of_status("approved")
+    assert nums(mut fs, prs) == ""
+}
+
+test "author, status and reviewer alone" {
+    let prs = sample()
+    let a = FilterState.new(prs)
+    a.author_filter = "!alice"
+    assert nums(mut a, prs) == "13"
+    let b = FilterState.new(prs)
+    b.status_filter_index = index_of_status("draft")
+    assert nums(mut b, prs) == "2"
+    let c = FilterState.new(prs)
+    c.author_filter = "@alice"
+    assert nums(mut c, prs) == "4"
+}
+
+test "status cycle wraps both ways" {
+    let prs = sample()
+    let fs = FilterState.new(prs)
+    for i in 0..6 {
+        fs.cycle_status(1)
+        assert fs.status_filter_index is .Some(k) && k == i
+    }
+    fs.cycle_status(1)
+    assert fs.status_filter_index.is_none()
+    assert nums(mut fs, prs) == "1234"
+    fs.cycle_status(-1)
+    assert fs.status_filter_index is .Some(last) && last == 5
+    fs.cycle_status(1)
+    assert fs.status_filter_index.is_none()
+}
+
+test "a typed status name drives the cycle" {
+    let prs = sample()
+    let fs = FilterState.new(prs)
+    fs.filter_text = "draft"
+    assert nums(mut fs, prs) == "2"
+    assert fs.status_filter_index is .Some(k) && k == 5
+}
+
+test "free text searches all fields" {
+    let prs = sample()
+    let fs = FilterState.new(prs)
+    fs.filter_text = "ACME-api"
+    assert nums(mut fs, prs) == "4"
+    fs.filter_text = "#4"
+    assert nums(mut fs, prs) == ""
+    fs.filter_text = "api carol"
+    assert nums(mut fs, prs) == ""
+    fs.filter_text = "review acme #4"
+    assert nums(mut fs, prs) == "4"
+}
+
+test "sync keeps or clears the pinned repo" {
+    let fs = FilterState.new(sample())
+    fs.repo_filter_index = .Some(1)
+    fs.sync_repo_list([test_pr("acme-api", "carol", 4, false, "", []), test_pr("acme-ios", "alice", 1, false, "", [])])
+    assert fs.current_repo() == "acme-ios"
+    let fs2 = FilterState.new(sample())
+    fs2.repo_filter_index = .Some(2)
+    fs2.sync_repo_list([test_pr("acme-ios", "alice", 1, false, "", [])])
+    assert fs2.repo_filter_index.is_none()
+}

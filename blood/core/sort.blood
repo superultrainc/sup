@@ -1,0 +1,156 @@
+/// PR list sorting.
+namespace sup.sort
+
+@derive(Copy, Eq)
+pub enum SortColumn {
+    RecentlyUpdated
+    Status
+    Number
+    Repo
+    Title
+    Author
+    Reviewer
+    Branch
+    Size
+}
+
+pub const COLUMNS: [SortColumn; 9] = [
+    SortColumn.RecentlyUpdated,
+    SortColumn.Status,
+    SortColumn.Number,
+    SortColumn.Repo,
+    SortColumn.Title,
+    SortColumn.Author,
+    SortColumn.Reviewer,
+    SortColumn.Branch,
+    SortColumn.Size,
+]
+
+pub fn SortColumn.name(c: SortColumn) -> str {
+    match c {
+        .RecentlyUpdated => "recently updated",
+        .Status => "status",
+        .Number => "number",
+        .Repo => "repo",
+        .Title => "title",
+        .Author => "author",
+        .Reviewer => "reviewer",
+        .Branch => "branch",
+        .Size => "size",
+    }
+}
+
+pub fn SortColumn.header(c: SortColumn) -> str {
+    match c {
+        .RecentlyUpdated => "",
+        .Status => "STATUS",
+        .Number => "#",
+        .Repo => "REPO",
+        .Title => "TITLE",
+        .Author => "AUTHOR",
+        .Reviewer => "REVIEWER",
+        .Branch => "BRANCH",
+        .Size => "+/-",
+    }
+}
+
+priv fn bool_key(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+priv fn cmp_time_desc(a: sup.model.PR, b: sup.model.PR) -> Ordering {
+    // A missing time sorts as the oldest.
+    if a.updated_at is .Some(x) {
+        if b.updated_at is .Some(y) { y.cmp(x) } else { .Less }
+    } else {
+        if b.updated_at.is_some() { .Greater } else { .Equal }
+    }
+}
+
+pub fn SortColumn.compare(c: SortColumn, a: sup.model.PR, b: sup.model.PR) -> Ordering {
+    match c {
+        .RecentlyUpdated => cmp_time_desc(a, b),
+        .Status => sup.model.status_kind(a).sort_rank().cmp(sup.model.status_kind(b).sort_rank()),
+        .Number => b.number.cmp(a.number),
+        .Repo => cmp_text(a.repository.name, b.repository.name),
+        .Title => cmp_text(a.title, b.title),
+        .Author => cmp_text(a.author_login(), b.author_login()),
+        .Reviewer => cmp_text(sup.model.get_reviewer(a), sup.model.get_reviewer(b)),
+        .Branch => cmp_text(a.head_ref_name, b.head_ref_name),
+        .Size => (b.additions + b.deletions).cmp(a.additions + a.deletions),
+    }
+}
+
+@derive(Copy, Eq)
+pub struct SortState {
+    pub by: SortColumn = SortColumn.RecentlyUpdated
+    pub reverse: bool = false
+}
+
+pub fn SortState.pick(mut s: SortState, col: SortColumn) {
+    if s.by == col {
+        s.reverse = !s.reverse
+    } else {
+        s.by = col
+        s.reverse = false
+    }
+}
+
+/// Marks the sorted column header: `↓` natural order, `↑` reversed.
+pub fn SortState.header_label(s: SortState, header: str) -> str {
+    if s.by.header() != header { return header.clone() }
+    if s.reverse { "$header ↑" } else { "$header ↓" }
+}
+
+/// Case-insensitive A→Z with blanks last; no allocation for ASCII.
+pub fn cmp_text(a: str, b: str) -> Ordering {
+    if a.is_empty() != b.is_empty() {
+        return if a.is_empty() { .Greater } else { .Less }
+    }
+    let x: [u8] = a
+    let y: [u8] = b
+    let n: u64 = std.num.min(x.len(), y.len())
+    for i in 0..n {
+        let p = x[i]
+        let q = y[i]
+        if p >= 128 || q >= 128 { return cmp_unicode(a, b) }
+        if p != q {
+            let l = std.text.ascii_lower(p)
+            let r = std.text.ascii_lower(q)
+            if l != r { return l.cmp(r) }
+        }
+    }
+    if !std.bytes.is_ascii(x[n..]) || !std.bytes.is_ascii(y[n..]) { return cmp_unicode(a, b) }
+    x.len().cmp(y.len())
+}
+
+@cold
+priv fn cmp_unicode(a: str, b: str) -> Ordering {
+    let x = std.text.lower(a)
+    let y = std.text.lower(b)
+    std.bytes.cmp(x, y)
+}
+
+pub fn compare_prs(a: sup.model.PR, b: sup.model.PR, state: SortState) -> Ordering {
+    if state.by is .RecentlyUpdated && a.is_draft != b.is_draft {
+        return bool_key(a.is_draft).cmp(bool_key(b.is_draft))
+    }
+    let r = state.by.compare(a, b)
+    if !(r is .Equal) {
+        return if state.reverse { r.reverse() } else { r }
+    }
+    let t = cmp_time_desc(a, b)
+    if !(t is .Equal) { return t }
+    let o = std.bytes.cmp(a.repository.owner.login, b.repository.owner.login)
+    if !(o is .Equal) { return o }
+    let n = std.bytes.cmp(a.repository.name, b.repository.name)
+    if !(n is .Equal) { return n }
+    a.number.cmp(b.number)
+}
+
+/// Sorts row indices into `prs`, leaving the rows where they are.
+pub fn sort_indices(prs: [sup.model.PR], mut idx: Vec<u64>, state: SortState) {
+    idx.sort_by { a, b => compare_prs(prs[a], prs[b], state) }
+}
+
+pub fn sort_prs(mut prs: Vec<sup.model.PR>, state: SortState) {
+    prs.sort_by { a, b => compare_prs(a, b, state) }
+}

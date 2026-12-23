@@ -88,6 +88,8 @@ pub struct App {
     pub help_rows: Vec<HelpRow> = [],
     pub help_list: ui.VList,
     pub material: u64 = 0,
+    /// Messages handled, which tells the bench driver its input arrived.
+    pub updates: u64 = 0,
     /// Transient footer line ("Opened PR #1428 in browser").
     pub status: str = "",
     /// Effects for the run loop, which owns the window: pasteboard and URL opening.

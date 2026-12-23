@@ -1,0 +1,242 @@
+/// The bench driver of bench/CONTRACT.md: replays SUP_BENCH through the real window and event loop.
+namespace supd
+
+@derive(abi.C)
+pub extern service Probe {
+    fn install() -> u64 = "sup_probe_install"
+    fn now() -> u64 = "sup_probe_now"
+    fn arm() -> u64 = "sup_probe_arm"
+    fn read(field: u64) -> u64 = "sup_probe_read"
+}
+
+pub const P_FRAMES: u64 = 0
+pub const P_FIRST_SUBMIT: u64 = 1
+pub const P_LAST_SUBMIT: u64 = 2
+pub const P_FIRST_WAIT: u64 = 3
+pub const P_TOTAL_WAIT: u64 = 4
+pub const P_GPU: u64 = 5
+pub const P_EVER_SUBMIT: u64 = 6
+pub const P_EVER_GPU: u64 = 7
+
+struct Step {
+    cmd: str,
+    t_input: u64 = 0, t_state: u64 = 0, t_draw: u64 = 0, t_submit: u64 = 0,
+    wait: u64 = 0, cpu: u64 = 0, t_gpu: u64 = 0, t_settled: u64 = 0, frames: u64 = 0, cpu_total: u64 = 0,
+}
+
+const STEP_TIMEOUT: u64 = 2_000_000_000
+const IDLE: u64 = 300_000_000
+
+struct Bench {
+    r: ui.app.Runner<Win, Msg>,
+    ready: bool = false,
+    focused: bool = false,
+}
+
+/// One turn of the app's run loop; true if `effects` laid something out, so another frame is due.
+fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let _ = b.r.next(mut a,
+        { _, mut sh => sh.window(.Main, "Sup", 1360.0, 860.0) },
+        { _, s, mut v => supd.ui_list.draw(s, mut v) },
+        { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+    if !b.focused && b.r.is_open(.Main) {
+        b.r.send(mut a, .Main, .Refocus, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+        b.focused = true
+    }
+    let laid = effects(mut b.r, mut a)
+    if !b.ready && b.r.is_open(.Main) {
+        let _ = b.r.with_window(.Main) { mut sh =>
+            upload_logo(mut a, mut sh)
+            a.metrics.load(mut sh)
+        }
+        b.r.invalidate(.Main)
+        b.ready = true
+    }
+    laid
+}
+
+/// Runs until no frame has been presented for 300 ms.
+fn Bench.wait_idle(mut b: Bench, mut a: App) needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, Probe } {
+    b.r.set_idle_wait_ms(20)
+    defer { b.r.set_idle_wait_ms(1) }
+    let start = Probe.now()
+    let quiet = start
+    let seen = Probe.read(P_FRAMES)
+    while Probe.now() - start < 10_000_000_000 && Probe.now() - quiet < IDLE {
+        let _ = b.turn(mut a)
+        let n = Probe.read(P_FRAMES)
+        if n != seen {
+            seen = n
+            quiet = Probe.now()
+        }
+    }
+}
+
+/// Measures one input: handler (and any layout it asked for), then the first complete frame.
+fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, scroll: f32, settle: bool) -> Step needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, Probe } {
+    let label: str = ""
+    label.push(cmd)
+    let s = Step { cmd: label }
+    let _ = Probe.arm()
+    let updates = a.updates
+    s.t_input = Probe.now()
+    let laid = false
+    if open is .Some(row) {
+        a.select_row(row)
+        a.open_detail(.Conversation)
+        laid = effects(mut b.r, mut a)
+        b.r.invalidate(.Main)
+    } else {
+        let _ = b.r.with_window(.Main) { mut sh =>
+            if scroll != 0.0 {
+                let _ = sh.post_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_PRECISE, 0i32, (0.0 - scroll * 16.0).to_i32())
+            } else {
+                post_key(sh, key)
+            }
+        }
+        while a.updates == updates && Probe.now() - s.t_input < STEP_TIMEOUT { laid = b.turn(mut a) || laid }
+        if a.updates == updates { return s }
+    }
+    s.t_state = Probe.now()
+    // A turn draws before it polls, so the handler's turn may already hold the frame.
+    let have = Probe.read(P_FRAMES)
+    let in_handler = have > 0 && !laid
+    let start = s.t_state
+    s.t_draw = if in_handler { s.t_input } else { start }
+    if !in_handler {
+        while Probe.read(P_FRAMES) == have && Probe.now() - s.t_state < STEP_TIMEOUT {
+            start = Probe.now()
+            let _ = b.turn(mut a)
+        }
+        if Probe.read(P_FRAMES) == have { return s }
+        s.t_draw = start
+    }
+    s.t_submit = Probe.read(P_LAST_SUBMIT)
+    s.wait = Probe.read(P_TOTAL_WAIT)
+    let busy = if in_handler { s.t_submit - s.t_input } else { s.t_state - s.t_input + (s.t_submit - s.t_draw) }
+    s.cpu = if busy > s.wait { busy - s.wait } else { 0 }
+    s.cpu_total = s.cpu
+    s.t_settled = s.t_submit
+    s.frames = Probe.read(P_FRAMES)
+    if settle {
+        let quiet = Probe.now()
+        while Probe.now() - quiet < IDLE && Probe.now() - s.t_input < 10_000_000_000 {
+            let t = Probe.now()
+            let n = Probe.read(P_FRAMES)
+            let w = Probe.read(P_TOTAL_WAIT)
+            let _ = b.turn(mut a)
+            if Probe.read(P_FRAMES) != n {
+                let at = Probe.read(P_LAST_SUBMIT)
+                let spent = at - t
+                let waited = Probe.read(P_TOTAL_WAIT) - w
+                s.cpu_total += if spent > waited { spent - waited } else { 0 }
+                s.t_settled = at
+                s.frames = Probe.read(P_FRAMES)
+                quiet = Probe.now()
+            }
+        }
+    }
+    s.t_gpu = Probe.read(P_GPU)
+    s
+}
+
+fn json_u64(mut out: str, key: str, v: u64) {
+    out.push("\"$key\":")
+    if v == 0 { out.push("null,") } else { out.push("$v,") }
+}
+
+fn report(steps: [Step], t_main: u64, submit: u64, gpu: u64) -> str {
+    let out: str = ""
+    out.push("{\"app\":\"blood\",\"scale\":2.0,\"window_w\":1360,\"window_h\":860,")
+    json_u64(mut out, "t_main", t_main)
+    json_u64(mut out, "t_first_submit", submit)
+    json_u64(mut out, "t_first_gpu", gpu)
+    out.push("\"steps\":[")
+    for i in 0..steps.len() {
+        if i > 0 { out.push(",") }
+        out.push("\n{\"cmd\":\"${steps[i].cmd}\",")
+        json_u64(mut out, "t_input", steps[i].t_input)
+        json_u64(mut out, "t_state", steps[i].t_state)
+        json_u64(mut out, "t_draw", steps[i].t_draw)
+        json_u64(mut out, "t_submit", steps[i].t_submit)
+        out.push("\"drawable_wait\":${steps[i].wait},")
+        json_u64(mut out, "cpu", steps[i].cpu)
+        json_u64(mut out, "t_gpu", steps[i].t_gpu)
+        json_u64(mut out, "t_settled", steps[i].t_settled)
+        out.push("\"frames\":${steps[i].frames},\"cpu_total\":${steps[i].cpu_total}}")
+    }
+    out.push("]}\n")
+    out
+}
+
+pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, Probe } {
+    let text = std.sys.Fs.read_text(script) catch { _ => return 2 }
+    let _ = Probe.install()
+    let _ = Probe.arm()
+    let b = Bench { r: ui.app.Runner.open<Win, Msg>() }
+    defer b.r.close()
+    b.r.set_idle_wait_ms(1)
+    let start = Probe.now()
+    while !b.ready && Probe.now() - start < 5_000_000_000 { let _ = b.turn(mut a) }
+    // The launch frame is the first one with the logo and measured fonts.
+    let _ = Probe.arm()
+    while Probe.read(P_FRAMES) == 0 && Probe.now() - start < 10_000_000_000 { let _ = b.turn(mut a) }
+    let first = Probe.read(P_FIRST_SUBMIT)
+    let gpu_from = Probe.now()
+    while Probe.read(P_GPU) == 0 && Probe.now() - gpu_from < STEP_TIMEOUT { let _ = b.turn(mut a) }
+    let first_gpu = Probe.read(P_GPU)
+    let _ = b.r.with_window(.Main) { mut sh => let _ = sh.post_event(ui.engine.EV_MOVE, 0u32, 680i32 * 16, 500i32 * 16) }
+    let steps: Vec<Step> = []
+    for raw in text.split("\n") {
+        let line = sup.text.trim(raw)
+        if line.is_empty() || line.starts_with("#") { continue }
+        let at: u64 = line.find(" ") ?? line.len()
+        let verb = line[0..at]
+        let rest: str = ""
+        if at < line.len() { rest.push(sup.text.trim(line[at + 1..line.len()])) }
+        if verb == "quit" { break }
+        if verb == "wait_idle" {
+            b.wait_idle(mut a)
+        } else if verb == "wait" {
+            let ms = std.num.parse_u64(rest) ?? 0
+            let from = Probe.now()
+            b.r.set_idle_wait_ms(100)
+            while Probe.now() - from < ms * 1_000_000 { let _ = b.turn(mut a) }
+            b.r.set_idle_wait_ms(1)
+        } else if verb == "key" {
+            steps.push(b.step(mut a, line, .None, rest, 0.0, true))
+            b.wait_idle(mut a)
+        } else if verb == "type" {
+            let i: u64 = 0
+            while i < rest.len() {
+                let d = std.text.decode_char(rest, i)
+                let code: u32 = d.c
+                let ch = std.text.from_scalar(d.c)
+                let name = if code == 32u32 { "space" } else { ch.clone() }
+                steps.push(b.step(mut a, "type $ch", .None, name, 0.0, true))
+                b.wait_idle(mut a)
+                i += d.len
+            }
+        } else if verb == "scroll" {
+            let parts = rest.split(" ")
+            let neg = parts[0].starts_with("-")
+            let mag = std.num.parse_u64(if neg { parts[0][1..parts[0].len()] } else { parts[0][0..parts[0].len()] }) ?? 0
+            let dy = if neg { 0.0 - mag.to_f32() } else { mag.to_f32() }
+            let count = if parts.len() > 1 { std.num.parse_u64(parts[1]) ?? 1 } else { 1 }
+            for _ in 0..count { steps.push(b.step(mut a, line, .None, "", dy, false)) }
+        } else if verb == "open_pr" {
+            let n: i64 = (std.num.parse_u64(rest) ?? 0).to_i64()
+            let row: Option<u64> = .None
+            for i in 0..a.shown.len() { if a.prs[a.shown[i]].number == n { row = .Some(i) } }
+            if row is .Some(_) {
+                steps.push(b.step(mut a, line, row, "", 0.0, true))
+                b.wait_idle(mut a)
+            }
+        }
+    }
+    let json = report(steps, t_main, first, first_gpu)
+    let bytes: Vec<u8> = []
+    for i in 0..json.len() { bytes.push(json.byte(i)) }
+    std.sys.Fs.write(out, bytes) catch { _ => return 3 }
+    0
+}

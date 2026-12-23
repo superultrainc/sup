@@ -6,6 +6,7 @@ fn root_id() -> ui.Id { ui.key("root") }
 fn page_rows(a: App) -> u64 { (list_height(a.win_h) / ROW_H).to_u64() }
 
 pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    a.updates += 1
     match m {
         .Key { key, mods } => a.route_key(key, mods, mut cmds),
         .Text { text } => a.route_text(text, mut cmds),

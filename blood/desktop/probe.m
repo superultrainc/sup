@@ -1,0 +1,101 @@
+// Bench probe (bench/CONTRACT.md): frame timestamps taken by swizzling Metal, and a window that
+// shows without activating. Nothing is touched until sup_probe_install() is called.
+#import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+#include <stdatomic.h>
+#include <time.h>
+
+static _Atomic uint64_t g_frames, g_first_submit, g_last_submit, g_first_wait, g_total_wait, g_gpu, g_ever_submit, g_ever_gpu;
+static uint64_t g_pending_wait;
+static char g_present_key;
+
+static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+static IMP swap(Class c, SEL sel, id block) {
+    Method m = class_getInstanceMethod(c, sel);
+    if (!m) return NULL;
+    IMP old = method_getImplementation(m);
+    IMP imp = imp_implementationWithBlock(block);
+    if (!class_addMethod(c, sel, imp, method_getTypeEncoding(m))) method_setImplementation(class_getInstanceMethod(c, sel), imp);
+    return old;
+}
+
+uint64_t sup_probe_install(void) {
+    static bool done;
+    if (done) return 1;
+    done = true;
+    @autoreleasepool {
+        static IMP next, present, commit;
+        next = swap([CAMetalLayer class], @selector(nextDrawable), ^id(id self_) {
+            uint64_t t = now_ns();
+            id d = ((id (*)(id, SEL))next)(self_, @selector(nextDrawable));
+            g_pending_wait += now_ns() - t;
+            return d;
+        });
+        id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+        id<MTLCommandQueue> q = [dev newCommandQueue];
+        Class cb = object_getClass([q commandBuffer]);
+        present = swap(cb, @selector(presentDrawable:), ^void(id self_, id drawable) {
+            objc_setAssociatedObject(self_, &g_present_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            ((void (*)(id, SEL, id))present)(self_, @selector(presentDrawable:), drawable);
+        });
+        commit = swap(cb, @selector(commit), ^void(id self_) {
+            bool frame = objc_getAssociatedObject(self_, &g_present_key) != nil;
+            bool first = frame && atomic_load(&g_frames) == 0;
+            bool ever = frame && atomic_load(&g_ever_submit) == 0;
+            if (first || ever) {
+                [(id<MTLCommandBuffer>)self_ addCompletedHandler:^(id<MTLCommandBuffer> done_cb) {
+                    uint64_t end = (uint64_t)(done_cb.GPUEndTime * 1e9);
+                    if (first) atomic_store(&g_gpu, end);
+                    if (ever) atomic_store(&g_ever_gpu, end);
+                }];
+            }
+            ((void (*)(id, SEL))commit)(self_, @selector(commit));
+            if (!frame) return;
+            uint64_t t = now_ns();
+            if (first) { atomic_store(&g_first_submit, t); atomic_store(&g_first_wait, g_pending_wait); }
+            if (ever) atomic_store(&g_ever_submit, t);
+            atomic_store(&g_last_submit, t);
+            atomic_fetch_add(&g_total_wait, g_pending_wait);
+            g_pending_wait = 0;
+            atomic_fetch_add(&g_frames, 1);
+        });
+        swap([NSWindow class], @selector(makeKeyAndOrderFront:), ^void(NSWindow *w, id sender) {
+            w.level = NSFloatingWindowLevel;
+            [w orderFrontRegardless];
+        });
+        swap([NSApplication class], @selector(activateIgnoringOtherApps:), ^void(id app, BOOL flag) {});
+        swap([NSApplication class], @selector(activate), ^void(id app) {});
+    }
+    return 1;
+}
+
+uint64_t sup_probe_now(void) { return now_ns(); }
+
+// Starts a new step: the next presented frame counts as its first.
+uint64_t sup_probe_arm(void) {
+    atomic_store(&g_frames, 0);
+    atomic_store(&g_first_submit, 0);
+    atomic_store(&g_last_submit, 0);
+    atomic_store(&g_first_wait, 0);
+    atomic_store(&g_total_wait, 0);
+    atomic_store(&g_gpu, 0);
+    g_pending_wait = 0;
+    return 1;
+}
+
+uint64_t sup_probe_read(uint64_t field) {
+    switch (field) {
+        case 0: return atomic_load(&g_frames);
+        case 1: return atomic_load(&g_first_submit);
+        case 2: return atomic_load(&g_last_submit);
+        case 3: return atomic_load(&g_first_wait);
+        case 4: return atomic_load(&g_total_wait);
+        case 5: return atomic_load(&g_gpu);
+        case 6: return atomic_load(&g_ever_submit);
+        case 7: return atomic_load(&g_ever_gpu);
+        default: return 0;
+    }
+}

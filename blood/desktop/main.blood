@@ -12,8 +12,19 @@ fn env_size(name: str, fallback: f32) -> f32 needs { std.sys.Env } {
     fallback
 }
 
-fn demo_app(theme: u64) -> App needs { std.sys.Clock } {
-    let demo = sup.demo.load_demo()
+/// The embedded demo, or the file SUP_BENCH_DATA names.
+fn load_data() -> sup.demo.DemoData needs { std.sys.Fs, std.sys.Env } {
+    if env("SUP_BENCH_DATA") is .Some(path) {
+        let text = std.sys.Fs.read_text(path) catch { _ => return sup.demo.load_demo() }
+        let bytes: Vec<u8> = []
+        for i in 0..text.len() { bytes.push(text.byte(i)) }
+        return sup.demo.decode_demo(bytes) catch { _ => sup.demo.load_demo() }
+    }
+    sup.demo.load_demo()
+}
+
+fn demo_app(theme: u64) -> App needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    let demo = load_data()
     let prs: Vec<sup.model.PR> = Vec.with_capacity<sup.model.PR>(demo.prs.len())
     let details: Vec<sup.model.PrDetail> = []
     let patches: Vec<str> = []
@@ -114,7 +125,7 @@ fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: 
             ready = true
             continue
         }
-        effects(mut r, mut a)
+        let _ = effects(mut r, mut a)
         settle += 1
         if settle < 4 { continue }
         settle = 0
@@ -165,11 +176,12 @@ fn load_preview_width() -> Option<f32> needs { std.sys.Fs, std.sys.Env } {
 }
 
 /// Work `update` asked for that needs the window: pasteboard and opening links.
-fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let laid = false
     if a.preview_on && !a.detail_open {
         let changed = false
         let _ = r.with_window(.Main) { mut sh => changed = a.layout_preview(mut sh) }
-        if changed { r.invalidate(.Main) }
+        if changed { r.invalidate(.Main); laid = true }
     }
     if a.theme_dirty {
         a.theme_dirty = false
@@ -179,6 +191,7 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, st
         if a.detail_open { a.open_detail(tab) }
         a.preview_for = 0
         r.invalidate(.Main)
+        laid = true
     }
     if a.resize_cursor is .Some(on) {
         a.resize_cursor = .None
@@ -192,8 +205,9 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, st
         a.conv_dirty = false
         let _ = r.with_window(.Main) { mut sh => a.layout_conversation(mut sh) }
         r.invalidate(.Main)
+        laid = true
     }
-    if a.copy_out is .None && !a.paste_wanted && a.open_urls.is_empty() { return }
+    if a.copy_out is .None && !a.paste_wanted && a.open_urls.is_empty() { return laid }
     let copy = a.copy_out.take()
     let paste = a.paste_wanted
     a.paste_wanted = false
@@ -210,6 +224,7 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, st
         }
     }
     r.invalidate(.Main)
+    laid
 }
 
 fn run_window(mut a: App) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env } {
@@ -226,7 +241,7 @@ fn run_window(mut a: App) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.
             r.send(mut a, .Main, .Refocus, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
             focused = true
         }
-        effects(mut r, mut a)
+        let _ = effects(mut r, mut a)
         if !theme_uploaded && r.is_open(.Main) {
             let _ = r.with_window(.Main) { mut sh =>
                 upload_logo(mut a, mut sh)
@@ -241,7 +256,8 @@ fn run_window(mut a: App) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host } {
+    provide { ui.WindowHost, std.sys.Host, Probe } {
+        let t_main = Probe.now()
         let args = std.os.args()
         let demo = false
         for x in args {
@@ -255,6 +271,9 @@ pub fn main() -> u8 {
         if env("SUP_THEME") is .Some(t) { theme = supd.theme.find(t) ?? 0 }
         let a = if demo { demo_app(theme) } else { App.new([], "", "", theme, std.sys.Clock.wall()) }
         a.preview_w = load_preview_width()
+        if env("SUP_BENCH") is .Some(script) {
+            return run_bench(mut a, script, env("SUP_BENCH_OUT") ?? "bench.json", t_main)
+        }
         if env("SUP_SCREENSHOT") is .Some(path) {
             let w = env_size("SUP_WINDOW_W", 1360.0)
             let h = env_size("SUP_WINDOW_H", 860.0)

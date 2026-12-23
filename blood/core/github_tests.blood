@@ -218,6 +218,23 @@ test "the token stays out of argv and is escaped into the curl config" {
     assert reply.status == 201 && reply.body.len() == 2
 }
 
+test "a token goes only to GitHub over HTTPS, and no redirect carries it" {
+    let good = Request { url: "https://raw.githubusercontent.com/o/r/main/a.png", token: "t" }
+    let config = curl_config(good)
+    assert config.contains("Authorization: Bearer t") && !config.contains("location")
+    let bad: Vec<str> = ["http://api.github.com/x", "https://api.github.com.evil.test/x", "https://github.com@evil.test/x", "https://objects.githubusercontent.com/x", "http://127.0.0.1:9/x"]
+    for url in bad {
+        let c = curl_config(Request { url: url.clone(), token: "t" })
+        assert !c.contains("Authorization") && c.contains("location")
+    }
+    let out: Vec<u8> = []
+    let text: [u8] = "moved\nhttps://elsewhere.test/a\n302"
+    for c in text { out.push(c) }
+    let reply = curl_reply(mut out, "")
+    assert take_redirect(mut reply) == "https://elsewhere.test/a"
+    assert reply.status == 302 && reply.body.len() == 5
+}
+
 test "byte sizes format like the Rust app" {
     assert format_byte_size(512) == "512 B"
     assert format_byte_size(1536) == "1.5 KB"

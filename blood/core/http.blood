@@ -45,12 +45,23 @@ priv fn put_option(mut o: str, name: str, value: str) {
     o.push("\"\n")
 }
 
+/// A token goes to GitHub's three hosts over HTTPS and nowhere else. The loopback
+/// case is the dummy the fake-server layer sends.
+pub fn carries_token(r: Request) -> bool {
+    if r.token.is_empty() { return false }
+    is_github_host(r.url) || (r.token == "test-token" && r.url.starts_with("http://127.0.0.1:"))
+}
+
 /// The `curl --config` text for one request.
 pub fn curl_config(r: Request) -> str {
-    let o: str = "silent\nshow-error\nlocation\nmax-redirs = 5\nmax-time = 30\nproto = \"=https,http\"\n"
+    let o: str = "silent\nshow-error\nmax-time = 30\nproto = \"=https,http\"\n"
+    // curl would keep the header across a same-host redirect, so with a token it
+    // follows none: `send_all` follows them without it.
+    let authed = carries_token(r)
+    if !authed { o.push("location\nmax-redirs = 5\n") }
     put_option(mut o, "url", r.url)
     put_option(mut o, "request", r.method)
-    if !r.token.is_empty() {
+    if authed {
         put_option(mut o, "header", "Authorization: Bearer ${r.token}")
     }
     for h in r.headers {
@@ -64,7 +75,7 @@ pub fn curl_config(r: Request) -> str {
     if r.max_bytes > 0 {
         o.push("max-filesize = ${r.max_bytes}\n")
     }
-    o.push("write-out = \"\\n%{http_code}\"\n")
+    o.push(if authed { "write-out = \"\\n%{redirect_url}\\n%{http_code}\"\n" } else { "write-out = \"\\n%{http_code}\"\n" })
     o
 }
 
@@ -81,6 +92,30 @@ pub fn curl_reply(mut out: Vec<u8>, error: str) -> Reply {
     }
     out.truncate(n - 4)
     Reply { status, body: out.clone(), error: error.clone() }
+}
+
+/// Takes the redirect target that an authenticated request's `write-out` left
+/// after the body; `""` when there was none.
+pub fn take_redirect(mut reply: Reply) -> str {
+    let n: u64 = reply.body.len()
+    let at: u64 = n
+    while at > 0 && reply.body[at - 1] != '\n' { at -= 1 }
+    let out: str = ""
+    if at == 0 { return out }
+    let tail: Vec<u8> = []
+    for i in at..n { tail.push(reply.body[i]) }
+    out.push(std.text.from_utf8_lossy(tail))
+    reply.body.truncate(at - 1)
+    out
+}
+
+/// The same GET at `location` with no credentials.
+priv fn without_token(r: Request, location: str) -> Request {
+    let next = Request { url: location.clone(), max_bytes: r.max_bytes }
+    for h in r.headers {
+        if !std.text.lower(h).starts_with("authorization:") { next.headers.push(h.clone()) }
+    }
+    next
 }
 
 priv fn send(mut child: std.sys.IoChild, config: str) needs { std.sys.Process } fails { std.sys.IoError } {
@@ -157,6 +192,15 @@ pub layer Http.Curl: Http needs { std.sys.Process } {
         let replies: Vec<Reply> = []
         for _ in 0..requests.len() { replies.push(Reply { error: "not sent" }) }
         run_from(requests, 0, mut replies)
+        for i in 0..requests.len() {
+            if !carries_token(requests[i]) || replies[i].status == 0 { continue }
+            let location = take_redirect(mut replies[i])
+            if location.is_empty() || requests[i].method != "GET" || replies[i].status < 300 || replies[i].status >= 400 { continue }
+            let next: Vec<Request> = [without_token(requests[i], location)]
+            let followed: Vec<Reply> = [Reply { error: "not sent" }]
+            run_from(next, 0, mut followed)
+            replies[i] = followed[0].clone()
+        }
         replies
     }
 }

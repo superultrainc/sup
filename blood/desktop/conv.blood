@@ -109,7 +109,7 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
         match list[i] {
             .Heading { level, text } => {
                 let size: f32 = if level == 1 { 17.0 } else if level == 2 { 15.0 } else if level == 3 { 13.5 } else { 13.0 }
-                let lh: f32 = if level == 1 { 23.0 } else if level == 2 { 21.0 } else if level == 3 { 19.5 } else { 19.0 }
+                let lh: f32 = if level == 1 { 23.0 } else if level == 2 { 21.0 } else { 19.0 }
                 let top: f32 = if level <= 2 { 4.0 } else { 2.0 }
                 at += top
                 at += rich(mut p, sh, t, text, x, at, w, Set { size, line: lh, base: t.text_bright, plain: ui.FACE_BOLD })
@@ -147,7 +147,21 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
                 at += h + 8.0
             }
             .CodeBlock { lang, code } => {
-                let lines = code.split("\n")
+                // Long lines wrap inside the block, as the baseline's text element does.
+                let cell = 12.0 * measure(sh, "0000000000", 13.0, supd.metrics.CODE_FACE) / 130.0
+                let cols = std.num.max(((w - 26.0) / cell).to_u64(), 8)
+                let lines: Vec<str> = []
+                for line in code.split("\n") {
+                    let from: u64 = 0
+                    while true {
+                        let to = if line.len() <= cols { line.len() } else { supd.diff.wrap_at(line, from, cols) }
+                        let part: str = ""
+                        part.push(line[from..to])
+                        lines.push(part)
+                        if to >= line.len() { break }
+                        from = to
+                    }
+                }
                 // The baseline's language bar is a 25 point band and its own divider inside the border.
                 let head: f32 = if lang.is_empty() { 0.0 } else { 27.0 }
                 let h = head + lines.len().to_f32() * 18.0 + if head > 0.0 { 21.0 } else { 22.0 }
@@ -155,10 +169,10 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
                 if head > 0.0 {
                     p.rect(x + 1.0, at + 1.0, w - 2.0, 25.0, t.surface_alt, 0.0)
                     p.rect(x + 1.0, at + 26.0, w - 2.0, 1.0, t.divider, 0.0)
-                    p.label(x + 12.0, at + 5.0, w - 24.0, 15.0, lang, 10.5, supd.metrics.CODE_FACE, t.muted)
+                    p.label(x + 13.0, at + 5.0, w - 24.0, 15.0, lang, 10.5, supd.metrics.CODE_FACE, t.muted)
                 }
                 for k in 0..lines.len() {
-                    p.label(x + 12.0, at + head + if head > 0.0 { 10.0 } else { 11.0 } + k.to_f32() * 18.0, w - 24.0, 17.0, lines[k], 12.0, supd.metrics.CODE_FACE, t.text)
+                    p.label(x + 13.0, at + head + if head > 0.0 { 10.0 } else { 11.0 } + k.to_f32() * 18.0, w - 12.0, 17.0, lines[k], 12.0, supd.metrics.CODE_FACE, t.text)
                 }
                 at += h
             }
@@ -171,8 +185,7 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
                     let most = std.f32.min(std.f32.min(560.0, w), asked.to_f32())
                     let k = std.f32.min(std.f32.min(most / found.w, 300.0 / found.h), 1.0)
                     p.image(url, found.id, found.gone, x, at, found.w * k, found.h * k)
-                    // gpui's image block ends a point higher than the sum of its parts.
-                    at += found.h * k - 1.0
+                    at += found.h * k
                     continue
                 }
                 p.image(url, ui.ImageId.none(), true, x, at, w, 19.0)

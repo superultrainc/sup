@@ -56,9 +56,9 @@ pub fn View.load(mut d: View, move files: Vec<sup.diff.DiffFile>) {
 }
 
 /// Advances of wide glyphs in hundredths of a mono cell, as CoreText falls back for them.
-const CJK: u64 = 161
-const EMOJI: u64 = 237
-const KANA: u64 = 155
+const CJK: u64 = 162
+const EMOJI: u64 = 212
+const KANA: u64 = 162
 const HANGUL: u64 = 140
 
 fn joins(c: u32) -> bool {

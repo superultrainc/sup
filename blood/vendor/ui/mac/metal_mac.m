@@ -1088,19 +1088,34 @@ static CTFontDescriptorRef family_desc(CFStringRef name, uint8_t w) {
 }
 
 // The first face in the font file at `path` (.ttf, .otf, .ttc), or NULL when it is not one.
+// SUP: "path#PostScriptName" picks that face instead. A font made from a file falls back to the
+// plain Apple fonts, not the wider UI ones, which is how gpui lays out its code font.
 static CTFontDescriptorRef file_desc(const uint8_t *path, uint64_t len) {
-    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, path, (CFIndex)len, false);
-    if (!url) return NULL;
-    CFArrayRef all = CTFontManagerCreateFontDescriptorsFromURL(url);
-    CFRelease(url);
-    if (!all) return NULL;
-    CTFontDescriptorRef first = NULL;
-    if (CFArrayGetCount(all) > 0) {
-        first = (CTFontDescriptorRef)CFArrayGetValueAtIndex(all, 0);
-        if (first) CFRetain(first);
+    const uint8_t *hash = memchr(path, '#', (size_t)len);
+    CFStringRef want = NULL;
+    if (hash) {
+        want = CFStringCreateWithBytes(NULL, hash + 1, (CFIndex)(len - (uint64_t)(hash + 1 - path)), kCFStringEncodingUTF8, false);
+        if (!want) return NULL;
+        len = (uint64_t)(hash - path);
     }
-    CFRelease(all);
-    return first;
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, path, (CFIndex)len, false);
+    CFArrayRef all = url ? CTFontManagerCreateFontDescriptorsFromURL(url) : NULL;
+    if (url) CFRelease(url);
+    CTFontDescriptorRef found = NULL;
+    CFIndex n = all ? CFArrayGetCount(all) : 0;
+    for (CFIndex i = 0; i < n && !found; i++) {
+        CTFontDescriptorRef d = (CTFontDescriptorRef)CFArrayGetValueAtIndex(all, i);
+        bool take = want == NULL;
+        if (want) {
+            CFStringRef name = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute);
+            take = name && CFEqual(name, want);
+            if (name) CFRelease(name);
+        }
+        if (take) found = (CTFontDescriptorRef)CFRetain(d);
+    }
+    if (all) CFRelease(all);
+    if (want) CFRelease(want);
+    return found;
 }
 
 bool ui_metal_register_face(UiMetal *m, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
@@ -3119,6 +3134,61 @@ static bool emit_ct_line_glyphs(
     return true;
 }
 
+// SUP: a wrapped run's frame, +1 retained, from the cache or built into it.
+static CTFrameRef copy_frame(UiMetal *m, const TextRun *tr, const uint8_t *run_text, CTFontRef font) {
+    uint32_t run_len = tr->byte_len;
+    double w_milli_d = round((double)tr->rect[2] * 1000.0);
+    double h_milli_d = round((double)tr->rect[3] * 1000.0);
+    uint64_t width_milli = w_milli_d > 1e13 ? 10000000000000ull : (uint64_t)w_milli_d;
+    uint64_t height_milli = h_milli_d > 1e13 ? 10000000000000ull : (uint64_t)h_milli_d;
+    CTFrameRef frame = txb_frame_cache_lookup(m, run_text, run_len, tr->size_milli, tr->face, width_milli, height_milli);
+    if (!frame) {
+        // The caller lends its text only until present returns. A cached CTFrame
+        // keeps its attributed string, so it needs an owning copy even on ASCII input.
+        CFStringRef str = CFStringCreateWithBytes(NULL, run_text, run_len,
+                                                  kCFStringEncodingUTF8, false);
+        if (!str) return NULL;
+        // Match Blood layout's line box: ascent + descent + leading (1.0x metric
+        // height) with no paragraph spacing. CoreText's natural line height rounds up,
+        // which would drop trailing lines from an N-line box.
+        CGFloat line_h = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font);
+        if (!(line_h > 0.0) || !isfinite(line_h)) line_h = (CGFloat)tr->size_milli / 16.0;
+        CGFloat line_mult = 1.0;
+        CGFloat para_space = 0.0;
+        CTParagraphStyleSetting psettings[4] = {
+            { kCTParagraphStyleSpecifierLineHeightMultiple, sizeof(CGFloat), &line_mult },
+            { kCTParagraphStyleSpecifierParagraphSpacing, sizeof(CGFloat), &para_space },
+            { kCTParagraphStyleSpecifierMinimumLineHeight, sizeof(CGFloat), &line_h },
+            { kCTParagraphStyleSpecifierMaximumLineHeight, sizeof(CGFloat), &line_h },
+        };
+        CTParagraphStyleRef pstyle = CTParagraphStyleCreate(psettings, 4);
+        const void *mkeys[2] = { kCTFontAttributeName, kCTParagraphStyleAttributeName };
+        const void *mvals[2] = { font, pstyle };
+        CFDictionaryRef attrs = pstyle ? CFDictionaryCreate(NULL, mkeys, mvals, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
+        CFAttributedStringRef astr = attrs ? CFAttributedStringCreate(NULL, str, attrs) : NULL;
+        if (attrs) CFRelease(attrs);
+        if (pstyle) CFRelease(pstyle);
+        CFRelease(str);
+        if (!astr) return NULL;
+        CTFramesetterRef fs = CTFramesetterCreateWithAttributedString(astr);
+#ifdef UI_METAL_TEST
+        if (fs) m->txb_frame_builds++;
+#endif
+        CGMutablePathRef path = fs ? CGPathCreateMutable() : NULL;
+        if (path) CGPathAddRect(path, NULL, CGRectMake(0, 0, tr->rect[2], tr->rect[3]));
+        frame = (fs && path) ? CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, NULL) : NULL;
+        if (frame && __builtin_expect(m->trace.enabled, 0)) {
+            m->trace.cur.line_builds++;
+            m->trace.cur.frame_builds++;
+        }
+        if (frame) txb_frame_cache_store(m, run_text, run_len, tr->size_milli, tr->face, width_milli, height_milli, frame);
+        if (path) CGPathRelease(path);
+        if (fs) CFRelease(fs);
+        CFRelease(astr);
+    }
+    return frame;
+}
+
 // Return an owned, full-width line and, when it is cacheable, the slot that keeps it. Layout and
 // truncation stay separate: two views with different widths share this line, never its ellipsis.
 static CTLineRef copy_label(UiMetal *m, CTFontRef font, const TextRun *run,
@@ -3478,57 +3548,7 @@ static bool shape_runs_to_glyphs(
         bool ok = true;
         bool trim_cap = (tr->align & UI_RUN_TRIM_CAP) != 0u;
         if (!trim_cap && tr->rect[3] > size_pt * 2.2f) {
-            const uint8_t *run_text = text_bytes + tr->byte_off;
-            uint32_t run_len = tr->byte_len;
-            double w_milli_d = round((double)tr->rect[2] * 1000.0);
-            double h_milli_d = round((double)tr->rect[3] * 1000.0);
-            uint64_t width_milli = w_milli_d > 1e13 ? 10000000000000ull : (uint64_t)w_milli_d;
-            uint64_t height_milli = h_milli_d > 1e13 ? 10000000000000ull : (uint64_t)h_milli_d;
-            CTFrameRef frame = txb_frame_cache_lookup(m, run_text, run_len, tr->size_milli, tr->face, width_milli, height_milli);
-            if (!frame) {
-                // The caller lends its text only until present returns. A cached CTFrame
-                // keeps its attributed string, so it needs an owning copy even on ASCII input.
-                CFStringRef str = CFStringCreateWithBytes(NULL, run_text, run_len,
-                                                          kCFStringEncodingUTF8, false);
-                if (!str) continue;
-                // Match Blood layout's line box: ascent + descent + leading (1.0x metric
-                // height) with no paragraph spacing. CoreText's natural line height rounds up,
-                // which would drop trailing lines from an N-line box.
-                CGFloat line_h = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font);
-                if (!(line_h > 0.0) || !isfinite(line_h)) line_h = (CGFloat)tr->size_milli / 16.0;
-                CGFloat line_mult = 1.0;
-                CGFloat para_space = 0.0;
-                CTParagraphStyleSetting psettings[4] = {
-                    { kCTParagraphStyleSpecifierLineHeightMultiple, sizeof(CGFloat), &line_mult },
-                    { kCTParagraphStyleSpecifierParagraphSpacing, sizeof(CGFloat), &para_space },
-                    { kCTParagraphStyleSpecifierMinimumLineHeight, sizeof(CGFloat), &line_h },
-                    { kCTParagraphStyleSpecifierMaximumLineHeight, sizeof(CGFloat), &line_h },
-                };
-                CTParagraphStyleRef pstyle = CTParagraphStyleCreate(psettings, 4);
-                const void *mkeys[2] = { kCTFontAttributeName, kCTParagraphStyleAttributeName };
-                const void *mvals[2] = { font, pstyle };
-                CFDictionaryRef attrs = pstyle ? CFDictionaryCreate(NULL, mkeys, mvals, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
-                CFAttributedStringRef astr = attrs ? CFAttributedStringCreate(NULL, str, attrs) : NULL;
-                if (attrs) CFRelease(attrs);
-                if (pstyle) CFRelease(pstyle);
-                CFRelease(str);
-                if (!astr) continue;
-                CTFramesetterRef fs = CTFramesetterCreateWithAttributedString(astr);
-#ifdef UI_METAL_TEST
-                if (fs) m->txb_frame_builds++;
-#endif
-                CGMutablePathRef path = fs ? CGPathCreateMutable() : NULL;
-                if (path) CGPathAddRect(path, NULL, CGRectMake(0, 0, tr->rect[2], tr->rect[3]));
-                frame = (fs && path) ? CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, NULL) : NULL;
-                if (frame && __builtin_expect(m->trace.enabled, 0)) {
-                    m->trace.cur.line_builds++;
-                    m->trace.cur.frame_builds++;
-                }
-                if (frame) txb_frame_cache_store(m, run_text, run_len, tr->size_milli, tr->face, width_milli, height_milli, frame);
-                if (path) CGPathRelease(path);
-                if (fs) CFRelease(fs);
-                CFRelease(astr);
-            }
+            CTFrameRef frame = copy_frame(m, tr, text_bytes + tr->byte_off, font); // SUP: shared with emoji_icons
             if (frame) {
                 CFArrayRef lines = CTFrameGetLines(frame);
                 CFIndex nlines = lines ? CFArrayGetCount(lines) : 0;
@@ -3546,7 +3566,7 @@ static bool shape_runs_to_glyphs(
                             bx += (float)CTLineGetPenOffsetForFlush(ln, al == 1u ? 0.5 : 1.0, (double)tr->rect[2]);
                         }
                         float by = tr->rect[1] + tr->rect[3] - (float)origins[li].y;
-                        ok = emit_ct_line_glyphs(m, ln, tr->size_milli, tr->face, bx, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count, false);
+                        ok = emit_ct_line_glyphs(m, ln, tr->size_milli, tr->face, bx, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count, true);
                         if (!ok) break;
                     }
                 }
@@ -4064,11 +4084,12 @@ void ui_metal_set_post_pass(UiMetal *m, UiMetalPostPassFn fn, void *ctx) {
     pthread_mutex_unlock(&m->post_pass_mu);
 }
 
-static bool raster_emoji_bgra(NSString *str, uint16_t pw, uint16_t ph, uint8_t *dst) {
+// SUP: `in_text` glyphs are half the square and drawn at that size, never shrunk to fit.
+static bool raster_emoji_bgra(NSString *str, uint16_t pw, uint16_t ph, bool in_text, uint8_t *dst) {
     if (!str || str.length == 0) return false;
     size_t bpr = (size_t)pw * 4u;
     memset(dst, 0, bpr * (size_t)ph);
-    CGFloat pt = (CGFloat)ph * 0.75;
+    CGFloat pt = (CGFloat)ph * (in_text ? 0.5 : 0.75);
     CTFontRef ef = CTFontCreateWithName(CFSTR("AppleColorEmoji"), pt, NULL);
     if (!ef) ef = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, pt, NULL);
     if (!ef) return false;
@@ -4087,7 +4108,7 @@ static bool raster_emoji_bgra(NSString *str, uint16_t pw, uint16_t ph, uint8_t *
 
     CGRect gb = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
     CGFloat max_dim = (CGFloat)(pw < ph ? pw : ph) - 4.0;
-    if (max_dim > 4.0 && (gb.size.width > max_dim || gb.size.height > max_dim)) {
+    if (!in_text && max_dim > 4.0 && (gb.size.width > max_dim || gb.size.height > max_dim)) {
         CGFloat fit = (CGFloat)fmin(max_dim / fmax(gb.size.width, 1.0), max_dim / fmax(gb.size.height, 1.0));
         CTFontRef scaled = CTFontCreateWithName(CFSTR("AppleColorEmoji"), floor(pt * fit), NULL);
         if (scaled) {
@@ -4149,7 +4170,7 @@ static const AtlasEntry *lookup_or_raster_icon(
     if (kind == UI_ICON_EMOJI) {
         // SUP: a 80 px raster shrunk four times over aliases.
         uint16_t side = (pw > 80u || ph > 80u) ? 128u : (pw > 40u || ph > 40u) ? 80u : (pw > ph ? pw : ph);
-        pw = side; ph = side; key_w = 0u; key_sm = 0u;
+        pw = side; ph = side; key_w = 0u; key_sm = size_milli ? 1u : 0u;
     } else if (kind == UI_ICON_FILE) {
         uint16_t side = (pw > 64u || ph > 64u) ? 128u : 64u;
         pw = side; ph = side; key_w = 0u; key_sm = 0u;
@@ -4192,7 +4213,7 @@ static const AtlasEntry *lookup_or_raster_icon(
     memset(m->icon_raster_buf, 0, bpr * (size_t)ph);
 
     if (kind == UI_ICON_EMOJI) {
-        if (!raster_emoji_bgra(str, pw, ph, m->icon_raster_buf)) return NULL;
+        if (!raster_emoji_bgra(str, pw, ph, size_milli != 0u, m->icon_raster_buf)) return NULL;
     } else if (kind == UI_ICON_SYMBOL) {
 #if TARGET_OS_IOS
         UIImageSymbolWeight weights[] = { UIImageSymbolWeightRegular, UIImageSymbolWeightMedium,
@@ -4405,69 +4426,92 @@ static bool push_emoji_icon(UiMetal *m, const IconRun *ic, uint32_t *count) {
     return true;
 }
 
+// SUP: the color glyphs of one shaped line, its baseline starting at (ox, by).
+static void emoji_line_icons(UiMetal *m, const TextRun *tr, const uint8_t *text_bytes, CTLineRef line,
+                             float ox, float by, uint32_t *count) {
+    float size_pt = (float)tr->size_milli / 16.0f;
+    float side = size_pt * 2.0f; // raster_emoji_bgra sets an in-text glyph to half the square
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    CFIndex nruns = runs ? CFArrayGetCount(runs) : 0;
+    for (CFIndex r = 0; r < nruns; r++) {
+        CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
+        CTFontRef rf = (CTFontRef)CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+        if (!rf || (CTFontGetSymbolicTraits(rf) & kCTFontColorGlyphsTrait) == 0u) continue;
+        CFIndex gn = CTRunGetGlyphCount(run);
+        CFRange whole = CTRunGetStringRange(run);
+        for (CFIndex i = 0; i < gn; i++) {
+            CFRange one = CFRangeMake(i, 1);
+            CGGlyph g;
+            CGPoint p;
+            CFIndex at, next = whole.location + whole.length;
+            CTRunGetGlyphs(run, one, &g);
+            CTRunGetPositions(run, one, &p);
+            CTRunGetStringIndices(run, one, &at);
+            if (i + 1 < gn) {
+                CFIndex after;
+                CTRunGetStringIndices(run, CFRangeMake(i + 1, 1), &after);
+                if (after > at) next = after;
+            }
+            uint32_t from = utf8_at_utf16(text_bytes + tr->byte_off, tr->byte_len, at);
+            uint32_t to = utf8_at_utf16(text_bytes + tr->byte_off, tr->byte_len, next);
+            if (to <= from) continue;
+            CGRect box = CTFontGetBoundingRectsForGlyphs(rf, kCTFontOrientationHorizontal, &g, NULL, 1);
+            float cx = ox + (float)p.x + (float)(box.origin.x + box.size.width * 0.5);
+            float cy = by - (float)p.y - (float)(box.origin.y + box.size.height * 0.5);
+            if (cx + side * 0.25f > tr->rect[0] + tr->rect[2] + 1.0f) continue; // past the cut
+            IconRun ic;
+            memset(&ic, 0, sizeof(ic));
+            ic.rect[0] = cx - side * 0.5f + tr->shift[0];
+            ic.rect[1] = cy - side * 0.5f + tr->shift[1];
+            ic.rect[2] = side;
+            ic.rect[3] = side;
+            memcpy(&ic.clip, &tr->clip, sizeof(ic.clip));
+            ic.byte_off = tr->byte_off + from;
+            ic.byte_len = to - from;
+            uint32_t band = ui_run_band(tr);
+            ic.kind = (uint8_t)(UI_ICON_EMOJI | ((band << UI_ICON_BAND_LO_SHIFT) & UI_ICON_BAND_LO_MASK)
+                | ((tr->align & 0x80u) ? UI_ICON_OVERLAY : 0u)
+                | ((tr->align & UI_RUN_CLIP_INDEX) ? UI_ICON_CLIP_INDEX : 0u));
+            ic.weight = (uint8_t)(band & UI_ICON_BAND_HI_MASK);
+            ic.size_milli = tr->size_milli;
+            ic.rgba[0] = ic.rgba[1] = ic.rgba[2] = 255u;
+            ic.rgba[3] = tr->rgba[3];
+            if (!push_emoji_icon(m, &ic, count)) break;
+        }
+    }
+}
+
 static void emoji_icons(UiMetal *m, const TextRun *tr, const uint8_t *text_bytes, uint32_t *count) {
     float size_pt = (float)tr->size_milli / 16.0f;
     bool trim_cap = (tr->align & UI_RUN_TRIM_CAP) != 0u;
-    if (!trim_cap && tr->rect[3] > size_pt * 2.2f) return; // wrapped frames keep their gray glyphs
     bool system_mono = false, has_features = false;
     CTFontRef font = copy_font_with_meta(m, tr->size_milli, tr->face, &system_mono, &has_features);
     if (!font) return;
-    double tw = 0;
-    Label *slot = NULL;
-    CTLineRef line = copy_label(m, font, tr, text_bytes + tr->byte_off, &tw, &slot);
-    if (line) {
-        float ox = 0.0f, by = 0.0f;
-        single_line_origin(tr, trim_cap, tr->align & 0x03u, tw, (float)CTFontGetAscent(font),
-                           (float)CTFontGetDescent(font), (float)CTFontGetCapHeight(font), &ox, &by);
-        float side = size_pt / 0.75f; // raster_emoji_bgra sets the font to three quarters of the square
-        CFArrayRef runs = CTLineGetGlyphRuns(line);
-        CFIndex nruns = runs ? CFArrayGetCount(runs) : 0;
-        for (CFIndex r = 0; r < nruns; r++) {
-            CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
-            CTFontRef rf = (CTFontRef)CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
-            if (!rf || (CTFontGetSymbolicTraits(rf) & kCTFontColorGlyphsTrait) == 0u) continue;
-            CFIndex gn = CTRunGetGlyphCount(run);
-            CFRange whole = CTRunGetStringRange(run);
-            for (CFIndex i = 0; i < gn; i++) {
-                CFRange one = CFRangeMake(i, 1);
-                CGGlyph g;
-                CGPoint p;
-                CFIndex at, next = whole.location + whole.length;
-                CTRunGetGlyphs(run, one, &g);
-                CTRunGetPositions(run, one, &p);
-                CTRunGetStringIndices(run, one, &at);
-                if (i + 1 < gn) {
-                    CFIndex after;
-                    CTRunGetStringIndices(run, CFRangeMake(i + 1, 1), &after);
-                    if (after > at) next = after;
-                }
-                uint32_t from = utf8_at_utf16(text_bytes + tr->byte_off, tr->byte_len, at);
-                uint32_t to = utf8_at_utf16(text_bytes + tr->byte_off, tr->byte_len, next);
-                if (to <= from) continue;
-                CGRect box = CTFontGetBoundingRectsForGlyphs(rf, kCTFontOrientationHorizontal, &g, NULL, 1);
-                float cx = ox + (float)p.x + (float)(box.origin.x + box.size.width * 0.5);
-                float cy = by - (float)p.y - (float)(box.origin.y + box.size.height * 0.5);
-                if (cx + side * 0.25f > tr->rect[0] + tr->rect[2] + 1.0f) continue; // past the cut
-                IconRun ic;
-                memset(&ic, 0, sizeof(ic));
-                ic.rect[0] = cx - side * 0.5f + tr->shift[0];
-                ic.rect[1] = cy - side * 0.5f + tr->shift[1];
-                ic.rect[2] = side;
-                ic.rect[3] = side;
-                memcpy(&ic.clip, &tr->clip, sizeof(ic.clip));
-                ic.byte_off = tr->byte_off + from;
-                ic.byte_len = to - from;
-                uint32_t band = ui_run_band(tr);
-                ic.kind = (uint8_t)(UI_ICON_EMOJI | ((band << UI_ICON_BAND_LO_SHIFT) & UI_ICON_BAND_LO_MASK)
-                    | ((tr->align & 0x80u) ? UI_ICON_OVERLAY : 0u)
-                    | ((tr->align & UI_RUN_CLIP_INDEX) ? UI_ICON_CLIP_INDEX : 0u));
-                ic.weight = (uint8_t)(band & UI_ICON_BAND_HI_MASK);
-                ic.rgba[0] = ic.rgba[1] = ic.rgba[2] = 255u;
-                ic.rgba[3] = tr->rgba[3];
-                if (!push_emoji_icon(m, &ic, count)) break;
-            }
+    uint8_t al = tr->align & 0x03u;
+    if (!trim_cap && tr->rect[3] > size_pt * 2.2f) {
+        CTFrameRef frame = copy_frame(m, tr, text_bytes + tr->byte_off, font);
+        CFArrayRef lines = frame ? CTFrameGetLines(frame) : NULL;
+        CFIndex n = lines ? CFArrayGetCount(lines) : 0;
+        for (CFIndex i = 0; i < n; i++) {
+            CTLineRef ln = (CTLineRef)CFArrayGetValueAtIndex(lines, i);
+            CGPoint origin;
+            CTFrameGetLineOrigins(frame, CFRangeMake(i, 1), &origin);
+            float bx = tr->rect[0] + (float)origin.x;
+            if (al == 1u || al == 2u) bx += (float)CTLineGetPenOffsetForFlush(ln, al == 1u ? 0.5 : 1.0, (double)tr->rect[2]);
+            emoji_line_icons(m, tr, text_bytes, ln, bx, tr->rect[1] + tr->rect[3] - (float)origin.y, count);
         }
-        CFRelease(line);
+        if (frame) CFRelease(frame);
+    } else {
+        double tw = 0;
+        Label *slot = NULL;
+        CTLineRef line = copy_label(m, font, tr, text_bytes + tr->byte_off, &tw, &slot);
+        if (line) {
+            float ox = 0.0f, by = 0.0f;
+            single_line_origin(tr, trim_cap, al, tw, (float)CTFontGetAscent(font),
+                               (float)CTFontGetDescent(font), (float)CTFontGetCapHeight(font), &ox, &by);
+            emoji_line_icons(m, tr, text_bytes, line, ox, by, count);
+            CFRelease(line);
+        }
     }
     CFRelease(font);
 }

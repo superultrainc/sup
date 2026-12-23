@@ -56,10 +56,10 @@ fn App.comment_card(mut a: App, sh: ui.Window, x: f32, w: f32, author: str, when
     let edge = if a.search.hit(body) || a.search.hit(author) { t.accent } else { t.divider }
     let slot = a.conv_page.ops.len()
     a.conv_page.frame(x, 0.0, w, 0.0, t.surface, edge, 12.0)
-    a.card_head(sh, x + 16.0, 12.0, author, when, 13.0)
-    if is_author { a.conv_page.label_right(x + w - 90.0, 13.0, 74.0, 15.0, "Author", 11.0, ui.FACE_MEDIUM, t.faint) }
-    let h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, x + 16.0, 36.0, w - 32.0)
-    let total = 36.0 + h + 12.0
+    a.card_head(sh, x + 16.0, 13.0, author, when, 13.0)
+    if is_author { a.conv_page.label_right(x + w - 90.0, 14.0, 74.0, 15.0, "Author", 11.0, ui.FACE_MEDIUM, t.faint) }
+    let h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, x + 16.0, 39.0, w - 32.0)
+    let total = 39.0 + h + 12.0
     a.conv_page.ops[slot].h = total
     a.conv_page.end(total)
 }
@@ -182,8 +182,8 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
     } else {
         h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, left, 30.0, w)
     }
-    a.conv_page.rect(left, 30.0 + h + 19.0, w, 1.0, if a.search.hit(body) || a.search.hit(d_author) { t.accent } else { t.divider }, 0.0)
-    a.conv_page.end(30.0 + h + 20.0)
+    a.conv_page.rect(left, 30.0 + h + 21.0, w, 1.0, if a.search.hit(body) || a.search.hit(d_author) { t.accent } else { t.divider }, 0.0)
+    a.conv_page.end(30.0 + h + 22.0)
 
     // Chronological timeline: comments, reviews, threads and commit groups.
     let entries: Vec<Entry> = []

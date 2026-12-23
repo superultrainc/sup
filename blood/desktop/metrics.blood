@@ -32,17 +32,23 @@ fn style(k: u64) -> (f32, u8) {
 
 pub fn Metrics.ready(m: Metrics) -> bool { !m.adv.is_empty() }
 
+fn system_mono(mut sh: ui.Window, face: u8, file: str, weight: str) needs { ui.WindowHost } {
+    if sh.font(face, "/System/Library/Fonts/SFNSMono${file}.ttf#.SFNSMono-${weight}", 0) { return }
+    let _ = sh.font(face, ".AppleSystemUIFontMonospaced-${weight}", 0)
+}
+
 pub fn Metrics.load(mut m: Metrics, mut sh: ui.Window) needs { ui.WindowHost } {
     // The baseline prefers an installed SF Mono; without it the slot falls back to the system mono.
     let ok = sh.font(supd.metrics.CODE_FACE, if m.family.is_empty() { "SF Mono" } else { m.family }, 0)
-    // The system font file's default instance is Light, so ask for the instance by name.
-    if !ok { let _ = sh.font(supd.metrics.CODE_FACE, ".AppleSystemUIFontMonospaced-Regular", 0) }
-    let _ = sh.font(supd.metrics.CODE_BOLD, ".AppleSystemUIFontMonospaced-Semibold", 0)
+    // The system mono from its font file, as gpui loads it: a font made that way falls back to the
+    // same emoji and CJK fonts, so their advances match. The file's default instance is Light.
+    if !ok { system_mono(mut sh, supd.metrics.CODE_FACE, "", "Regular") }
+    system_mono(mut sh, supd.metrics.CODE_BOLD, "", "Semibold")
     if m.family.is_empty() || !sh.font(supd.metrics.CODE_ITALIC, "${m.family} Italic", 0) {
-        let _ = sh.font(supd.metrics.CODE_ITALIC, ".AppleSystemUIFontMonospaced-RegularItalic", 0)
+        system_mono(mut sh, supd.metrics.CODE_ITALIC, "Italic", "RegularItalic")
     }
     let _ = sh.font(supd.metrics.UI_ITALIC, ".AppleSystemUIFontItalic", 0)
-    let _ = sh.font(supd.metrics.CODE_STRONG, ".AppleSystemUIFontMonospaced-Bold", 0)
+    system_mono(mut sh, supd.metrics.CODE_STRONG, "", "Bold")
     let w = sh.measure_text("0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 13.0, supd.metrics.CODE_FACE, "")
     if w > 0.0 { m.mono = w / 1300.0 }
 

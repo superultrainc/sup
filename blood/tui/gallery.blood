@@ -92,7 +92,7 @@ pub fn App.draw_gallery(app: App, mut c: Canvas) {
 
 /// What has to follow an event before the next frame: image loads for views that changed,
 /// binary file sizes, layout after an image arrived, and the gallery.
-pub fn App.settle(mut app: App) needs { std.sys.Clock } {
+pub fn App.settle(mut app: App) needs { std.sys.Clock, std.tasks.Tasks } {
     app.pics.graphics.tick += 1
     app.queue_views()
     app.ask_sizes()
@@ -127,7 +127,7 @@ priv fn App.free_images(mut app: App) {
 }
 
 /// Lays the open views out again in place.
-priv fn App.relayout(mut app: App) needs { std.sys.Clock } {
+priv fn App.relayout(mut app: App) needs { std.sys.Clock, std.tasks.Tasks } {
     if app.detail.open {
         for i in 0u64..4 { app.detail.panes[i].dirty = true }
         app.detail.ensure(app.th, mut app.pics)
@@ -142,7 +142,7 @@ priv fn App.relayout(mut app: App) needs { std.sys.Clock } {
 }
 
 /// Asks for the sizes of the open PR's binary files, once per head commit.
-priv fn App.ask_sizes(mut app: App) needs { std.sys.Clock } {
+priv fn App.ask_sizes(mut app: App) needs { std.sys.Clock, std.tasks.Tasks } {
     if !app.detail.open || !app.detail.diffed || !app.detail.has_detail { return }
     let .Some(i) = app.entry_index(app.detail.pr.key()) else { return }
     let head: str = app.entries[i].meta.head.clone()
@@ -177,7 +177,7 @@ priv fn demo_sizes(files: Vec<sup.github.BinaryFile>) -> Map<str, sup.github.Fil
     out
 }
 
-pub fn App.sizes_arrived(mut app: App, key: str, move sizes: Map<str, sup.github.FileByteSizes>) needs { std.sys.Clock } {
+pub fn App.sizes_arrived(mut app: App, key: str, move sizes: Map<str, sup.github.FileByteSizes>) needs { std.sys.Clock, std.tasks.Tasks } {
     let .Some(i) = app.entry_index(key) else { return }
     app.entries[i].sizes = move sizes
     if app.detail.open && app.detail.pr.key() == key {

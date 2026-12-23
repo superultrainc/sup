@@ -36,7 +36,7 @@ priv fn App.sign_failed(mut app: App, why: str) {
     app.sign.poll_at = 0
 }
 
-pub fn App.sign_in_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn App.sign_in_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let name: view str = k.name
     let s: u64 = app.sign.state
     if name == "enter" && s == SIGN_PROMPT {
@@ -118,7 +118,7 @@ pub fn App.gh_checked(mut app: App, id: u64, err: str) {
     if err.is_empty() { app.load_sign_viewer() } else { app.sign_failed(err) }
 }
 
-pub fn App.sign_viewer(mut app: App, id: u64, login: str, orgs: Vec<str>, err: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.sign_viewer(mut app: App, id: u64, login: str, orgs: Vec<str>, err: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if id != app.sign.id || app.dialog != DIALOG_SIGN_IN { return }
     if !err.is_empty() {
         app.sign_failed(err)

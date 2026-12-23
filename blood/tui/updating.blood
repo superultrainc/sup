@@ -66,7 +66,7 @@ pub fn App.update_checked(mut app: App, move found: Option<Release>, problem: st
     }
 }
 
-pub fn App.update_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn App.update_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let name: view str = k.name
     if name == "esc" || name == "q" {
         app.dialog = DIALOG_NONE

@@ -124,7 +124,7 @@ priv fn comma_list(v: Vec<str>) -> str {
     out
 }
 
-pub fn App.open_picker(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn App.open_picker(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     app.status.clear()
     let pr: sup.model.PR = app.detail.pr.clone()
     let people = if app.live.on { sup.cache.load_cached_people(pr.repository.owner.login) } else { demo_people() }
@@ -164,7 +164,7 @@ pub fn App.refill_picker(mut app: App, people: Vec<sup.cache.ReviewerCandidate>,
     app.picker = p
 }
 
-pub fn App.picker_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.picker_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let visible: Vec<u64> = app.picker.visible()
     let count: u64 = visible.len()
     let name: view str = k.name
@@ -231,7 +231,7 @@ priv fn change_requests(mut nodes: Vec<sup.model.ReviewRequest>, add: Vec<str>, 
 }
 
 /// Shows the new reviewers in the view and the list row.
-priv fn App.save_reviewers(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn App.save_reviewers(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let add: Vec<str> = app.picker.changes(true)
     let remove: Vec<str> = app.picker.changes(false)
     if add.is_empty() && remove.is_empty() { return }

@@ -40,7 +40,7 @@ pub fn App.run_act(mut app: App, move act: Act) {
 }
 
 /// What shows before the first answer: the cached list and login.
-pub fn App.open_live(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn App.open_live(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     app.live.on = true
     let env_orgs: str = std.sys.Env.var("SUP_ORG") ?? ""
     for part in env_orgs.split(",") {
@@ -60,7 +60,7 @@ pub fn App.open_live(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
 }
 
 /// The work every live session starts with.
-pub fn App.start_live(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.start_live(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     app.live.clock_at = app.now_ns + CLOCK_NS
     app.send(.Prune)
     app.send(.Viewer)
@@ -123,7 +123,7 @@ pub fn App.refilter(mut app: App) {
 
 /// Applies each search as it lands: new PRs appear at once as partial rows, and closed
 /// ones go only once every search is in.
-priv fn App.on_discovered(mut app: App, stubs: Vec<sup.model.PR>, err: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn App.on_discovered(mut app: App, stubs: Vec<sup.model.PR>, err: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if app.live.pending_discover > 0 { app.live.pending_discover -= 1 }
     if !err.is_empty() {
         if needs_sign_in(err) { app.lost_login() }
@@ -208,7 +208,7 @@ priv fn App.apply_rows(mut app: App, rows: Vec<sup.model.PR>) {
     app.refilter()
 }
 
-priv fn App.finish_refresh(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn App.finish_refresh(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if app.live.pending_discover > 0 || app.live.pending_rows > 0 { return }
     app.refreshing = false
     app.loading = false
@@ -225,7 +225,7 @@ priv fn App.finish_refresh(mut app: App) needs { std.sys.Clock, std.sys.Env, std
     app.send(Job.SavePrs { prs: move copy })
 }
 
-priv fn App.pump_warm(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn App.pump_warm(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     while app.live.warming < WARM_CONCURRENCY && !app.live.warm.is_empty() {
         let pr: sup.model.PR = app.live.warm[0].clone()
         try {
@@ -240,7 +240,7 @@ priv fn App.pump_warm(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.
 }
 
 /// Starts whichever fetches `pr` needs, unless they're in flight.
-pub fn App.load_pr(mut app: App, pr: sup.model.PR) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.load_pr(mut app: App, pr: sup.model.PR) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if !app.live.on { return }
     let i: u64 = app.entry(pr.key())
     if app.entries[i].loading { return }
@@ -253,7 +253,7 @@ pub fn App.load_pr(mut app: App, pr: sup.model.PR) needs { std.sys.Clock, std.sy
 }
 
 /// Prefetches the cursor's PR once it rests there briefly.
-pub fn App.hover_soon(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.hover_soon(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if app.live.on { app.live.hover_at = app.now_ns + HOVER_NS }
 }
 
@@ -270,7 +270,7 @@ pub fn App.busy(app: App) -> bool {
 }
 
 /// Brings the open views up to date with the entry for `key`.
-pub fn App.refresh_views(mut app: App, key: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.refresh_views(mut app: App, key: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let .Some(i) = app.entry_index(key) else { return }
     if app.detail.open && app.detail.pr.key() == key {
         app.detail.take(app.entries[i])
@@ -288,7 +288,7 @@ pub fn App.refresh_views(mut app: App, key: str) needs { std.sys.Clock, std.sys.
 }
 
 /// Runs whatever timers are due.
-pub fn App.tick_live(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.tick_live(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let now: u64 = app.now_ns
     if app.live.spin_at != 0 && now >= app.live.spin_at {
         app.live.spin_at = 0
@@ -329,7 +329,7 @@ pub fn App.live_due(app: App) -> u64 {
 }
 
 /// Applies one worker reply.
-pub fn App.receive(mut app: App, move d: Done) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.receive(mut app: App, move d: Done) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     match move d {
         .Quiet => {}
         .Image { key, ok, picture } => app.pics.loaded(key, ok, move picture),
@@ -419,7 +419,7 @@ pub fn App.receive(mut app: App, move d: Done) needs { std.sys.Clock, std.sys.En
 }
 
 /// Refetches a PR's row, and its detail if it's on screen.
-pub fn App.reload_pr(mut app: App, pr: sup.model.PR) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.reload_pr(mut app: App, pr: sup.model.PR) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let prs: Vec<sup.model.PR> = []
     prs.push(pr.clone())
     app.send(Job.Batch { gen: 0, prs: move prs })
@@ -431,7 +431,7 @@ pub fn App.reload_pr(mut app: App, pr: sup.model.PR) needs { std.sys.Clock, std.
     }
 }
 
-priv fn App.on_acted(mut app: App, move r: Acted) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn App.on_acted(mut app: App, move r: Acted) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if app.live.writes > 0 { app.live.writes -= 1 }
     let what: u64 = r.act.what
     let pr: sup.model.PR = r.act.pr.clone()

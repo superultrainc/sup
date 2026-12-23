@@ -15,7 +15,7 @@ pub fn App.demo_find(app: App, pr: sup.model.PR) -> Option<u64> {
     .None
 }
 
-pub fn App.action_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn App.action_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let .Some(pr) = app.action_pr() else { return }
     // The viewer leaves whatever the footer says.
     if k.name == "i" && app.detail.open {
@@ -52,7 +52,7 @@ pub fn App.action_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env
     }
 }
 
-pub fn App.copy_title(mut app: App) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn App.copy_title(mut app: App) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let .Some(pr) = app.action_pr() else { return }
     let n: i64 = pr.number
     copy_text(pr.title, mut app.pics.graphics.pending)
@@ -101,7 +101,7 @@ pub fn App.mention_people(app: App, pr: sup.model.PR, mut c: CommentDialog, org:
 }
 
 /// The organization's people: cached, and fetched when the cache has none.
-pub fn App.people_for(mut app: App, pr: sup.model.PR) -> Vec<sup.cache.ReviewerCandidate> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn App.people_for(mut app: App, pr: sup.model.PR) -> Vec<sup.cache.ReviewerCandidate> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     if !app.live.on { return demo_people() }
     let cached = sup.cache.load_cached_people(pr.repository.owner.login)
     if cached.is_empty() { app.send(Job.People { pr: pr.clone() }) }
@@ -127,7 +127,7 @@ priv fn add_person(mut c: CommentDialog, id: str, name: str, me: str) {
     c.people_name.push(name.clone())
 }
 
-pub fn App.open_comment(mut app: App, request_changes: bool, move pr: sup.model.PR) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn App.open_comment(mut app: App, request_changes: bool, move pr: sup.model.PR) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let key: str = draft_key(request_changes, pr)
     let text: str = ""
     for i in 0..app.draft_keys.len() {
@@ -152,7 +152,7 @@ pub fn App.save_draft(mut app: App, key: str, text: str) {
     app.draft_texts.push(text.clone())
 }
 
-pub fn App.comment_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.comment_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let act: u64 = app.comment.key(k)
     if app.comment.open { return }
     let key: str = draft_key(app.comment.request_changes, app.comment.pr)
@@ -170,7 +170,7 @@ pub fn App.comment_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env,
     app.run_act(Act { what: act, pr, body: app.comment.ed.text.clone() })
 }
 
-pub fn App.confirm_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.confirm_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let name: view str = k.name
     if name == "n" || name == "N" || name == "esc" || name == "q" {
         app.confirm.what = CONFIRM_NONE
@@ -195,7 +195,7 @@ pub fn App.confirm_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env,
     app.run_act(Act { what: act, pr, ids })
 }
 
-pub fn App.merge_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.merge_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let .Some(j) = app.demo_find(app.merge.pr) else {
         // Options wait for the PR, so a key can't pick something it doesn't allow.
         if k.name == "esc" || k.name == "q" || k.name == "n" { app.merge.open = false }
@@ -236,7 +236,7 @@ pub fn App.resort(mut app: App) {
 }
 
 /// Makes the sample data look as GitHub would after `act`.
-priv fn App.apply(mut app: App, act: u64, pr: sup.model.PR) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn App.apply(mut app: App, act: u64, pr: sup.model.PR) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let .Some(j) = app.demo_find(pr) else { return }
     let n: i64 = pr.number
     let at: u64 = app.cursor

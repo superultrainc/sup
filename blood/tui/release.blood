@@ -131,7 +131,7 @@ priv fn load_update_check() -> Option<UpdateCheck> needs { std.sys.Env, std.sys.
     }
 }
 
-priv fn write_update_check(latest: str, skipped: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn write_update_check(latest: str, skipped: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let data: str = "{\"checked\":"
     sup.wire.put_str(mut data, std.time.format_rfc3339(std.sys.Clock.wall()))
     data.push(",\"latest\":")
@@ -144,18 +144,18 @@ priv fn write_update_check(latest: str, skipped: str) needs { std.sys.Env, std.s
     sup.cache.write_replace(check_path(), data)
 }
 
-priv fn save_update_check(latest: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn save_update_check(latest: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let skipped: str = if load_update_check() is .Some(c) { c.skipped.clone() } else { "" }
     write_update_check(latest, skipped)
 }
 
-pub fn skip_release(tag: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn skip_release(tag: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     write_update_check(tag, tag)
 }
 
 /// The newer release tag, or "". Answers from the cache while it is under a day old, and
 /// never installs anything.
-pub fn check_for_update() -> str needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn check_for_update() -> str needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     if (std.sys.Env.var("SUP_NO_UPDATE_CHECK") ?? "") == "1" { return "" }
     let now: i64 = std.sys.Clock.wall().ns / 1_000_000_000
     let tag: str = ""
@@ -179,7 +179,7 @@ pub fn check_for_update() -> str needs { sup.github.Http, std.sys.Env, std.sys.F
 }
 
 /// The latest release, if it's newer than this build.
-pub fn check_latest() -> Option<Release> needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { ReleaseError } {
+pub fn check_latest() -> Option<Release> needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { ReleaseError } {
     try {
         let release: Release = fetch_latest_release()?
         save_update_check(release.tag)
@@ -471,7 +471,7 @@ pub fn install(release: Release, state: InstallState, seen: |u64, u64| -> bool) 
 }
 
 /// `sup update`. Returns the process's exit code.
-pub fn run_update() -> u8 needs { sup.github.Http, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+pub fn run_update() -> u8 needs { sup.github.Http, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     try {
         let exe: str = own_binary()?
         if check_latest()? is .Some(release) {

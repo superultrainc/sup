@@ -105,7 +105,7 @@ pub fn checks_tab(mut p: Pane, d: sup.model.PrDetail, width: u64, th: Theme) {
     p.marks.push(0)
 }
 
-priv fn day_of(c: sup.model.PrCommit) -> str needs { std.sys.Clock } {
+priv fn day_of(c: sup.model.PrCommit) -> str needs { std.sys.Clock, std.tasks.Tasks } {
     match c.commit.committed_date {
         .Some(t) => date_text(t),
         .None => "",
@@ -113,7 +113,7 @@ priv fn day_of(c: sup.model.PrCommit) -> str needs { std.sys.Clock } {
 }
 
 /// Commits grouped by day, like GitHub's Commits tab.
-pub fn commits_tab(mut p: Pane, d: sup.model.PrDetail, width: u64, th: Theme) needs { std.sys.Clock } {
+pub fn commits_tab(mut p: Pane, d: sup.model.PrDetail, width: u64, th: Theme) needs { std.sys.Clock, std.tasks.Tasks } {
     let n: u64 = d.all_commits.nodes.len()
     if n == 0 {
         message(mut p, "No commits loaded. Press R to reload.", th)

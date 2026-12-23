@@ -2,7 +2,7 @@
 namespace sup.tui
 
 /// "Dec 2, 2026" in the local zone.
-pub fn date_text(t: std.time.Timestamp) -> str needs { std.sys.Clock } {
+pub fn date_text(t: std.time.Timestamp) -> str needs { std.sys.Clock, std.tasks.Tasks } {
     let offset: i64 = try {
         std.sys.Clock.zone_offset(t)?
     } catch {
@@ -11,7 +11,7 @@ pub fn date_text(t: std.time.Timestamp) -> str needs { std.sys.Clock } {
     std.time.format_civil(std.time.at_offset(t, offset), "%b %e, %Y").replace("  ", " ")
 }
 
-pub fn rel_time(t: Option<std.time.Timestamp>) -> str needs { std.sys.Clock } {
+pub fn rel_time(t: Option<std.time.Timestamp>) -> str needs { std.sys.Clock, std.tasks.Tasks } {
     let .Some(at) = t else { return "" }
     let m: i64 = std.time.between(at, std.sys.Clock.wall()).ns / 60_000_000_000
     if m < 1 { return "just now" }

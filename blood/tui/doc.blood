@@ -39,6 +39,15 @@ pub fn Doc.clear(mut d: Doc) {
     d.lines.clear()
 }
 
+/// Appends every line of `o`, copying its text and runs whole.
+pub fn Doc.append(mut d: Doc, o: Doc) {
+    let text: u32 = d.text.len().to_u32()
+    let run: u32 = d.runs.len().to_u32()
+    d.text.push(o.text)
+    for r in o.runs { d.runs.push(Run { start: r.start + text, end: r.end + text, st: r.st }) }
+    for l in o.lines { d.lines.push(LineRef { first: l.first + run, w: l.w }) }
+}
+
 /// Starts a new line.
 pub fn Doc.line(mut d: Doc) {
     d.lines.push(LineRef { first: d.runs.len().to_u32() })

@@ -121,7 +121,7 @@ priv fn send(done: std.sync.Channel<Done>, waker: terminal.Waker, move d: Done) 
     let _ = waker.wake()
 }
 
-pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, waker: terminal.Waker, control: InstallState) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, terminal.TermWakeSys } {
+pub fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, waker: terminal.Waker, control: InstallState) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, terminal.TermWakeSys, std.tasks.Tasks } {
     loop {
         let job = jobs.recv() catch { _ => break }
         run_job(move job, done, waker, control)
@@ -132,7 +132,7 @@ priv fn send_progress(out: std.sync.Channel<Done>, waker: terminal.Waker, n: u64
     send(out, waker, Done.Progress { done: n, total })
 }
 
-priv fn run_job(move job: Job, done: std.sync.Channel<Done>, waker: terminal.Waker, control: InstallState) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, terminal.TermWakeSys } {
+priv fn run_job(move job: Job, done: std.sync.Channel<Done>, waker: terminal.Waker, control: InstallState) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, terminal.TermWakeSys, std.tasks.Tasks } {
     match move job {
         .Image { load } => {
             let key: str = load.store_key.clone()
@@ -285,7 +285,7 @@ priv fn run_job(move job: Job, done: std.sync.Channel<Done>, waker: terminal.Wak
 }
 
 /// Disk copy first, then whatever is stale, written back to the cache.
-priv fn load_one(pr: sup.model.PR, show: bool, done: std.sync.Channel<Done>, waker: terminal.Waker) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys } {
+priv fn load_one(pr: sup.model.PR, show: bool, done: std.sync.Channel<Done>, waker: terminal.Waker) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, terminal.TermWakeSys, std.tasks.Tasks } {
     let key: str = pr.key()
     let meta = sup.cache.PrCacheEntry {}
     if sup.cache.read_pr_disk_cache(key) is .Some(disk) {
@@ -327,7 +327,7 @@ priv fn load_one(pr: sup.model.PR, show: bool, done: std.sync.Channel<Done>, wak
     send(done, waker, Done.Loaded { key, show, fetched, err: move err, diff_err: move diff_err })
 }
 
-priv fn attempt(act: Act, mut r: Acted) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { sup.github.Error } {
+priv fn attempt(act: Act, mut r: Acted) needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { sup.github.Error } {
     let what: u64 = act.what
     if what == ACT_APPROVE {
         sup.github.submit_review("approve", act.pr, "")?
@@ -352,7 +352,7 @@ priv fn attempt(act: Act, mut r: Acted) needs { sup.github.Http, std.sys.Env, st
     }
 }
 
-priv fn perform(move act: Act) -> Acted needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn perform(move act: Act) -> Acted needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let r = Acted {}
     try { attempt(act, mut r)? } catch { sup.github.Error { message } => r.err = message.clone() }
     r.act = move act

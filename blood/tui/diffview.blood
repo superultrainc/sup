@@ -3,6 +3,9 @@ namespace sup.tui
 
 const COLLAPSE_LINES: u64 = 1500
 
+/// Below this many lines the pool costs more than it saves.
+const PARALLEL_LINES: u64 = 2000
+
 struct DiffOut {
     pub width: u64 = 0
     pub split: bool = false
@@ -74,7 +77,43 @@ priv fn code_rows(mut d: Doc, f: sup.diff.DiffFile, l: sup.diff.DiffLine, nums: 
     let n: u64 = text.len()
     let i: u64 = 0
     gutter(mut d, nums, c, true)
+    let bytes: [u8] = text
     while i < n {
+        // Printable ASCII is one cell a byte: a whole stretch in one style goes at once.
+        if plain_at(bytes, i) && plain_at(bytes, i + 1) && w + 1 < limit {
+            while si < spans.len && spans[si].end.to_u64() <= i { si += 1 }
+            while ei < emph.len && emph[ei].end.to_u64() <= i { ei += 1 }
+            let stop: u64 = if n - i > limit - w { i + (limit - w) } else { n }
+            let st = Style { fg: th.text, bg: c.bg }
+            if si < spans.len {
+                let s: sup.diff.HighlightSpan = spans[si]
+                let from: u64 = s.start.to_u64()
+                if from <= i {
+                    st.fg = rgb(s.rgba[0].to_u32() * 65536 + s.rgba[1].to_u32() * 256 + s.rgba[2].to_u32())
+                    if s.bold() { st.attr = st.attr | BOLD }
+                    if s.italic() { st.attr = st.attr | ITALIC }
+                    if s.end.to_u64() < stop { stop = s.end.to_u64() }
+                } else if from < stop {
+                    stop = from
+                }
+            }
+            if ei < emph.len {
+                let from: u64 = emph[ei].start.to_u64()
+                if from <= i {
+                    st.bg = c.emph
+                    if emph[ei].end.to_u64() < stop { stop = emph[ei].end.to_u64() }
+                } else if from < stop {
+                    stop = from
+                }
+            }
+            let j: u64 = i + 1
+            // The byte after the stretch must not combine with its last one.
+            while j < stop && plain_at(bytes, j + 1) { j += 1 }
+            d.put(text[i..j], st)
+            w += j - i
+            i = j
+            continue
+        }
         let next: u64 = std.text.next_grapheme(text, i)
         let g: view str = text[i..next]
         let gw: u64 = cluster_width(g)
@@ -107,6 +146,9 @@ priv fn code_rows(mut d: Doc, f: sup.diff.DiffFile, l: sup.diff.DiffLine, nums: 
     }
     d.repeat(" ", w_max - w, blank)
 }
+
+/// Whether byte `i` is printable ASCII, or past the end.
+priv fn plain_at(b: [u8], i: u64) -> bool { i >= b.len || (b[i] >= 32 && b[i] < 127) }
 
 priv fn gutter(mut d: Doc, nums: str, c: LineColors, first: bool) {
     if c.bar == NONE { d.spaces(1) } else { d.put("▌", sty(c.bar, c.bg, false)) }
@@ -222,7 +264,7 @@ priv fn binary_note(f: sup.diff.DiffFile, sizes: sup.github.FileByteSizes) -> st
     "Binary file not shown"
 }
 
-priv fn DiffOut.file_body(mut r: DiffOut, f: sup.diff.DiffFile, threads: Vec<u64>, d: sup.model.PrDetail, collapsed: bool) needs { std.sys.Clock } {
+priv fn DiffOut.file_body(mut r: DiffOut, f: sup.diff.DiffFile, threads: Vec<u64>, d: sup.model.PrDetail, collapsed: bool) needs { std.sys.Clock, std.tasks.Tasks } {
     let note: str = ""
     if f.binary {
         let path: str = f.path().to_owned()
@@ -323,7 +365,7 @@ priv fn DiffOut.file_body(mut r: DiffOut, f: sup.diff.DiffFile, threads: Vec<u64
 }
 
 /// Draws the threads waiting for this line.
-priv fn DiffOut.place(mut r: DiffOut, d: sup.model.PrDetail, left: Vec<bool>, line: Vec<i64>, at: Vec<u64>, mut done: Vec<bool>, old: bool, n: i64) needs { std.sys.Clock } {
+priv fn DiffOut.place(mut r: DiffOut, d: sup.model.PrDetail, left: Vec<bool>, line: Vec<i64>, at: Vec<u64>, mut done: Vec<bool>, old: bool, n: i64) needs { std.sys.Clock, std.tasks.Tasks } {
     for i in 0..at.len() {
         if !done[i] && left[i] == old && line[i] == n {
             done[i] = true
@@ -381,7 +423,7 @@ priv fn DiffOut.split_row(mut r: DiffOut, f: sup.diff.DiffFile, old: Option<sup.
 }
 
 /// A review thread as a card inside the file's card.
-priv fn DiffOut.thread(mut r: DiffOut, d: sup.model.PrDetail, t: u64, label: str) needs { std.sys.Clock } {
+priv fn DiffOut.thread(mut r: DiffOut, d: sup.model.PrDetail, t: u64, label: str) needs { std.sys.Clock, std.tasks.Tasks } {
     let n: u64 = d.review_threads.nodes[t].comments.nodes.len()
     if n == 0 { return }
     let muted: Style = fg(r.th.muted)
@@ -433,7 +475,7 @@ priv fn DiffOut.thread(mut r: DiffOut, d: sup.model.PrDetail, t: u64, label: str
     r.blank_row()
 }
 
-priv fn DiffOut.file(mut r: DiffOut, f: sup.diff.DiffFile, d: sup.model.PrDetail, collapsed: bool) needs { std.sys.Clock } {
+priv fn DiffOut.file(mut r: DiffOut, f: sup.diff.DiffFile, d: sup.model.PrDetail, collapsed: bool) needs { std.sys.Clock, std.tasks.Tasks } {
     let bs: Style = fg(r.th.border)
     let threads: Vec<u64> = threads_for(d, f)
     let title = Doc {}
@@ -474,7 +516,7 @@ priv fn DiffOut.file(mut r: DiffOut, f: sup.diff.DiffFile, d: sup.model.PrDetail
 }
 
 /// Lays the whole diff out into `p`; `thread_marks` gets where each thread starts.
-pub fn render_diff(mut p: Pane, mut thread_marks: Vec<u64>, mut pics: Images, sizes: Map<str, sup.github.FileByteSizes>, files: Vec<sup.diff.DiffFile>, d: sup.model.PrDetail, width: u64, split: bool, wrap: bool, summary: bool, over: Vec<str>, flipped: Vec<bool>, th: Theme) needs { std.sys.Clock } {
+pub fn render_diff(mut p: Pane, mut thread_marks: Vec<u64>, mut pics: Images, sizes: Map<str, sup.github.FileByteSizes>, files: Vec<sup.diff.DiffFile>, d: sup.model.PrDetail, width: u64, split: bool, wrap: bool, summary: bool, over: Vec<str>, flipped: Vec<bool>, th: Theme) needs { std.sys.Clock, std.tasks.Tasks } {
     // The store rides along while thread bodies are laid out.
     let r = DiffOut { width, split, wrap, th, pics: std.mem.replace(mut pics, Images {}) }
     r.sizes = sizes.clone()
@@ -482,10 +524,34 @@ pub fn render_diff(mut p: Pane, mut thread_marks: Vec<u64>, mut pics: Images, si
         r.emit(Doc.of("No file changes.", fg(idx(241))))
     } else {
         if summary { r.file_list(files, d) }
+        let shut: Vec<bool> = []
+        for f in files { shut.push(is_collapsed(over, flipped, f)) }
+        // A big diff's files are laid out on the pool. Those with review threads draw images
+        // and dates, so they stay here.
+        let plain: Vec<u64> = []
+        let lines: u64 = 0
+        for i in 0..files.len() {
+            if threads_for(d, files[i]).is_empty() {
+                plain.push(i)
+                lines += files[i].line_count()
+            }
+        }
+        if plain.len() <= 2 || lines < PARALLEL_LINES { plain.clear() }
+        let cards: Vec<Doc> = std.tasks.par_map_dynamic(plain, 1, |i: u64| -> Doc {
+            let part = DiffOut { width, split, wrap, th, sizes: sizes.clone() }
+            part.file(files[i], sup.model.PrDetail {}, shut[i])
+            std.mem.replace(mut part.doc, Doc {})
+        })
+        let at: u64 = 0
         for i in 0..files.len() {
             if i > 0 || summary { r.doc.line() }
             r.file_marks.push(r.doc.len())
-            r.file(files[i], d, is_collapsed(over, flipped, files[i]))
+            if at < plain.len() && plain[at] == i {
+                r.doc.append(cards[at])
+                at += 1
+            } else {
+                r.file(files[i], d, shut[i])
+            }
         }
     }
     p.doc = std.mem.replace(mut r.doc, Doc {})

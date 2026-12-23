@@ -23,7 +23,7 @@ pub fn App.open_feedback(mut app: App) {
     app.dialog = DIALOG_FEEDBACK
 }
 
-pub fn App.feedback_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn App.feedback_key(mut app: App, k: Key) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let name: view str = k.name
     if name == "esc" {
         app.dialog = DIALOG_NONE

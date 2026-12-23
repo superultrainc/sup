@@ -103,7 +103,7 @@ priv fn App.view_of(mut app: App, move pr: sup.model.PR) -> DetailView {
 }
 
 /// Points the preview at the cursor's PR, laid out for the current width.
-pub fn App.sync_preview(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.sync_preview(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if !app.preview_active() {
         // Kept while a PR is open over it, so closing that returns to the same spot.
         if !app.preview_on { app.preview.open = false }
@@ -156,7 +156,7 @@ pub fn App.tick(mut app: App) {
 }
 
 /// Everything that follows from a changed size.
-pub fn App.resize(mut app: App, w: u64, h: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.resize(mut app: App, w: u64, h: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     app.width = w
     app.height = h
     if app.detail.open {
@@ -167,7 +167,7 @@ pub fn App.resize(mut app: App, w: u64, h: u64) needs { std.sys.Clock, std.sys.E
 }
 
 /// Puts the cursor on the command line's PR and opens it.
-pub fn App.open_pending(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.open_pending(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let pending: Option<str> = std.mem.replace(mut app.open_on_start, .None)
     let .Some(key) = pending else { return }
     for k in 0..app.order.len() {
@@ -189,7 +189,7 @@ pub fn App.open_pending(mut app: App) needs { std.sys.Clock, std.sys.Env, std.sy
 }
 
 /// Opens the PR at the cursor.
-pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let .Some(i) = app.current() else { return }
     let pr: sup.model.PR = app.prs[i].clone()
     app.load_pr(pr)
@@ -201,7 +201,7 @@ pub fn App.open_detail(mut app: App, tab: u64) needs { std.sys.Clock, std.sys.En
 }
 
 /// Opens the PR named on the command line; returns why it couldn't, or "".
-pub fn App.open_arg(mut app: App, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn App.open_arg(mut app: App, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let orgs: Vec<str> = []
     let known: Vec<sup.model.PR> = []
     if app.live.on {
@@ -241,7 +241,7 @@ pub fn App.apply_filter(mut app: App) {
     app.measure()
 }
 
-pub fn App.move_cursor(mut app: App, to: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.move_cursor(mut app: App, to: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     app.cursor = to
     app.hovered = true
     app.hover_soon()
@@ -252,7 +252,7 @@ pub fn App.current(app: App) -> Option<u64> {
     if app.cursor < app.order.len() { .Some(app.order[app.cursor]) } else { .None }
 }
 
-pub fn App.handle_key(mut app: App, k: Key) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+pub fn App.handle_key(mut app: App, k: Key) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
     if k.name == "ctrl+c" {
         app.quitting = true
     } else if app.palette.open {
@@ -346,7 +346,7 @@ pub fn push_line(mut s: str, text: str) {
     }
 }
 
-priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+priv fn App.handle_list_key(mut app: App, k: Key) needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
     let name: view str = k.name
     // These keep the last action's result on screen.
     if name == "s" || name == "S" {

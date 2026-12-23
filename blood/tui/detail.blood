@@ -165,7 +165,7 @@ priv fn DetailView.jump(mut v: DetailView, forward: bool) {
 }
 
 /// Lays everything out for a new width.
-pub fn DetailView.rebuild(mut v: DetailView, width: u64, th: Theme, mut pics: Images) needs { std.sys.Clock } {
+pub fn DetailView.rebuild(mut v: DetailView, width: u64, th: Theme, mut pics: Images) needs { std.sys.Clock, std.tasks.Tasks } {
     // Cards need room for their borders.
     v.width = if width > 40 { width } else { 40 }
     v.build_header(width, th)
@@ -174,15 +174,15 @@ pub fn DetailView.rebuild(mut v: DetailView, width: u64, th: Theme, mut pics: Im
 }
 
 /// Lays out the visible tab if it's stale.
-pub fn DetailView.ensure(mut v: DetailView, th: Theme, mut pics: Images) needs { std.sys.Clock } {
+pub fn DetailView.ensure(mut v: DetailView, th: Theme, mut pics: Images) needs { std.sys.Clock, std.tasks.Tasks } {
     let t: u64 = v.tab
     if !v.panes[t].dirty { return }
     let scroll: u64 = v.panes[t].scroll
     let p = Pane { scroll, dirty: false }
     if v.missing() { p.dirty = true }
     if t == TAB_FILES && !v.diffed && v.has_patch {
-        v.diff = sup.diff.parse_unified_diff(v.patch)
-        sup.highlight.highlight_files(mut v.diff, code_palette(th.light))
+        v.diff = sup.parallel.parse_unified_diff(v.patch)
+        sup.parallel.highlight_files(mut v.diff, code_palette(th.light))
         v.diffed = true
     }
     let w: u64 = v.main_width(t) - 2
@@ -242,7 +242,7 @@ priv fn DetailView.toggle_collapsed(mut v: DetailView) {
     v.collapsed.push(!now)
 }
 
-priv fn DetailView.redo_files(mut v: DetailView, th: Theme, mut pics: Images) needs { std.sys.Clock } {
+priv fn DetailView.redo_files(mut v: DetailView, th: Theme, mut pics: Images) needs { std.sys.Clock, std.tasks.Tasks } {
     v.panes[TAB_FILES].dirty = true
     v.ensure(th, mut pics)
 }
@@ -479,7 +479,7 @@ priv fn DetailView.build_header(mut v: DetailView, screen: u64, th: Theme) {
 
 // --- keys ---
 
-pub fn DetailView.set_tab(mut v: DetailView, tab: u64, screen: u64, th: Theme, mut pics: Images) needs { std.sys.Clock } {
+pub fn DetailView.set_tab(mut v: DetailView, tab: u64, screen: u64, th: Theme, mut pics: Images) needs { std.sys.Clock, std.tasks.Tasks } {
     v.tab = tab
     v.build_header(screen, th)
     v.ensure(th, mut pics)
@@ -487,7 +487,7 @@ pub fn DetailView.set_tab(mut v: DetailView, tab: u64, screen: u64, th: Theme, m
 }
 
 /// Handles a key; false when the key is not the view's own.
-pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64, th: Theme, mut pics: Images) -> bool needs { std.sys.Clock } {
+pub fn DetailView.handle_key(mut v: DetailView, k: Key, screen: u64, height: u64, th: Theme, mut pics: Images) -> bool needs { std.sys.Clock, std.tasks.Tasks } {
     if v.search.on && v.search.typing {
         v.search_key(k, height)
         return true

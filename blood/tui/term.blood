@@ -229,7 +229,7 @@ priv fn query_caps(mut h: terminal.Host) -> Caps needs { std.sys.Env, terminal.H
     caps
 }
 
-priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+priv fn apply_event(mut app: App, ev: terminal.Event, raw: [u8]) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
     match ev {
         .Key { code, mods, kind, .. } => {
             if key_from(code, mods, kind) is .Some(k) { app.handle_key(k) }
@@ -384,7 +384,7 @@ priv fn release(move reads: std.sync.Channel<Job>, move writes: std.sync.Channel
     std.sync.Channel.release(move done)
 }
 
-priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut buf: Vec<u8>, mut input: terminal.InputStream, wake: terminal.WakeChannel, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>, done: std.sync.Channel<Done>, control: InstallState, profile: Profile, mut alive: bool) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut buf: Vec<u8>, mut input: terminal.InputStream, wake: terminal.WakeChannel, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>, done: std.sync.Channel<Done>, control: InstallState, profile: Profile, mut alive: bool) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks } {
     while alive && !app.quitting {
         // Before the dispatch, so a new install starts from a clean state.
         install_step(mut app, control)

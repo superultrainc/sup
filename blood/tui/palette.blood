@@ -231,7 +231,7 @@ pub fn App.typing(app: App) -> bool {
     app.filter_mode || app.confirm.what != CONFIRM_NONE || app.merge.open || app.comment.open || app.picker.open || (app.detail.open && app.detail.search.on && app.detail.search.typing)
 }
 
-priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
     let kind: u64 = c.kind[i]
     if kind == CMD_KEY {
         if key_for(c.key[i]) is .Some(k) { app.handle_key(k) }
@@ -265,7 +265,7 @@ priv fn App.run_command(mut app: App, c: Commands, i: u64) needs { sup.github.Ht
     }
 }
 
-pub fn App.palette_key(mut app: App, k: Key) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+pub fn App.palette_key(mut app: App, k: Key) needs { sup.github.Http, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
     let commands: Commands = app.commands()
     let count: u64 = commands.len()
     let last: u64 = if count == 0 { 0 } else { count - 1 }

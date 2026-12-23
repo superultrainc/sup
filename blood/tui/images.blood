@@ -471,7 +471,7 @@ priv fn decode_picture(data: [u8], job: ImageLoad) -> Option<Picture> {
 }
 
 /// Reads or downloads, decodes and scales one image; blocks, so call from a worker.
-pub fn load_picture(job: ImageLoad) -> Option<Picture> needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn load_picture(job: ImageLoad) -> Option<Picture> needs { sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     try {
         let got: sup.github.ImageBytes = sup.github.load_image_bytes(job.key, job.url)?
         let pic: Option<Picture> = decode_picture(got.bytes, job)

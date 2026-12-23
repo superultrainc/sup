@@ -16,7 +16,7 @@ priv fn shift(mut t: Option<std.time.Timestamp>, by: std.time.Duration) {
 }
 
 /// Moves every time in the sample data up to now.
-priv fn shift_times(mut data: sup.demo.DemoData) needs { std.sys.Clock } {
+priv fn shift_times(mut data: sup.demo.DemoData) needs { std.sys.Clock, std.tasks.Tasks } {
     let then: std.time.Timestamp = try {
         std.time.parse_rfc3339(data.now)?
     } catch {
@@ -44,7 +44,7 @@ priv fn shift_times(mut data: sup.demo.DemoData) needs { std.sys.Clock } {
     }
 }
 
-pub fn App.open_demo(mut app: App) needs { std.sys.Clock } {
+pub fn App.open_demo(mut app: App) needs { std.sys.Clock, std.tasks.Tasks } {
     app.demo = true
     app.current_user = DEMO_USER.clone()
     let data = sup.demo.load_demo()

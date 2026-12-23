@@ -26,7 +26,7 @@ priv fn DetailView.tab_at(v: DetailView, x: u64) -> Option<u64> {
     .None
 }
 
-priv fn App.detail_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn App.detail_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let top: u64 = app.detail.header.len()
     let t: u64 = app.detail.tab
     if kind != LEFT_PRESS {
@@ -44,7 +44,7 @@ priv fn App.detail_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { std.sy
     app.detail.sync(app.height, app.th)
 }
 
-pub fn App.handle_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn App.handle_mouse(mut app: App, kind: u64, x: u64, y: u64) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if app.gallery.open && !app.palette.open && !app.help { return }
     if app.help && !app.palette.open {
         if kind != LEFT_PRESS { app.scroll_help(kind == WHEEL_DOWN, WHEEL_STEP) }

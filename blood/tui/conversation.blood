@@ -168,7 +168,7 @@ priv fn compact_sidebar(mut out: Doc, d: sup.model.PrDetail, width_: u64, th: Th
     out.right_align(parts, Doc.of("r to edit", fg(th.muted)), width_)
 }
 
-priv fn comment_card(mut out: Doc, mut pics: Images, d: sup.model.PrDetail, author: str, at: Option<std.time.Timestamp>, body: str, width_: u64, description: bool, th: Theme) needs { std.sys.Clock } {
+priv fn comment_card(mut out: Doc, mut pics: Images, d: sup.model.PrDetail, author: str, at: Option<std.time.Timestamp>, body: str, width_: u64, description: bool, th: Theme) needs { std.sys.Clock, std.tasks.Tasks } {
     let muted: Style = fg(th.muted)
     let left = Doc.of(author, bold(th.text))
     let when: str = rel_time(at)
@@ -186,7 +186,7 @@ priv fn comment_card(mut out: Doc, mut pics: Images, d: sup.model.PrDetail, auth
     out.card(left, right, text, width_, th.border)
 }
 
-priv fn review_lines(mut out: Doc, mut pics: Images, r: sup.model.Review, width_: u64, th: Theme) needs { std.sys.Clock } {
+priv fn review_lines(mut out: Doc, mut pics: Images, r: sup.model.Review, width_: u64, th: Theme) needs { std.sys.Clock, std.tasks.Tasks } {
     let icon: str = "●"
     let verb: str = "reviewed"
     let color: u32 = th.muted
@@ -241,7 +241,7 @@ priv fn thread_snippet(mut out: Doc, t: sup.model.ReviewThread, width_: u64, th:
 }
 
 /// GitHub's review thread box: file header, code context, then each comment.
-priv fn thread_card(mut out: Doc, mut pics: Images, t: sup.model.ReviewThread, width_: u64, th: Theme) needs { std.sys.Clock } {
+priv fn thread_card(mut out: Doc, mut pics: Images, t: sup.model.ReviewThread, width_: u64, th: Theme) needs { std.sys.Clock, std.tasks.Tasks } {
     let muted: Style = fg(th.muted)
     let right = Doc {}
     if t.is_outdated {
@@ -265,7 +265,7 @@ priv fn thread_card(mut out: Doc, mut pics: Images, t: sup.model.ReviewThread, w
     out.card(left, right, body, width_, th.thread_border)
 }
 
-priv fn commit_group(mut out: Doc, d: sup.model.PrDetail, at: Vec<u64>, from: u64, to: u64, width_: u64, th: Theme) needs { std.sys.Clock } {
+priv fn commit_group(mut out: Doc, d: sup.model.PrDetail, at: Vec<u64>, from: u64, to: u64, width_: u64, th: Theme) needs { std.sys.Clock, std.tasks.Tasks } {
     let muted: Style = fg(th.muted)
     let count: u64 = to - from
     let first: sup.model.CommitInfo = d.all_commits.nodes[at[from]].commit.clone()
@@ -460,7 +460,7 @@ priv fn nanos(t: Option<std.time.Timestamp>) -> i64 {
 }
 
 /// Lays the conversation out into `p`. Cards are `cw` wide behind a one-column margin.
-pub fn conversation_tab(mut p: Pane, mut pics: Images, d: sup.model.PrDetail, cw: u64, compact: bool, th: Theme) needs { std.sys.Clock } {
+pub fn conversation_tab(mut p: Pane, mut pics: Images, d: sup.model.PrDetail, cw: u64, compact: bool, th: Theme) needs { std.sys.Clock, std.tasks.Tasks } {
     let out = Doc {}
     if compact {
         compact_sidebar(mut out, d, cw, th)

@@ -116,6 +116,7 @@ pub fn App.open_detail(mut a: App, tab: Tab) {
     }
     a.diff.load(move files)
     a.diff.mono = a.metrics.mono
+    a.load_threads()
     a.relayout_detail()
     a.commits_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
     a.checks_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
@@ -175,6 +176,7 @@ fn App.load_head(mut a: App) {
 pub fn App.relayout_detail(mut a: App) {
     let view = pane_height(a.win_h) - 40.0
     a.diff.layout(a.win_w, view)
+    if !a.diff.threads.is_empty() && a.diff.cards_w != a.diff.main_w { a.threads_dirty = true }
     a.layout_tree()
 }
 
@@ -203,6 +205,14 @@ fn App.layout_tree(mut a: App) {
         a.tree.label(24.0, 8.0, 10.0, 15.0, supd.diff_view.status_letter(a.diff.files[i].status), 10.5, supd.metrics.CODE_FACE, letter_color)
         a.tree.label_right(w - 12.0 - 22.0, 8.0, 22.0, 15.0, a.file_dels[i], 10.5, supd.metrics.CODE_FACE, t.red)
         a.tree.label_right(w - 12.0 - 52.0, 8.0, 26.0, 15.0, a.file_adds[i], 10.5, supd.metrics.CODE_FACE, t.green)
+        let count = a.file_threads[i].len()
+        if count > 0 {
+            let x = w - 64.0 - a.file_adds[i].len().to_f32() * 6.5 - 14.0
+            let digits = a.file_threads[i][0..(a.file_threads[i].find(" ") ?? 0)]
+            a.tree.frame(x - 11.0, 11.5, 9.0, 7.0, ui.Color.clear(), t.muted, 1.5)
+            a.tree.rect(x - 10.0, 18.5, 2.0, 2.0, t.muted, 0.0)
+            a.tree.label(x, 8.0, 14.0, 15.0, digits, 10.5, supd.metrics.CODE_FACE, t.muted)
+        }
         a.tree.label(38.0, 7.0, w - 38.0 - 70.0, 17.0, name, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
         a.tree.end(30.0)
     }

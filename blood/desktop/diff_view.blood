@@ -134,6 +134,10 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                 fill(mut v, 30.0, 8.0, 14.0, 16.0, t.chip_bg)
                 paint_text(mut v, status_letter(a.diff.files[r.file].status), 34.0, 7.0, 10.0, 10.5, supd.metrics.CODE_FACE, status_color(t, a.diff.files[r.file].status))
                 paint_text(mut v, a.diff.files[r.file].path(), 52.0, 6.0, d_main - 180.0, 12.0, supd.metrics.CODE_FACE, t.text_bright)
+                if !a.file_threads[r.file].is_empty() {
+                    let right = d_main - 56.0 - a.file_adds[r.file].len().to_f32() * 7.5 - 12.0
+                    paint_right(mut v, a.file_threads[r.file], right - 100.0, 6.0, 100.0, 11.5, ui.FACE_REGULAR, t.muted)
+                }
                 paint_right(mut v, a.file_adds[r.file], d_main - 116.0, 6.0, 60.0, 12.0, supd.metrics.CODE_FACE, t.green_bright)
                 paint_right(mut v, a.file_dels[r.file], d_main - 76.0, 6.0, 60.0, 12.0, supd.metrics.CODE_FACE, t.red_bright)
             }
@@ -191,7 +195,22 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                 side(mut v, t, a.diff.files[r.file], r.hunk, r.b, w + 1.0, w, r.h, false, same, cols, a.diff.mono)
                 fill(mut v, w, 0.0, 1.0, r.h, t.divider)
             }
-            .Thread => (),
+            .Thread => {
+                let m = r.a.to_u64()
+                // Cards are measured after the update that opened the PR.
+                if m >= a.thread_page.items.len() { return }
+                supd.page.paint_item(a.thread_page, mut v, a.thread_page.items[m], 0.0)
+                supd.page.place_images(a.thread_page, mut v, m, t)
+                let mark = a.diff.threads[m]
+                let label: view str = if r.hunk == 0 { mark.at_line } else if r.hunk == 1 { mark.off_line } else { mark.outdated }
+                let y: f32 = if mark.resolved { 11.0 } else { 13.0 }
+                paint_text(mut v, "·", mark.tag_x, y, 8.0, 12.0, ui.FACE_REGULAR, t.faint)
+                let width = std.text.char_count(label).to_f32() * 11.0 * a.diff.mono
+                paint_text(mut v, label, mark.tag_x + 10.0, y + 1.0, width + 8.0, 11.0, supd.metrics.CODE_FACE, if mark.resolved { t.faint } else { t.muted })
+                if !mark.resolved && r.b > 0 && r.hunk < 2 {
+                    paint_text(mut v, if r.b == 1 { "(before)" } else { "(after)" }, mark.tag_x + 10.0 + width + 11.0 * a.diff.mono, y + 1.0, 70.0, 11.0, supd.metrics.CODE_FACE, t.muted)
+                }
+            }
         }
     }
     if r.kind == .Header || r.kind == .Notice { v.on_click(supd.Msg.ToggleFile { file: r.file }) }

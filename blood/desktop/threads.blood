@@ -1,0 +1,131 @@
+/// Review threads inside the files diff: anchors, their cards (measured once per width) and the tree counts.
+namespace supd.threads
+
+/// Where one thread goes; `line` 0 means its line is gone.
+pub struct Mark {
+    pub file: u64,
+    pub left: bool,
+    pub line: u64,
+    pub resolved: bool,
+    pub h: f32 = 40.0,
+    /// Where the row paints the anchor label, whose wording depends on the layout.
+    pub tag_x: f32 = 0.0,
+    pub at_line: str = "",
+    pub off_line: str = "",
+    pub outdated: str = "",
+}
+
+fn owned(s: str) -> str {
+    let r: str = ""
+    r.push(s)
+    r
+}
+
+fn base_name(path: str) -> str {
+    let cut: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { cut = i + 1 } }
+    owned(path[cut..path.len()])
+}
+
+/// Collects the open PR's threads per file, in file order.
+pub fn supd.App.load_threads(mut a: supd.App) {
+    let ix = a.open_ix
+    a.diff.threads = []
+    a.diff.cards_w = 0.0
+    a.thread_ids = []
+    a.file_threads = []
+    a.thread_page.clear()
+    for f in 0..a.diff.files.len() {
+        let path = owned(a.diff.files[f].path())
+        let base = base_name(path)
+        let n: u64 = 0
+        for k in 0..a.details[ix].review_threads.nodes.len() {
+            let p: view str = a.details[ix].review_threads.nodes[k].path
+            if p != path && !(!a.diff.files[f].old_path.is_empty() && p == a.diff.files[f].old_path) { continue }
+            n += 1
+            if a.details[ix].review_threads.nodes[k].comments.nodes.is_empty() { continue }
+            let line: i64 = a.details[ix].review_threads.nodes[k].line ?? 0
+            let at: u64 = if line > 0 { line.to_u64() } else { 0 }
+            let side: view str = a.details[ix].review_threads.nodes[k].diff_side
+            let outdated = if a.details[ix].review_threads.nodes[k].original_line is .Some(o) { "Outdated · was line $o" } else { "Outdated" }
+            a.thread_ids.push(k)
+            a.diff.threads.push(Mark { file: f, left: side == "LEFT", line: at, resolved: a.details[ix].review_threads.nodes[k].is_resolved, at_line: "$base:$at", off_line: "Line $at", outdated })
+        }
+        a.file_threads.push(if n == 0 { "" } else if n == 1 { "1 comment" } else { "$n comments" })
+    }
+}
+
+/// Builds one page item per thread at the diff's width; heights need the window to measure text.
+pub fn supd.App.layout_threads(mut a: supd.App, mut sh: ui.Window) needs { ui.WindowHost } {
+    let t = a.theme
+    let ix = a.open_ix
+    let w = a.diff.main_w
+    a.thread_page.clear()
+    for m in 0..a.diff.threads.len() {
+        let k = a.thread_ids[m]
+        let n = a.details[ix].review_threads.nodes[k].comments.nodes.len()
+        if a.diff.threads[m].resolved {
+            a.thread_page.rect(0.0, 0.0, 1.0, 40.0, t.border, 0.0)
+            a.thread_page.rect(w - 1.0, 0.0, 1.0, 40.0, t.border, 0.0)
+            a.thread_page.frame(16.0, 6.0, w - 32.0, 28.0, t.surface, t.border, 0.0)
+            let who = owned(sup.model.login(a.details[ix].review_threads.nodes[k].comments.nodes[0].author))
+            let x: f32 = 29.0
+            let ww = sh.measure_text(who, 12.0, ui.FACE_MEDIUM, "")
+            a.thread_page.label(x, 11.0, ww + 4.0, 17.0, who, 12.0, ui.FACE_MEDIUM, t.muted)
+            x += ww + 8.0
+            a.thread_page.label(x, 11.0, 8.0, 17.0, "·", 12.0, ui.FACE_REGULAR, t.faint)
+            x += 12.0
+            a.thread_page.label(x, 11.0, 60.0, 17.0, "Resolved", 12.0, ui.FACE_REGULAR, t.green_bright)
+            x += sh.measure_text("Resolved", 12.0, ui.FACE_REGULAR, "") + 8.0
+            a.thread_page.label(x, 11.0, 8.0, 17.0, "·", 12.0, ui.FACE_REGULAR, t.faint)
+            x += 12.0
+            let replies = if n == 1 { "1 comment" } else { "$n comments" }
+            let rw = sh.measure_text(replies, 12.0, ui.FACE_REGULAR, "")
+            a.thread_page.label(x, 11.0, rw + 4.0, 17.0, replies, 12.0, ui.FACE_REGULAR, t.faint)
+            a.diff.threads[m].tag_x = x + rw + 8.0
+            let ago = supd.rel_time(a.details[ix].review_threads.nodes[k].comments.nodes[0].created_at, a.now, a.tz)
+            a.thread_page.label_right(w - 129.0, 12.0, 100.0, 16.0, ago, 11.0, ui.FACE_REGULAR, t.faint)
+            a.diff.threads[m].h = 40.0
+            a.thread_page.end(40.0)
+            continue
+        }
+        let back = a.thread_page.ops.len()
+        a.thread_page.rect(0.0, 0.0, w, 0.0, t.surface, 0.0)
+        a.thread_page.rect(0.0, 0.0, w, 1.0, t.border, 0.0)
+        let y: f32 = 13.0
+        for c in 0..n {
+            if c > 0 {
+                y += 10.0
+                a.thread_page.rect(16.0, y, w - 32.0, 1.0, t.divider, 0.0)
+                y += 9.0
+            }
+            let who = owned(sup.model.login(a.details[ix].review_threads.nodes[k].comments.nodes[c].author))
+            let ago = supd.rel_time(a.details[ix].review_threads.nodes[k].comments.nodes[c].created_at, a.now, a.tz)
+            let ww = sh.measure_text(who, 12.0, ui.FACE_SEMIBOLD, "")
+            a.thread_page.label(16.0, y, ww + 4.0, 17.0, who, 12.0, ui.FACE_SEMIBOLD, t.text_bright)
+            a.thread_page.label(16.0 + ww + 6.0, y, 8.0, 17.0, "·", 12.0, ui.FACE_REGULAR, t.faint)
+            let aw = sh.measure_text(ago, 12.0, ui.FACE_REGULAR, "")
+            a.thread_page.label(16.0 + ww + 16.0, y, aw + 4.0, 17.0, ago, 12.0, ui.FACE_REGULAR, t.muted)
+            if c == 0 {
+                a.diff.threads[m].tag_x = 16.0 + ww + 16.0 + aw + 6.0
+                a.thread_page.label_right(w - 116.0, y, 100.0, 17.0, "Collapse ▾", 12.0, ui.FACE_REGULAR, t.muted)
+            }
+            y += 23.0
+            let body = a.details[ix].review_threads.nodes[k].comments.nodes[c].body.clone()
+            supd.images.load(mut a.images, mut sh, body)
+            y += supd.conv.blocks(mut a.thread_page, sh, t, a.images, body, 16.0, y, std.f32.min(w - 32.0, 760.0))
+        }
+        y += 14.0
+        a.thread_page.frame(16.0, y, w - 32.0 - 86.0, 30.0, t.surface_alt, t.border, 0.0)
+        a.thread_page.label(29.0, y + 7.0, 60.0, 17.0, "Reply…", 12.0, ui.FACE_REGULAR, t.muted)
+        a.thread_page.label_right(w - 102.0 - 60.0, y + 8.0, 48.0, 16.0, "⌘↵", 11.0, ui.FACE_REGULAR, t.faint)
+        a.thread_page.frame(w - 94.0, y, 78.0, 30.0, t.surface_hover, t.border, 0.0)
+        a.thread_page.label(w - 79.0, y + 7.0, 56.0, 17.0, "Resolve", 12.0, ui.FACE_MEDIUM, t.text_bright)
+        y += 30.0 + 13.0
+        a.thread_page.rect(0.0, y - 1.0, w, 1.0, t.border, 0.0)
+        a.thread_page.ops[back].h = y
+        a.diff.threads[m].h = y
+        a.thread_page.end(y)
+    }
+    a.diff.cards_w = w
+}

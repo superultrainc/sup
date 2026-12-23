@@ -12,20 +12,21 @@ fn owned(s: str) -> str {
 fn measure(sh: ui.Window, s: str, size: f32, face: u8) -> f32 needs { ui.WindowHost } { sh.measure_text(s, size, face, "") }
 
 /// Flows styled spans into lines of at most `w`, adding ops at `(x, y)`. Returns the height.
-pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Vec<supd.md.Span>, x: f32, y: f32, w: f32, size: f32, line: f32, base: ui.Color, bold: bool) -> f32 needs { ui.WindowHost } {
+pub fn flow(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, spans: Vec<sup.markdown.InlineSpan>, x: f32, y: f32, w: f32, size: f32, line: f32, base: ui.Color, bold: bool) -> f32 needs { ui.WindowHost } {
     let cx: f32 = 0.0
     let cy: f32 = 0.0
-    for s in spans {
-        let code = s.style == .Code
+    for span in spans {
+        let (text, style) = piece(span)
+        let code = style == 1 || style == 3
         // Inline code keeps the interface face, a little heavier, on a chip.
-        let face = if code { ui.FACE_MEDIUM } else if bold || s.style == .Bold { ui.FACE_BOLD } else { ui.FACE_REGULAR }
+        let face = if code { ui.FACE_MEDIUM } else if bold || style == 2 { ui.FACE_BOLD } else { ui.FACE_REGULAR }
         let fs = size
-        let color = if code || s.style == .Bold { t.text_bright } else if s.style == .Link { t.blue } else { base }
+        let color = if code || style == 2 { t.text_bright } else if style == 4 { t.blue } else { base }
         let pad: f32 = if code { 1.5 } else { 0.0 }
         // One run per line fragment: words are only measured to find the breaks.
         let run: str = ""
         let rw: f32 = 0.0
-        let words = s.text.split(" ")
+        let words = text.split(" ")
         for k in 0..words.len() {
             let word = if k + 1 < words.len() { "${words[k]} " } else { words[k].clone() }
             if word.is_empty() { continue }
@@ -59,90 +60,107 @@ fn emit(mut p: supd.page.Page, t: supd.theme.Theme, s: str, x: f32, y: f32, w: f
     }
 }
 
-fn plain(s: str) -> Vec<supd.md.Span> {
-    let v: Vec<supd.md.Span> = []
-    v.push(supd.md.Span { style: .Plain, text: owned(s) })
-    v
+/// The span's text and look: 0 plain, 1 code, 2 bold, 3 bold code, 4 link.
+fn piece(s: sup.markdown.InlineSpan) -> (str, u8) {
+    match s {
+        .Text(x) => (owned(x), 0),
+        .Code(x) => (owned(x), 1),
+        .Bold(x) => (owned(x), 2),
+        .BoldCode(x) => (owned(x), 3),
+        .Italic(x) => (owned(x), 0),
+        .Link { label, .. } => (owned(label), 4),
+        .Image { alt, .. } => ("[image: $alt]", 4),
+    }
+}
+
+fn rich(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, text: str, x: f32, y: f32, w: f32, size: f32, line: f32, base: ui.Color, bold: bool) -> f32 needs { ui.WindowHost } {
+    flow(mut p, sh, t, sup.markdown.parse_inline(text), x, y, w, size, line, base, bold)
+}
+
+fn table_row(mut p: supd.page.Page, t: supd.theme.Theme, cells: Vec<str>, x: f32, y: f32, w: f32, head: bool) {
+    if head { p.rect(x, y, w, 30.0, t.surface_alt, 0.0) }
+    p.rect(x, y + 29.0, w, 1.0, t.border, 0.0)
+    let cw = w / std.num.max(cells.len(), 1).to_f32()
+    for k in 0..cells.len() {
+        p.label(x + 10.0 + k.to_f32() * cw, y + 6.0, cw - 14.0, 18.0, cells[k], 12.5, if head { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, t.text)
+    }
 }
 
 /// The blocks of one body, 10pt apart. Returns the height used.
 pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images: Vec<supd.images.Loaded>, body: str, x: f32, y: f32, w: f32) -> f32 needs { ui.WindowHost } {
     let at = y
-    let list = supd.md.parse(body)
+    let list = sup.markdown.parse_markdown_with_theme(body, t.is_dark)
     for i in 0..list.len() {
-        if i > 0 { at += if list[i].kind == .TableRow { 0.0 } else { 10.0 } }
-        match list[i].kind {
-            .Heading => {
-                let level = list[i].level
+        if i > 0 { at += 10.0 }
+        match list[i] {
+            .Heading { level, text } => {
                 let size: f32 = if level == 1 { 17.0 } else if level == 2 { 15.0 } else if level == 3 { 13.5 } else { 13.0 }
                 let lh: f32 = if level == 1 { 23.0 } else if level == 2 { 21.0 } else if level == 3 { 19.5 } else { 19.0 }
                 let top: f32 = if level <= 2 { 4.0 } else { 2.0 }
                 at += top
-                at += flow(mut p, sh, t, supd.md.inline(list[i].text), x, at, w, size, lh, t.text_bright, true)
+                at += rich(mut p, sh, t, text, x, at, w, size, lh, t.text_bright, true)
             }
-            .Paragraph => { at += flow(mut p, sh, t, supd.md.inline(list[i].text), x, at, w, 14.0, 21.0, t.text, false) }
-            .Bullet | .Checked | .Unchecked => {
-                if list[i].kind == .Bullet {
-                    p.rect(x + 4.0, at + 8.0, 5.0, 5.0, t.muted, 0.0)
-                } else if list[i].kind == .Checked {
-                    p.frame(x + 4.0, at + 3.0, 14.0, 14.0, t.add_bg, t.green, 0.0)
-                    p.label(x + 7.0, at + 3.0, 12.0, 14.0, "✓", 10.0, ui.FACE_BOLD, t.green_bright)
+            .Paragraph(text) => { at += rich(mut p, sh, t, text, x, at, w, 14.0, 21.0, t.text, false) }
+            .Bullet { text, checked } => {
+                let indent: f32 = 28.0
+                if checked is .Some(on) {
+                    if on {
+                        p.frame(x + 4.0, at + 3.0, 14.0, 14.0, t.add_bg, t.green, 0.0)
+                        p.label(x + 7.0, at + 3.0, 12.0, 14.0, "✓", 10.0, ui.FACE_BOLD, t.green_bright)
+                    } else {
+                        p.frame(x + 4.0, at + 3.0, 14.0, 14.0, t.bg, t.border_strong, 0.0)
+                    }
                 } else {
-                    p.frame(x + 4.0, at + 3.0, 14.0, 14.0, t.bg, t.border_strong, 0.0)
+                    p.rect(x + 4.0, at + 8.0, 5.0, 5.0, t.muted, 0.0)
+                    indent = 19.0
                 }
-                let indent: f32 = if list[i].kind == .Bullet { 19.0 } else { 28.0 }
-                at += flow(mut p, sh, t, supd.md.inline(list[i].text), x + indent, at, w - indent, 14.0, 21.0, t.text, false)
+                at += rich(mut p, sh, t, text, x + indent, at, w - indent, 14.0, 21.0, t.text, false)
             }
-            .Numbered => {
-                let mw = measure(sh, list[i].extra, 13.0, ui.FACE_MEDIUM)
-                p.label(x + 4.0, at + 2.0, mw + 6.0, 19.0, list[i].extra, 13.0, ui.FACE_MEDIUM, t.muted)
+            .Numbered { marker, text } => {
+                let mw = measure(sh, marker, 13.0, ui.FACE_MEDIUM)
+                p.label(x + 4.0, at + 2.0, mw + 6.0, 19.0, marker, 13.0, ui.FACE_MEDIUM, t.muted)
                 let indent = 4.0 + mw + 8.0
-                at += flow(mut p, sh, t, supd.md.inline(list[i].text), x + indent, at, w - indent, 14.0, 21.0, t.text, false)
+                at += rich(mut p, sh, t, text, x + indent, at, w - indent, 14.0, 21.0, t.text, false)
             }
-            .Quote => {
-                let h = flow(mut p, sh, t, plain(list[i].text), x + 14.0, at + 4.0, w - 14.0, 13.0, 19.0, t.muted, false)
+            .Quote(text) => {
+                let h = rich(mut p, sh, t, text, x + 14.0, at + 4.0, w - 14.0, 13.0, 19.0, t.muted, false)
                 p.rect(x, at, 2.0, h + 8.0, t.border_strong, 0.0)
                 at += h + 8.0
             }
-            .Code => {
-                let lines = list[i].text.split("\n")
-                let head: f32 = if list[i].extra.is_empty() { 0.0 } else { 23.0 }
+            .CodeBlock { lang, code } => {
+                let lines = code.split("\n")
+                let head: f32 = if lang.is_empty() { 0.0 } else { 23.0 }
                 let h = head + lines.len().to_f32() * 18.0 + 22.0
                 p.frame(x, at, w, h, t.bg, t.border, 0.0)
                 if head > 0.0 {
                     p.rect(x + 1.0, at + 1.0, w - 2.0, head - 1.0, t.surface_alt, 0.0)
-                    p.label(x + 12.0, at + 4.0, w - 24.0, 15.0, list[i].extra, 10.5, supd.metrics.CODE_FACE, t.muted)
+                    p.label(x + 12.0, at + 4.0, w - 24.0, 15.0, lang, 10.5, supd.metrics.CODE_FACE, t.muted)
                 }
                 for k in 0..lines.len() {
                     p.label(x + 12.0, at + head + 11.0 + k.to_f32() * 18.0, w - 24.0, 17.0, lines[k], 12.0, supd.metrics.CODE_FACE, t.text)
                 }
                 at += h
             }
-            .TableHead | .TableRow => {
-                let parts = list[i].text.split("|")
-                let cells = if parts.len() > 2 { parts.len() - 2 } else { 1 }
-                let cw = w / cells.to_f32()
-                let head = list[i].kind == .TableHead
-                if head { p.rect(x, at, w, 30.0, t.surface_alt, 0.0) }
-                p.rect(x, at + 29.0, w, 1.0, t.border, 0.0)
-                for k in 0..cells {
-                    if k + 1 >= parts.len() { break }
-                    let cell = sup.text.trim(parts[k + 1])
-                    let cell_owned = owned(cell)
-                    p.label(x + 10.0 + k.to_f32() * cw, at + 6.0, cw - 14.0, 18.0, cell_owned, 12.5, if head { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, t.text)
-                }
+            .Table(table) => {
+                table_row(mut p, t, table.headers, x, at, w, true)
                 at += 30.0
+                for r in table.rows {
+                    table_row(mut p, t, r, x, at, w, false)
+                    at += 30.0
+                }
             }
-            .Image => {
-                let found = supd.images.find(images, list[i].extra)
+            .Image { url, alt, width } => {
+                let found = supd.images.find(images, url)
                 if found.w > 0.0 {
                     // The baseline's box: at most 560x300, never upscaled.
-                    let k = std.f32.min(std.f32.min(std.f32.min(560.0, w) / found.w, 300.0 / found.h), 1.0)
+                    let asked = width ?? 560u32
+                    let most = std.f32.min(std.f32.min(560.0, w), asked.to_f32())
+                    let k = std.f32.min(std.f32.min(most / found.w, 300.0 / found.h), 1.0)
                     p.image(found.id, x, at, found.w * k, found.h * k)
                     at += found.h * k
                     continue
                 }
-                let label = "[image: ${list[i].text}]"
+                let label = "[image: $alt]"
                 p.label(x, at + 2.0, w, 19.0, label, 13.0, ui.FACE_REGULAR, t.faint)
                 at += 21.0
             }

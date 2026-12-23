@@ -207,6 +207,13 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { ui.Window
         r.invalidate(.Main)
         laid = true
     }
+    if a.threads_dirty && a.detail_open {
+        a.threads_dirty = false
+        let _ = r.with_window(.Main) { mut sh => a.layout_threads(mut sh) }
+        a.relayout_detail()
+        r.invalidate(.Main)
+        laid = true
+    }
     if a.copy_out is .None && !a.paste_wanted && a.open_urls.is_empty() { return laid }
     let copy = a.copy_out.take()
     let paste = a.paste_wanted

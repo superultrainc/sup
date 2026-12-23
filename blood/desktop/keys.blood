@@ -446,6 +446,8 @@ fn App.detail_text(mut a: App, text: str) {
         "k" => a.scroll_tab(-3, -72.0),
         "g" => a.scroll_end(false),
         "G" => a.scroll_end(true),
+        "n" => { if a.tab == .Files { a.diff.jump_thread(true); a.layout_tree() } }
+        "N" => { if a.tab == .Files { a.diff.jump_thread(false); a.layout_tree() } }
         "]" => { if a.tab == .Files { a.diff.jump_file(true); a.layout_tree() } }
         "[" => { if a.tab == .Files { a.diff.jump_file(false); a.layout_tree() } }
         "s" => a.cycle_layout(),

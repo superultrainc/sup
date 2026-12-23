@@ -26,6 +26,10 @@ pub struct View {
     pub files: Vec<sup.diff.DiffFile> = [],
     pub rows: Vec<Row> = [],
     pub file_marks: Vec<u64> = [],
+    pub threads: Vec<supd.threads.Mark> = [],
+    pub thread_marks: Vec<u64> = [],
+    /// Width the thread cards were measured at.
+    pub cards_w: f32 = 0.0,
     pub collapsed: Vec<bool> = [],
     pub split: bool = true,
     pub tree: bool = false,
@@ -123,6 +127,9 @@ pub fn View.layout(mut d: View, win_w: f32, view: f32) {
     d.split = d.split_pref ?? (d.main_w >= 940.0)
     d.rows.clear()
     d.file_marks.clear()
+    d.thread_marks.clear()
+    let placed: Vec<bool> = []
+    for _ in 0..d.threads.len() { placed.push(false) }
     for fi in 0..d.files.len() {
         if fi > 0 { d.rows.push(Row { kind: .Spacer, h: 14.0 }) }
         d.file_marks.push(d.rows.len())
@@ -135,6 +142,9 @@ pub fn View.layout(mut d: View, win_w: f32, view: f32) {
         let split = d.split && !single
         let cols = if split { d.split_cols() } else { d.unified_cols(single) }
         let prev_end: u64 = 1
+        for m in 0..d.threads.len() {
+            if d.threads[m].file == fi && d.threads[m].line == 0 { d.thread_row(m, 2, 0) }
+        }
         for hi in 0..d.files[fi].hunks.len() {
             let start = d.files[fi].hunks[hi].new_start
             if start > prev_end || !d.files[fi].hunks[hi].header.is_empty() {
@@ -146,6 +156,9 @@ pub fn View.layout(mut d: View, win_w: f32, view: f32) {
                 for li in 0..n {
                     let h = line_h(d.files[fi], hi, li.to_i64(), cols)
                     d.rows.push(Row { kind: .Unified, file: fi, hunk: hi, a: li.to_i64(), h })
+                    let l = d.files[fi].hunks[hi].lines[li]
+                    if l.kind != .Del { d.anchor(mut placed, fi, false, l.new_no.to_u64(), false) }
+                    if l.kind != .Add { d.anchor(mut placed, fi, true, l.old_no.to_u64(), false) }
                 }
                 continue
             }
@@ -154,6 +167,9 @@ pub fn View.layout(mut d: View, win_w: f32, view: f32) {
                 if d.files[fi].hunks[hi].lines[i].kind == .Context {
                     let h = line_h(d.files[fi], hi, i.to_i64(), cols)
                     d.rows.push(Row { kind: .Split, file: fi, hunk: hi, a: i.to_i64(), b: i.to_i64(), h })
+                    let l = d.files[fi].hunks[hi].lines[i]
+                    d.anchor(mut placed, fi, true, l.old_no.to_u64(), true)
+                    d.anchor(mut placed, fi, false, l.new_no.to_u64(), true)
                     i += 1
                     continue
                 }
@@ -170,7 +186,27 @@ pub fn View.layout(mut d: View, win_w: f32, view: f32) {
                     let left = line_h(d.files[fi], hi, a, cols)
                     let right = line_h(d.files[fi], hi, b, cols)
                     d.rows.push(Row { kind: .Split, file: fi, hunk: hi, a, b, h: std.f32.max(left, right) })
+                    if a >= 0 { let n = d.files[fi].hunks[hi].lines[a.to_u64()].old_no.to_u64(); d.anchor(mut placed, fi, true, n, true) }
+                    if b >= 0 { let n = d.files[fi].hunks[hi].lines[b.to_u64()].new_no.to_u64(); d.anchor(mut placed, fi, false, n, true) }
                 }
+            }
+        }
+        // Threads whose line fell outside the hunks, by line number.
+        let after: u64 = 0
+        while true {
+            let best: Option<u64> = .None
+            for m in 0..d.threads.len() {
+                if d.threads[m].file != fi || placed[m] || d.threads[m].line <= after { continue }
+                if best is .Some(b) && d.threads[b].line <= d.threads[m].line { continue }
+                best = .Some(m)
+            }
+            if best is .Some(m) {
+                after = d.threads[m].line
+                for o in 0..d.threads.len() {
+                    if d.threads[o].file == fi && !placed[o] && d.threads[o].line == after { d.thread_row(o, 1, 0) }
+                }
+            } else {
+                break
             }
         }
     }
@@ -236,6 +272,36 @@ pub fn View.jump_file(mut d: View, forward: bool) {
     let top = d.top_row()
     let target: Option<u64> = .None
     for m in d.file_marks {
+        if forward && m > top && target is .None { target = .Some(m) }
+        if !forward && m < top { target = .Some(m) }
+    }
+    if target is .Some(row) {
+        let y = d.units_before(row)
+        let _ = d.list.scroll_to(y)
+    } else if !forward {
+        let _ = d.list.scroll_to(0)
+    }
+}
+
+/// `label`: 0 file and line, 1 line only, 2 outdated; `side`: 1 before, 2 after, 0 untagged.
+fn View.thread_row(mut d: View, m: u64, label: u64, side: i64) {
+    d.thread_marks.push(d.rows.len())
+    d.rows.push(Row { kind: .Thread, file: d.threads[m].file, hunk: label, a: m.to_i64(), b: side, h: d.threads[m].h })
+}
+
+fn View.anchor(mut d: View, mut placed: Vec<bool>, file: u64, left: bool, line: u64, split: bool) {
+    if line == 0 { return }
+    for m in 0..d.threads.len() {
+        if placed[m] || d.threads[m].file != file || d.threads[m].left != left || d.threads[m].line != line { continue }
+        placed[m] = true
+        d.thread_row(m, 0, if split { if left { 1 } else { 2 } } else { 0 })
+    }
+}
+
+pub fn View.jump_thread(mut d: View, forward: bool) {
+    let top = d.top_row()
+    let target: Option<u64> = .None
+    for m in d.thread_marks {
         if forward && m > top && target is .None { target = .Some(m) }
         if !forward && m < top { target = .Some(m) }
     }

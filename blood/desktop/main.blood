@@ -280,6 +280,8 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { std.tasks
     a.paste_wanted = false
     let urls = std.mem.replace(mut a.open_urls, [])
     for url in urls {
+        // Runs against a fake server must not reach a real browser.
+        if env("SUP_API_BASE") is .Some(_) { continue }
         let cmd = std.sys.command("/usr/bin/open")
         std.sys.arg(mut cmd, url.clone())
         let _ = try { std.sys.Process.run(cmd)?; true } catch { std.sys.IoError { .. } => false, std.sys.Nonzero { .. } => false }

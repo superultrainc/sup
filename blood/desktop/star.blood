@@ -1,0 +1,407 @@
+/// Starring celebration and the refresh spinner: a port of baseline ui/star_fx.rs and
+/// assets.rs `spinner_icon`. The run loop moves the clock; drawing only reads it.
+/// A pkg/ui canvas holds 128 triangles, so each burst and the big star get their own.
+namespace supd
+
+const BURST_S: f32 = 1.35
+const OVERLAY_S: f32 = 2.60
+const MAX_BURSTS: u64 = 4
+const TAU: f32 = 6.2831855
+const PI: f32 = 3.1415927
+
+@derive(Copy)
+pub struct StarShot { pub at: u64, pub seq: u64, pub combo: u32, pub modal: bool }
+
+pub struct Stars {
+    pub asked: bool = false,
+    pub shots: Vec<StarShot> = [],
+    pub now: u64 = 0,
+    seq: u64 = 0,
+    combo: u32 = 0,
+    last: u64 = 0,
+    /// Frame of the loading spinner, 0..8.
+    pub spin: u64 = 0,
+}
+
+fn life(s: StarShot) -> f32 { if s.modal { BURST_S } else { OVERLAY_S } }
+fn age(s: StarShot, now: u64) -> f32 { (now - std.num.min(s.at, now)).to_f32() / 1000000000.0 }
+
+/// Starts a burst for a click on "Star", and advances what is moving. True when a frame is due.
+pub fn Stars.tick(mut s: Stars, now: u64, modal: bool, spinning: bool) -> bool {
+    let due = false
+    if s.asked {
+        s.asked = false
+        s.combo = if s.last != 0 && now - s.last < 2600000000 { s.combo + 1 } else { 1u32 }
+        s.last = now
+        s.seq += 1
+        s.shots.push(StarShot { at: now, seq: s.seq, combo: s.combo, modal })
+        if s.shots.len() > MAX_BURSTS { let _ = try { s.shots.remove(0)?; true } catch { std.NotFound => false } }
+        due = true
+    }
+    s.now = now
+    if !s.shots.is_empty() {
+        let keep: Vec<StarShot> = []
+        for i in 0..s.shots.len() { if age(s.shots[i], now) < life(s.shots[i]) { keep.push(s.shots[i]) } }
+        s.shots = move keep
+        due = true
+    }
+    if spinning {
+        let step = (now / 80000000) % 8
+        if step != s.spin { s.spin = step; due = true }
+    }
+    due
+}
+
+fn clamp01(v: f32) -> f32 { std.f32.min(std.f32.max(v, 0.0), 1.0) }
+fn smooth(t: f32) -> f32 { let c = clamp01(t); c * c * (3.0 - 2.0 * c) }
+fn cubic(t: f32) -> f32 { let u = 1.0 - clamp01(t); 1.0 - u * u * u }
+fn quint(t: f32) -> f32 { let u = 1.0 - clamp01(t); 1.0 - u * u * u * u * u }
+fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+fn sin(x: f32) -> f32 { std.f32.sin(x) }
+fn cos(x: f32) -> f32 { std.f32.cos(x) }
+fn exp(x: f32) -> f32 { std.f32.exp(x) }
+fn pow(x: f32, p: f32) -> f32 { if x <= 0.0 { 0.0 } else { std.f32.pow(x, p) } }
+fn hex(v: u32, a: f32) -> ui.Color { ui.Color.from_rgb(v, clamp01(a)) }
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+fn fade(c: ui.Color, a: f32) -> ui.Color { ui.Color.with_alpha(c, clamp01(a)) }
+
+/// SplitMix64 to [0, 1): the same seeded layout as the baseline's.
+@overflow(wrap)
+fn rand(seed: u64, idx: u64, salt: u64) -> f32 {
+    let x = (seed * 0x9E3779B97F4A7C15) ^ (idx * 0xBF58476D1CE4E5B9) ^ (salt * 0x94D049BB133111EB)
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EB
+    x = x ^ (x >> 31)
+    (x >> 40).to_f32() / 16777216.0
+}
+
+@derive(Copy)
+struct Pose { sx: f32, sy: f32, rot: f32, dy: f32, flash: f32, glint: f32, aura: f32 }
+
+fn pose(t: f32, seq: u64, combo: u32) -> Pose {
+    let p = Pose { sx: 1.0, sy: 1.0, rot: 0.0, dy: 0.0, flash: 0.0, glint: 0.0, aura: 0.0 }
+    if t < 0.0 || t >= BURST_S { return p }
+    let dir: f32 = if seq % 2 == 0 { 1.0 } else { -1.0 }
+    let boost = std.num.min(combo - 1u32, 4u32).to_f32() * 0.06
+    if t < 0.075 {
+        let s = smooth(t / 0.075)
+        p.sx = 1.0 + 0.16 * s; p.sy = 1.0 - 0.28 * s; p.rot = -0.26 * dir * s; p.dy = 1.4 * s
+    } else {
+        if t < 0.215 {
+            let e = cubic((t - 0.075) / 0.140)
+            let peak = 1.64 + boost
+            p.sx = lerp(1.16, peak * 0.96, e); p.sy = lerp(0.72, peak * 1.04, e)
+        } else if t < 0.90 {
+            let dt = t - 0.215
+            let osc = (0.64 + boost) * exp(-6.4 * dt) * cos(17.5 * dt)
+            let stretch = 0.08 * exp(-9.0 * dt) * cos(17.5 * dt)
+            p.sx = std.f32.max(1.0 + osc - stretch, 0.55); p.sy = std.f32.max(1.0 + osc + stretch, 0.55)
+        }
+        if t < 0.62 {
+            let u = (t - 0.075) / 0.545
+            p.rot = (lerp(-0.26, TAU, quint(u)) + 0.14 * exp(-7.5 * u) * sin(TAU * 1.8 * u)) * dir
+        } else if t < 0.88 {
+            let u = (t - 0.62) / 0.26
+            p.rot = 0.05 * (1.0 - u) * sin(PI * 2.0 * u) * dir
+        }
+        if t < 0.46 {
+            let u = (t - 0.075) / 0.385
+            p.dy = -(6.5 + boost * 24.0) * sin(u * PI) * (1.0 - 0.22 * u)
+        } else if t < 0.62 {
+            p.dy = -1.5 * sin((t - 0.46) / 0.16 * PI)
+        }
+    }
+    if t >= 0.06 && t < 0.38 { p.flash = pow(1.0 - (t - 0.06) / 0.32, 1.8) * 0.88 }
+    if t >= 0.44 && t < 0.98 { p.glint = pow(sin((t - 0.44) / 0.54 * PI), 1.4) }
+    if t >= 0.05 && t < 0.75 { let u = (t - 0.05) / 0.70; p.aura = clamp01(u / 0.14) * pow(1.0 - u, 1.6) }
+    p
+}
+
+fn line(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, width: f32, ink: ui.Color) {
+    c.line(a, b, ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND })
+}
+
+fn ring(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, width: f32, ink: ui.Color) {
+    c.arc(pt(x, y), r, 0.0, TAU, ui.canvas.StrokeStyle { width, ink })
+}
+
+fn dot(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, ink: ui.Color) {
+    if r > 0.3 { line(mut c, pt(x, y), pt(x + 0.01, y), r * 2.0, ink) }
+}
+
+/// A rounded 5-point star: ten triangles, its edge stroked round to soften the tips.
+fn star(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, sx: f32, sy: f32, rot: f32, top: ui.Color, bottom: ui.Color) {
+    if r <= 0.3 { return }
+    let cr = cos(rot)
+    let sr = sin(rot)
+    let xs: [f32; 10] = [0.0; 10]
+    let ys: [f32; 10] = [0.0; 10]
+    for i in 0..10u64 {
+        let a = -PI * 0.5 + i.to_f32() * (PI / 5.0)
+        let rad = (if i % 2 == 0 { r * 0.9 } else { r * 0.44 })
+        let lx = cos(a) * rad * sx
+        let ly = sin(a) * rad * sy
+        xs[i] = cx + lx * cr - ly * sr
+        ys[i] = cy + lx * sr + ly * cr
+    }
+    let mid = ui.Color.mix_srgb(top, bottom, 0.5)
+    let span = std.f32.max(r * sy * 2.0, 1.0)
+    for i in 0..10u64 {
+        let k = (i + 1) % 10
+        let ink_a = ui.Color.mix_srgb(top, bottom, clamp01((ys[i] - cy) / span + 0.5))
+        let ink_b = ui.Color.mix_srgb(top, bottom, clamp01((ys[k] - cy) / span + 0.5))
+        c.tri(pt(cx, cy), pt(xs[i], ys[i]), pt(xs[k], ys[k]), mid, ink_a, ink_b, 0u32)
+    }
+    for i in 0..10u64 {
+        let k = (i + 1) % 10
+        let ink = ui.Color.mix_srgb(top, bottom, clamp01(((ys[i] + ys[k]) * 0.5 - cy) / span + 0.5))
+        line(mut c, pt(xs[i], ys[i]), pt(xs[k], ys[k]), r * 0.16, ink)
+    }
+}
+
+/// The concave four-point sparkle.
+fn sparkle(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, rot: f32, ink: ui.Color) {
+    if r <= 0.35 { return }
+    for i in 0..4u64 {
+        let a = rot + i.to_f32() * PI * 0.5
+        let tip = pt(cx + cos(a) * r, cy + sin(a) * r)
+        let left = pt(cx + cos(a - PI * 0.25) * r * 0.26, cy + sin(a - PI * 0.25) * r * 0.26)
+        let right = pt(cx + cos(a + PI * 0.25) * r * 0.26, cy + sin(a + PI * 0.25) * r * 0.26)
+        c.tri_solid(pt(cx, cy), left, tip, ink, 0u32)
+        c.tri_solid(pt(cx, cy), tip, right, ink, 0u32)
+    }
+}
+
+fn palette(light: bool, i: u64) -> ui.Color {
+    let l: [u32; 7] = [0xEAB308u32, 0xD97706u32, 0xF59E0Bu32, 0xE11D48u32, 0x059669u32, 0x0284C7u32, 0x9333EAu32]
+    let d: [u32; 7] = [0xFFD166u32, 0xF59E0Bu32, 0xFFF3C4u32, 0xFB7185u32, 0x34D399u32, 0x38BDF8u32, 0xC084FCu32]
+    hex(if light { l[i] } else { d[i] }, 1.0)
+}
+
+/// Shockwaves, rays and particles of one burst around `(cx, cy)`.
+fn burst(mut c: ui.canvas.Ctx, cx: f32, cy: f32, t: f32, seq: u64, combo: u32, light: bool, scale: f32) {
+    if t < 0.0 || t >= BURST_S { return }
+    let gold = hex(if light { 0xEAB308u32 } else { 0xFFD166u32 }, 1.0)
+    let champagne = hex(if light { 0xFDE047u32 } else { 0xFFF6D6u32 }, 1.0)
+    let extra = std.num.min(combo - 1u32, 4u32).to_u64()
+    if t >= 0.05 && t < 0.48 {
+        let u = (t - 0.05) / 0.43
+        ring(mut c, cx, cy, lerp(3.5, 31.0 * scale, cubic(u)), lerp(2.3, 0.25, u), fade(gold, pow(1.0 - u, 1.5) * if light { 0.72 } else { 0.85 }))
+    }
+    if t >= 0.10 && t < 0.52 {
+        let u = (t - 0.10) / 0.42
+        ring(mut c, cx, cy, lerp(2.5, 22.0 * scale, cubic(u)), lerp(1.5, 0.2, u), fade(champagne, pow(1.0 - u, 1.6) * if light { 0.55 } else { 0.68 }))
+    }
+    if t >= 0.06 && t < 0.38 {
+        let u = (t - 0.06) / 0.32
+        let out = lerp(7.0, 32.0 * scale, quint(u))
+        let inner = lerp(4.0, 31.5 * scale, smooth(u))
+        if out - inner > 0.6 {
+            let rays = 8 + std.num.min(extra, 2) * 2
+            let jitter = rand(seq, 777, 1) * 0.25
+            for i in 0..rays {
+                let a = i.to_f32() / rays.to_f32() * TAU + jitter
+                line(mut c, pt(cx + cos(a) * inner, cy + sin(a) * inner), pt(cx + cos(a) * out, cy + sin(a) * out), lerp(1.8, 0.5, u), fade(if i % 2 == 0 { gold } else { champagne }, pow(1.0 - u, 1.3) * 0.88))
+            }
+        }
+    }
+    let count = 20 + extra * 3
+    for i in 0..count {
+        let delay = 0.045 + rand(seq, i, 10) * 0.055
+        let span = 0.68 + rand(seq, i, 11) * 0.54
+        let at = t - delay
+        if at <= 0.0 || at >= span { continue }
+        let u = at / span
+        let angle = i.to_f32() / count.to_f32() * TAU + (rand(seq, i, 12) - 0.5) * 0.38
+        let speed = lerp(105.0, 235.0, rand(seq, i, 13)) * scale * (1.0 + extra.to_f32() * 0.06)
+        let vx = cos(angle) * speed
+        let vy = sin(angle) * speed - 34.0
+        let drag = (1.0 - exp(-3.15 * at)) / 3.15
+        let x = cx + vx * drag
+        let y = cy + vy * drag + 62.5 * at * at
+        let pop = clamp01(at / 0.045)
+        let out = if u > 0.62 { 1.0 - smooth((u - 0.62) / 0.38) } else { 1.0 }
+        let alpha = pop * out
+        if alpha <= 0.01 { continue }
+        let pick = rand(seq, i, 14)
+        let which: u64 = if pick < 0.42 { 0 } else if pick < 0.60 { 1 } else if pick < 0.72 { 2 } else { 3 + (i + seq) % 4 }
+        let color = palette(light, which)
+        let size = rand(seq, i, 15)
+        let dir: f32 = if (i + seq) % 2 == 0 { 1.0 } else { -1.0 }
+        let spin = lerp(3.5, 11.0, rand(seq, i, 16)) * dir
+        let phase = rand(seq, i, 17) * TAU
+        let shrink = lerp(1.0, 0.45, smooth(std.f32.max(u - 0.55, 0.0) / 0.45))
+        match i % 4 {
+            0 => {
+                if at > 0.03 && u < 0.72 {
+                    let back = std.f32.max(at - 0.042, 0.0)
+                    let d = (1.0 - exp(-3.15 * back)) / 3.15
+                    line(mut c, pt(cx + vx * d, cy + vy * d + 62.5 * back * back), pt(x, y), 1.35 * scale * shrink, fade(champagne, alpha * 0.44))
+                }
+                let r = lerp(2.8, 5.0, size) * scale * pop * shrink
+                let ink = fade(color, alpha * 0.96)
+                star(mut c, x, y, r, 1.0, 1.0, phase + spin * at, ink, ink)
+            }
+            1 => {
+                let twinkle = 0.52 + 0.48 * sin(at * 22.0 + phase)
+                let r = lerp(2.8, 5.4, size) * scale * pop * shrink * (0.7 + 0.3 * twinkle)
+                sparkle(mut c, x, y, r, phase * 0.5 + spin * 0.35 * at, fade(color, alpha * (0.65 + 0.35 * twinkle)))
+            }
+            2 => {
+                let flutter = std.f32.max(std.f32.abs(cos(at * 14.0 + phase)), 0.28)
+                let hw = lerp(2.4, 3.8, size) * scale * pop * shrink
+                let hh = lerp(1.1, 1.8, size) * scale * flutter * pop * shrink
+                let a = phase + spin * at
+                line(mut c, pt(x - cos(a) * hw, y - sin(a) * hw), pt(x + cos(a) * hw, y + sin(a) * hw), hh * 2.0, fade(color, alpha * 0.92))
+            }
+            _ => dot(mut c, x, y, lerp(1.3, 2.5, size) * scale * pop * shrink, fade(color, alpha * 0.9)),
+        }
+    }
+    // A third quick click adds a second, higher pop.
+    if combo >= 3u32 && t >= 0.24 && t < 0.95 {
+        let st = t - 0.24
+        let su = st / 0.71
+        let fx = cx + (rand(seq, 900, 1) - 0.5) * 44.0 * scale
+        let fy = cy - lerp(28.0, 46.0, rand(seq, 900, 2)) * scale
+        if st < 0.26 {
+            let ru = st / 0.26
+            ring(mut c, fx, fy, lerp(2.0, 17.0 * scale, cubic(ru)), lerp(1.5, 0.2, ru), fade(champagne, pow(1.0 - ru, 1.5) * 0.78))
+        }
+        let out = if su > 0.55 { 1.0 - smooth((su - 0.55) / 0.45) } else { clamp01(st / 0.04) }
+        if out > 0.01 {
+            let drag = (1.0 - exp(-3.6 * st)) / 3.6
+            for j in 0..10u64 {
+                let a = j.to_f32() / 10.0 * TAU + rand(seq, 901, j) * 0.28
+                let speed = lerp(65.0, 125.0, rand(seq, 902, j)) * scale
+                let x = fx + cos(a) * speed * drag
+                let y = fy + sin(a) * speed * drag + 47.5 * st * st
+                let ink = palette(light, (j + seq) % 7)
+                let r = lerp(1.5, 3.2, rand(seq, 903, j)) * scale * (1.0 - 0.4 * su)
+                if j % 2 == 0 { sparkle(mut c, x, y, r * 1.2, st * 4.0, fade(ink, out * 0.92)) } else { dot(mut c, x, y, r * 0.65, fade(ink, out * 0.88)) }
+            }
+        }
+    }
+}
+
+/// The big gold star: glow, gradient body, landing glint.
+fn hero(mut c: ui.canvas.Ctx, cx: f32, cy: f32, size: f32, p: Pose, shrink: f32, light: bool, filled: bool, idle: ui.Color) {
+    let y = cy + p.dy
+    let r = size * 0.52
+    if p.aura > 0.005 {
+        let glow = hex(if light { 0xF59E0Bu32 } else { 0xFFD166u32 }, 1.0)
+        let grow = std.f32.max(p.sx, 1.0)
+        dot(mut c, cx, y, r * 1.75 * grow, fade(glow, p.aura * 0.10))
+        dot(mut c, cx, y, r * 1.28 * grow, fade(glow, p.aura * 0.14))
+        dot(mut c, cx, y, r * 0.92 * grow, fade(glow, p.aura * 0.18))
+    }
+    if filled {
+        let top = hex(if light { 0xF7C948u32 } else { 0xFFE584u32 }, 1.0)
+        let bottom = hex(if light { 0xD97706u32 } else { 0xF59E0Bu32 }, 1.0)
+        let flash = hex(0xFFFDF0u32, 1.0)
+        star(mut c, cx, y, r, p.sx * shrink, p.sy * shrink, p.rot, ui.Color.mix_srgb(top, flash, p.flash), ui.Color.mix_srgb(bottom, flash, p.flash * 0.72))
+    } else {
+        let xs: [f32; 10] = [0.0; 10]
+        let ys: [f32; 10] = [0.0; 10]
+        for i in 0..10u64 {
+            let a = -PI * 0.5 + i.to_f32() * (PI / 5.0) + p.rot
+            let rad = (if i % 2 == 0 { r * 0.94 } else { r * 0.44 })
+            xs[i] = cx + cos(a) * rad * p.sx
+            ys[i] = y + sin(a) * rad * p.sy
+        }
+        for i in 0..10u64 { line(mut c, pt(xs[i], ys[i]), pt(xs[(i + 1) % 10], ys[(i + 1) % 10]), 1.3, idle) }
+    }
+    if p.glint > 0.01 { sparkle(mut c, cx + r * 0.62, y - r * 0.56, r * 0.68 * p.glint, p.glint * 0.65, hex(0xFFFBE6u32, p.glint * 0.96)) }
+}
+
+/// The feedback dialog's small star, bursting beyond its own box.
+pub fn star_icon(mut v: ui.View<supd.Msg>, a: supd.App) {
+    let t = a.theme
+    let light = !t.is_dark
+    let filled = a.dlg.starred
+    let shots = a.stars.shots
+    let now = a.stars.now
+    v.canvas_static("star-icon", ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+        let p = Pose { sx: 1.0, sy: 1.0, rot: 0.0, dy: 0.0, flash: 0.0, glint: 0.0, aura: 0.0 }
+        for i in 0..shots.len() {
+            if shots[i].modal {
+                burst(mut c, 7.0, 7.0, age(shots[i], now), shots[i].seq, shots[i].combo, light, 1.0)
+                p = pose(age(shots[i], now), shots[i].seq, shots[i].combo)
+            }
+        }
+        hero(mut c, 7.0, 7.0, 14.0, p, 1.0, light, filled, t.muted)
+    }
+}
+
+/// The window-wide celebration for a star asked from the palette or menu.
+pub fn star_overlay(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let found: Option<StarShot> = .None
+    for i in 0..a.stars.shots.len() { if !a.stars.shots[i].modal { found = .Some(a.stars.shots[i]) } }
+    let .Some(last) = found else { return }
+    let t = age(last, a.stars.now)
+    if t >= OVERLAY_S { return }
+    let light = !a.theme.is_dark
+    let fade_out = if t > 2.15 { 1.0 - cubic((t - 2.15) / (OVERLAY_S - 2.15)) } else { 1.0 }
+    let hud = clamp01(cubic(t / 0.22) * fade_out)
+    let text_in = cubic((t - 0.05) / 0.22)
+    let text = clamp01(text_in * fade_out)
+    let lift = lerp(6.0, 0.0, text_in) - lerp(0.0, 4.0, 1.0 - fade_out)
+    let anchor = std.f32.min(std.f32.max(a.win_h * 0.27, 150.0), 235.0)
+    let w = a.win_w
+    let h = a.win_h
+    let shots = a.stars.shots
+    let now = a.stars.now
+    let count = shots.len()
+    // A soft scrim of nested pills behind the star.
+    let scrim = hex(if light { 0xF6F4EEu32 } else { 0x0A0E0Cu32 }, 1.0)
+    for layer in 0..10u64 {
+        let frac = (10 - layer).to_f32() / 10.0
+        let rx = lerp(56.0, 166.0, frac)
+        let ry = lerp(36.0, 98.0, frac)
+        let st = v.style(ui.Style { bg: .Some(fade(scrim, (if light { 0.11 } else { 0.145 }) * (1.0 - frac * 0.45) * hud)), radius: ry, pad: ui.Insets.zero(), blocks_input: false })
+        v.col_ix(layer, ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: anchor + 8.0 - ry, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("scrim", ui.Box { w: .Fixed { pt: rx * 2.0 }, h: .Fixed { pt: ry * 2.0 }, style: st })
+        }
+    }
+    for i in 0..count {
+        let s = shots[i]
+        if s.modal { continue }
+        v.col_ix(20 + i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.canvas_static("burst", ui.Size { w, h }) { mut c => burst(mut c, w * 0.5, anchor - 16.0 + lift * 0.35, age(s, now), s.seq, s.combo, light, 1.38) }
+        }
+    }
+    let shrink = smooth(t / 0.055) * fade_out
+    if shrink > 0.02 {
+        v.col("hero", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.canvas_static("star", ui.Size { w, h }) { mut c => hero(mut c, w * 0.5, anchor - 16.0 + lift * 0.35, 34.0, pose(t, last.seq, last.combo), shrink, light, true, scrim) }
+        }
+    }
+    let title = hex(if light { 0xB45309u32 } else { 0xFFE07Au32 }, text)
+    let repo = hex(if light { 0x1F2937u32 } else { 0xEEF2EFu32 }, text * if light { 0.86 } else { 0.90 })
+    v.col("label", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 3.0, pad: ui.Insets { left: 0.0, top: anchor + 12.0 + lift, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(15.5, ui.FACE_SEMIBOLD), color: .Some(title), pad: ui.Insets.zero() })
+        v.text("starred", "Starred", st)
+        v.row("repo", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+            supd.icon.show(mut v, "mark", .Github, 12.0, repo)
+            let st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(repo), pad: ui.Insets.zero() })
+            v.text("name", "superultrainc/sup", st)
+        }
+    }
+}
+
+/// Eight squares in two columns with one blank going round, every 640ms.
+pub fn spinner(mut v: ui.View<supd.Msg>, key: str, size: f32, ink: ui.Color, step: u64) {
+    let dot = std.f32.max(size * 0.19, 1.8)
+    let gap = std.f32.max(size * 0.08, 1.0)
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        let grid: [u64; 8] = [0, 1, 7, 2, 6, 3, 5, 4]
+        let left = (size - dot * 2.0 - gap) * 0.5
+        let top = (size - dot * 4.0 - gap * 3.0) * 0.5
+        for i in 0..8u64 {
+            if grid[i] == step { continue }
+            let x = left + (i % 2).to_f32() * (dot + gap)
+            let y = top + (i / 2).to_f32() * (dot + gap)
+            c.tri_solid(pt(x, y), pt(x + dot, y), pt(x + dot, y + dot), ink, 0u32)
+            c.tri_solid(pt(x, y), pt(x + dot, y + dot), pt(x, y + dot), ink, 0u32)
+        }
+    }
+}

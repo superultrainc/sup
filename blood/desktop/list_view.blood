@@ -84,6 +84,7 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
                 }
             }
             supd.modal_view.draw(a, mut v)
+            supd.star_overlay(a, mut v)
         }
     }
     // One focused handler for the whole window, so keys go through `route_key` like the baseline.
@@ -135,7 +136,7 @@ fn top_bar(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
                 }
             }
             v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
-                if a.net.refreshing { supd.icon.show(mut v, "refreshing", .Refresh, 14.0, t.amber) }
+                if a.net.refreshing { supd.spinner(mut v, "refreshing", 14.0, t.amber, a.stars.spin) }
                 search_pill(a, mut v)
             }
         }
@@ -533,6 +534,8 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                     dot(mut v, a, "d3", quiet)
                     let st = ink(mut v, 12.0, ui.FACE_MEDIUM, supd.status_ink(a))
                     v.text("status", a.status, st)
+                } else if a.net.refreshing {
+                    supd.spinner(mut v, "busy", 13.0, t.amber, a.stars.spin)
                 }
             }
             v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>

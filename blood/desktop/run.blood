@@ -12,7 +12,7 @@ fn load_icon_pref() -> bool needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// How long the loop may sleep: short while answers are due, long when nothing is.
-fn idle_ms(l: Live) -> u64 { if l.pending > 0 || l.polling { 8 } else { 2000 } }
+fn idle_ms(a: App, l: Live) -> u64 { if l.pending > 0 || l.polling || !a.stars.shots.is_empty() { 8 } else { 2000 } }
 
 /// Runs `a` in a window. `shot` renders offscreen instead and writes that PNG once the
 /// scripted keys are done and no answers are due.
@@ -74,6 +74,15 @@ fn dump_menus(path: str) needs { Mac, std.sys.Fs } {
 /// Menu clicks and links that arrived, a repainted Dock icon after a theme change, and the
 /// mark that keeps the browser extension from bouncing our own links back.
 fn system(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) needs { ui.WindowHost, std.sys.Env, std.sys.Clock, supd.fonts.Families, Mac } {
+    let clicked = a.stars.asked
+    if a.stars.tick(std.sys.Clock.now(), a.modal == .Feedback, a.net.refreshing) {
+        // Test hook: freeze a burst this many milliseconds in.
+        if env("SUP_STAR_AT") is .Some(ms) {
+            if !a.stars.shots.is_empty() { a.stars.now = a.stars.shots[a.stars.shots.len() - 1].at + (std.num.parse_u64(ms) ?? 0) * 1000000 }
+        }
+        r.invalidate(.Main)
+    }
+    if clicked { let _ = r.with_window(.Main) { mut sh => let _ = sh.haptic(1u32) } }
     loop {
         let event = mac_event()
         if event.is_empty() { break }
@@ -157,7 +166,7 @@ fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, do
             drain(mut r, mut a, mut l, jobs, done)
             if pump(mut a, mut l, jobs) { r.invalidate(.Main) }
         }
-        r.set_idle_wait_ms(idle_ms(l))
+        r.set_idle_wait_ms(idle_ms(a, l))
         if !more || a.net.want_quit { break }
     }
     0

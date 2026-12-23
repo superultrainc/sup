@@ -449,8 +449,7 @@ fn feedback(a: supd.App, mut v: ui.View<supd.Msg>) {
             let box = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border), radius: 9.0, squircle: true, pad: ui.Insets.zero() })
             v.row("star", ui.Box { w: .Fixed { pt: 92.0 }, h: .Fixed { pt: 28.0 }, style: box, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
                 let color = if a.dlg.starred { t.amber } else { t.text_secondary }
-                let st = ink(mut v, 13.0, ui.FACE_REGULAR, if a.dlg.starred { t.amber } else { t.muted })
-                v.text("glyph", if a.dlg.starred { "★" } else { "☆" }, st)
+                supd.star_icon(mut v, a)
                 let st = ink(mut v, 12.0, ui.FACE_MEDIUM, color)
                 v.text("label", if a.dlg.starred { "Starred" } else { "Star Sup" }, st)
             }

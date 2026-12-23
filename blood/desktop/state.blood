@@ -178,6 +178,7 @@ pub struct App {
     pub tz: i64 = 0,
     pub net: Net = Net {},
     pub dlg: supd.Dialogs = supd.Dialogs {},
+    pub stars: supd.Stars = supd.Stars {},
 }
 
 /// Height of the list viewport: window minus top bar, table header and footer.

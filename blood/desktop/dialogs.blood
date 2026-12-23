@@ -618,6 +618,7 @@ fn App.feedback_sent(mut a: App, status: str, mut cmds: ui.Cmds<Msg>) {
 // ---- star, checkout, workflows, refresh ----
 
 pub fn App.star(mut a: App) {
+    a.stars.asked = true
     if a.dlg.starred { return }
     a.dlg.starred = true
     a.dlg.jobs.push(Job { work: .Star })

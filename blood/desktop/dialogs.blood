@@ -80,6 +80,8 @@ pub struct Dialogs {
     // fonts
     /// The interface font id the faces were last built for.
     pub ui_drawn: str = "system",
+    /// The text rendering in force: smoothed, as for a dark theme.
+    pub smooth_dark: bool = true,
     pub fonts: supd.fonts.Fonts = supd.fonts.Fonts {},
     // extension
     pub home: str = "",

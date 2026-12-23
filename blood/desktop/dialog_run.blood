@@ -29,6 +29,12 @@ fn font_catalog() -> str needs { supd.fonts.Families } {
     std.text.from_utf8_lossy(buf[0..std.num.min(n, buf.len())])
 }
 
+/// Setting a slot's features is the public way to drop its cached fonts. Light themes name a feature
+/// that is on anyway, so their glyphs are cached apart from the smoothed ones.
+fn remake_faces(mut sh: ui.Window, dark: bool) needs { ui.WindowHost } {
+    for face in 0..7u64 { let _ = sh.font_features(face.to_u8(), if dark { "" } else { "liga" }) }
+}
+
 /// Points the built-in faces at the chosen family and measures everything again.
 fn apply_ui_font(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, std.sys.Clock, supd.fonts.Families } {
     let id: str = a.dlg.fonts.ui_id.clone()
@@ -37,8 +43,7 @@ fn apply_ui_font(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHo
     for i in 0..family.len() { name.push(family.byte(i)) }
     if supd.fonts.Families.set_ui(name) == 0 { a.status = "Error: the interface font is not installed" }
     let _ = r.with_window(.Main) { mut sh =>
-        // Setting a slot's features is the public way to drop its cached fonts.
-        for face in 0..4u64 { let _ = sh.font_features(face.to_u8(), "") }
+        remake_faces(mut sh, a.dlg.smooth_dark)
         if a.metrics.ready() {
             a.metrics.adv.clear()
             a.metrics.load(mut sh)
@@ -96,6 +101,13 @@ pub fn dialog_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs 
         let _ = r.with_window(.Main) { mut sh => a.metrics.load(mut sh) }
         if a.detail_open { let tab = a.tab; a.open_detail(tab) }
         a.preview_for = 0
+        r.invalidate(.Main)
+        laid = true
+    }
+    if a.metrics.ready() && a.dlg.smooth_dark != a.theme.is_dark {
+        a.dlg.smooth_dark = a.theme.is_dark
+        let _ = supd.fonts.Families.set_smoothing(if a.theme.is_dark { 1 } else { 0 })
+        let _ = r.with_window(.Main) { mut sh => remake_faces(mut sh, a.dlg.smooth_dark) }
         r.invalidate(.Main)
         laid = true
     }

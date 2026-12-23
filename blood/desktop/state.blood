@@ -99,6 +99,7 @@ pub struct App {
     pub sort_label: str = "",
     pub theme: supd.theme.Theme,
     pub logo: ui.ImageId = ui.ImageId.none(),
+    pub github_mark: ui.ImageId = ui.ImageId.none(),
     pub list: ui.VList,
     pub win_w: f32 = 1360.0,
     pub win_h: f32 = 860.0,

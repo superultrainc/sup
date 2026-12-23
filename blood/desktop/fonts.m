@@ -60,3 +60,19 @@ uint64_t sup_fonts_set_ui(const uint8_t *name, size_t len) {
         return desc != NULL || sup_ui_mono || !want.length;
     }
 }
+
+// CoreGraphics thickens light text when font smoothing is on and leaves dark text alone. The
+// baseline does the same per colour; pkg/ui caches one mask per glyph, so here the theme decides.
+static BOOL sup_smooth = YES;
+typedef void (*SupSmooth)(CGContextRef, bool);
+void CGContextSetAllowsFontSmoothing(CGContextRef c, bool allows) {
+    static SupSmooth real;
+    if (!real) real = (SupSmooth)dlsym(RTLD_NEXT, "CGContextSetAllowsFontSmoothing");
+    real(c, sup_smooth || allows);
+    if (sup_smooth) CGContextSetShouldSmoothFonts(c, true);
+}
+
+uint64_t sup_fonts_set_smoothing(uint64_t dark) {
+    sup_smooth = dark != 0;
+    return 1;
+}

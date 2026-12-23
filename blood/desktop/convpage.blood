@@ -414,7 +414,8 @@ fn label_tint(hex: str, t: supd.theme.Theme) -> (ui.Color, ui.Color) {
         if n == 6 { break }
     }
     let col = if n == 6 { ui.Color.from_rgb(v, 1.0) } else { t.muted }
-    (supd.theme.mix(t.bg, col, 0.16), supd.theme.mix(col, t.text_bright, if t.is_dark { 0.25 } else { 0.1 }))
+    let c = supd.theme.mix(col, t.purple, 0.35)
+    (supd.theme.mix(t.bg, c, if t.is_dark { 0.14 } else { 0.12 }), supd.theme.mix(c, t.text_bright, if t.is_dark { 0.42 } else { 0.32 }))
 }
 
 /// The sidebar scrolls with the first screenful, so its ops live in the leading item.

@@ -50,6 +50,9 @@ fn upload_logo(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
     let c = a.theme.text_bright
     let px = supd.logo.pixels([ui.linear_to_srgb_u8(c.r), ui.linear_to_srgb_u8(c.g), ui.linear_to_srgb_u8(c.b)])
     if !px.is_empty() { a.logo = sh.upload_image(px.view_of(), 134, 62) }
+    let m = a.theme.muted
+    let mark = supd.logo.github_pixels([ui.linear_to_srgb_u8(m.r), ui.linear_to_srgb_u8(m.g), ui.linear_to_srgb_u8(m.b)])
+    if !mark.is_empty() { a.github_mark = sh.upload_image(mark.view_of(), supd.logo.GITHUB_PX.to_u64(), supd.logo.GITHUB_PX.to_u64()) }
 }
 
 fn key_code(name: str) -> u32 {

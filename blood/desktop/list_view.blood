@@ -147,7 +147,9 @@ fn top_bar(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
 fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let fill = if t.glass && a.filter_mode { t.control_bg() } else { t.chrome_surface() }
-    let pill = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(if a.filter_mode { t.accent } else { t.seam() }), radius: 9.0, squircle: true, pad: ui.Insets { left: 11.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+    // The focused field is outlined in a stronger neutral, not the accent.
+    let edge = if !a.filter_mode { t.seam() } else if t.glass { ui.Color.with_alpha(if t.is_dark { t.text } else { ui.Color.from_rgb(0xffffffu32, 1.0) }, 0.5) } else { t.border_strong }
+    let pill = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(edge), radius: 9.0, squircle: true, pad: ui.Insets { left: 11.0, top: 0.0, right: 6.0, bottom: 0.0 } })
     let typed = std.text.char_count(a.filter_input.text).to_f32() * 7.6 + 98.0
     let most = std.f32.min(std.f32.max(v.width() * 0.5 - 76.0, 240.0), 520.0)
     let chips = !a.filter_mode && !a.chips.is_empty()

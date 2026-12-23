@@ -35,6 +35,23 @@ struct Step {
     wait: u64 = 0, cpu: u64 = 0, t_gpu: u64 = 0, t_settled: u64 = 0, frames: u64 = 0, cpu_total: u64 = 0,
     thread_cpu: u64 = 0, thread_cpu_total: u64 = 0, t_present: u64 = 0,
     thread_ins: u64 = 0, thread_ins_total: u64 = 0,
+    /// v1.12: where the Files tab's list ended up, as JSON; empty elsewhere.
+    scroll: str = "",
+}
+
+/// Read after the step, outside every timer.
+fn scroll_json(a: App) -> str {
+    let out: str = ""
+    if !a.detail_open || a.tab != .Files { return out }
+    let off = ui.engine.points(a.diff.list.offset())
+    let top = a.diff.top_row()
+    let above: f32 = 0.0
+    for i in 0..top { above += a.diff.rows[i].h }
+    let into = off - above
+    let items = a.diff.rows.len()
+    let content = a.diff_reach()
+    out.push("{\"items\":$items,\"top_item\":$top,\"top_off\":$into,\"offset\":$off,\"content\":$content}")
+    out
 }
 
 const STEP_TIMEOUT: u64 = 2_000_000_000
@@ -110,8 +127,11 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
     s.t_input = Probe.now()
     let laid = false
     if open is .Some(row) {
-        a.select_row(row)
+        // The baseline's driver opens the PR without moving the list selection.
+        let was = a.cursor
+        a.cursor = row
         a.open_detail(.Conversation)
+        a.cursor = was
         laid = effects(mut b.r, mut a)
         b.r.invalidate(.Main)
     } else {
@@ -175,6 +195,7 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
     while Probe.read(P_PRESENT) == 0 && Probe.now() - from < 150_000_000 { let _ = b.turn(mut a) }
     s.t_present = Probe.read(P_PRESENT)
     s.t_gpu = Probe.read(P_GPU)
+    s.scroll = scroll_json(a)
     s
 }
 
@@ -193,6 +214,7 @@ fn report(steps: [Step], material: str, t_main: u64, submit: u64, gpu: u64) -> s
     for i in 0..steps.len() {
         if i > 0 { out.push(",") }
         out.push("\n{\"cmd\":\"${steps[i].cmd}\",")
+        if steps[i].scroll.is_empty() { out.push("\"scroll\":null,") } else { out.push("\"scroll\":${steps[i].scroll},") }
         json_u64(mut out, "t_input", steps[i].t_input)
         json_u64(mut out, "t_state", steps[i].t_state)
         json_u64(mut out, "t_draw", steps[i].t_draw)

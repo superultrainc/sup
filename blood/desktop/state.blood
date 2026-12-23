@@ -121,6 +121,9 @@ pub struct App {
     pub detail_open: bool = false,
     pub tab: Tab = Tab.Conversation,
     pub filter_mode: bool = false,
+    /// Furthest the diff has been laid out by scrolling, for the row count it was taken at.
+    pub diff_seen: f32 = 0.0,
+    pub diff_seen_rows: u64 = 0,
     pub search: supd.search.TabSearch = supd.search.TabSearch {},
     pub filter_input: supd.edit.Field = supd.edit.Field {},
     pub modal: Modal = Modal.None,

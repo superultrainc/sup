@@ -106,6 +106,7 @@ uint64_t sup_probe_install(void) {
             });
         swap([NSWindow class], @selector(makeKeyAndOrderFront:), ^void(NSWindow *w, id sender) {
             w.level = NSFloatingWindowLevel;
+            w.ignoresMouseEvents = YES; // the real pointer must not hover rows in a measured run
             [w orderFrontRegardless];
         });
         swap([NSApplication class], @selector(activateIgnoringOtherApps:), ^void(id app, BOOL flag) {});

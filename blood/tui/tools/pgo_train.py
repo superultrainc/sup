@@ -18,6 +18,10 @@ def main():
     for name, steps in cellshot.SCENARIOS.items():
         env = {"LLVM_PROFILE_FILE": raw + "/" + name + "-%p.profraw"}
         cellshot.run(binary, 130, 44, steps + QUIT, env)
+    # The same pictures again for a terminal with graphics.
+    for name in ("preview", "detail", "gallery"):
+        env = {"LLVM_PROFILE_FILE": raw + "/kitty-" + name + "-%p.profraw", "SUP_IMAGES": "kitty"}
+        cellshot.run(binary, 130, 44, cellshot.SCENARIOS[name] + QUIT, env, kitty=True)
     print("%d profiles" % len([f for f in os.listdir(raw) if f.endswith(".profraw")]))
 
 

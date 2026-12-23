@@ -111,6 +111,7 @@ pub struct PR {
     pub head_ref_name: String,
     #[serde(deserialize_with = "null_as_default")]
     pub head_ref_oid: String,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub updated_at: Option<Time>,
     /// Discovered but its stats and review state haven't loaded yet.
     #[serde(
@@ -318,6 +319,7 @@ pub struct Comment {
     pub body: String,
     #[serde(rename = "bodyHTML", deserialize_with = "null_as_default")]
     pub body_html: String,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub created_at: Option<Time>,
     #[serde(deserialize_with = "null_as_default")]
     pub diff_hunk: String,
@@ -333,6 +335,7 @@ pub struct Review {
     pub body: String,
     #[serde(rename = "bodyHTML", deserialize_with = "null_as_default")]
     pub body_html: String,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub submitted_at: Option<Time>,
 }
 
@@ -441,6 +444,7 @@ pub struct CommitInfo {
     pub abbreviated_oid: String,
     #[serde(deserialize_with = "null_as_default")]
     pub message_headline: String,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub committed_date: Option<Time>,
     #[serde(deserialize_with = "null_as_default")]
     pub author: CommitAuthor,
@@ -577,6 +581,7 @@ pub struct PrDetail {
     pub state: String,
     #[serde(deserialize_with = "null_as_default")]
     pub is_draft: bool,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub created_at: Option<Time>,
     pub author: Option<Actor>,
     #[serde(deserialize_with = "null_as_default")]
@@ -598,6 +603,7 @@ pub struct PrDetail {
     pub id: String,
     #[serde(rename = "isCrossRepository", deserialize_with = "null_as_default")]
     pub is_cross_repo: bool,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub updated_at: Option<Time>,
     #[serde(deserialize_with = "null_as_default")]
     pub merge_state_status: String,

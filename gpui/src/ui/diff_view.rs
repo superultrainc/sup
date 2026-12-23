@@ -1971,8 +1971,8 @@ fn render_diff_image_card(
     };
     let url_owned = url.to_string();
 
-    match app.image_cache.get(url) {
-        Some(ImageEntry::Ready(loaded)) => {
+    match (app.image_cache.get(url), app.picture(url)) {
+        (_, Some(loaded)) => {
             let nat_w = (loaded.width as f32 / loaded.scale.max(0.5)).max(1.0);
             let nat_h = (loaded.height as f32 / loaded.scale.max(0.5)).max(1.0);
             let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
@@ -2002,12 +2002,16 @@ fn render_diff_image_card(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(
-                            img(loaded.render.clone())
+                        .relative()
+                        .child(match loaded.render {
+                            Some(render) => img(render)
                                 .w(px(disp_w))
                                 .h(px(disp_h))
-                                .object_fit(ObjectFit::Contain),
-                        ),
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element(),
+                            None => div().w(px(disp_w)).h(px(disp_h)).into_any_element(),
+                        })
+                        .child(app.watch_image(url)),
                 )
                 .child(
                     div()
@@ -2065,7 +2069,7 @@ fn render_diff_image_card(
                 )
                 .into_any_element()
         }
-        Some(ImageEntry::Failed(err)) => {
+        (Some(ImageEntry::Failed(err)), _) => {
             let mut msg = format!("{badge_label}: image preview unavailable ({err})");
             if let Some(sz) = byte_size {
                 msg = format!("{badge_label} · {sz} — preview unavailable ({err})");
@@ -2082,7 +2086,9 @@ fn render_diff_image_card(
                 .child(msg)
                 .into_any_element()
         }
-        Some(ImageEntry::Loading) | None => div()
+        _ => div()
+            .relative()
+            .child(app.watch_image(url))
             .min_w(px(220.0))
             .h(px(120.0))
             .px_4()

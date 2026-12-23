@@ -51,6 +51,10 @@
 #define MAX_CLIPS         16384u
 _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
 #define ATLAS_SIZE        2048
+// SUP: start small and double when full; glyphs keep their texels, nothing is evicted.
+#ifndef ATLAS_INIT_SIZE
+#define ATLAS_INIT_SIZE   1024
+#endif
 #define ATLAS_RESET_COOLDOWN_NS 1000000000uLL
 // Reset provenance is a bitmask: a concurrent non-overflow reset (face rebind, scale change)
 // must not be mistaken for a pure overflow reset and charge the overflow cooldown.
@@ -416,6 +420,9 @@ struct UiMetal {
     uint32_t                   test_offscreen_h;
 #endif
     id<MTLTexture>             atlas_tex;
+    id<MTLTexture>             atlas_prev; // SUP: pending growth copy source until frame commit.
+    uint32_t                   atlas_size;
+    uint16_t                   shelf_x0, shelf_x1, shelf_y1; // SUP: region the shelf packs into.
     id<MTLTexture>             large_glyph_tex[LARGE_GLYPH_CAP];
     id<MTLTexture>             glyph_fallback_tex;
     uint32_t                   large_glyph_count;
@@ -2172,15 +2179,15 @@ bool ui_metal_test_atlas_state(UiMetal *m, uint32_t *out_usage, uint32_t *out_st
     if (out_storage) *out_storage = (uint32_t)m->atlas_tex.storageMode;
     if (out_needs_clear) *out_needs_clear = m->atlas_needs_clear;
     if (out_nonzero) {
-        size_t bytes = (size_t)ATLAS_SIZE * ATLAS_SIZE;
+        size_t bytes = (size_t)m->atlas_size * m->atlas_size;
         id<MTLBuffer> buf = [m->device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         id<MTLCommandBuffer> cb = [m->queue commandBuffer];
         if (!buf || !cb) return false;
         id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
         if (!blit) return false;
         [blit copyFromTexture:m->atlas_tex sourceSlice:0 sourceLevel:0
-                 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ATLAS_SIZE, ATLAS_SIZE, 1)
-                     toBuffer:buf destinationOffset:0 destinationBytesPerRow:ATLAS_SIZE
+                 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(m->atlas_size, m->atlas_size, 1)
+                     toBuffer:buf destinationOffset:0 destinationBytesPerRow:m->atlas_size
           destinationBytesPerImage:bytes];
         [blit endEncoding];
         [cb commit];
@@ -2388,12 +2395,17 @@ static CFDictionaryRef font_attrs_for_ctfont(UiMetal *m, CTFontRef font) {
 // No atlas allocation in windows without text. The private texture is cleared
 // to zero on the GPU before first use and after each atlas reset so
 // uninitialized 1 px gutters cannot bleed along glyph edges.
-static bool ensure_glyph_atlas(UiMetal *m) {
-    if (m->atlas_tex) return true;
-    MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:ATLAS_SIZE mipmapped:NO];
+static id<MTLTexture> alloc_glyph_atlas(UiMetal *m, uint32_t size) {
+    MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:size height:size mipmapped:NO];
     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
     ad.storageMode = MTLStorageModePrivate;
     id<MTLTexture> atlas = [m->device newTextureWithDescriptor:ad];
+    return atlas;
+}
+
+static bool ensure_glyph_atlas(UiMetal *m) {
+    if (m->atlas_tex) return true;
+    id<MTLTexture> atlas = alloc_glyph_atlas(m, ATLAS_INIT_SIZE);
     MTLTextureDescriptor *fd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:16 height:24 mipmapped:NO];
     fd.usage = MTLTextureUsageShaderRead;
     fd.storageMode = cpu_tex_storage_mode(m->device);
@@ -2405,7 +2417,34 @@ static bool ensure_glyph_atlas(UiMetal *m) {
     [fallback replaceRegion:MTLRegionMake2D(0, 0, 16, 24) mipmapLevel:0 withBytes:box bytesPerRow:16];
     m->atlas_tex = atlas;
     m->atlas_needs_clear = true;
+    m->atlas_size = ATLAS_INIT_SIZE;
+    m->shelf_x0 = 0; m->shelf_x1 = ATLAS_INIT_SIZE; m->shelf_y1 = ATLAS_INIT_SIZE;
     m->glyph_fallback_tex = fallback;
+    return true;
+}
+
+// SUP: the shelf's region is full; move on. A doubling keeps every glyph where it is and
+// packs the new column on the right, then the full width underneath.
+static bool next_glyph_region(UiMetal *m) {
+    uint16_t size = (uint16_t)m->atlas_size;
+    if (m->shelf_x0 != 0) {
+        m->shelf_x0 = 0; m->shelf_x1 = size; m->shelf_y1 = size;
+        m->shelf_x = 1; m->shelf_y = size / 2; m->shelf_h = 0;
+        return true;
+    }
+    if (size >= ATLAS_SIZE) return false;
+    id<MTLTexture> next = alloc_glyph_atlas(m, (uint32_t)size * 2u);
+    if (!next) return false;
+    // A texture still awaiting its clear holds nothing: this frame's uploads go straight to the new one.
+    if (!m->atlas_needs_clear && !m->atlas_prev) m->atlas_prev = m->atlas_tex;
+    m->atlas_tex = next;
+    m->atlas_needs_clear = true;
+    m->atlas_size = (uint32_t)size * 2u;
+    m->shelf_x0 = size; m->shelf_x1 = (uint16_t)(size * 2); m->shelf_y1 = size;
+    m->shelf_x = (uint16_t)(size + 1); m->shelf_y = 1; m->shelf_h = 0;
+    // The last submitted frame's UVs are for the old size, so it cannot be replayed.
+    m->last_frame.valid = false;
+    atomic_store(&m->offscreen_fresh, false);
     return true;
 }
 
@@ -2560,10 +2599,14 @@ miss:;
     if (!dedicated) {
         // Compute candidate shelf position; commit only after rasterization & staging succeed.
         // Overflow spills to the bounded dedicated cache instead of wiping live glyphs mid-frame.
-        uint32_t x = m->shelf_x, y = m->shelf_y, sh = m->shelf_h;
-        if (x + (uint32_t)gw + 1 >= ATLAS_SIZE) { x = 1; y += sh + 1; sh = 0; }
-        if (y + (uint32_t)gh + 1 >= ATLAS_SIZE) dedicated = true;
-        else {
+        uint32_t x, y, sh;
+        for (;;) {
+            x = m->shelf_x; y = m->shelf_y; sh = m->shelf_h;
+            if (x + (uint32_t)gw + 1 >= m->shelf_x1) { x = m->shelf_x0 + 1u; y += sh + 1; sh = 0; }
+            if (y + (uint32_t)gh + 1 < m->shelf_y1) break;
+            if (!next_glyph_region(m)) { dedicated = true; break; }
+        }
+        if (!dedicated) {
             ax = (uint16_t)x; ay = (uint16_t)y;
             shelf_base_h = sh;
             next_sx = (uint16_t)(x + (uint32_t)gw + 1);
@@ -2715,7 +2758,6 @@ static bool emit_glyph_inst(
     float loose,
     const _Float16 col[4],
     uint32_t clip_ix,
-    float inv_atlas,
     InstanceBuffer *out_glyphs,
     uint32_t *out_count
 ) {
@@ -2726,8 +2768,22 @@ static bool emit_glyph_inst(
         subbin = 0;
         floor_x = roundf(gx_px); // Integer placement matches the unshifted raster.
     }
+    uint32_t size_before = m->atlas_size;
     const AtlasEntry *e = atlas_lookup_or_raster(m, rf, font_id, glyph, subbin);
+    if (m->atlas_size != size_before) {
+        // SUP: grew mid-frame: what this frame already emitted was normalized to the old size.
+        float ratio = (float)size_before / (float)m->atlas_size;
+        GlyphInst *done = (GlyphInst *)out_glyphs->items;
+        for (uint32_t k = 0; k < *out_count; k++) {
+            if (glyph_textures(out_glyphs)[k] != 0) continue;
+            for (int a = 0; a < 2; a++) {
+                done[k].uv_pos[a] = (_Float16)((float)done[k].uv_pos[a] * ratio);
+                done[k].uv_size[a] = (_Float16)((float)done[k].uv_size[a] * ratio);
+            }
+        }
+    }
     if (!e || e->w == 0 || e->h == 0) return true;
+    float inv_atlas = 1.0f / (float)m->atlas_size;
 
     // At rest a glyph is the raster of its quarter-pixel bin on a whole pixel, and its
     // baseline is on a whole pixel: that rounding is what keeps resting text sharp.
@@ -3028,7 +3084,6 @@ static bool try_emit_fast_single_line(
     if (trim_cap && al == 1u) return false; // Optical glyph-path centering stays on CTLine.
     if (font_id == 0u) return false;
     float sc = m->scale;
-    float inv_atlas = 1.0f / (float)ATLAS_SIZE;
 
     uint32_t cp = 0u;
     if (run_len <= 4u && decode_single_utf8(run_text, run_len, &cp)) {
@@ -3041,7 +3096,7 @@ static bool try_emit_fast_single_line(
         float ox = 0.0f, by = 0.0f;
         single_line_origin(tr, trim_cap, al, tw, asc, desc, cap, &ox, &by);
         *out_ok = emit_glyph_inst(m, rf, entry.res_font_id, entry.single_bin != 0u, entry.glyph,
-                                  ox * sc, by * sc, shift_px, loose, col, 0u, inv_atlas,
+                                  ox * sc, by * sc, shift_px, loose, col, 0u,
                                   out_glyphs, out_glyph_count);
         return true;
     }
@@ -3072,7 +3127,7 @@ static bool try_emit_fast_single_line(
         float gy_px = by * sc;
         for (uint32_t i = 0; i < run_len; i++) {
             if (!emit_glyph_inst(m, font, font_id, single_bin, gs[i], (ox + xs[i]) * sc, gy_px,
-                                 shift_px, loose, col, 0u, inv_atlas, out_glyphs, out_glyph_count)) {
+                                 shift_px, loose, col, 0u, out_glyphs, out_glyph_count)) {
                 *out_ok = false;
                 return true;
             }
@@ -3101,7 +3156,6 @@ static bool emit_ct_line_glyphs(
     CFArrayRef runs = CTLineGetGlyphRuns(line);
     CFIndex nruns = runs ? CFArrayGetCount(runs) : 0;
     float sc = m->scale;
-    float inv_atlas = 1.0f / (float)ATLAS_SIZE;
 
     for (CFIndex r = 0; r < nruns; r++) {
         CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
@@ -3137,7 +3191,7 @@ static bool emit_ct_line_glyphs(
             float gx_px = (origin_x_pt + (float)pbuf[j].x) * sc;
             float gy_px = (baseline_y_pt - (float)pbuf[j].y) * sc;
             if (!emit_glyph_inst(m, rf, font_id, single_bin, gbuf[j], gx_px, gy_px,
-                                 shift_px, loose, col, clip_ix, inv_atlas, out_glyphs, out_count)) {
+                                 shift_px, loose, col, clip_ix, out_glyphs, out_count)) {
                 if (owned_rf) CFRelease(owned_rf);
                 return false;
             }
@@ -5865,7 +5919,7 @@ static void recover_icon_grow_drain_timeout(UiMetal *m, uint32_t async_fail, boo
 // Only after taking an in-flight permit. A failed encode keeps the slot free;
 // pending blits still mark the atlas for reset before its next use.
 static uint64_t drop_frame(UiMetal *m, bool wake_icon_reset) {
-    if (m->icon_atlas_prev) {
+    if (m->icon_atlas_prev || m->atlas_prev) {
         m->last_frame.valid = false;
         atomic_store(&m->offscreen_fresh, false);
     }
@@ -6062,7 +6116,7 @@ uint64_t ui_metal_render_frame(
         uint32_t async_fail = consume_async_failures(m);
         // Icons or glyphs staged by a frame that never committed name unwritten atlas texels: start over.
         if (m->icon_upload_n > 0 || m->icon_atlas_prev) atomic_store_explicit(&m->icon_atlas_full, true, memory_order_release);
-        if (m->glyph_blit_n > 0) atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
+        if (m->glyph_blit_n > 0 || m->atlas_prev) atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
         if (m->atlas_overflowed && atlas_reset_ready(m)) {
             m->atlas_overflowed = false;
             atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OVERFLOW, memory_order_release);
@@ -6097,6 +6151,8 @@ uint64_t ui_metal_render_frame(
                 }
                 memset(m->glyph_map, 0, sizeof(m->glyph_map));
                 m->shelf_x = 1; m->shelf_y = 1; m->shelf_h = 0;
+                m->shelf_x0 = 0; m->shelf_x1 = m->shelf_y1 = (uint16_t)m->atlas_size;
+                m->atlas_prev = nil;
                 if (m->atlas_tex) m->atlas_needs_clear = true;
                 clear_font_ids(m);
                 txb_frame_cache_clear(m);
@@ -6554,7 +6610,7 @@ uint64_t ui_metal_render_frame(
             [cenc endEncoding];
             atlas_cleared = true;
         }
-        if (m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
+        if (m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0 || m->atlas_prev) {
             id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
             if (!blit) {
                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
@@ -6575,6 +6631,13 @@ uint64_t ui_metal_render_frame(
                             destinationSlice:0 destinationLevel:0
                            destinationOrigin:MTLOriginMake(m->icon_uploads[i].x, m->icon_uploads[i].y, 0)];
                 }
+            }
+            if (m->atlas_prev) {
+                NSUInteger ps = m->atlas_prev.width;
+                [blit copyFromTexture:m->atlas_prev sourceSlice:0 sourceLevel:0
+                         sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ps, ps, 1)
+                            toTexture:m->atlas_tex destinationSlice:0 destinationLevel:0
+                    destinationOrigin:MTLOriginMake(0, 0, 0)];
             }
             for (uint32_t i = 0; i < m->glyph_blit_n; i++) {
                 NSUInteger w = m->glyph_blits[i].w, h = m->glyph_blits[i].h;
@@ -6676,6 +6739,7 @@ uint64_t ui_metal_render_frame(
             m->atlas_needs_clear = false;
         }
         m->icon_atlas_prev = nil;
+        m->atlas_prev = nil; // the command buffer retains it until the GPU is done
         m->icon_upload_n = 0;
         m->glyph_blit_n = 0;
         m->last_frame = lf;
@@ -7092,6 +7156,7 @@ void ui_metal_destroy(UiMetal *m) {
     m->layer = nil;
     m->offscreen_tex = nil;
     m->atlas_tex = nil;
+    m->atlas_prev = nil;
     for (uint32_t i = 0; i < LARGE_GLYPH_CAP; i++) m->large_glyph_tex[i] = nil;
     m->glyph_fallback_tex = nil;
     free(m->glyph_blits);

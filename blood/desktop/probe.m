@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #include <stdatomic.h>
 #include <time.h>
+#include <unistd.h>
 
 static _Atomic uint64_t g_frames, g_first_submit, g_last_submit, g_first_wait, g_total_wait, g_gpu, g_ever_submit, g_ever_gpu;
 static uint64_t g_pending_wait;
@@ -13,8 +14,12 @@ static uint64_t g_pending_wait;
 static uint64_t g_pending_idle;
 static _Atomic uint64_t g_total_idle;
 static char g_present_key;
+// bench/CONTRACT.md v1.6 and v1.8: when the step's first frame reached the screen, and the main
+// thread's CPU clock at the commit of the first and the last frame.
+static _Atomic uint64_t g_present, g_cpu_first, g_cpu_last, g_step;
 
 static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+static uint64_t thread_ns(void) { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
 
 static IMP swap(Class c, SEL sel, id block) {
     Method m = class_getInstanceMethod(c, sel);
@@ -42,6 +47,13 @@ uint64_t sup_probe_install(void) {
         Class cb = object_getClass([q commandBuffer]);
         present = swap(cb, @selector(presentDrawable:), ^void(id self_, id drawable) {
             objc_setAssociatedObject(self_, &g_present_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (atomic_load(&g_frames) == 0 && atomic_load(&g_present) == 0) {
+                uint64_t step = atomic_load(&g_step);
+                [(id<MTLDrawable>)drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+                    uint64_t at = (uint64_t)(shown.presentedTime * 1e9), none = 0;
+                    if (at && atomic_load(&g_step) == step) atomic_compare_exchange_strong(&g_present, &none, at);
+                }];
+            }
             ((void (*)(id, SEL, id))present)(self_, @selector(presentDrawable:), drawable);
         });
         commit = swap(cb, @selector(commit), ^void(id self_) {
@@ -57,6 +69,9 @@ uint64_t sup_probe_install(void) {
             }
             ((void (*)(id, SEL))commit)(self_, @selector(commit));
             if (!frame) return;
+            uint64_t spent = thread_ns();
+            if (atomic_load(&g_frames) == 0) atomic_store(&g_cpu_first, spent);
+            atomic_store(&g_cpu_last, spent);
             uint64_t t = now_ns();
             if (first) { atomic_store(&g_first_submit, t); atomic_store(&g_first_wait, g_pending_wait); }
             if (ever) atomic_store(&g_ever_submit, t);
@@ -89,8 +104,19 @@ uint64_t sup_probe_install(void) {
 
 uint64_t sup_probe_now(void) { return now_ns(); }
 
+// The k-th step's offset within a 30 Hz refresh, so inputs land evenly across it.
+uint64_t sup_probe_spread(uint64_t k) {
+    double f = (double)k * 0.618034;
+    usleep((useconds_t)((f - (uint64_t)f) * 33333.0));
+    return 1;
+}
+
 // Starts a new step: the next presented frame counts as its first.
 uint64_t sup_probe_arm(void) {
+    atomic_fetch_add(&g_step, 1);
+    atomic_store(&g_present, 0);
+    atomic_store(&g_cpu_first, 0);
+    atomic_store(&g_cpu_last, 0);
     atomic_store(&g_frames, 0);
     atomic_store(&g_first_submit, 0);
     atomic_store(&g_last_submit, 0);
@@ -114,6 +140,10 @@ uint64_t sup_probe_read(uint64_t field) {
         case 6: return atomic_load(&g_ever_submit);
         case 7: return atomic_load(&g_ever_gpu);
         case 8: return atomic_load(&g_total_idle);
+        case 9: return atomic_load(&g_present);
+        case 10: return atomic_load(&g_cpu_first);
+        case 11: return atomic_load(&g_cpu_last);
+        case 12: return thread_ns();
         default: return 0;
     }
 }

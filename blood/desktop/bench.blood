@@ -6,6 +6,7 @@ pub extern service Probe {
     fn install() -> u64 = "sup_probe_install"
     fn now() -> u64 = "sup_probe_now"
     fn arm() -> u64 = "sup_probe_arm"
+    fn spread(k: u64) -> u64 = "sup_probe_spread"
     fn read(field: u64) -> u64 = "sup_probe_read"
     fn mouse(kind: u64, x: u64, y: u64, arg: u64) -> u64 = "sup_probe_mouse"
 }
@@ -20,11 +21,16 @@ pub const P_EVER_SUBMIT: u64 = 6
 pub const P_EVER_GPU: u64 = 7
 /// Time blocked waiting for events, up to the last frame.
 pub const P_IDLE: u64 = 8
+pub const P_PRESENT: u64 = 9
+pub const P_CPU_FIRST: u64 = 10
+pub const P_CPU_LAST: u64 = 11
+pub const P_THREAD_CPU: u64 = 12
 
 struct Step {
     cmd: str,
     t_input: u64 = 0, t_state: u64 = 0, t_draw: u64 = 0, t_submit: u64 = 0,
     wait: u64 = 0, cpu: u64 = 0, t_gpu: u64 = 0, t_settled: u64 = 0, frames: u64 = 0, cpu_total: u64 = 0,
+    thread_cpu: u64 = 0, thread_cpu_total: u64 = 0, t_present: u64 = 0,
 }
 
 const STEP_TIMEOUT: u64 = 2_000_000_000
@@ -33,11 +39,13 @@ const IDLE: u64 = 300_000_000
 struct Bench {
     r: ui.app.Runner<Win, Msg>,
     ready: bool = false,
+    /// Measured steps so far, for the spread of inputs over the refresh.
+    steps: u64 = 0,
     focused: bool = false,
 }
 
 /// One turn of the app's run loop; true if `effects` laid something out, so another frame is due.
-fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
+fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families, supd.Mac } {
     let _ = b.r.next(mut a,
         { _, mut sh => sh.window(.Main, "Sup", 1360.0, 860.0) },
         { _, s, mut v => supd.ui_list.draw(s, mut v) },
@@ -52,6 +60,9 @@ fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { std.tasks.Tasks, ui.Wind
             upload_logo(mut a, mut sh)
             a.metrics.load(mut sh)
         }
+        // As the shipped loop does once the window is up.
+        let _ = Mac.install()
+        let _ = Mac.material(if a.theme.glass { 1 } else { 0 }, if a.theme.is_dark { 1 } else { 0 })
         b.r.invalidate(.Main)
         b.ready = true
     }
@@ -59,9 +70,8 @@ fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { std.tasks.Tasks, ui.Wind
 }
 
 /// Runs until no frame has been presented for 300 ms.
-fn Bench.wait_idle(mut b: Bench, mut a: App) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
+fn Bench.wait_idle(mut b: Bench, mut a: App) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
     b.r.set_idle_wait_ms(10)
-    defer { b.r.set_idle_wait_ms(1) }
     let start = Probe.now()
     let quiet = start
     let seen = Probe.read(P_FRAMES)
@@ -81,12 +91,15 @@ fn busy_until(from: u64, submit: u64) -> u64 needs { Probe } {
 }
 
 /// Measures one input: handler (and any layout it asked for), then the first complete frame.
-fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, scroll: f32, settle: bool) -> Step needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
+fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, scroll: f32, settle: bool) -> Step needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
     let label: str = ""
     label.push(cmd)
     let s = Step { cmd: label }
+    b.steps += 1
+    let _ = Probe.spread(b.steps)
     let _ = Probe.arm()
     let updates = a.updates
+    let cpu_from = Probe.read(P_THREAD_CPU)
     s.t_input = Probe.now()
     let laid = false
     if open is .Some(row) {
@@ -125,12 +138,12 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
     // only the waits for a drawable and for events are not work.
     s.cpu = busy_until(s.t_input, s.t_submit)
     s.cpu_total = s.cpu
+    s.thread_cpu = Probe.read(P_CPU_FIRST) - cpu_from
+    s.thread_cpu_total = s.thread_cpu
     s.t_settled = s.t_submit
     s.frames = Probe.read(P_FRAMES)
     if settle {
         // As coarse as the baseline's idle wait: frames are timed by the probe, not by this loop.
-        b.r.set_idle_wait_ms(10)
-        defer { b.r.set_idle_wait_ms(1) }
         let quiet = Probe.now()
         while Probe.now() - quiet < IDLE && Probe.now() - s.t_input < 10_000_000_000 {
             let n = Probe.read(P_FRAMES)
@@ -138,11 +151,16 @@ fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, s
             if Probe.read(P_FRAMES) != n {
                 s.t_settled = Probe.read(P_LAST_SUBMIT)
                 s.cpu_total = busy_until(s.t_input, s.t_settled)
+                s.thread_cpu_total = Probe.read(P_CPU_LAST) - cpu_from
                 s.frames = Probe.read(P_FRAMES)
                 quiet = Probe.now()
             }
         }
     }
+    let from = Probe.now()
+    b.r.set_idle_wait_ms(10)
+    while Probe.read(P_PRESENT) == 0 && Probe.now() - from < 150_000_000 { let _ = b.turn(mut a) }
+    s.t_present = Probe.read(P_PRESENT)
     s.t_gpu = Probe.read(P_GPU)
     s
 }
@@ -152,9 +170,9 @@ fn json_u64(mut out: str, key: str, v: u64) {
     if v == 0 { out.push("null,") } else { out.push("$v,") }
 }
 
-fn report(steps: [Step], t_main: u64, submit: u64, gpu: u64) -> str {
+fn report(steps: [Step], material: str, t_main: u64, submit: u64, gpu: u64) -> str {
     let out: str = ""
-    out.push("{\"app\":\"blood\",\"scale\":2.0,\"window_w\":1360,\"window_h\":860,")
+    out.push("{\"app\":\"blood\",\"scale\":2.0,\"window_w\":1360,\"window_h\":860,\"material\":\"$material\",")
     json_u64(mut out, "t_main", t_main)
     json_u64(mut out, "t_first_submit", submit)
     json_u64(mut out, "t_first_gpu", gpu)
@@ -170,13 +188,16 @@ fn report(steps: [Step], t_main: u64, submit: u64, gpu: u64) -> str {
         json_u64(mut out, "cpu", steps[i].cpu)
         json_u64(mut out, "t_gpu", steps[i].t_gpu)
         json_u64(mut out, "t_settled", steps[i].t_settled)
+        json_u64(mut out, "t_present", steps[i].t_present)
+        json_u64(mut out, "thread_cpu", steps[i].thread_cpu)
+        json_u64(mut out, "thread_cpu_total", steps[i].thread_cpu_total)
         out.push("\"frames\":${steps[i].frames},\"cpu_total\":${steps[i].cpu_total}}")
     }
     out.push("]}\n")
     out
 }
 
-pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
+pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
     let text = std.sys.Fs.read_text(script) catch { std.sys.IoError { .. } => return 2, std.Malformed => return 2 }
     let _ = Probe.install()
     let _ = Probe.arm()
@@ -192,6 +213,7 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
     let gpu_from = Probe.now()
     while Probe.read(P_GPU) == 0 && Probe.now() - gpu_from < STEP_TIMEOUT { let _ = b.turn(mut a) }
     let first_gpu = Probe.read(P_GPU)
+    b.r.set_idle_wait_ms(10)
     let _ = b.r.with_window(.Main) { mut sh => let _ = sh.post_event(ui.engine.EV_MOVE, 0u32, 680i32 * 16, 500i32 * 16) }
     let steps: Vec<Step> = []
     for raw in text.split("\n") {
@@ -213,7 +235,7 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
                 b.r.set_idle_wait_ms(std.num.max(std.num.min(left, 500), 1))
                 let _ = b.turn(mut a)
             }
-            b.r.set_idle_wait_ms(1)
+            b.r.set_idle_wait_ms(10)
         } else if verb == "key" {
             steps.push(b.step(mut a, line, .None, rest, 0.0, true))
             b.wait_idle(mut a)
@@ -245,7 +267,8 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
             }
         }
     }
-    let json = report(steps, t_main, first, first_gpu)
+    let material = if a.material == supd.theme.OPAQUE { "opaque" } else { "liquid-glass" }
+    let json = report(steps, material, t_main, first, first_gpu)
     let bytes: Vec<u8> = []
     for i in 0..json.len() { bytes.push(json.byte(i)) }
     std.sys.Fs.write(out, bytes) catch { std.sys.IoError { .. } => return 3 }

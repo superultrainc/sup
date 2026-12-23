@@ -35,7 +35,7 @@ struct Bench {
 }
 
 /// One turn of the app's run loop; true if `effects` laid something out, so another frame is due.
-fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
+fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
     let _ = b.r.next(mut a,
         { _, mut sh => sh.window(.Main, "Sup", 1360.0, 860.0) },
         { _, s, mut v => supd.ui_list.draw(s, mut v) },
@@ -57,7 +57,7 @@ fn Bench.turn(mut b: Bench, mut a: App) -> bool needs { ui.WindowHost, std.sys.P
 }
 
 /// Runs until no frame has been presented for 300 ms.
-fn Bench.wait_idle(mut b: Bench, mut a: App) needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
+fn Bench.wait_idle(mut b: Bench, mut a: App) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
     b.r.set_idle_wait_ms(20)
     defer { b.r.set_idle_wait_ms(1) }
     let start = Probe.now()
@@ -74,7 +74,7 @@ fn Bench.wait_idle(mut b: Bench, mut a: App) needs { ui.WindowHost, std.sys.Proc
 }
 
 /// Measures one input: handler (and any layout it asked for), then the first complete frame.
-fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, scroll: f32, settle: bool) -> Step needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
+fn Bench.step(mut b: Bench, mut a: App, cmd: str, open: Option<u64>, key: str, scroll: f32, settle: bool) -> Step needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
     let label: str = ""
     label.push(cmd)
     let s = Step { cmd: label }
@@ -170,7 +170,7 @@ fn report(steps: [Step], t_main: u64, submit: u64, gpu: u64) -> str {
     out
 }
 
-pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
+pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families } {
     let text = std.sys.Fs.read_text(script) catch { std.sys.IoError { .. } => return 2, std.Malformed => return 2 }
     let _ = Probe.install()
     let _ = Probe.arm()

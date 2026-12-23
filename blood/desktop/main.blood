@@ -118,7 +118,7 @@ fn post_pointer(sh: ui.Window, spec: str) needs { ui.WindowHost } {
 }
 
 /// Runs the real event loop on an offscreen window, replays `SUP_KEYS`, and writes the last frame.
-fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: Tab) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families, Probe } {
+fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: Tab) -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families, Probe } {
     let real = env("SUP_REAL") is .Some
     if real { let _ = Probe.install() }
     let r = if real { ui.app.Runner.open<Win, Msg>() } else { ui.app.Runner.open_headless<Win, Msg>() }
@@ -211,7 +211,7 @@ fn load_preview_width() -> Option<f32> needs { std.sys.Fs, std.sys.Env } {
 }
 
 /// Work `update` asked for that needs the window: pasteboard and opening links.
-fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
+fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
     let laid = dialog_effects(mut r, mut a)
     if a.preview_on && !a.detail_open {
         let changed = false
@@ -239,6 +239,11 @@ fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { ui.Window
     if a.conv_dirty && a.detail_open {
         a.conv_dirty = false
         let _ = r.with_window(.Main) { mut sh => a.layout_conversation(mut sh) }
+        r.invalidate(.Main)
+        laid = true
+    }
+    if a.diff_pending && a.detail_open {
+        a.load_diff()
         r.invalidate(.Main)
         laid = true
     }

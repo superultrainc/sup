@@ -91,10 +91,27 @@ pub fn App.open_detail(mut a: App, tab: Tab) {
     a.detail_open = true
     a.tab = tab
     a.load_head()
-    let files = sup.diff.parse_unified_diff(a.patches[at])
+    // `effects` parses the patch: it may use the task pool, which `update` does not hold.
+    a.diff.load([])
+    a.file_adds = []
+    a.file_dels = []
+    a.diff_pending = true
+    a.load_threads()
+    a.relayout_detail()
+    a.commits_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
+    a.checks_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
+    a.conv_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
+    a.layout_pages()
+}
+
+/// Parses and highlights the open PR's patch, on the pool when it is big enough to pay.
+pub fn App.load_diff(mut a: App) needs { std.tasks.Tasks } {
+    a.diff_pending = false
+    let at = a.open_ix
+    let files = sup.parallel.parse_unified_diff(a.patches[at])
     let f = a.theme.faint
     let comment: [u8; 4] = [ui.linear_to_srgb_u8(f.r), ui.linear_to_srgb_u8(f.g), ui.linear_to_srgb_u8(f.b), 255]
-    sup.highlight.highlight_files(mut files, sup.highlight.Palette.soft(a.theme.is_dark, comment))
+    sup.parallel.highlight_files(mut files, sup.highlight.Palette.soft(a.theme.is_dark, comment))
     a.file_adds = []
     a.file_dels = []
     for x in files {
@@ -118,10 +135,6 @@ pub fn App.open_detail(mut a: App, tab: Tab) {
     a.diff.mono = a.metrics.mono
     a.load_threads()
     a.relayout_detail()
-    a.commits_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
-    a.checks_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
-    a.conv_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
-    a.layout_pages()
 }
 
 pub fn App.close_detail(mut a: App) {

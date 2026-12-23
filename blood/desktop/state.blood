@@ -155,6 +155,7 @@ pub struct App {
     pub thread_ids: Vec<u64> = [],
     pub file_threads: Vec<str> = [],
     pub threads_dirty: bool = false,
+    pub diff_pending: bool = false,
     pub tree: supd.page.Page,
     pub file_adds: Vec<str> = [],
     pub file_dels: Vec<str> = [],

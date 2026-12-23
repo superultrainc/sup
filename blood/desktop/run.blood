@@ -64,7 +64,7 @@ fn drain(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut l: Live, jobs: std.sync
     if changed { r.invalidate(.Main) }
 }
 
-fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families } {
+fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>) -> u8 needs { std.tasks.Tasks, ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let ready = false
@@ -99,7 +99,7 @@ fn window_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, do
 
 /// The real loop on an offscreen window: replays `SUP_KEYS`, waits for answers, writes a PNG.
 /// `SUP_SHOT_WAIT_MS` bounds each wait for answers (default 6000); `SUP_SHOT_MIN_MS` holds the last frame.
-fn shot_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>, path: str) -> u8 needs { ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families } {
+fn shot_loop(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, done: std.sync.Channel<supd.net.Done>, path: str) -> u8 needs { std.tasks.Tasks, ui.WindowHost, sup.github.Http, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, supd.fonts.Families } {
     let r = ui.app.Runner.open_headless<Win, Msg>()
     defer r.close()
     let w = env_size("SUP_WINDOW_W", 1360.0)

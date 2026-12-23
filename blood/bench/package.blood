@@ -1,0 +1,5 @@
+Package {
+    name: "benchcore"
+    entry: "benchcore.main"
+    deps: [Dep { name: "supcore", source: .Path { path: "../core" } }]
+}

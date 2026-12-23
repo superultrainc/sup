@@ -1,0 +1,899 @@
+/// GitHub-flavoured Markdown block and inline parser for PR descriptions and comments.
+namespace sup.markdown
+
+@derive(Copy, Eq)
+pub enum TableAlign {
+    Left
+    Center
+    Right
+}
+
+@derive(Eq)
+pub struct MdTable {
+    pub headers: Vec<str> = []
+    pub alignments: Vec<TableAlign> = []
+    pub rows: Vec<Vec<str>> = []
+}
+
+@derive(Eq)
+pub enum MdBlock {
+    Heading { level: u8, text: str }
+    Paragraph(str)
+    Bullet { text: str, checked: Option<bool> }
+    Numbered { marker: str, text: str }
+    Quote(str)
+    CodeBlock { lang: str, code: str }
+    Table(MdTable)
+    Image { url: str, alt: str, width: Option<u32> }
+    Rule
+}
+
+@derive(Eq)
+pub enum InlineSpan {
+    Text(str)
+    Code(str)
+    Bold(str)
+    BoldCode(str)
+    Italic(str)
+    Link { label: str, url: str }
+    Image { url: str, alt: str, width: Option<u32> }
+}
+
+priv fn trimmed_range(s: str) -> (u64, u64) {
+    let from = sup.text.start_of_text(s)
+    (from, std.num.max(from, sup.text.end_of_text(s)))
+}
+
+priv fn trimmed(s: str) -> str {
+    let (from, to) = trimmed_range(s)
+    sup.images.slice(s, from, to)
+}
+
+/// Splits at newlines, dropping one trailing `\r` per line and the empty tail.
+priv fn line_ranges(s: str, mut starts: Vec<u64>, mut ends: Vec<u64>) {
+    let b: [u8] = s
+    let n: u64 = b.len()
+    let at: u64 = 0
+    while at < n {
+        let nl = std.bytes.find_byte(b, at, n, '\n')
+        let end = nl
+        if nl < n && end > at && b[end - 1] == '\r' { end -= 1 }
+        starts.push(at)
+        ends.push(end)
+        at = nl + 1
+    }
+}
+
+// ---- HTML normalisation -------------------------------------------------
+
+/// Removes or rewrites `[![alt](img)](href)`.
+priv fn linked_images(s: str) -> str {
+    let b: [u8] = s
+    let n: u64 = b.len()
+    let out: str = ""
+    let kept: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        i = std.bytes.find_byte(b, i, n, '[')
+        if i >= n { break }
+        let bang = sup.html.skip_space(b, i + 1)
+        if sup.html.md_image_at(b, bang) is .Some(m) {
+            let close = sup.html.skip_space(b, m.dest.end)
+            if close + 1 < n && b[close] == ']' && b[close + 1] == '(' && sup.html.dest(b, close + 2) is .Some(href) {
+                out.push(s[kept..i])
+                let alt: view str = s[m.alt..m.alt_end]
+                let img: view str = s[m.dest.url..m.dest.url_end]
+                if !sup.images.is_bot_action_image(alt, img) && !sup.images.is_bot_action_href(s[href.url..href.url_end]) {
+                    out.push("![")
+                    out.push(alt)
+                    out.push("](")
+                    out.push(img)
+                    out.push(")")
+                }
+                i = href.end
+                kept = href.end
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(s[kept..])
+    out
+}
+
+/// `<a ... href="...">inner</a>`: the last `href` before the tag's first `>`.
+priv fn anchors(s: str) -> str {
+    let b: [u8] = s
+    let n: u64 = b.len()
+    let out: str = ""
+    let kept: u64 = 0
+    let at: u64 = 0
+    while sup.html.find_fold(b, at, "<a") is .Some(start) {
+        at = start + 1
+        if start + 2 >= n || sup.html.word_byte(b[start + 2]) { continue }
+        let gt = std.bytes.find_byte(b, start + 2, n, '>')
+        // Try each `href` from the last one back, as greedy matching does.
+        let k = std.num.min(gt, n)
+        while k > start + 2 {
+            k -= 1
+            if !sup.html.at_fold(b, k, "href") || sup.html.word_byte(b[k - 1]) { continue }
+            let j = sup.html.skip_space(b, k + 4)
+            if j >= n || b[j] != '=' { continue }
+            j = sup.html.skip_space(b, j + 1)
+            if j >= n || (b[j] != '"' && b[j] != '\'') { continue }
+            let href_from = j + 1
+            let href_to = href_from
+            while href_to < n && b[href_to] != '"' && b[href_to] != '\'' { href_to += 1 }
+            if href_to >= n { continue }
+            let open_end = std.bytes.find_byte(b, href_to + 1, n, '>')
+            if open_end >= n { continue }
+            let .Some(close) = sup.html.find_fold(b, open_end + 1, "</a>") else { continue }
+            out.push(s[kept..start])
+            anchor(mut out, s[href_from..href_to], s[open_end + 1..close])
+            kept = close + 4
+            at = close + 4
+            break
+        }
+    }
+    out.push(s[kept..])
+    out
+}
+
+priv fn anchor(mut out: str, href_raw: str, inner_raw: str) {
+    let href = trimmed(href_raw)
+    let inner = trimmed(inner_raw)
+    if inner.is_empty() { return }
+    // Linked image or badge: drop bot buttons, keep real screenshots.
+    if inner.contains("<img") || inner.contains("<IMG") || inner.contains("![") {
+        let imgs = sup.images.find_images(inner)
+        if !imgs.is_empty() {
+            let all_bot = imgs.all { r => sup.images.is_bot_action_image(r.alt, r.url) }
+            if sup.images.is_bot_action_href(href) || all_bot { return }
+        }
+        out.push(" ")
+        out.push(inner)
+        out.push(" ")
+        return
+    }
+    if href.is_empty() {
+        out.push(inner)
+    } else {
+        out.push("[")
+        out.push(inner)
+        out.push("](")
+        out.push(href)
+        out.push(")")
+    }
+}
+
+/// Replaces every `<name\b[^>]*>` and `</name\b[^>]*>` with `with`.
+priv fn replace_tags(s: str, names: [str], closers: bool, with: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while sup.html.find_tag(s, at, names, closers) is .Some(t) {
+        out.push(s[at..t.start])
+        out.push(with)
+        at = t.end
+    }
+    out.push(s[at..])
+    out
+}
+
+/// Replaces each element of `names` with its content between `mark`s.
+priv fn wrap_elements(s: str, names: [str], mark: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while sup.html.find_element(s, at, names) is .Some(e) {
+        out.push(s[at..e.start])
+        out.push(mark)
+        out.push(s[e.body..e.close])
+        out.push(mark)
+        at = e.end
+    }
+    out.push(s[at..])
+    out
+}
+
+priv fn summaries(s: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while sup.html.find_element(s, at, ["summary"]) is .Some(e) {
+        out.push(s[at..e.start])
+        let inner = trimmed(s[e.body..e.close])
+        if !inner.is_empty() {
+            out.push("\n\n")
+            if !inner.contains("<h") && !inner.contains("<H") { out.push("### ") }
+            out.push(inner)
+            out.push("\n\n")
+        }
+        at = e.end
+    }
+    out.push(s[at..])
+    out
+}
+
+/// `<h([1-6])\b[^>]*>(.*?)</h[1-6]>`; any level closes any other.
+priv fn headings(s: str) -> str {
+    let names: [str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"]
+    let out: str = ""
+    let at: u64 = 0
+    while sup.html.find_element(s, at, names) is .Some(e) {
+        out.push(s[at..e.start])
+        let inner = trimmed(s[e.body..e.close])
+        if !inner.is_empty() {
+            out.push("\n\n")
+            for _ in 0..=e.name { out.push("#") }
+            out.push(" ")
+            out.push(inner)
+            out.push("\n\n")
+        }
+        at = e.end
+    }
+    out.push(s[at..])
+    out
+}
+
+/// `<br\s*/?>`: its end if one starts at `i`.
+priv fn br_at(b: [u8], i: u64) -> Option<u64> {
+    if !sup.html.at_fold(b, i, "<br") { return .None }
+    let j = sup.html.skip_space(b, i + 3)
+    if j < b.len() && b[j] == '/' { j += 1 }
+    if j < b.len() && b[j] == '>' { .Some(j + 1) } else { .None }
+}
+
+priv fn replace_br(s: str, with: str) -> str {
+    let b: [u8] = s
+    let out: str = ""
+    let kept: u64 = 0
+    let i: u64 = 0
+    while i < b.len() {
+        i = std.bytes.find_byte(b, i, b.len(), '<')
+        if i >= b.len() { break }
+        if br_at(b, i) is .Some(end) {
+            out.push(s[kept..i])
+            out.push(with)
+            kept = end
+            i = end
+        } else {
+            i += 1
+        }
+    }
+    out.push(s[kept..])
+    out
+}
+
+/// One `<tr>`'s cells, flattened to a line each, with their alignment.
+priv struct Row {
+    header: bool = false
+    cells: Vec<str> = []
+    aligns: Vec<TableAlign> = []
+}
+
+priv fn cell_align(b: [u8], from: u64, to: u64) -> TableAlign {
+    let i = from
+    while i + 5 <= to {
+        if sup.html.at_fold(b, i, "align") && (i == 0 || !sup.html.word_byte(b[i - 1])) {
+            let j = sup.html.skip_space(b, i + 5)
+            if j < to && b[j] == '=' {
+                j = sup.html.skip_space(b, j + 1)
+                if j < to && (b[j] == '"' || b[j] == '\'') { j += 1 }
+                if sup.html.at_fold(b, j, "left") && j + 4 <= to { return .Left }
+                if sup.html.at_fold(b, j, "center") && j + 6 <= to { return .Center }
+                if sup.html.at_fold(b, j, "right") && j + 5 <= to { return .Right }
+            }
+        }
+        i += 1
+    }
+    .Left
+}
+
+priv fn table_row(tr: str) -> Row {
+    let row = Row {}
+    let at: u64 = 0
+    while sup.html.find_element(tr, at, ["th", "td"]) is .Some(e) {
+        at = e.end
+        if e.name == 0 { row.header = true }
+        // The open tag ends at the `>` before the content.
+        let align = cell_align(tr, e.attrs, e.body - 1)
+        let flat = replace_br(tr[e.body..e.close], "\u{2028}")
+        flat = sup.images.replace_all(flat, "\r", " ")
+        flat = sup.images.replace_all(flat, "\n", " ")
+        flat = sup.images.replace_all(flat, "|", "\\|")
+        row.cells.push(trimmed(flat))
+        row.aligns.push(align)
+    }
+    row
+}
+
+priv fn push_cells(mut out: str, cells: Vec<str>, ncol: u64) {
+    for c in 0..ncol {
+        out.push(" ")
+        if c < cells.len() { out.push(cells[c]) }
+        out.push(" |")
+    }
+}
+
+priv fn pipe_table(mut out: str, inner: str) {
+    let rows: Vec<Row> = []
+    let at: u64 = 0
+    while sup.html.find_element(inner, at, ["tr"]) is .Some(e) {
+        at = e.end
+        let row = table_row(inner[e.body..e.close])
+        if !row.cells.is_empty() { rows.push(move row) }
+    }
+    if rows.is_empty() { return }
+    let ncol: u64 = 0
+    for r in rows { ncol = std.num.max(ncol, r.cells.len()) }
+    let has_header = rows[0].header
+    let first_body: u64 = if has_header { 1 } else { 0 }
+    out.push("\n\n|")
+    let empty: Vec<str> = []
+    if has_header { push_cells(mut out, rows[0].cells, ncol) } else { push_cells(mut out, empty, ncol) }
+    out.push("\n|")
+    for c in 0..ncol {
+        let align: TableAlign = .Left
+        if !has_header {
+        } else if c < rows[0].aligns.len() {
+            align = rows[0].aligns[c]
+        } else if first_body < rows.len() && c < rows[first_body].aligns.len() {
+            align = rows[first_body].aligns[c]
+        }
+        out.push(match align {
+            .Left => " --- |",
+            .Center => " :---: |",
+            .Right => " ---: |",
+        })
+    }
+    for r in first_body..rows.len() {
+        out.push("\n|")
+        push_cells(mut out, rows[r].cells, ncol)
+    }
+    out.push("\n\n")
+}
+
+/// Turns HTML tables into pipe tables so they go through one parser and renderer.
+priv fn convert_html_tables(s: str) -> str {
+    if !s.contains("<table") && !s.contains("<TABLE") { return sup.images.slice(s, 0, s.len()) }
+    let out: str = ""
+    let at: u64 = 0
+    while sup.html.find_element(s, at, ["table"]) is .Some(e) {
+        out.push(s[at..e.start])
+        pipe_table(mut out, s[e.body..e.close])
+        at = e.end
+    }
+    out.push(s[at..])
+    out
+}
+
+priv fn decode_html_entities(s: str) -> str {
+    if !s.contains("&") { return sup.images.slice(s, 0, s.len()) }
+    let out = sup.images.replace_all(s, "&nbsp;", " ")
+    out = sup.images.replace_all(out, "&#160;", " ")
+    out = sup.images.replace_all(out, "&lt;", "<")
+    out = sup.images.replace_all(out, "&gt;", ">")
+    out = sup.images.replace_all(out, "&quot;", "\"")
+    out = sup.images.replace_all(out, "&#39;", "'")
+    out = sup.images.replace_all(out, "&apos;", "'")
+    // `&amp;` last, so `&amp;lt;` becomes `&lt;` and not `<`.
+    sup.images.replace_all(out, "&amp;", "&")
+}
+
+/// `<br>` inside a pipe-table line becomes U+2028 so the cell stays on its row.
+priv fn breaks(s: str) -> str {
+    if !s.contains("<br") && !s.contains("<BR") { return sup.images.slice(s, 0, s.len()) }
+    let b: [u8] = s
+    let out: str = ""
+    let at: u64 = 0
+    while at < b.len() {
+        let end = std.num.min(std.bytes.find_byte(b, at, b.len(), '\n') + 1, b.len())
+        let line: view str = s[at..end]
+        let with = if line.contains("|") && (line.contains("<br") || line.contains("<BR")) { "\u{2028}" } else { "\n" }
+        let replaced = replace_br(line, with)
+        out.push(replaced)
+        at = end
+    }
+    out
+}
+
+const WRAPPERS: [str; 15] = [
+    "sub", "sup", "p", "div", "span", "small", "center", "section", "article", "header", "footer", "a", "thead", "tbody",
+    "tfoot",
+]
+
+/// Turns the HTML GitHub bots write into Markdown plus `<img>`, dropping their buttons.
+priv fn normalize_segment(seg: str, is_dark: bool) -> str {
+    if !seg.contains("<") && !seg.contains("&") && !seg.contains("![") { return sup.images.slice(seg, 0, seg.len()) }
+    let s = sup.images.resolve_picture_tags(seg, is_dark)
+    if s.contains("![") { s = linked_images(s) }
+    if !s.contains("<") && !s.contains("&") { return s }
+    s = anchors(s)
+    s = replace_tags(s, ["details"], true, "\n\n")
+    s = summaries(s)
+    s = headings(s)
+    s = convert_html_tables(s)
+    s = wrap_elements(s, ["b", "strong"], "**")
+    s = wrap_elements(s, ["i", "em"], "*")
+    s = wrap_elements(s, ["code"], "`")
+    s = breaks(s)
+    s = replace_tags(s, WRAPPERS, true, "")
+    decode_html_entities(s)
+}
+
+/// Normalises everything outside fenced code.
+priv fn normalize_github_html(raw: str, is_dark: bool) -> str {
+    if !raw.contains("<") && !raw.contains("&") && !raw.contains("![") { return sup.images.slice(raw, 0, raw.len()) }
+    let b: [u8] = raw
+    let out: str = ""
+    let fenced = false
+    let pending: u64 = 0
+    let at: u64 = 0
+    while at < b.len() {
+        let end = std.num.min(std.bytes.find_byte(b, at, b.len(), '\n') + 1, b.len())
+        let line: view str = raw[at..end]
+        let from = sup.text.start_of_text(line)
+        if line[from..].starts_with("```") {
+            if !fenced {
+                let done = normalize_segment(raw[pending..at], is_dark)
+                out.push(done)
+            }
+            out.push(line)
+            fenced = !fenced
+            pending = end
+        } else if fenced {
+            out.push(line)
+            pending = end
+        }
+        at = end
+    }
+    if pending < b.len() {
+        let done = normalize_segment(raw[pending..], is_dark)
+        out.push(done)
+    }
+    out
+}
+
+// ---- Blocks -------------------------------------------------------------
+
+/// Splits a table row into trimmed cells, respecting `\|` and backtick spans.
+priv fn split_table_row(line: str) -> Vec<str> {
+    let (from, to) = trimmed_range(line)
+    let b: [u8] = line
+    if from < to && b[from] == '|' { from += 1 }
+    // One unescaped trailing `|` is not a cell.
+    if to > from && b[to - 1] == '|' {
+        let slashes: u64 = 0
+        while to - 1 - slashes > from && b[to - 2 - slashes] == '\\' { slashes += 1 }
+        if slashes % 2 == 0 { to -= 1 }
+    }
+    let cells: Vec<str> = []
+    let cur: str = ""
+    let in_code = false
+    let run = from
+    let i = from
+    while i < to {
+        let c = b[i]
+        if c == '\\' && !in_code && i + 1 < to && b[i + 1] == '|' {
+            cur.push(line[run..i])
+            run = i + 1
+            i += 2
+        } else if c == '`' {
+            in_code = !in_code
+            i += 1
+        } else if c == '|' && !in_code {
+            cur.push(line[run..i])
+            cells.push(trimmed(cur))
+            cur.clear()
+            i += 1
+            run = i
+        } else {
+            i += 1
+        }
+    }
+    cur.push(line[run..to])
+    cells.push(trimmed(cur))
+    cells
+}
+
+priv fn parse_table_separator(line: str) -> Option<Vec<TableAlign>> {
+    let (from, to) = trimmed_range(line)
+    let t: view str = line[from..to]
+    if !t.contains("|") { return .None }
+    let cells = split_table_row(t)
+    let aligns: Vec<TableAlign> = []
+    for cell in cells {
+        let c: [u8] = cell
+        if c.is_empty() { return .None }
+        let left = c[0] == ':'
+        let right = c[c.len() - 1] == ':'
+        let a: u64 = if left { 1 } else { 0 }
+        let z: u64 = c.len()
+        if right && z > a { z -= 1 }
+        if a >= z { return .None }
+        for i in a..z {
+            if c[i] != '-' { return .None }
+        }
+        aligns.push(if left && right { TableAlign.Center } else if right { TableAlign.Right } else { TableAlign.Left })
+    }
+    .Some(move aligns)
+}
+
+/// `(level, text range)` of an ATX heading.
+priv fn parse_heading(s: str) -> Option<(u8, u64)> {
+    let b: [u8] = s
+    let n: u64 = 0
+    while n < b.len() && b[n] == '#' { n += 1 }
+    if n >= 1 && n <= 6 && n < b.len() && b[n] == ' ' { .Some((n.to_u8(), n + 1)) } else { .None }
+}
+
+/// `(checked, text offset)` of a bullet or task item.
+priv fn parse_bullet(s: str) -> Option<(Option<bool>, u64)> {
+    if !s.starts_with("- ") && !s.starts_with("* ") && !s.starts_with("+ ") { return .None }
+    let rest: view str = s[2..]
+    if rest.starts_with("[x] ") || rest.starts_with("[X] ") { return .Some((.Some(true), 6)) }
+    if rest.starts_with("[ ] ") { return .Some((.Some(false), 6)) }
+    .Some((.None, 2))
+}
+
+/// The digit count of a `12. ` marker.
+priv fn parse_numbered(s: str) -> Option<u64> {
+    let b: [u8] = s
+    let n: u64 = 0
+    while n < b.len() && std.text.is_ascii_digit(b[n]) { n += 1 }
+    if n > 0 && n <= 4 && n + 1 < b.len() && b[n] == '.' && b[n + 1] == ' ' { .Some(n) } else { .None }
+}
+
+/// Three or more of one of `-`, `*`, `_`, ignoring spaces.
+priv fn is_rule(s: str) -> bool {
+    let b: [u8] = s
+    if b.is_empty() || (b[0] != '-' && b[0] != '*' && b[0] != '_' && b[0] > 32 && b[0] < 128) { return false }
+    let mark: u8 = 0
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < b.len() {
+        let (is_space, len) = sup.text.is_space_at(s, i)
+        if !is_space {
+            let c = b[i]
+            if c != '-' && c != '*' && c != '_' { return false }
+            if mark != 0 && c != mark { return false }
+            mark = c
+            count += 1
+        }
+        i += len
+    }
+    count >= 3
+}
+
+priv fn is_table_start(s: str, starts: Vec<u64>, ends: Vec<u64>, i: u64) -> bool {
+    if i + 1 >= starts.len() { return false }
+    let (from, to) = trimmed_range(s[starts[i]..ends[i]])
+    let hdr: view str = s[starts[i] + from..starts[i] + to]
+    if !hdr.contains("|") || hdr.starts_with("```") || hdr.starts_with(">") || parse_heading(hdr).is_some() { return false }
+    let .Some(aligns) = parse_table_separator(s[starts[i + 1]..ends[i + 1]]) else { return false }
+    let headers = split_table_row(hdr)
+    !headers.is_empty() && !aligns.is_empty() && (headers.len() == aligns.len() || hdr.starts_with("|"))
+}
+
+priv fn pad(mut row: Vec<str>, ncol: u64) {
+    for _ in row.len()..ncol { row.push("") }
+}
+
+priv fn parse_table(s: str, starts: Vec<u64>, ends: Vec<u64>, start: u64, mut next: u64) -> Option<MdTable> {
+    if !is_table_start(s, starts, ends, start) { return .None }
+    let headers = split_table_row(s[starts[start]..ends[start]])
+    let .Some(alignments) = parse_table_separator(s[starts[start + 1]..ends[start + 1]]) else { return .None }
+    let rows: Vec<Vec<str>> = []
+    let j = start + 2
+    while j < starts.len() {
+        let (from, to) = trimmed_range(s[starts[j]..ends[j]])
+        let line: view str = s[starts[j] + from..starts[j] + to]
+        if line.is_empty() || !line.contains("|") || line.starts_with("```") || line.starts_with(">") || is_rule(line)
+            || parse_heading(line).is_some() {
+            break
+        }
+        rows.push(split_table_row(line))
+        j += 1
+    }
+    let ncol = std.num.max(headers.len(), alignments.len())
+    for r in rows { ncol = std.num.max(ncol, r.len()) }
+    pad(mut headers, ncol)
+    for _ in alignments.len()..ncol { alignments.push(.Left) }
+    for r in mut rows { pad(mut r, ncol) }
+    next = j
+    .Some(MdTable { headers: move headers, alignments: move alignments, rows: move rows })
+}
+
+priv fn is_image_only_line(line: str) -> bool {
+    let imgs = sup.images.find_images(line)
+    if imgs.is_empty() { return false }
+    let pos: u64 = 0
+    for r in imgs {
+        if r.start > pos && !sup.text.trim(line[pos..r.start]).is_empty() { return false }
+        pos = r.end
+    }
+    sup.text.trim(line[pos..]).is_empty()
+}
+
+priv fn push_image_blocks(mut blocks: Vec<MdBlock>, line: str) {
+    for r in sup.images.find_images(line) {
+        if sup.images.is_bot_action_image(r.alt, r.url) { continue }
+        blocks.push(.Image { url: r.url.clone(), alt: r.alt.clone(), width: r.width })
+    }
+}
+
+pub fn parse_markdown(raw: str) -> Vec<MdBlock> {
+    parse_markdown_with_theme(raw, true)
+}
+
+pub fn parse_markdown_with_theme(raw: str, is_dark: bool) -> Vec<MdBlock> {
+    let blocks: Vec<MdBlock> = []
+    let cleaned = sup.images.clean_body(raw)
+    if cleaned.is_empty() { return blocks }
+    let text = normalize_github_html(cleaned, is_dark)
+    let starts: Vec<u64> = []
+    let ends: Vec<u64> = []
+    line_ranges(text, mut starts, mut ends)
+    let n: u64 = starts.len()
+    let i: u64 = 0
+
+    while i < n {
+        let line = trimmed(text[starts[i]..ends[i]])
+        if line.is_empty() {
+            i += 1
+            continue
+        }
+
+        // Fenced code.
+        if line.starts_with("```") {
+            let lang = trimmed(line[3..])
+            i += 1
+            let code: str = ""
+            let first = true
+            while i < n {
+                let l: view str = text[starts[i]..ends[i]]
+                if l[sup.text.start_of_text(l)..].starts_with("```") { break }
+                if !first { code.push("\n") }
+                first = false
+                code.push(l)
+                i += 1
+            }
+            if i < n { i += 1 }
+            blocks.push(.CodeBlock { lang: move lang, code: move code })
+            continue
+        }
+
+        if is_rule(line) {
+            blocks.push(.Rule)
+            i += 1
+            continue
+        }
+
+        if parse_heading(line) is .Some(h) {
+            let (level, from) = h
+            blocks.push(.Heading { level, text: trimmed(line[from..]) })
+            i += 1
+            continue
+        }
+
+        if line.starts_with(">") {
+            let quote: str = ""
+            let first = true
+            while i < n {
+                let l = trimmed(text[starts[i]..ends[i]])
+                if !l.starts_with(">") { break }
+                let b: [u8] = l
+                let from: u64 = 0
+                while from < b.len() && b[from] == '>' { from += 1 }
+                let rest: view str = l[from..]
+                if !first { quote.push("\n") }
+                first = false
+                quote.push(rest[sup.text.start_of_text(rest)..])
+                i += 1
+            }
+            blocks.push(.Quote(move quote))
+            continue
+        }
+
+        // Badges and images stay inline in list items.
+        if parse_bullet(line) is .Some(item) {
+            let (checked, from) = item
+            let body: view str = line[from..]
+            if is_image_only_line(body) {
+                push_image_blocks(mut blocks, body)
+            } else {
+                blocks.push(.Bullet { text: trimmed(body), checked })
+            }
+            i += 1
+            continue
+        }
+
+        if parse_numbered(line) is .Some(digits) {
+            let marker: str = ""
+            marker.push(line[..digits + 1])
+            blocks.push(.Numbered { marker: move marker, text: trimmed(line[digits + 2..]) })
+            i += 1
+            continue
+        }
+
+        let next: u64 = 0
+        if parse_table(text, starts, ends, i, mut next) is .Some(table) {
+            blocks.push(.Table(table.clone()))
+            i = next
+            continue
+        }
+
+        if is_image_only_line(line) {
+            push_image_blocks(mut blocks, line)
+            i += 1
+            continue
+        }
+
+        // Paragraph: join the plain lines that follow.
+        let para = move line
+        i += 1
+        while i < n {
+            let l = trimmed(text[starts[i]..ends[i]])
+            if l.is_empty() || l.starts_with("```") || l.starts_with(">") || is_rule(l) || parse_heading(l).is_some()
+                || parse_bullet(l).is_some() || parse_numbered(l).is_some() || is_table_start(text, starts, ends, i)
+                || is_image_only_line(l) {
+                break
+            }
+            para.push(" ")
+            para.push(l)
+            i += 1
+        }
+        blocks.push(.Paragraph(move para))
+    }
+
+    blocks
+}
+
+// ---- Inline -------------------------------------------------------------
+
+/// `code`, `**bold**`, `*italic*`, `[label](url)`, `![alt](url)` and `<img ...>`.
+pub fn parse_inline(text: str) -> Vec<InlineSpan> {
+    let out: Vec<InlineSpan> = []
+    let imgs = sup.images.find_images(text)
+    if imgs.is_empty() {
+        inline_text(mut out, text)
+        return out
+    }
+    let pos: u64 = 0
+    for r in imgs {
+        if r.start > pos { inline_text(mut out, text[pos..r.start]) }
+        if !sup.images.is_bot_action_image(r.alt, r.url) {
+            out.push(.Image { url: r.url.clone(), alt: r.alt.clone(), width: r.width })
+        }
+        pos = r.end
+    }
+    if pos < text.len() { inline_text(mut out, text[pos..]) }
+    out
+}
+
+/// Splits bold or italic content at backtick spans, so `**`x`**` is bold code.
+priv fn styled(mut out: Vec<InlineSpan>, inner: str, bold: bool) {
+    let b: [u8] = inner
+    let n: u64 = b.len()
+    let at: u64 = 0
+    while at < n {
+        let open = std.bytes.find_byte(b, at, n, '`')
+        if open >= n { break }
+        let close = std.bytes.find_byte(b, open + 1, n, '`')
+        if close >= n { break }
+        if open > at {
+            let s = sup.images.slice(inner, at, open)
+            out.push(if bold { .Bold(move s) } else { .Italic(move s) })
+        }
+        let code = sup.images.slice(inner, open + 1, close)
+        out.push(if bold { .BoldCode(move code) } else { .Code(move code) })
+        at = close + 1
+    }
+    if at < n {
+        let s = sup.images.slice(inner, at, n)
+        out.push(if bold { .Bold(move s) } else { .Italic(move s) })
+    }
+}
+
+priv fn flush(mut out: Vec<InlineSpan>, text: str, from: u64, to: u64) {
+    if to > from { out.push(.Text(sup.images.slice(text, from, to))) }
+}
+
+priv fn inline_text(mut out: Vec<InlineSpan>, text: str) {
+    let b: [u8] = text
+    let n: u64 = b.len()
+    let i: u64 = 0
+    let plain: u64 = 0
+    // Where each closer was last found, so unmatched openers do not rescan the line.
+    let no_tick = false
+    let no_star = false
+    let no_bracket = false
+
+    while i < n {
+        let c = b[i]
+        if c == '`' && !no_tick {
+            let end = std.bytes.find_byte(b, i + 1, n, '`')
+            if end < n {
+                flush(mut out, text, plain, i)
+                out.push(.Code(sup.images.slice(text, i + 1, end)))
+                i = end + 1
+                plain = i
+                continue
+            }
+            no_tick = true
+        } else if c == '*' && !no_star {
+            if i + 1 < n && b[i + 1] == '*' {
+                let end = std.bytes.find(b, i + 2, n, "**")
+                if end < n && end > i + 2 {
+                    flush(mut out, text, plain, i)
+                    styled(mut out, text[i + 2..end], true)
+                    i = end + 2
+                    plain = i
+                    continue
+                }
+            } else {
+                let end = std.bytes.find_byte(b, i + 1, n, '*')
+                if end >= n {
+                    no_star = true
+                } else if end > i + 1 {
+                    flush(mut out, text, plain, i)
+                    styled(mut out, text[i + 1..end], false)
+                    i = end + 1
+                    plain = i
+                    continue
+                }
+            }
+        } else if c == '[' && !no_bracket {
+            let close = std.bytes.find_byte(b, i + 1, n, ']')
+            if close >= n {
+                no_bracket = true
+            } else if close + 1 < n && b[close + 1] == '(' {
+                let paren = std.bytes.find_byte(b, close + 2, n, ')')
+                if paren < n {
+                    flush(mut out, text, plain, i)
+                    let from = i + 1
+                    let to = close
+                    if to >= from + 2 && b[from] == '`' && b[to - 1] == '`' {
+                        from += 1
+                        to -= 1
+                    }
+                    out.push(.Link { label: sup.images.slice(text, from, to), url: sup.images.slice(text, close + 2, paren) })
+                    i = paren + 1
+                    plain = i
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+
+    flush(mut out, text, plain, n)
+}
+
+// ---- Documents ----------------------------------------------------------
+
+pub struct ParsedMarkdown {
+    pub blocks: Vec<MdBlock> = []
+    pub has_images: bool = false
+}
+
+/// Blocks plus whether any image needs loading. Apps cache the result per body.
+pub fn parse_document(raw: str, is_dark: bool) -> ParsedMarkdown {
+    let blocks = parse_markdown_with_theme(raw, is_dark)
+    let has = false
+    for b in blocks {
+        match b {
+            .Image { .. } => { has = true },
+            .Table(t) => {
+                for c in t.headers {
+                    if !sup.images.find_images(c).is_empty() { has = true }
+                }
+                for r in t.rows {
+                    for c in r {
+                        if !sup.images.find_images(c).is_empty() { has = true }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    ParsedMarkdown { blocks: move blocks, has_images: has }
+}

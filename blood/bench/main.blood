@@ -1,0 +1,263 @@
+/// `bench-core <workload> <fixture> <iterations> [--dump]`, see bench/CONTRACT.md.
+namespace benchcore
+
+priv struct Job {
+    workload: str
+    n: u64
+    dump_only: bool
+}
+
+/// Times `work` (the call and the drop of its result) and prints the JSON line.
+priv fn report(job: Job, dump: str, mut ns: Vec<u64>) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    ns.sort()
+    let h: u64 = 0xcbf29ce484222325
+    let d: [u8] = dump
+    for c in d {
+        h = (h ^ c.to_u64()).wrapping_mul(0x100000001b3)
+    }
+    let hex: str = ""
+    let digits: str = "0123456789abcdef"
+    for i in 0..16 {
+        let at: u64 = (h >> (60 - 4 * i)) & 15
+        hex.push(digits[at..at + 1])
+    }
+    let line = "{\"workload\":\"${job.workload}\",\"iterations\":${ns.len()},\"ns_per_iter_median\":${ns[ns.len() / 2]},\"ns_per_iter_min\":${ns[0]},\"digest\":\"$hex\"}\n"
+    std.sys.Stdio.write_out(line)?
+}
+
+priv fn run(job: Job, data: Vec<u8>) -> () needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let dump: str = ""
+    let ns: Vec<u64> = []
+    if !job.dump_only { ns.reserve(job.n) }
+    let count: u64 = if job.dump_only { 0 } else { job.n }
+    let w: view str = job.workload
+    if w == "list_decode" {
+        dump_list(sup.wire.decode_prs_clean(data)?, mut dump)
+        for _ in 0..count {
+            let t = std.perf.now_ns()
+            let _ = time_list(data)?.black_box()
+            ns.push(std.perf.now_ns() - t)
+        }
+    } else if w == "detail_decode" {
+        dump_detail(sup.wire.decode_detail_reply(data)?, mut dump)
+        for _ in 0..count {
+            let t = std.perf.now_ns()
+            let _ = time_detail(data)?.black_box()
+            ns.push(std.perf.now_ns() - t)
+        }
+    } else if w == "diff_parse" {
+        let text = std.bytes.to_str(data)?
+        dump_diff(sup.diff.parse_unified_diff(text), false, mut dump)
+        for _ in 0..count {
+            let t = std.perf.now_ns()
+            let _ = time_parse(text).black_box()
+            ns.push(std.perf.now_ns() - t)
+        }
+    } else if w == "highlight" {
+        let text = std.bytes.to_str(data)?
+        dump_diff(highlight(text), true, mut dump)
+        for _ in 0..count {
+            let t = std.perf.now_ns()
+            let _ = time_highlight(text).black_box()
+            ns.push(std.perf.now_ns() - t)
+        }
+    } else if w == "word_diff" {
+        let text = std.bytes.to_str(data)?
+        let lines = text.split("\n")
+        dump_pairs(word_diffs(lines), mut dump)
+        for _ in 0..count {
+            let t = std.perf.now_ns()
+            let _ = time_words(lines).black_box()
+            ns.push(std.perf.now_ns() - t)
+        }
+    } else if w == "markdown" {
+        let text = std.bytes.to_str(data)?
+        dump_md(parse_md(text), mut dump)
+        for _ in 0..count {
+            let t = std.perf.now_ns()
+            let _ = time_md(text).black_box()
+            ns.push(std.perf.now_ns() - t)
+        }
+    } else if w == "filter_sort" {
+        let prs = sup.wire.decode_prs_clean(data)?
+        dump_cases(prs, filter_sort(prs), mut dump)
+        for _ in 0..count {
+            let t = std.perf.now_ns()
+            let _ = time_filter(prs).black_box()
+            ns.push(std.perf.now_ns() - t)
+        }
+    } else if w == "strip_text" {
+        let text = std.bytes.to_str(data)?
+        dump.push("out s=")
+        quote(sup.controls.strip_controls(text), mut dump)
+        dump.push("\n")
+        for _ in 0..count {
+            let t = std.perf.now_ns()
+            let _ = time_strip(text).black_box()
+            ns.push(std.perf.now_ns() - t)
+        }
+    } else if w == "strip_json" {
+        dump.push("out s=")
+        quote(std.text.from_utf8_lossy(sup.controls.strip_json_controls(data)), mut dump)
+        dump.push("\n")
+        for _ in 0..count {
+            let t = std.perf.now_ns()
+            let _ = time_strip_json(data).black_box()
+            ns.push(std.perf.now_ns() - t)
+        }
+    } else {
+        fail std.Malformed { at: 0 }
+    }
+    if job.dump_only {
+        std.sys.Stdio.write_out(dump)?
+    } else {
+        report(job, dump, mut ns)?
+    }
+}
+
+// Each timed call returns a count so the result is built and dropped inside the timer.
+
+priv fn time_list(data: Vec<u8>) -> u64 fails { std.json.Bad } {
+    sup.wire.decode_prs_clean(data)?.len()
+}
+
+priv fn time_detail(data: Vec<u8>) -> u64 fails { std.json.Bad } {
+    sup.wire.decode_detail_reply(data)?.files.nodes.len()
+}
+
+priv fn time_parse(text: str) -> u64 {
+    sup.diff.parse_unified_diff(text).len()
+}
+
+priv fn highlight(text: str) -> Vec<sup.diff.DiffFile> {
+    let files = sup.diff.parse_unified_diff(text)
+    sup.highlight.highlight_files(mut files, sup.highlight.Palette.soft(true, [120, 120, 120, 255]))
+    files
+}
+
+priv fn time_highlight(text: str) -> u64 {
+    highlight(text).len()
+}
+
+priv fn word_diffs(lines: Vec<str>) -> Vec<(Vec<sup.diff.Span>, Vec<sup.diff.Span>)> {
+    let out: Vec<(Vec<sup.diff.Span>, Vec<sup.diff.Span>)> = []
+    let i: u64 = 0
+    while i + 1 < lines.len() {
+        out.push(sup.diff.word_diff(lines[i], lines[i + 1]))
+        i += 2
+    }
+    out
+}
+
+priv fn time_words(lines: Vec<str>) -> u64 {
+    word_diffs(lines).len()
+}
+
+priv fn time_strip(text: str) -> u64 {
+    sup.controls.strip_controls(text).len()
+}
+
+priv fn time_strip_json(data: Vec<u8>) -> u64 {
+    sup.controls.strip_json_controls(data).len()
+}
+
+// ---- filter and sort ----
+
+const TEXTS: [str; 11] = ["", "fix", "@al", "!mch", "#kestrel", "approved", "draft", "#12", "fix cache", "zzzz_nomatch", "é"]
+
+priv fn one_case(prs: Vec<sup.model.PR>, text: str, by: sup.sort.SortColumn, reverse: bool) -> Vec<u64> {
+    let state = sup.filter.FilterState.new(prs)
+    state.filter_text = text.clone()
+    let out = state.apply(prs)
+    sup.sort.sort_indices(prs, mut out, sup.sort.SortState { by, reverse })
+    out
+}
+
+/// The 21 cases of the contract; the app keeps row indices, so results are index lists.
+priv fn filter_sort(prs: Vec<sup.model.PR>) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    for i in 0..11 {
+        out.push(one_case(prs, TEXTS[i], .RecentlyUpdated, false))
+    }
+    for i in 1..9 {
+        out.push(one_case(prs, "", sup.sort.COLUMNS[i], false))
+    }
+    out.push(one_case(prs, "", .RecentlyUpdated, true))
+    out.push(one_case(prs, "", .Title, true))
+    out
+}
+
+priv fn time_filter(prs: Vec<sup.model.PR>) -> u64 {
+    filter_sort(prs).len()
+}
+
+// ---- markdown ----
+
+priv struct Md {
+    blocks: Vec<sup.markdown.MdBlock>
+    inline: Vec<Vec<sup.markdown.InlineSpan>>
+}
+
+priv fn parse_md(text: str) -> Md {
+    let blocks = sup.markdown.parse_markdown_with_theme(text, true)
+    let inline: Vec<Vec<sup.markdown.InlineSpan>> = []
+    for b in blocks {
+        match b {
+            .Heading { text: h, .. } => inline.push(sup.markdown.parse_inline(h)),
+            .Paragraph(t) => inline.push(sup.markdown.parse_inline(t)),
+            .Bullet { text: h, .. } => inline.push(sup.markdown.parse_inline(h)),
+            .Numbered { text: h, .. } => inline.push(sup.markdown.parse_inline(h)),
+            .Quote(t) => inline.push(sup.markdown.parse_inline(t)),
+            .Table(t) => {
+                for c in t.headers { inline.push(sup.markdown.parse_inline(c)) }
+                for r in t.rows {
+                    for c in r { inline.push(sup.markdown.parse_inline(c)) }
+                }
+            },
+            _ => {},
+        }
+    }
+    Md { blocks: move blocks, inline: move inline }
+}
+
+priv fn time_md(text: str) -> u64 {
+    parse_md(text).inline.len()
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 3 {
+            std.sys.Stdio.eprintln("usage: bench-core <workload> <fixture> <iterations> [--dump]")
+            2
+        } else {
+            try {
+                let n = std.num.parse_u64(args[2])?
+                let job = Job {
+                    workload: args[0].clone(),
+                    n: std.num.max(n, 1),
+                    dump_only: args.len() > 3 && args[3] == "--dump",
+                }
+                run(job, std.sys.Fs.read(args[1])?)?
+                0
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("bench-core: cannot read or write")
+                    1
+                },
+                std.json.Bad { .. } => {
+                    std.sys.Stdio.eprintln("bench-core: bad JSON")
+                    1
+                },
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("bench-core: unknown workload or bad input")
+                    1
+                },
+                std.Overflow { .. } => {
+                    std.sys.Stdio.eprintln("bench-core: bad iteration count")
+                    1
+                },
+            }
+        }
+    }
+}

@@ -1,0 +1,471 @@
+/// The canonical text dumps of bench/CONTRACT.md.
+namespace benchcore
+
+priv fn hex_digit(v: u32) -> str {
+    let digits: str = "0123456789abcdef"
+    let at: u64 = v.to_u64()
+    digits[at..at + 1].clone()
+}
+
+pub fn quote(s: str, mut o: str) {
+    o.push("\"")
+    let b: [u8] = s
+    let n: u64 = b.len()
+    let run: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        let width: u64 = 1
+        let esc: str = ""
+        if c == '\\' { esc = "\\\\" }
+        else if c == '"' { esc = "\\\"" }
+        else if c == '\n' { esc = "\\n" }
+        else if c == '\r' { esc = "\\r" }
+        else if c == '\t' { esc = "\\t" }
+        else if c < 32 || c == 127 { esc = unicode_escape(c.to_u32()) }
+        else if c == 194 && i + 1 < n && b[i + 1] >= 128 && b[i + 1] <= 159 {
+            esc = unicode_escape(b[i + 1].to_u32())
+            width = 2
+        }
+        if esc.is_empty() {
+            i += 1
+            continue
+        }
+        o.push(s[run..i])
+        o.push(esc)
+        i += width
+        run = i
+    }
+    o.push(s[run..n])
+    o.push("\"")
+}
+
+priv fn unicode_escape(c: u32) -> str {
+    let out: str = "\\u{"
+    if c >= 16 { out.push(hex_digit(c / 16)) }
+    out.push(hex_digit(c % 16))
+    out.push("}")
+    out
+}
+
+priv fn field(mut o: str, name: str, value: str) {
+    o.push(name)
+    quote(value, mut o)
+}
+
+priv fn flag(mut o: str, name: str, value: bool) {
+    o.push(name)
+    o.push(if value { "1" } else { "0" })
+}
+
+priv fn int(mut o: str, name: str, value: i64) {
+    o.push(name)
+    o.push_i64(value)
+}
+
+priv fn opt_int(mut o: str, name: str, value: Option<i64>) {
+    o.push(name)
+    if value is .Some(v) { o.push_i64(v) } else { o.push("~") }
+}
+
+priv fn opt_str(mut o: str, name: str, value: Option<str>) {
+    o.push(name)
+    if value is .Some(v) { quote(v, mut o) } else { o.push("~") }
+}
+
+priv fn time(mut o: str, name: str, value: Option<std.time.Timestamp>) {
+    o.push(name)
+    if value is .Some(t) {
+        o.push_i64(t.ns / 1000000000)
+    } else {
+        o.push("~")
+    }
+}
+
+priv fn who(mut o: str, name: str, a: Option<sup.model.Actor>) {
+    o.push(name)
+    if a is .Some(x) { quote(x.login, mut o) } else { o.push("~") }
+}
+
+pub fn dump_list(prs: Vec<sup.model.PR>, mut o: str) {
+    for p in prs {
+        int(mut o, "pr number=", p.number)
+        field(mut o, " title=", p.title)
+        field(mut o, " headRefName=", p.head_ref_name)
+        field(mut o, " headRefOid=", p.head_ref_oid)
+        time(mut o, " updatedAt=", p.updated_at)
+        flag(mut o, " partial=", p.partial)
+        flag(mut o, " isDraft=", p.is_draft)
+        int(mut o, " additions=", p.additions)
+        int(mut o, " deletions=", p.deletions)
+        who(mut o, " author=", p.author)
+        field(mut o, " repo=", p.repository.name)
+        field(mut o, " owner=", p.repository.owner.login)
+        opt_str(mut o, " reviewDecision=", p.review_decision)
+        flag(mut o, " isInMergeQueue=", p.is_in_merge_queue)
+        flag(mut o, " autoMerge=", p.auto_merge_request.is_some())
+        int(mut o, " reviewRequests.totalCount=", p.review_requests.total_count)
+        o.push("\n")
+        for r in p.review_requests.nodes { request(mut o, "rr", r) }
+        for r in p.reviews.nodes {
+            who(mut o, "review author=", r.author)
+            field(mut o, " state=", r.state)
+            o.push("\n")
+        }
+    }
+}
+
+priv fn request(mut o: str, tag: str, r: sup.model.ReviewRequest) {
+    o.push(tag)
+    if r.requested_reviewer is .Some(u) {
+        field(mut o, " login=", u.login)
+        field(mut o, " name=", u.name)
+        field(mut o, " slug=", u.slug)
+        o.push("\n")
+    } else {
+        o.push(" ~\n")
+    }
+}
+
+priv fn comment(mut o: str, tag: str, c: sup.model.Comment) {
+    o.push(tag)
+    who(mut o, " author=", c.author)
+    field(mut o, " body=", c.body)
+    field(mut o, " bodyHTML=", c.body_html)
+    time(mut o, " createdAt=", c.created_at)
+    field(mut o, " diffHunk=", c.diff_hunk)
+    o.push("\n")
+}
+
+priv fn detail_head(d: sup.model.PrDetail, mut o: str) {
+    field(mut o, "detail title=", d.title)
+    field(mut o, " body=", d.body)
+    field(mut o, " bodyHTML=", d.body_html)
+    field(mut o, " url=", d.url)
+    field(mut o, " state=", d.state)
+    flag(mut o, " isDraft=", d.is_draft)
+    time(mut o, " createdAt=", d.created_at)
+    who(mut o, " author=", d.author)
+    field(mut o, " baseRefName=", d.base_ref_name)
+    field(mut o, " headRefName=", d.head_ref_name)
+    int(mut o, " additions=", d.additions)
+    int(mut o, " deletions=", d.deletions)
+    int(mut o, " changedFiles=", d.changed_files)
+    opt_str(mut o, " reviewDecision=", d.review_decision)
+    field(mut o, " mergeable=", d.mergeable)
+    field(mut o, " headRefOid=", d.head_ref_oid)
+    field(mut o, " id=", d.id)
+    flag(mut o, " isCrossRepository=", d.is_cross_repo)
+    time(mut o, " updatedAt=", d.updated_at)
+    field(mut o, " mergeStateStatus=", d.merge_state_status)
+    flag(mut o, " viewerCanMergeAsAdmin=", d.viewer_can_merge_as_admin)
+    o.push("\n")
+    if d.auto_merge_request is .Some(a) {
+        field(mut o, "autoMerge mergeMethod=", a.merge_method)
+        o.push("\n")
+    } else {
+        o.push("autoMerge ~\n")
+    }
+    field(mut o, "repository viewerPermission=", d.repository.viewer_permission)
+    flag(mut o, " mergeCommitAllowed=", d.repository.merge_commit_allowed)
+    flag(mut o, " squashMergeAllowed=", d.repository.squash_merge_allowed)
+    flag(mut o, " rebaseMergeAllowed=", d.repository.rebase_merge_allowed)
+    field(mut o, " viewerDefaultMergeMethod=", d.repository.viewer_default_merge_method)
+    o.push("\n")
+    if d.base_ref is .Some(br) {
+        o.push("baseRef requiresLinearHistory=")
+        if br.branch_protection_rule is .Some(p) {
+            o.push(if p.requires_linear_history { "1" } else { "0" })
+        } else {
+            o.push("~")
+        }
+        o.push("\n")
+        for rule in br.rules.nodes {
+            field(mut o, "rule type=", rule.kind)
+            o.push(" allowedMergeMethods=")
+            if rule.parameters is .Some(p) {
+                o.push("[")
+                for i in 0..p.allowed_merge_methods.len() {
+                    if i > 0 { o.push(",") }
+                    quote(p.allowed_merge_methods[i], mut o)
+                }
+                o.push("]")
+            } else {
+                o.push("~")
+            }
+            o.push("\n")
+        }
+    } else {
+        o.push("baseRef ~\n")
+    }
+}
+
+priv fn head_commit(c: sup.model.HeadCommit, mut o: str) {
+    o.push("headCommit\n")
+    for s in c.commit.check_suites.nodes {
+        opt_str(mut o, "suite conclusion=", s.conclusion)
+        if s.workflow_run is .Some(r) {
+            int(mut o, " run=", r.database_id)
+            field(mut o, " workflow=", r.workflow.name)
+        } else {
+            o.push(" run=~ workflow=~")
+        }
+        o.push("\n")
+    }
+    let .Some(roll) = c.commit.status_check_rollup else {
+        o.push("rollup ~\n")
+        return
+    }
+    field(mut o, "rollup state=", roll.state)
+    o.push("\n")
+    for x in roll.contexts.nodes {
+        field(mut o, "context typename=", x.typename)
+        field(mut o, " name=", x.name)
+        opt_str(mut o, " conclusion=", x.conclusion)
+        opt_str(mut o, " status=", x.status)
+        field(mut o, " context=", x.context)
+        field(mut o, " state=", x.state)
+        if x.check_suite is .Some(s) {
+            opt_str(mut o, " suiteConclusion=", s.conclusion)
+            if s.workflow_run is .Some(r) { field(mut o, " workflow=", r.workflow.name) } else { o.push(" workflow=~") }
+        } else {
+            o.push(" suiteConclusion=~ workflow=~")
+        }
+        o.push("\n")
+    }
+}
+
+pub fn dump_detail(d: sup.model.PrDetail, mut o: str) {
+    detail_head(d, mut o)
+    for l in d.labels.nodes {
+        field(mut o, "label name=", l.name)
+        field(mut o, " color=", l.color)
+        o.push("\n")
+    }
+    for a in d.assignees.nodes {
+        field(mut o, "assignee login=", a.login)
+        o.push("\n")
+    }
+    for c in d.all_commits.nodes {
+        field(mut o, "allCommit abbreviatedOid=", c.commit.abbreviated_oid)
+        field(mut o, " messageHeadline=", c.commit.message_headline)
+        time(mut o, " committedDate=", c.commit.committed_date)
+        field(mut o, " name=", c.commit.author.name)
+        who(mut o, " user=", c.commit.author.user)
+        o.push(" rollup=")
+        if c.commit.status_check_rollup is .Some(r) { quote(r.state, mut o) } else { o.push("~") }
+        o.push("\n")
+    }
+    for r in d.review_requests.nodes { request(mut o, "reviewRequest", r) }
+    for f in d.files.nodes {
+        field(mut o, "file path=", f.path)
+        int(mut o, " additions=", f.additions)
+        int(mut o, " deletions=", f.deletions)
+        o.push("\n")
+    }
+    int(mut o, "headCommits totalCount=", d.commits.total_count)
+    o.push("\n")
+    for c in d.commits.nodes { head_commit(c, mut o) }
+    for c in d.comments.nodes { comment(mut o, "comment", c) }
+    for r in d.reviews.nodes {
+        who(mut o, "review author=", r.author)
+        field(mut o, " state=", r.state)
+        field(mut o, " body=", r.body)
+        field(mut o, " bodyHTML=", r.body_html)
+        time(mut o, " submittedAt=", r.submitted_at)
+        o.push("\n")
+    }
+    for t in d.review_threads.nodes {
+        field(mut o, "thread path=", t.path)
+        opt_int(mut o, " line=", t.line)
+        opt_int(mut o, " startLine=", t.start_line)
+        opt_int(mut o, " originalLine=", t.original_line)
+        field(mut o, " diffSide=", t.diff_side)
+        flag(mut o, " isResolved=", t.is_resolved)
+        flag(mut o, " isOutdated=", t.is_outdated)
+        o.push("\n")
+        for c in t.comments.nodes { comment(mut o, "threadComment", c) }
+    }
+}
+
+priv fn spans(s: [sup.diff.Span], mut o: str) {
+    o.push("[")
+    for i in 0..s.len() {
+        if i > 0 { o.push(",") }
+        o.push_u64(s[i].start.to_u64())
+        o.push("-")
+        o.push_u64(s[i].end.to_u64())
+    }
+    o.push("]")
+}
+
+priv fn hex_byte(v: u8, mut o: str) {
+    o.push(hex_digit(v.to_u32() / 16))
+    o.push(hex_digit(v.to_u32() % 16))
+}
+
+pub fn dump_diff(files: Vec<sup.diff.DiffFile>, with_spans: bool, mut o: str) {
+    for f in files {
+        field(mut o, "file old=", f.old_path)
+        field(mut o, " new=", f.new_path)
+        field(mut o, " status=", f.status)
+        flag(mut o, " binary=", f.binary)
+        int(mut o, " additions=", f.additions.to_i64())
+        int(mut o, " deletions=", f.deletions.to_i64())
+        o.push("\n")
+        for h in f.hunks {
+            int(mut o, "hunk oldStart=", h.old_start.to_i64())
+            int(mut o, " oldCount=", h.old_count.to_i64())
+            int(mut o, " newStart=", h.new_start.to_i64())
+            int(mut o, " newCount=", h.new_count.to_i64())
+            field(mut o, " header=", h.header)
+            o.push("\n")
+            for l in h.lines {
+                o.push(match l.kind {
+                    .Context => "line kind=C",
+                    .Add => "line kind=A",
+                    .Del => "line kind=D",
+                })
+                int(mut o, " old=", l.old_no.to_i64())
+                int(mut o, " new=", l.new_no.to_i64())
+                field(mut o, " text=", f.line_text(l))
+                o.push(" emph=")
+                spans(f.line_emph(l), mut o)
+                if with_spans { highlight_spans(f.line_spans(l), mut o) }
+                o.push("\n")
+            }
+        }
+    }
+}
+
+priv fn highlight_spans(s: [sup.diff.HighlightSpan], mut o: str) {
+    o.push(" spans=[")
+    for i in 0..s.len() {
+        if i > 0 { o.push(",") }
+        o.push_u64(s[i].start.to_u64())
+        o.push("-")
+        o.push_u64(s[i].end.to_u64())
+        o.push(":")
+        for k in 0..4 { hex_byte(s[i].rgba[k], mut o) }
+        o.push(":")
+        o.push_u64(s[i].flags.to_u64())
+    }
+    o.push("]")
+}
+
+pub fn dump_pairs(pairs: Vec<(Vec<sup.diff.Span>, Vec<sup.diff.Span>)>, mut o: str) {
+    for p in pairs {
+        o.push("pair a=")
+        spans(p.0, mut o)
+        o.push(" b=")
+        spans(p.1, mut o)
+        o.push("\n")
+    }
+}
+
+pub fn dump_cases(prs: Vec<sup.model.PR>, cases: Vec<Vec<u64>>, mut o: str) {
+    for i in 0..cases.len() {
+        o.push("case i=")
+        o.push_u64(i)
+        o.push(" [")
+        for k in 0..cases[i].len() {
+            if k > 0 { o.push(",") }
+            o.push_i64(prs[cases[i][k]].number)
+        }
+        o.push("]\n")
+    }
+}
+
+priv fn width(mut o: str, value: Option<u32>) {
+    o.push(" width=")
+    if value is .Some(w) { o.push_u64(w.to_u64()) } else { o.push("~") }
+}
+
+priv fn inline_lines(spans: Vec<sup.markdown.InlineSpan>, mut o: str) {
+    for s in spans {
+        match s {
+            .Text(t) => field(mut o, "  text s=", t),
+            .Code(t) => field(mut o, "  code s=", t),
+            .Bold(t) => field(mut o, "  bold s=", t),
+            .BoldCode(t) => field(mut o, "  boldcode s=", t),
+            .Italic(t) => field(mut o, "  italic s=", t),
+            .Link { label, url } => {
+                field(mut o, "  link label=", label)
+                field(mut o, " url=", url)
+            },
+            .Image { url, alt, width: w } => {
+                field(mut o, "  image url=", url)
+                field(mut o, " alt=", alt)
+                width(mut o, w)
+            },
+        }
+        o.push("\n")
+    }
+}
+
+pub fn dump_md(md: Md, mut o: str) {
+    let next: u64 = 0
+    for b in md.blocks {
+        match b {
+            .Heading { level, text } => {
+                int(mut o, "heading level=", level.to_i64())
+                field(mut o, " text=", text)
+            },
+            .Paragraph(t) => field(mut o, "paragraph text=", t),
+            .Bullet { text, checked } => {
+                o.push("bullet checked=")
+                if checked is .Some(c) { o.push(if c { "1" } else { "0" }) } else { o.push("~") }
+                field(mut o, " text=", text)
+            },
+            .Numbered { marker, text } => {
+                field(mut o, "numbered marker=", marker)
+                field(mut o, " text=", text)
+            },
+            .Quote(t) => field(mut o, "quote text=", t),
+            .CodeBlock { lang, code } => {
+                field(mut o, "code lang=", lang)
+                field(mut o, " code=", code)
+                o.push("\n")
+                continue
+            },
+            .Table(t) => {
+                o.push("table aligns=[")
+                for i in 0..t.alignments.len() {
+                    if i > 0 { o.push(",") }
+                    o.push(match t.alignments[i] {
+                        .Left => "L",
+                        .Center => "C",
+                        .Right => "R",
+                    })
+                }
+                o.push("]\n")
+                for r in 0..=t.rows.len() {
+                    let cols: u64 = if r == 0 { t.headers.len() } else { t.rows[r - 1].len() }
+                    for c in 0..cols {
+                        int(mut o, "cell row=", r.to_i64())
+                        int(mut o, " col=", c.to_i64())
+                        field(mut o, " text=", if r == 0 { t.headers[c] } else { t.rows[r - 1][c] })
+                        o.push("\n")
+                        inline_lines(md.inline[next], mut o)
+                        next += 1
+                    }
+                }
+                continue
+            },
+            .Image { url, alt, width: w } => {
+                field(mut o, "image url=", url)
+                field(mut o, " alt=", alt)
+                width(mut o, w)
+                o.push("\n")
+                continue
+            },
+            .Rule => {
+                o.push("rule\n")
+                continue
+            },
+        }
+        o.push("\n")
+        inline_lines(md.inline[next], mut o)
+        next += 1
+    }
+}

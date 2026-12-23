@@ -834,3 +834,50 @@ pub fn decode_pr_detail(data: [u8]) -> sup.model.PrDetail fails { std.json.Bad }
     finish(p)?
     out
 }
+
+/// The cached PR list as read from disk or the wire, control characters removed first.
+pub fn decode_prs_clean(data: [u8]) -> Vec<sup.model.PR> fails { std.json.Bad } {
+    let clean = sup.controls.strip_json_controls(data)
+    decode_prs(clean)?
+}
+
+/// Follows one key of an object; false (and the object consumed) when it is absent or null.
+priv fn enter_key(mut p: std.json.Pull, key: str) -> bool fails { std.json.Bad } {
+    while p.next_field_key()? is .Some(k) {
+        if std.bytes.eq(k, key) { return open_object(mut p)? }
+        p.skip_value()?
+    }
+    false
+}
+
+priv fn close_object(mut p: std.json.Pull) fails { std.json.Bad } {
+    while p.next_field_key()?.is_some() {
+        p.skip_value()?
+    }
+}
+
+/// A GraphQL `{"data":{"repository":{"pullRequest":...}}}` reply.
+pub fn decode_detail_reply(data: [u8]) -> sup.model.PrDetail fails { std.json.Bad } {
+    let clean = sup.controls.strip_json_controls(data)
+    let p = std.json.Pull.new(clean)
+    let found: Option<sup.model.PrDetail> = .None
+    p.enter_object()?
+    if enter_key(mut p, "data")? {
+        if enter_key(mut p, "repository")? {
+            while p.next_field_key()? is .Some(k) {
+                if k == b"pullRequest" {
+                    found = .Some(pr_detail(mut p)?)
+                } else {
+                    p.skip_value()?
+                }
+            }
+            close_object(mut p)?
+        }
+        close_object(mut p)?
+    }
+    finish(p)?
+    match move found {
+        .Some(d) => d,
+        .None => fail std.json.Bad { at: 0, field: .None, expected: "data.repository.pullRequest", found: .Other },
+    }
+}

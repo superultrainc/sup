@@ -1,0 +1,108 @@
+namespace sup.markdown
+
+test "parses blocks" {
+    let blocks = parse_markdown("## Summary\nHello `world`.\n\n- [x] Done\n- [ ] Todo\n\n![img](demo:memory)\n\n```go\nfmt.Println(1)\n```")
+    assert blocks.len() == 6
+    assert blocks[0] == MdBlock.Heading { level: 2, text: "Summary" }
+    assert blocks[1] == MdBlock.Paragraph("Hello `world`.")
+    assert blocks[2] == MdBlock.Bullet { text: "Done", checked: .Some(true) }
+    assert blocks[3] == MdBlock.Bullet { text: "Todo", checked: .Some(false) }
+    assert blocks[4] is .Image { url, .. } && url == "demo:memory"
+    assert blocks[5] is .CodeBlock { lang, .. } && lang == "go"
+}
+
+test "parses inline spans" {
+    let spans = parse_inline("Use `foo` and **bar** via [docs](https://x.io)")
+    assert spans.len() == 6
+    assert spans[1] == InlineSpan.Code("foo")
+    assert spans[3] == InlineSpan.Bold("bar")
+    assert spans[5] == InlineSpan.Link { label: "docs", url: "https://x.io" }
+    let nested = parse_inline("**`AdaptiveAudioLevel`** and **see `bar` now** and [`baz`](https://x.io)")
+    let want: Vec<InlineSpan> = [
+        .BoldCode("AdaptiveAudioLevel"),
+        .Text(" and "),
+        .Bold("see "),
+        .BoldCode("bar"),
+        .Bold(" now"),
+        .Text(" and "),
+        .Link { label: "baz", url: "https://x.io" },
+    ]
+    assert nested.len() == want.len()
+    for i in 0..want.len() { assert nested[i] == want[i] }
+}
+
+const GREPTILE: str = r#"<!-- greptile_summary -->
+<h2>Confidence Score: 0/5<a href="https://app.greptile.com/api/retrigger?id=1"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/RetriggerDark.svg?v=2"><source media="(prefers-color-scheme: light)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2"><img alt="Retrigger" src="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2" align="right"></picture></a><a href="https://app.greptile.com/-/switch-tenant?tenant=acme"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptileDark.svg?v=2"><img alt="View in Greptile" src="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptile.svg?v=2" align="right"></picture></a></h2>
+
+<h2>Findings<a href="https://app.greptile.com/ide/claude-code?prompt=abc"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/FixAllInClaudeDark.svg?v=7"><img alt="Fix All in Claude Code" src="https://greptile-static-assets.s3.amazonaws.com/badges/FixAllInClaude.svg?v=7" align="right"></picture></a></h2>
+
+[![Fix in Cursor](https://cursor.com/open-in-cursor.svg)](https://cursor.com/open?data=xyz)
+
+1. <img alt="P1" src="https://greptile-static-assets.s3.amazonaws.com/badges/p1.svg?v=9" align="top">&nbsp;<img alt="Security" src="https://greptile-static-assets.s3.amazonaws.com/badges/Security.svg?v=2" align="top">&nbsp;**Retry skips error check** <a href="https://github.com/acme/app/pull/42#discussion_r123456">▶</a>
+
+<details open><summary><h3>Summary</h3></summary>
+
+Adds opt-in streaming preview.
+</details>"#
+
+test "bot summary html and inline badges" {
+    let blocks = parse_markdown_with_theme(GREPTILE, true)
+    assert blocks[0] == MdBlock.Heading { level: 2, text: "Confidence Score: 0/5" }
+    assert blocks[1] == MdBlock.Heading { level: 2, text: "Findings" }
+    assert blocks[2] is .Numbered { marker, text } && marker == "1."
+    if blocks[2] is .Numbered { text, .. } {
+        assert !text.contains("&nbsp;") && !text.contains("<a ")
+        let p1 = false
+        let bold = false
+        let link = false
+        for s in parse_inline(text) {
+            if s is .Image { alt, url, .. } && alt == "P1" && url.contains("p1.svg?v=9") { p1 = true }
+            if s is .Bold(b) && b == "Retry skips error check" { bold = true }
+            if s is .Link { label, .. } && label == "▶" { link = true }
+        }
+        assert p1 && bold && link
+    }
+    assert blocks[3] == MdBlock.Heading { level: 3, text: "Summary" }
+    assert blocks[4] == MdBlock.Paragraph("Adds opt-in streaming preview.")
+}
+
+const TABLES: str = r#"Intro paragraph right before table
+| | Take | Before | After | Change |
+|---|---|:---:|---:|---:|
+| Device A | First take | 2,085 ms | 2,088 ms | 0% |
+| | Repeat | 977 ms | 839 ms | -14% |
+
+Key | Value
+---|---
+`a | b` | line 1<br>line 2 with \| pipe
+
+<table>
+  <thead><tr><th>Before</th><th align="right">After</th></tr></thead>
+  <tbody><tr><td>![before](demo:memory)</td><td>![after](demo:landing)</td></tr></tbody>
+</table>"#
+
+test "tables: alignments, escapes, br and html tables" {
+    let blocks = parse_markdown(TABLES)
+    assert blocks.len() == 4
+    assert blocks[0] == MdBlock.Paragraph("Intro paragraph right before table")
+    assert blocks[1] is .Table(t) && std.text.join(t.headers, "|") == "|Take|Before|After|Change"
+    if blocks[1] is .Table(t) {
+        assert t.alignments.len() == 5 && t.alignments[2] == TableAlign.Center && t.alignments[4] == TableAlign.Right
+        assert t.rows.len() == 2 && t.rows[0][0] == "Device A" && t.rows[1][0] == "" && t.rows[1][4] == "-14%"
+    }
+    if blocks[2] is .Table(t) {
+        assert std.text.join(t.headers, ",") == "Key,Value"
+        assert t.rows[0][0] == "`a | b`"
+        assert t.rows[0][1] == "line 1\u{2028}line 2 with | pipe"
+    }
+    if blocks[3] is .Table(t) {
+        assert std.text.join(t.headers, ",") == "Before,After"
+        assert t.alignments[1] == TableAlign.Right
+        assert t.rows[0][0] == "![before](demo:memory)" && t.rows[0][1] == "![after](demo:landing)"
+    }
+}
+
+test "entities are not decoded twice" {
+    assert decode_html_entities("&amp;lt;div&amp;gt;") == "&lt;div&gt;"
+    assert decode_html_entities("a &amp; b &lt; c") == "a & b < c"
+}

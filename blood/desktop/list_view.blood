@@ -97,6 +97,14 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
             _ => .Pass,
         }
     }
+    // Presses that no control takes.
+    let typing = a.filter_mode
+    v.on_input { move e =>
+        match e.kind {
+            .Down { .. } => if typing { .Send(supd.Msg.Dialog { ev: .LeaveSearch }) } else { .Pass },
+            _ => .Pass,
+        }
+    }
 }
 
 fn scope_button(mut v: ui.View<supd.Msg>, a: supd.App, key: str, label: str, scope: supd.Scope) {
@@ -241,7 +249,10 @@ fn sort_icon(mut v: ui.View<supd.Msg>, a: supd.App, active: bool) {
     if active {
         supd.icon.show(mut v, "chev", if a.sort.reverse { .ChevronUp } else { .ChevronDown }, 10.0, a.theme.text_secondary)
     } else {
-        spacer(mut v, "chev", 10.0)
+        let ghost = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(0.85), inherit_hover: true, pad: ui.Insets.zero() })
+        v.row("chev", ui.Box { w: .Fixed { pt: 10.0 }, h: .Hug, style: ghost }) { mut v =>
+            supd.icon.show(mut v, "arrows", .SortArrows, 10.0, a.theme.muted)
+        }
     }
 }
 

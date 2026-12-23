@@ -32,12 +32,14 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Refocus => cmds.focus(root_id()),
         .Click { row } => {
             // A second click on the selected row opens it, which also covers double-click.
+            a.filter_mode = false
             let was = a.cursor == row
             a.select_row(row)
             if was { a.open_detail(.Conversation) }
             cmds.focus(root_id())
         }
         .Sort { by } => {
+            a.filter_mode = false
             a.sort.pick(by)
             a.refilter(false)
             let _ = a.list.scroll_to(0)
@@ -83,7 +85,7 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             a.refilter(false)
             cmds.focus(root_id())
         }
-        .OpenPalette => { a.open_palette(); cmds.focus(root_id()) }
+        .OpenPalette => { a.filter_mode = false; a.open_palette(); cmds.focus(root_id()) }
         .ToggleFile { file } => {
             a.diff.collapsed[file] = !a.diff.collapsed[file]
             a.relayout_detail()

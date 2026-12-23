@@ -48,7 +48,7 @@ fn line(mut v: ui.View<supd.Msg>, key: str, s: str, h: f32, st: ui.StyleId) {
 fn button(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, label: str, w: ui.Sizing, ev: supd.Ev) {
     let st = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border), radius: 15.0, pad: ui.Insets.zero() })
     v.row(key, ui.Box { w, h: .Fixed { pt: 30.0 }, style: st, align: .Center, justify: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.text_secondary)
+        let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(t.text_secondary), hover_color: .Some(t.text_bright), pad: ui.Insets.zero(), inherit_hover: true })
         v.text("label", label, st)
     }
     click(mut v, ev)
@@ -62,12 +62,19 @@ fn pill(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, label: str, w: 
     let st = v.style(ui.Style {
         gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true }),
         border_w: 1.0, border: .Some(ui.Color.over_srgb(bottom, edge, if t.is_dark { 0.34 } else { 0.28 })),
-        radius: 15.0, pad: ui.Insets.zero(), opacity: if dim { 0.5 } else { 1.0 }, hover_opacity: if dim { .None } else { .Some(0.9) },
+        radius: 15.0, pad: ui.Insets.zero(),
         shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if t.is_dark { 0.22 } else { 0.10 },
     })
-    v.row(key, ui.Box { w, h: .Fixed { pt: 30.0 }, style: st, align: .Center, justify: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, fg)
-        v.text("label", label, st)
+    let whole = v.style(ui.Style { opacity: if dim { 0.5 } else { 1.0 }, pressed_opacity: if dim { .None } else { .Some(0.85) }, pad: ui.Insets.zero() })
+    v.stack(key, ui.Box { w, h: .Fixed { pt: 30.0 }, style: whole }) { mut v =>
+        v.rect("fill", ui.Box { w: .Fill, h: .Fill, style: st })
+        // A tenth of white over both stops is the baseline's hover gradient.
+        let lit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, if dim { 0.0 } else { 0.10 })), radius: 15.0, inherit_hover: true, pad: ui.Insets.zero() })
+        v.rect("lit", ui.Box { w: .Fill, h: .Fill, style: lit })
+        v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            let st = ink(mut v, 12.0, ui.FACE_MEDIUM, fg)
+            v.text("label", label, st)
+        }
     }
     click(mut v, ev)
 }
@@ -447,11 +454,11 @@ fn feedback(a: supd.App, mut v: ui.View<supd.Msg>) {
                 let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
                 line(mut v, "sub", "Opens an issue in superultrainc/sup with your GitHub account", 16.0, st)
             }
-            let box = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border), radius: 9.0, squircle: true, pad: ui.Insets.zero() })
+            let box = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(if a.dlg.starred { t.amber_bg } else { t.surface_hover }), border_w: 1.0, border: .Some(t.border), radius: 9.0, squircle: true, pad: ui.Insets.zero() })
             v.row("star", ui.Box { w: .Fixed { pt: 92.0 }, h: .Fixed { pt: 28.0 }, style: box, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
                 let color = if a.dlg.starred { t.amber } else { t.text_secondary }
                 supd.star_icon(mut v, a)
-                let st = ink(mut v, 12.0, ui.FACE_MEDIUM, color)
+                let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(color), hover_color: .Some(t.amber), pad: ui.Insets.zero(), inherit_hover: true })
                 v.text("label", if a.dlg.starred { "Starred" } else { "Star Sup" }, st)
             }
             click(mut v, .Star)

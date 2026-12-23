@@ -241,7 +241,8 @@ pub fn place_images(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.
         let im = p.images[k]
         if im.item != item || im.gone || image_hidden(p, k) { continue }
         v.col_ix(k, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: im.x, top: im.y, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.stack("frame", ui.Box { w: .Fixed { pt: im.w }, h: .Fixed { pt: im.h } }) { mut v =>
+            let fade = v.style(ui.Style { hover_opacity: .Some(0.95), pad: ui.Insets.zero() })
+            v.stack("frame", ui.Box { w: .Fixed { pt: im.w }, h: .Fixed { pt: im.h }, style: fade }) { mut v =>
                 v.image("img", ui.Size { w: im.w, h: im.h }, im.id)
                 v.row("corner", ui.Box { w: .Fill, h: .Hug, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 4.0, bottom: 0.0 } }) { mut v =>
                     expand_badge(mut v, t)

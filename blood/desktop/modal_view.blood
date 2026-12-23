@@ -184,6 +184,7 @@ fn themes(a: supd.App, mut v: ui.View<supd.Msg>) {
                     v.text("p", "Press / to filter themes…", st)
                 }
             }
+            supd.dialog_view.click(mut v, .ThemeSearch { on: true })
             v.row("count", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .End }) { mut v =>
                 if !a.modal_search { keycap(mut v, t, "slash", "/", 18.0, 10.5) }
                 let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.faint)
@@ -225,7 +226,15 @@ fn themes(a: supd.App, mut v: ui.View<supd.Msg>) {
             v.text("name", supd.theme.THEME_NAMES[t.spec], st)
         }
     }
-    swallow(mut v)
+    // A press elsewhere on the card leaves the filter box.
+    let searching = a.modal_search
+    v.on_input { move e =>
+        match e.kind {
+            .Down { .. } => if searching { .Send(supd.Msg.Dialog { ev: .ThemeSearch { on: false } }) } else { .Take },
+            .Wheel { dy, precise, .. } => .Send(supd.Msg.ModalWheel { dy: supd.notch(dy, precise, 26.0) }),
+            _ => .Pass,
+        }
+    }
 }
 
 const SECTIONS: [str; 4] = ["Navigation", "Actions", "Filter & Sort", "App & Appearance"]

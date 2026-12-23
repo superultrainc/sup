@@ -59,13 +59,19 @@ fn App.font_key(mut a: App, name: str, mods: ui.Mods) {
         let f = std.mem.replace(mut a.modal_input, supd.edit.Field {})
         let changed = a.edit(mut f, name, mods)
         a.modal_input = move f
-        if changed { a.dlg.fonts.filter(a.modal_input.text); a.dlg.fonts.apply() }
+        if changed { a.refilter_fonts() }
     }
+}
+
+fn App.refilter_fonts(mut a: App) {
+    a.dlg.fonts.filter(a.modal_input.text)
+    a.dlg.fonts.cursor = 0
+    a.dlg.fonts.apply()
 }
 
 fn App.font_text(mut a: App, text: str) {
     if a.dlg.fonts.searching {
-        if a.modal_input.type_str(text) { a.dlg.fonts.filter(a.modal_input.text); a.dlg.fonts.apply() }
+        if a.modal_input.type_str(text) { a.refilter_fonts() }
         return
     }
     match text {
@@ -95,7 +101,7 @@ fn App.update_enter(mut a: App) {
             a.dlg.update = .Installing
             a.net.want_install = a.net.live
         }
-        .Available | .Failed => {
+        .Available => {
             a.open_urls.push("https://github.com/superultrainc/sup/releases/latest")
             a.modal = .None
         }

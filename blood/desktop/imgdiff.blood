@@ -78,7 +78,7 @@ fn paint_card(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, c: Card, key: str, 
     v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
         let border = v.style(ui.Style { bg: .Some(if c.state == 2 { t.border } else { edge }), radius: 10.0, pad: ui.Insets.zero() })
         v.col("edge", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: border, pad: ui.Insets.all(1.0) }) { mut v =>
-            let back = v.style(ui.Style { bg: .Some(t.surface_alt), radius: 9.0, pad: ui.Insets.zero() })
+            let back = v.style(ui.Style { bg: .Some(t.surface_alt), radius: 9.0, pad: ui.Insets.zero(), hover_opacity: if c.state == 1 { .Some(0.96) } else { .None } })
             v.col("card", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
                 if c.state == 1 {
                     v.on_click(supd.Msg.Net { act: .OpenImage { file, left } })

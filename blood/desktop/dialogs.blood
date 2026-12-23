@@ -22,6 +22,7 @@ pub enum Ev {
     FontTab { ui_font: bool },
     FontRow { ix: u64 },
     FontSearch,
+    ThemeSearch { on: bool },
     Star,
     FeedbackSend,
     FeedbackClose { seq: u64 },
@@ -47,6 +48,8 @@ pub enum Ev {
     ExtensionCopy { path: bool },
     ExtensionReveal,
     HelpClear,
+    /// A press outside the search pill stops typing; the filter stays.
+    LeaveSearch,
     PointerMoved,
     Noop,
 }
@@ -861,6 +864,7 @@ pub fn App.dialog_event(mut a: App, move ev: Ev, mut cmds: ui.Cmds<Msg>) {
         .FontTab { ui_font } => a.dlg.fonts.switch_to(ui_font),
         .FontRow { ix } => { a.dlg.fonts.cursor = ix; a.apply_font(); a.modal = .None }
         .FontSearch => a.dlg.fonts.searching = true,
+        .ThemeSearch { on } => a.modal_search = on,
         .Star => a.star(),
         .FeedbackSend => a.queue_feedback(),
         .MergeHold => cmds.after(std.time.Duration { ns: 1_500_000_000 }, Msg.Dialog { ev: .MergeLand }),
@@ -904,6 +908,7 @@ pub fn App.dialog_event(mut a: App, move ev: Ev, mut cmds: ui.Cmds<Msg>) {
             let _ = a.action_text(if row == 0 { "M" } else if row == 1 { "W" } else { "X" })
         }
         .PointerMoved => a.pointer_idle = false,
+        .LeaveSearch => a.filter_mode = false,
         .HelpClear => { a.modal_input.set_text(""); a.refresh_help() }
         .Gallery { step } => a.step_shot(step),
         .ExtensionCopy { path } => a.extension_copy(path),
@@ -1028,7 +1033,9 @@ pub fn App.dialog_key(mut a: App, name: str, mods: ui.Mods, mut cmds: ui.Cmds<Ms
         .Feedback => a.feedback_key(name, mods, mut cmds),
         .Fonts => a.font_key(name, mods),
         .Update => {
-            if name == "escape" { a.modal = .None }
+            // Once the download is in, checking and swapping can't be left.
+            let locked = a.dlg.update == .Installing && a.net.update_total > 0 && a.net.update_got >= a.net.update_total
+            if name == "escape" && !locked { a.modal = .None }
             else if name == "enter" { a.update_enter() }
         }
         .Extension => if name == "escape" { a.modal = .None },

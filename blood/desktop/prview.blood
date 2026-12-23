@@ -70,13 +70,16 @@ pub fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
 fn merge_parts(a: supd.App, mut v: ui.View<supd.Msg>, shown: bool) {
     let t = a.theme
     let ink_color = if !shown { ui.Color.clear() } else if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text_bright }
-    let lit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color { a: 0.08, ..t.text }), radius: 9.0, pad: ui.Insets.zero() })
-    v.row("go", ui.Box { w: .Hug, h: .Fill, style: lit, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+    // Half of the capsule is hovered, so a ready button is tinted rather than covered.
+    let tint = if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 0.14) } else { t.surface_hover }
+    let left = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(tint), radii: .Some(ui.CornerRadii.new(15.0, 0.0, 0.0, 15.0)), pad: ui.Insets.zero() })
+    let right = v.style(ui.Style { bg: .Some(if a.merge_menu { tint } else { ui.Color.clear() }), hover_bg: .Some(tint), radii: .Some(ui.CornerRadii.new(0.0, 15.0, 15.0, 0.0)), pad: ui.Insets.zero() })
+    v.row("go", ui.Box { w: .Hug, h: .Fill, style: left, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
         let st = ink(mut v, 12.0, ui.FACE_MEDIUM, ink_color)
         v.text("label", a.head.merge_label, st)
     }
     if shown { supd.dialog_view.click(mut v, .OpenMerge) }
-    v.row("menu", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, style: lit, align: .Center, justify: .Center }) { mut v =>
+    v.row("menu", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, style: right, align: .Center, justify: .Center }) { mut v =>
         supd.icon.show(mut v, "chev", .ChevronDown, 11.0, ink_color)
     }
     if shown { supd.dialog_view.click(mut v, .MergeMenu) }

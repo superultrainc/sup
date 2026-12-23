@@ -5995,12 +5995,17 @@ static void sup_dump_line(FILE *f, float x, float y, double w, NSString *s) {
     fprintf(f, "%.1f\t%.1f\t%.1f\t%s\n", x, floorf(y), w, s.UTF8String);
 }
 
+// SUP: a test driver's one-off dump of the next frame, mid-script.
+static char g_dump_to[1024];
+void sup_ui_dump_to(const char *to) { snprintf(g_dump_to, sizeof(g_dump_to), "%s", to); }
+
 static void sup_dump_text(UiMetal *m, const TextRun *runs, uint32_t run_count, const uint8_t *text_bytes,
                           uint64_t text_len, const ClipRect *clips, uint32_t clip_count) {
     static const char *path; static bool asked;
     if (!asked) { asked = true; path = getenv("SUP_BENCH_TEXT"); }
-    if (!path || !text_bytes) return;
-    FILE *f = fopen(path, "w");
+    const char *to = g_dump_to[0] ? g_dump_to : path;
+    if (!to || !text_bytes) return;
+    FILE *f = fopen(to, "w");
     if (!f) return;
     @autoreleasepool {
         for (uint32_t i = 0; i < run_count; i++) {

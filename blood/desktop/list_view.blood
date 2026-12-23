@@ -41,7 +41,7 @@ fn cell(mut v: ui.View<supd.Msg>, key: str, s: str, w: f32, st: ui.StyleId) {
     v.text_box(key, s, .Fixed { pt: w }, .Fixed { pt: 20.0 }, st)
 }
 
-fn hline(mut v: ui.View<supd.Msg>, key: str, color: ui.Color) {
+pub fn hline(mut v: ui.View<supd.Msg>, key: str, color: ui.Color) {
     let st = v.style(ui.Style { bg: .Some(color) })
     v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
 }
@@ -62,10 +62,14 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
     let w = v.width()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.zero() })
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
-        top_bar(a, mut v, w)
-        header(a, mut v, w)
-        body(a, mut v, w)
-        footer(a, mut v)
+        if a.detail_open {
+            supd.prview.draw(a, mut v)
+        } else {
+            top_bar(a, mut v, w)
+            header(a, mut v, w)
+            body(a, mut v, w)
+            footer(a, mut v)
+        }
     }
     // One focused handler for the whole window, so keys go through `route_key` like the baseline.
     v.on_input { move e =>

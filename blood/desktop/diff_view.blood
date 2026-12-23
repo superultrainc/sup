@@ -1,0 +1,272 @@
+/// Painting the diff: toolbar, file tree and the visible rows.
+namespace supd.diff_view
+
+fn paint_text(mut v: ui.View<supd.Msg>, s: str, x: f32, y: f32, w: f32, size: f32, face: u8, color: ui.Color) {
+    let _ = v.paint_text(s, ui.PaintText { at: ui.Rect.new(x, y, w, 19.0), color, font: ui.Font.sized(size, face) })
+}
+
+fn paint_right(mut v: ui.View<supd.Msg>, s: str, x: f32, y: f32, w: f32, size: f32, face: u8, color: ui.Color) {
+    let _ = v.paint_text(s, ui.PaintText { at: ui.Rect.new(x, y, w, 19.0), color, font: ui.Font { align: .Right, ..ui.Font.sized(size, face) } })
+}
+
+fn fill(mut v: ui.View<supd.Msg>, x: f32, y: f32, w: f32, h: f32, color: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: color })
+}
+
+/// Decimal digits of `n` without allocating, right-aligned at `x + w`.
+fn number(mut v: ui.View<supd.Msg>, n: u64, x: f32, y: f32, w: f32, color: ui.Color, mono: f32) {
+    if n == 0 { return }
+    let digits: [str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    let adv = 11.0 * mono
+    let rest = n
+    let right = x + w
+    while rest > 0 {
+        paint_text(mut v, digits[rest % 10], right - adv, y, adv + 2.0, 11.0, supd.metrics.CODE_FACE, color)
+        right -= adv
+        rest = rest / 10
+    }
+}
+
+/// Word-diff background and syntax colours for one wrapped line of code.
+fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: sup.diff.DiffLine, x: f32, cols: u64, emph: ui.Color, mono: f32) {
+    let text: view str = f.text[l.start.to_u64()..l.end.to_u64()]
+    let n = text.len()
+    let adv = supd.diff.CODE * mono
+    let from: u64 = 0
+    let y: f32 = 0.0
+    let si: u64 = 0
+    let ei: u64 = 0
+    let done = false
+    while !done {
+        let to = if n <= cols { n } else { supd.diff.wrap_at(text, from, cols) }
+        done = to >= n
+        // Emphasis rects first: rects paint under text.
+        let e = ei
+        while e < l.emph_len.to_u64() {
+            let s = f.emph[l.emph_at.to_u64() + e]
+            let a = std.num.max(s.start.to_u64(), from)
+            let b = std.num.min(s.end.to_u64(), to)
+            if a < b {
+                let x0 = x + std.text.char_count(text[from..a]).to_f32() * adv
+                let w = std.text.char_count(text[a..b]).to_f32() * adv
+                fill(mut v, x0, y + 1.0, w, 19.0, emph)
+            }
+            if s.end.to_u64() > to { break }
+            e += 1
+        }
+        ei = e
+        let at = from
+        let col: u64 = 0
+        while at < to {
+            // The next run: up to the current span's edge.
+            let color = t.text
+            let end = to
+            let face = supd.metrics.CODE_FACE
+            while si < l.span_len.to_u64() && f.highlights[l.span_at.to_u64() + si].end.to_u64() <= at { si += 1 }
+            if si < l.span_len.to_u64() {
+                let s = f.highlights[l.span_at.to_u64() + si]
+                if s.start.to_u64() <= at {
+                    color = ui.Color.srgb(s.rgba[0], s.rgba[1], s.rgba[2], s.rgba[3].to_f32() / 255.0)
+                    end = std.num.min(s.end.to_u64(), to)
+                } else {
+                    end = std.num.min(s.start.to_u64(), to)
+                }
+            }
+            let width: u64 = 0
+            let i = at
+            while i < end {
+                if text.byte(i) < 128 || (text.byte(i) & 0xc0) != 0x80 { width += 1 }
+                i += 1
+            }
+            paint_text(mut v, text[at..end], x + col.to_f32() * adv, y + 1.0, width.to_f32() * adv + 8.0, supd.diff.CODE, face, color)
+            col += width
+            at = end
+        }
+        from = to
+        y += supd.diff.LINE_H
+    }
+}
+
+fn colors(t: supd.theme.Theme, k: sup.diff.DiffLineKind) -> (ui.Color, ui.Color, ui.Color, str) {
+    match k {
+        .Add => (t.add_bg, t.add_emph, t.add_num, "+"),
+        .Del => (t.del_bg, t.del_emph, t.del_num, "−"),
+        .Context => (t.bg, ui.Color.clear(), t.faint, " "),
+    }
+}
+
+fn side(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, hunk: u64, li: i64, x: f32, w: f32, h: f32, left: bool, context: bool, cols: u64, mono: f32) {
+    if li < 0 {
+        fill(mut v, x, 0.0, w, h, t.empty_bg)
+        return
+    }
+    let l = f.hunks[hunk].lines[li.to_u64()]
+    let (bg, emph, ink, sign) = colors(t, if context { .Context } else { l.kind })
+    fill(mut v, x, 0.0, w, h, bg)
+    number(mut v, (if left { l.old_no } else { l.new_no }).to_u64(), x + 8.0, 1.0, 30.0, ink, mono)
+    paint_text(mut v, sign, x + 46.0, 1.0, 14.0, 12.0, supd.metrics.CODE_FACE, ink)
+    code(mut v, t, f, l, x + 60.0, cols, emph, mono)
+}
+
+fn status_color(t: supd.theme.Theme, status: str) -> ui.Color {
+    match status {
+        "added" => t.green_bright, "deleted" => t.red_bright, "renamed" => t.purple, _ => t.amber,
+    }
+}
+
+pub fn status_letter(status: str) -> str {
+    match status {
+        "added" => "A", "deleted" => "D", "renamed" => "R", _ => "M",
+    }
+}
+
+fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
+    let t = a.theme
+    let d_main = a.diff.main_w
+    let r = a.diff.rows[i]
+    v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: r.h } }) { mut v =>
+        match r.kind {
+            .Spacer => fill(mut v, 0.0, r.h - 1.0, d_main, 1.0, t.border),
+            .Header => {
+                fill(mut v, 0.0, 0.0, d_main, 32.0, t.surface)
+                fill(mut v, 0.0, 31.0, d_main, 1.0, t.border)
+                paint_text(mut v, if a.diff.collapsed[r.file] { "▸" } else { "▾" }, 16.0, 6.0, 12.0, 12.0, ui.FACE_REGULAR, t.muted)
+                fill(mut v, 30.0, 8.0, 14.0, 16.0, t.chip_bg)
+                paint_text(mut v, status_letter(a.diff.files[r.file].status), 34.0, 7.0, 10.0, 10.5, supd.metrics.CODE_FACE, status_color(t, a.diff.files[r.file].status))
+                paint_text(mut v, a.diff.files[r.file].path(), 52.0, 6.0, d_main - 180.0, 12.0, supd.metrics.CODE_FACE, t.text_bright)
+                paint_right(mut v, a.file_adds[r.file], d_main - 116.0, 6.0, 60.0, 12.0, supd.metrics.CODE_FACE, t.green_bright)
+                paint_right(mut v, a.file_dels[r.file], d_main - 76.0, 6.0, 60.0, 12.0, supd.metrics.CODE_FACE, t.red_bright)
+            }
+            .Notice => {
+                fill(mut v, 0.0, 0.0, d_main, r.h, t.surface_alt)
+                fill(mut v, 0.0, r.h - 1.0, d_main, 1.0, t.border)
+                let msg = if a.diff.files[r.file].binary { "Binary file not shown" }
+                    else if a.diff.files[r.file].hunks.is_empty() { "No content changes" }
+                    else { "Collapsed — click header or press x to expand" }
+                paint_text(mut v, msg, 16.0, 11.0, d_main - 32.0, 12.0, ui.FACE_REGULAR, t.muted)
+            }
+            .Sep => {
+                fill(mut v, 0.0, 0.0, d_main, 22.0, t.sep_bg)
+                fill(mut v, 0.0, 21.0, d_main, 1.0, t.divider)
+                let adv = 11.0 * a.diff.mono
+                let x: f32 = 16.0
+                if r.a > 0 {
+                    paint_text(mut v, "↕", x, 1.5, adv + 4.0, 11.0, supd.metrics.CODE_FACE, t.muted)
+                    let n = r.a.to_u64()
+                    let digits: f32 = if n >= 1000 { 4.0 } else if n >= 100 { 3.0 } else if n >= 10 { 2.0 } else { 1.0 }
+                    number(mut v, n, x + 2.0 * adv, 1.5, digits * adv, t.muted, a.diff.mono)
+                    x += (2.0 + digits) * adv
+                    let words = if n == 1 { " unchanged line" } else { " unchanged lines" }
+                    paint_text(mut v, words, x, 1.5, 200.0, 11.0, supd.metrics.CODE_FACE, t.muted)
+                    x += (std.text.char_count(words).to_f32() + 3.0) * adv
+                }
+                paint_text(mut v, a.diff.files[r.file].hunks[r.hunk].header, x, 1.5, d_main - x - 16.0, 11.0, supd.metrics.CODE_FACE, t.muted)
+            }
+            .Unified => {
+                let single = a.diff.files[r.file].status == "added" || a.diff.files[r.file].status == "deleted"
+                let l = a.diff.files[r.file].hunks[r.hunk].lines[r.a.to_u64()]
+                let (bg, emph, ink, sign) = colors(t, l.kind)
+                fill(mut v, 0.0, 0.0, d_main, r.h, bg)
+                let code_x: f32 = 46.0
+                if single {
+                    number(mut v, (if l.new_no > 0 { l.new_no } else { l.old_no }).to_u64(), 8.0, 1.0, 30.0, ink, a.diff.mono)
+                } else {
+                    number(mut v, l.old_no.to_u64(), 8.0, 1.0, 28.0, ink, a.diff.mono)
+                    number(mut v, l.new_no.to_u64(), 42.0, 1.0, 32.0, ink, a.diff.mono)
+                    code_x = 82.0
+                }
+                paint_text(mut v, sign, code_x, 1.0, 16.0, 12.0, supd.metrics.CODE_FACE, ink)
+                code(mut v, t, a.diff.files[r.file], l, code_x + 16.0, a.diff.unified_cols(single), emph, a.diff.mono)
+            }
+            .Split => {
+                let w = a.diff.side_w()
+                let cols = a.diff.split_cols()
+                // A rewrite that leaves a line unchanged reads as context.
+                let same = r.a >= 0 && r.b >= 0 && r.a != r.b && {
+                    let x = a.diff.files[r.file].hunks[r.hunk].lines[r.a.to_u64()]
+                    let y = a.diff.files[r.file].hunks[r.hunk].lines[r.b.to_u64()]
+                    a.diff.files[r.file].text[x.start.to_u64()..x.end.to_u64()] == a.diff.files[r.file].text[y.start.to_u64()..y.end.to_u64()]
+                }
+                side(mut v, t, a.diff.files[r.file], r.hunk, r.a, 0.0, w, r.h, true, same, cols, a.diff.mono)
+                side(mut v, t, a.diff.files[r.file], r.hunk, r.b, w + 1.0, w, r.h, false, same, cols, a.diff.mono)
+                fill(mut v, w, 0.0, 1.0, r.h, t.divider)
+            }
+            .Thread => (),
+        }
+    }
+    if r.kind == .Header || r.kind == .Notice { v.on_click(supd.Msg.ToggleFile { file: r.file }) }
+}
+
+fn toolbar(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 39.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        v.row("refs", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            if a.diff.split {
+                let dim = supd.prview.ink(mut v, 11.0, ui.FACE_REGULAR, t.muted)
+                let mono = supd.prview.ink(mut v, 11.0, supd.metrics.CODE_FACE, t.text_secondary)
+                let faint = supd.prview.ink(mut v, 11.0, ui.FACE_REGULAR, t.faint)
+                v.text("before", "Before", dim)
+                v.text("base", a.head.base, mono)
+                v.text("sep", "·", faint)
+                v.text("after", "After", dim)
+                v.text("head", a.head.head, mono)
+            }
+        }
+        v.row("tools", ui.Box { w: .Hug, h: .Hug, gap: 16.0, align: .Center }) { mut v =>
+            let seg = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 15.0, squircle: true, pad: ui.Insets.all(3.0) })
+            v.row("layout", ui.Box { w: .Hug, h: .Hug, gap: 2.0, style: seg }) { mut v =>
+                segment(a, mut v, "split", "Split", a.diff.split, supd.Msg.Layout { split: true })
+                segment(a, mut v, "unified", "Unified", !a.diff.split, supd.Msg.Layout { split: false })
+            }
+            v.row("wrap", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                if a.diff.wrap { supd.icon.show(mut v, "check", .CheckMark, 10.5, t.muted) }
+                let st = supd.prview.ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
+                v.text("label", "Wrap", st)
+            }
+            v.on_click(supd.Msg.ToggleWrap)
+        }
+    }
+    supd.ui_list.hline(mut v, "toolbar-line", t.border)
+}
+
+fn segment(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, on: bool, move msg: supd.Msg) {
+    let t = a.theme
+    let st = v.style(ui.Style {
+        font: ui.Font { align: .Center, ..ui.Font.sized(12.5, ui.FACE_MEDIUM) },
+        color: .Some(if on { t.text_bright } else { t.muted }),
+        hover_color: .Some(t.text_bright),
+        bg: .Some(if on { t.surface_alt } else { ui.Color.clear() }),
+        hover_bg: .Some(if on { t.surface_alt } else { ui.Color.clear() }),
+        radius: 12.0, squircle: true, pad: ui.Insets.zero(),
+    })
+    v.button_box(key, label, .Fixed { pt: 66.0 }, .Fixed { pt: 24.0 }, st, move msg)
+}
+
+fn tree(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let bg = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.zero() })
+    v.row("tree", ui.Box { w: .Fixed { pt: supd.diff.TREE_W }, h: .Fill, style: bg }) { mut v =>
+        supd.page.draw(a.tree, mut v, "tree-page")
+        let line = v.style(ui.Style { bg: .Some(t.border) })
+        v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: line })
+    }
+}
+
+pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
+    toolbar(a, mut v)
+    v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if a.diff.tree { tree(a, mut v) }
+        let at = a.diff.list.shown()
+        v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.list("diff", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
+                for i in at.first..at.end { row(a, mut v, i) }
+            }
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Wheel { dy, .. } => .Send(supd.Msg.Wheel { dy }),
+                _ => .Pass,
+            }
+        }
+    }
+}

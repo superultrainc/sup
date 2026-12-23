@@ -19,6 +19,12 @@ pub enum Msg {
     FocusSearch,
     ClearSearch,
     TogglePreview,
+    Back,
+    OpenBrowser,
+    SetTab { tab: Tab },
+    Layout { split: bool },
+    ToggleWrap,
+    ToggleFile { file: u64 },
 }
 
 pub const ROW_H: f32 = 38.0
@@ -53,6 +59,21 @@ pub struct App {
     pub copy_out: Option<str> = .None,
     pub paste_wanted: bool = false,
     pub open_urls: Vec<str> = [],
+    /// Details and patches, indexed like `prs`.
+    pub details: Vec<sup.model.PrDetail> = [],
+    pub patches: Vec<str> = [],
+    pub open_ix: u64 = 0,
+    pub head: Head = Head {},
+    pub diff: supd.diff.View,
+    pub tree: supd.page.Page,
+    pub file_adds: Vec<str> = [],
+    pub file_dels: Vec<str> = [],
+    pub commits_page: supd.page.Page,
+    pub checks_page: supd.page.Page,
+    pub metrics: supd.metrics.Metrics = supd.metrics.Metrics {},
+    /// The clock relative times are worded against, and the local UTC offset in seconds.
+    pub now: std.time.Timestamp,
+    pub tz: i64 = 0,
 }
 
 /// Height of the list viewport: window minus top bar, table header and footer.
@@ -71,7 +92,7 @@ pub fn make_list(n: u64, view: f32) -> ui.VList {
     ui.VList.from(n + 1, 0, hs, heads, view, ROW_H)
 }
 
-pub fn App.new(move prs: Vec<sup.model.PR>, me: str, orgs_label: str, theme: u64) -> App {
+pub fn App.new(move prs: Vec<sup.model.PR>, me: str, orgs_label: str, theme: u64, now: std.time.Timestamp) -> App {
     let rows: Vec<RowVM> = Vec.with_capacity<RowVM>(prs.len())
     for i in 0..prs.len() { rows.push(RowVM.from_pr(prs[i])) }
     let a = App {
@@ -79,6 +100,9 @@ pub fn App.new(move prs: Vec<sup.model.PR>, me: str, orgs_label: str, theme: u64
         prs: move prs, rows: move rows, me: me.clone(), orgs_label: orgs_label.clone(),
         theme: supd.theme.Theme.from_index(theme),
         list: make_list(0, list_height(860.0)),
+        diff: supd.diff.View.empty(), tree: supd.page.Page.empty(),
+        commits_page: supd.page.Page.empty(), checks_page: supd.page.Page.empty(),
+        now,
     }
     a.refilter(false)
     a
@@ -108,6 +132,10 @@ pub fn App.resize(mut a: App, w: f32, h: f32) {
     let at = a.list.offset()
     a.list = make_list(a.shown.len(), list_height(h))
     let _ = a.list.scroll_to(at)
+    if a.detail_open {
+        a.relayout_detail()
+        a.layout_pages()
+    }
 }
 
 /// Scrolls just enough to show the cursor row.

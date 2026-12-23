@@ -1,0 +1,318 @@
+/// The open pull request: header strings, parsed diff and the laid-out tabs.
+namespace supd
+
+pub struct Head {
+    pub slug: str = "",
+    pub number: str = "",
+    pub title: str = "",
+    pub state: str = "",
+    pub kind: sup.model.StatusKind = sup.model.StatusKind.Open,
+    pub state_override: u8 = 0,
+    pub author: str = "",
+    pub head: str = "",
+    pub base: str = "",
+    pub adds: str = "",
+    pub dels: str = "",
+    pub counts: [str; 4] = ["", "", "", ""],
+    pub checks_tone: u8 = 0,
+    pub merge_label: str = "Squash and merge",
+    pub can_merge: bool = false,
+}
+
+pub const PR_MAX_W: f32 = 1280.0
+
+/// -1 failed, 0 pending, 1 passed.
+pub fn check_state(result: str) -> i8 {
+    match result {
+        "SUCCESS" | "NEUTRAL" | "SKIPPED" => 1,
+        "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => -1,
+        _ => 0,
+    }
+}
+
+fn check_label(result: str) -> str {
+    match result {
+        "SUCCESS" => "Successful", "SKIPPED" => "Skipped", "NEUTRAL" => "Neutral", "FAILURE" | "ERROR" => "Failing",
+        "CANCELLED" => "Cancelled", "TIMED_OUT" => "Timed out", "IN_PROGRESS" => "In progress",
+        "QUEUED" | "PENDING" | "EXPECTED" | "WAITING" | "REQUESTED" => "Queued",
+        _ => std.text.lower(result),
+    }
+}
+
+pub fn count_checks(d: sup.model.PrDetail) -> (u64, u64, u64) {
+    let passed: u64 = 0
+    let failed: u64 = 0
+    let pending: u64 = 0
+    for i in 0..d.checks_len() {
+        let r = d.check(i).result()
+        let s = check_state(r)
+        if s > 0 { passed += 1 } else if s < 0 { failed += 1 } else { pending += 1 }
+    }
+    (passed, failed, pending + d.runs_awaiting_approval().len())
+}
+
+fn owned(s: str) -> str {
+    let out: str = ""
+    out.push(s)
+    out
+}
+
+pub fn date_text(t: std.time.Timestamp, offset: i64) -> str {
+    std.time.format_civil(std.time.at_offset(t, offset), "%b %e, %Y").replace("  ", " ")
+}
+
+/// Worded as the baseline words it, against the clock in `now`.
+pub fn rel_time(t: Option<std.time.Timestamp>, now: std.time.Timestamp, offset: i64) -> str {
+    let .Some(at) = t else { return "" }
+    let m: i64 = std.time.between(at, now).ns / 60_000_000_000
+    if m < 1 { return "just now" }
+    if m < 60 { return "${m}m ago" }
+    if m < 1440 {
+        let h: i64 = m / 60
+        return "${h}h ago"
+    }
+    if m < 30 * 1440 {
+        let days: i64 = m / 1440
+        return "${days}d ago"
+    }
+    date_text(at, offset)
+}
+
+pub fn App.content_w(a: App) -> f32 { std.f32.min(a.win_w, PR_MAX_W) }
+
+/// Height under the header and tab bar, above the footer.
+pub fn pane_height(win_h: f32) -> f32 { std.f32.max(win_h - 155.0 - 32.0, 0.0) }
+
+pub fn App.open_detail(mut a: App, tab: Tab) {
+    if a.cursor >= a.shown.len() { return }
+    let at = a.shown[a.cursor]
+    a.open_ix = at
+    a.detail_open = true
+    a.tab = tab
+    a.load_head()
+    let files = sup.diff.parse_unified_diff(a.patches[at])
+    let f = a.theme.faint
+    let comment: [u8; 4] = [ui.linear_to_srgb_u8(f.r), ui.linear_to_srgb_u8(f.g), ui.linear_to_srgb_u8(f.b), 255]
+    sup.highlight.highlight_files(mut files, sup.highlight.Palette.soft(a.theme.is_dark, comment))
+    a.file_adds = []
+    a.file_dels = []
+    for x in files {
+        let n = x.additions
+        a.file_adds.push(if n > 0 { "+$n" } else { "" })
+        let n = x.deletions
+        a.file_dels.push(if n > 0 { "−$n" } else { "" })
+    }
+    // Prefer the parsed totals when the patch covers every changed file, as the baseline does.
+    if files.len() == std.num.max(a.details[at].changed_files.to_u64(), a.details[at].files.nodes.len()) && !files.is_empty() {
+        let adds: u64 = 0
+        let dels: u64 = 0
+        for x in files {
+            adds += x.additions
+            dels += x.deletions
+        }
+        a.head.adds = "+$adds"
+        a.head.dels = "−$dels"
+    }
+    a.diff.load(move files)
+    a.diff.mono = a.metrics.mono
+    a.relayout_detail()
+    a.commits_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
+    a.checks_page.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
+    a.layout_pages()
+}
+
+pub fn App.close_detail(mut a: App) {
+    a.detail_open = false
+}
+
+fn App.load_head(mut a: App) {
+    let ix = a.open_ix
+    let h = Head {}
+    h.slug = a.prs[ix].slug()
+    let number = a.prs[ix].number
+    h.number = "#$number"
+    let title: view str = a.details[ix].title
+    h.title = if title.is_empty() { a.prs[ix].title.clone() } else { a.details[ix].title.clone() }
+    h.kind = a.rows[ix].kind
+    h.state = a.rows[ix].kind.label().clone()
+    let state: view str = a.details[ix].state
+    if state == "MERGED" { h.state = "Merged"; h.state_override = 1 }
+    if state == "CLOSED" { h.state = "Closed"; h.state_override = 2 }
+    let author: view str = sup.model.login(a.details[ix].author)
+    let login: str = ""
+    if author == "ghost" { login.push(a.rows[ix].author) } else { login.push(author) }
+    h.author = move login
+    let head: view str = a.details[ix].head_ref_name
+    h.head = if head.is_empty() { a.prs[ix].head_ref_name.clone() } else { a.details[ix].head_ref_name.clone() }
+    let base: view str = a.details[ix].base_ref_name
+    h.base = if base.is_empty() { "main" } else { a.details[ix].base_ref_name.clone() }
+    let adds = a.details[ix].additions
+    let dels = a.details[ix].deletions
+    h.adds = "+$adds"
+    h.dels = "−$dels"
+    let (passed, failed, pending) = count_checks(a.details[ix])
+    let conv = a.details[ix].comments.nodes.len() + a.details[ix].review_threads.nodes.len()
+    let changed = a.details[ix].changed_files.to_u64()
+    let listed = a.details[ix].files.nodes.len()
+    let files = std.num.max(changed, listed)
+    let commits = a.details[ix].all_commits.nodes.len()
+    let checks = passed + failed + pending
+    let badge = if failed > 0 { h.checks_tone = 1; failed } else if passed > 0 && pending == 0 { h.checks_tone = 2; passed } else { checks }
+    h.counts = ["$conv", "$files", "$commits", "$badge"]
+    let settings = a.details[ix].repository
+    let preferred: view str = settings.viewer_default_merge_method
+    h.merge_label = if preferred == "MERGE" { "Merge pull request" } else if preferred == "REBASE" { "Rebase and merge" } else { "Squash and merge" }
+    let merge_state: view str = a.details[ix].merge_state_status
+    let decision = if a.details[ix].review_decision is .Some(d) { d == "CHANGES_REQUESTED" } else { false }
+    h.can_merge = state == "OPEN" && !a.details[ix].is_draft && merge_state == "CLEAN" && !decision && failed == 0
+    a.head = move h
+}
+
+/// Lays the diff out again after a width, layout or collapse change.
+pub fn App.relayout_detail(mut a: App) {
+    let view = pane_height(a.win_h) - 40.0
+    a.diff.layout(a.win_w, view)
+    a.layout_tree()
+}
+
+fn App.layout_tree(mut a: App) {
+    let t = a.theme
+    a.tree.clear()
+    let w = supd.diff.TREE_W - 1.0
+    a.tree.label(24.0, 10.0, 80.0, 16.0, "FILES", 10.5, ui.FACE_SEMIBOLD, t.muted)
+    a.tree.end(32.0)
+    let dir: str = ""
+    let current = a.diff.current_file()
+    for i in 0..a.diff.files.len() {
+        let path: view str = a.diff.files[i].path()
+        let slash: u64 = path.rfind("/") ?? 0
+        let parent = owned(path[0..slash])
+        if !parent.is_empty() && parent != dir {
+            a.tree.label(24.0, 11.0, w - 36.0, 16.0, parent, 11.5, ui.FACE_REGULAR, t.faint)
+            a.tree.end(30.0)
+        }
+        dir = parent
+        let name = if slash > 0 { owned(path[slash + 1..path.len()]) } else { owned(path) }
+        let on = i == current
+        if on { a.tree.rect(0.0, 0.0, w, 30.0, t.row_selected, 0.0) }
+        let status: view str = a.diff.files[i].status
+        let letter_color = if status == "added" { t.green_bright } else if status == "deleted" { t.red_bright } else if status == "renamed" { t.purple } else { t.amber }
+        a.tree.label(24.0, 8.0, 10.0, 15.0, supd.diff_view.status_letter(a.diff.files[i].status), 10.5, supd.metrics.CODE_FACE, letter_color)
+        a.tree.label_right(w - 12.0 - 22.0, 8.0, 22.0, 15.0, a.file_dels[i], 10.5, supd.metrics.CODE_FACE, t.red)
+        a.tree.label_right(w - 12.0 - 52.0, 8.0, 26.0, 15.0, a.file_adds[i], 10.5, supd.metrics.CODE_FACE, t.green)
+        a.tree.label(38.0, 7.0, w - 38.0 - 70.0, 17.0, name, 12.0, ui.FACE_MEDIUM, if on { t.text_bright } else { t.muted })
+        a.tree.end(30.0)
+    }
+    a.tree.seal(pane_height(a.win_h) - 40.0)
+}
+
+pub fn App.layout_pages(mut a: App) {
+    a.layout_commits()
+    a.layout_checks()
+}
+
+/// The left edge and width of the 920pt card column inside the centered 1280pt rail.
+fn App.rail(a: App) -> (f32, f32) {
+    let outer = a.content_w()
+    let left = (a.win_w - outer) / 2.0 + 24.0
+    (left, std.f32.min(outer - 48.0, 920.0))
+}
+
+fn App.layout_commits(mut a: App) {
+    let t = a.theme
+    let ix = a.open_ix
+    let (x, w) = a.rail()
+    a.commits_page.clear()
+    a.commits_page.end(20.0)
+    let n = a.details[ix].all_commits.nodes.len()
+    let i: u64 = 0
+    while i < n {
+        let day = commit_day(a.details[ix], i, a.tz)
+        let j = i + 1
+        while j < n && commit_day(a.details[ix], j, a.tz) == day { j += 1 }
+        let heading = "Commits on $day"
+        a.commits_page.label(x + 4.0, 2.0, 260.0, 16.0, heading, 12.0, ui.FACE_MEDIUM, t.muted)
+        let hw = a.metrics.width(supd.metrics.SMALL, heading)
+        let count = j - i
+        a.commits_page.label(x + 12.0 + hw, 3.0, 40.0, 16.0, "· $count", 11.0, ui.FACE_REGULAR, t.faint)
+        a.commits_page.end(26.0)
+        let height = count.to_f32() * 70.0
+        a.commits_page.frame(x, 0.0, w, height, t.surface, t.border, 14.0)
+        for k in i..j {
+            let y = (k - i).to_f32() * 70.0
+            if k > i { a.commits_page.rect(x + 16.0, y, w - 32.0, 1.0, t.divider, 0.0) }
+            let headline = a.details[ix].all_commits.nodes[k].commit.message_headline.clone()
+            a.commits_page.label(x + 16.0, y + 13.0, w - 130.0, 20.0, headline, 13.5, ui.FACE_MEDIUM, t.text_bright)
+            let author: str = ""
+            author.push(a.details[ix].all_commits.nodes[k].author_name())
+            let aw = a.metrics.width(supd.metrics.SMALL, author) * 1.03
+            a.commits_page.label(x + 16.0, y + 38.0, aw + 8.0, 17.0, author, 12.0, ui.FACE_MEDIUM, t.text_secondary)
+            a.commits_page.label(x + 24.0 + aw, y + 38.0, 10.0, 17.0, "·", 12.0, ui.FACE_REGULAR, t.faint)
+            let ago = rel_time(a.details[ix].all_commits.nodes[k].commit.committed_date, a.now, a.tz)
+            let when = "committed $ago"
+            a.commits_page.label(x + 36.0 + aw, y + 38.0, 200.0, 17.0, when, 12.0, ui.FACE_REGULAR, t.muted)
+            if a.details[ix].all_commits.nodes[k].commit.status_check_rollup is .Some(r) {
+                let s = check_state(r.state)
+                let dot = if s > 0 { t.green_bright } else if s < 0 { t.red_bright } else { t.amber }
+                a.commits_page.rect(x + 44.0 + aw + a.metrics.width(supd.metrics.SMALL, when), y + 43.0, 7.0, 7.0, dot, 3.5)
+            }
+            a.commits_page.frame(x + w - 85.0, y + 22.0, 70.0, 24.0, t.surface, t.border, 8.0)
+            let oid = a.details[ix].all_commits.nodes[k].commit.abbreviated_oid.clone()
+            a.commits_page.label(x + w - 76.0, y + 26.0, 60.0, 17.0, oid, 11.5, supd.metrics.CODE_FACE, t.text_secondary)
+        }
+        a.commits_page.end(height + 20.0)
+        i = j
+    }
+    a.commits_page.seal(pane_height(a.win_h))
+}
+
+fn commit_day(d: sup.model.PrDetail, i: u64, tz: i64) -> str {
+    if d.all_commits.nodes[i].commit.committed_date is .Some(t) { date_text(t, tz) } else { "Unknown date" }
+}
+
+fn App.layout_checks(mut a: App) {
+    let t = a.theme
+    let ix = a.open_ix
+    let (x, w) = a.rail()
+    a.checks_page.clear()
+    a.checks_page.end(20.0)
+    let n = a.details[ix].checks_len()
+    if n == 0 {
+        a.checks_page.label(x, 100.0, 400.0, 20.0, "No checks reported on the latest commit.", 14.0, ui.FACE_REGULAR, t.muted)
+        a.checks_page.end(140.0)
+        a.checks_page.seal(pane_height(a.win_h))
+        return
+    }
+    let (passed, failed, pending) = count_checks(a.details[ix])
+    let title = if failed > 0 { "Some checks were not successful" } else if pending > 0 { "Some checks haven't completed yet" } else { "All checks have passed" }
+    let tone = if failed > 0 { t.red_bright } else if pending > 0 { t.amber } else { t.green_bright }
+    let parts: str = ""
+    if failed > 0 { parts = "$failed failing" }
+    if pending > 0 { parts = if parts.is_empty() { "$pending pending" } else { "$parts, $pending pending" } }
+    if passed > 0 { parts = if parts.is_empty() { "$passed successful" } else { "$parts, $passed successful" } }
+    let height = 45.0 + n.to_f32() * 42.0
+    a.checks_page.frame(x, 0.0, w, height, t.surface, t.border, 14.0)
+    a.checks_page.rect(x + 16.0, 19.0, 8.0, 8.0, tone, 4.0)
+    a.checks_page.label(x + 34.0, 13.0, w - 200.0, 20.0, title, 13.5, ui.FACE_SEMIBOLD, t.text_bright)
+    a.checks_page.label_right(x + w - 216.0, 14.0, 200.0, 17.0, parts, 12.0, ui.FACE_REGULAR, t.muted)
+    a.checks_page.rect(x, 44.0, w, 1.0, t.divider, 0.0)
+    let row: u64 = 0
+    // Failing first, then pending, then passed, each in reported order.
+    for want in [-1i8, 0i8, 1i8] {
+        for i in 0..n {
+            let result = a.details[ix].check(i).result()
+            let s = check_state(result)
+            if s != want { continue }
+            let y = 45.0 + row.to_f32() * 42.0
+            let dot = if s > 0 { t.green_bright } else if s < 0 { t.red_bright } else { t.amber }
+            if row > 0 { a.checks_page.rect(x + 16.0, y, w - 32.0, 1.0, t.divider, 0.0) }
+            a.checks_page.rect(x + 16.0, y + 17.0, 7.0, 7.0, dot, 3.5)
+            let name = a.details[ix].check(i).display_name()
+            a.checks_page.label(x + 33.0, y + 11.0, w - 180.0, 20.0, name, 13.0, ui.FACE_REGULAR, t.text)
+            a.checks_page.label_right(x + w - 136.0, y + 12.0, 120.0, 17.0, check_label(result), 12.0, ui.FACE_MEDIUM, dot)
+            row += 1
+        }
+    }
+    a.checks_page.end(height + 20.0)
+    a.checks_page.seal(pane_height(a.win_h))
+}

@@ -1,0 +1,113 @@
+/// A pre-laid-out scrolling page: items with paint ops, virtualized, no allocation per frame.
+namespace supd.page
+
+@derive(Copy)
+pub struct Op {
+    pub text: bool,
+    pub x: f32, pub y: f32, pub w: f32, pub h: f32,
+    pub color: ui.Color,
+    pub radius: f32 = 0.0,
+    pub border: ui.Color = ui.Color.clear(),
+    pub border_w: f32 = 0.0,
+    pub size: f32 = 12.0,
+    pub face: u8 = 0,
+    pub right: bool = false,
+    pub from: u64 = 0,
+    pub to: u64 = 0,
+}
+
+@derive(Copy)
+pub struct Item { pub h: f32, pub first: u64, pub n: u64 }
+
+pub struct Page {
+    pub ops: Vec<Op> = [],
+    pub items: Vec<Item> = [],
+    pub text: str = "",
+    mark: u64 = 0,
+    pub list: ui.VList,
+}
+
+pub fn Page.empty() -> Page { Page { list: ui.VList.from(1, 0, [], [], 0.0, 0.0) } }
+
+pub fn Page.clear(mut p: Page) {
+    p.ops.clear()
+    p.items.clear()
+    p.text = ""
+    p.mark = 0
+}
+
+pub fn Page.rect(mut p: Page, x: f32, y: f32, w: f32, h: f32, color: ui.Color, radius: f32) {
+    p.ops.push(Op { text: false, x, y, w, h, color, radius })
+}
+
+pub fn Page.frame(mut p: Page, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, border: ui.Color, radius: f32) {
+    p.ops.push(Op { text: false, x, y, w, h, color: fill, radius, border, border_w: 1.0 })
+}
+
+pub fn Page.label(mut p: Page, x: f32, y: f32, w: f32, h: f32, s: str, size: f32, face: u8, color: ui.Color) {
+    let from = p.text.len()
+    p.text.push(s)
+    p.ops.push(Op { text: true, x, y, w, h, color, size, face, from, to: p.text.len() })
+}
+
+pub fn Page.label_right(mut p: Page, x: f32, y: f32, w: f32, h: f32, s: str, size: f32, face: u8, color: ui.Color) {
+    p.label(x, y, w, h, s, size, face, color)
+    let n = p.ops.len()
+    p.ops[n - 1].right = true
+}
+
+/// Closes the item holding every op added since the previous one.
+pub fn Page.end(mut p: Page, h: f32) {
+    let n = p.ops.len()
+    p.items.push(Item { h, first: p.mark, n: n - p.mark })
+    p.mark = n
+}
+
+pub fn Page.height(p: Page) -> f32 {
+    let h: f32 = 0.0
+    for it in p.items { h += it.h }
+    h
+}
+
+/// Builds the virtual list, keeping the scroll position.
+pub fn Page.seal(mut p: Page, view: f32) {
+    let at = p.list.offset()
+    let hs: Vec<i64> = Vec.with_capacity<i64>(p.items.len())
+    let heads: Vec<bool> = Vec.with_capacity<bool>(p.items.len())
+    for it in p.items {
+        hs.push(ui.engine.units(it.h))
+        heads.push(false)
+    }
+    p.list = ui.VList.from(p.items.len() + 1, 0, hs, heads, view, 80.0)
+    let _ = p.list.scroll_to(at)
+}
+
+pub fn draw(p: Page, mut v: ui.View<supd.Msg>, key: str) {
+    let at = p.list.shown()
+    v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list("items", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
+            for i in at.first..at.end {
+                let it = p.items[i]
+                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: it.h } }) { mut v =>
+                    for k in it.first..it.first + it.n {
+                        let o = p.ops[k]
+                        let at = ui.Rect.new(o.x, o.y, o.w, o.h)
+                        if o.text {
+                            let font = ui.Font.sized(o.size, o.face)
+                            let font = if o.right { ui.Font { align: .Right, ..font } } else { font }
+                            let _ = v.paint_text(p.text[o.from..o.to], ui.PaintText { at, color: o.color, font })
+                        } else {
+                            let _ = v.paint_rect(ui.PaintRect { at, fill: o.color, radius: o.radius, border_w: o.border_w, border_color: o.border })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => .Send(supd.Msg.Wheel { dy }),
+            _ => .Pass,
+        }
+    }
+}

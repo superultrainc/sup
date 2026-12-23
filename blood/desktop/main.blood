@@ -12,11 +12,27 @@ fn env_size(name: str, fallback: f32) -> f32 needs { std.sys.Env } {
     fallback
 }
 
-fn demo_app(theme: u64) -> App {
+fn demo_app(theme: u64) -> App needs { std.sys.Clock } {
     let demo = sup.demo.load_demo()
     let prs: Vec<sup.model.PR> = Vec.with_capacity<sup.model.PR>(demo.prs.len())
-    for e in move demo.prs { prs.push(e.pr.clone()) }
-    App.new(move prs, "mchen-dev", "kestrel-labs, kestrel-infra · demo", theme)
+    let details: Vec<sup.model.PrDetail> = []
+    let patches: Vec<str> = []
+    for e in move demo.prs {
+        prs.push(e.pr.clone())
+        details.push(e.detail.clone())
+        patches.push(e.patch.clone())
+    }
+    // Like the baseline, demo dates are worded against the wall clock.
+    let now = std.sys.Clock.wall()
+    let a = App.new(move prs, "mchen-dev", "kestrel-labs, kestrel-infra · demo", theme, now)
+    a.details = move details
+    a.patches = move patches
+    a.tz = local_offset(now)
+    a
+}
+
+fn local_offset(t: std.time.Timestamp) -> i64 needs { std.sys.Clock } {
+    try { std.sys.Clock.zone_offset(t)? } catch { std.sys.IoError { .. } => 0 }
 }
 
 fn upload_logo(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
@@ -48,7 +64,7 @@ pub fn post_key(sh: ui.Window, spec: str) needs { ui.WindowHost } {
 }
 
 /// Runs the real event loop on an offscreen window, replays `SUP_KEYS`, and writes the last frame.
-fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32) -> u8 needs { ui.WindowHost, std.sys.Process } {
+fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32, open: u64, tab: Tab) -> u8 needs { ui.WindowHost, std.sys.Process } {
     let r = ui.app.Runner.open_headless<Win, Msg>()
     defer r.close()
     a.resize(w, h)
@@ -67,8 +83,18 @@ fn screenshot(mut a: App, path: str, keys: str, w: f32, h: f32) -> u8 needs { ui
         if !more { break }
         if !r.is_open(.Main) { continue }
         if !ready {
-            let _ = r.with_window(.Main) { mut sh => upload_logo(mut a, mut sh) }
+            let _ = r.with_window(.Main) { mut sh =>
+                upload_logo(mut a, mut sh)
+                a.metrics.load(mut sh)
+            }
             r.send(mut a, .Main, .Refocus, { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+            if open > 0 {
+                for i in 0..a.shown.len() {
+                    if a.prs[a.shown[i]].number.to_u64() == open { a.cursor = i }
+                }
+                a.open_detail(tab)
+                a.reveal()
+            }
             r.invalidate(.Main)
             ready = true
             continue
@@ -125,7 +151,10 @@ fn run_window(mut a: App) -> u8 needs { ui.WindowHost, std.sys.Process } {
         }
         effects(mut r, mut a)
         if !theme_uploaded && r.is_open(.Main) {
-            let _ = r.with_window(.Main) { mut sh => upload_logo(mut a, mut sh) }
+            let _ = r.with_window(.Main) { mut sh =>
+                upload_logo(mut a, mut sh)
+                a.metrics.load(mut sh)
+            }
             r.invalidate(.Main)
             theme_uploaded = true
         }
@@ -147,11 +176,15 @@ pub fn main() -> u8 {
         }
         let theme: u64 = 0
         if env("SUP_THEME") is .Some(t) { theme = supd.theme.find(t) ?? 0 }
-        let a = if demo { demo_app(theme) } else { App.new([], "", "", theme) }
+        let a = if demo { demo_app(theme) } else { App.new([], "", "", theme, std.sys.Clock.wall()) }
         if env("SUP_SCREENSHOT") is .Some(path) {
             let w = env_size("SUP_WINDOW_W", 1360.0)
             let h = env_size("SUP_WINDOW_H", 860.0)
-            return screenshot(mut a, path, env("SUP_KEYS") ?? "", w, h)
+            let open = if env("SUP_OPEN_PR") is .Some(n) { std.num.parse_u64(n) ?? 0 } else { 0 }
+            let tab: Tab = if env("SUP_OPEN_TAB") is .Some(t) {
+                match t { "files" => .Files, "commits" => .Commits, "checks" => .Checks, _ => .Conversation }
+            } else { .Conversation }
+            return screenshot(mut a, path, env("SUP_KEYS") ?? "", w, h, open, tab)
         }
         run_window(mut a)
     }

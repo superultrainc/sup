@@ -1,0 +1,170 @@
+/// The pull request screen: title bar, title block, tabs, the active tab and footer.
+namespace supd.prview
+
+pub fn ink(mut v: ui.View<supd.Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color), pad: ui.Insets.zero() })
+}
+
+fn state_color(a: supd.App) -> ui.Color {
+    let t = a.theme
+    if a.head.state_override == 1 { t.purple } else if a.head.state_override == 2 { t.red_bright } else { supd.ui_list.status_color(t, a.head.kind) }
+}
+
+fn top_row(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    v.stack("top", ui.Box { w: .Fill, h: .Fixed { pt: 50.0 } }) { mut v =>
+        v.row("logo-row", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, pad: ui.Insets { left: 0.0, top: 1.5, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.image("logo", ui.Size { w: supd.logo.W, h: supd.logo.H }, a.logo)
+        }
+        v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 94.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
+            v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.row("back", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
+                    supd.icon.show(mut v, "icon", .ArrowLeft, 14.5, t.muted)
+                }
+                v.on_click(supd.Msg.Back)
+                v.row("slug", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    let dim = ink(mut v, 13.0, ui.FACE_MEDIUM, t.muted)
+                    v.text("repo", a.head.slug, dim)
+                    let num = ink(mut v, 14.0, supd.metrics.CODE_FACE, t.text_bright)
+                    v.text("num", a.head.number, num)
+                }
+            }
+            v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                let fill = if a.head.can_merge { supd.theme.mix(ui.Color.from_rgb(0x289948u32, 1.0), t.green, 0.30) } else { t.surface_alt }
+                let pill = v.style(ui.Style { bg: .Some(fill), border_w: 1.0, border: .Some(supd.theme.mix(fill, t.text_bright, 0.18)), radius: 15.0, squircle: true, pad: ui.Insets.zero() })
+                v.row("merge", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, style: pill, align: .Center }) { mut v =>
+                    v.row("go", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                        let st = ink(mut v, 12.0, ui.FACE_MEDIUM, if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text_bright })
+                        v.text("label", a.head.merge_label, st)
+                    }
+                    v.row("menu", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        supd.icon.show(mut v, "chev", .ChevronDown, 11.0, if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text_bright })
+                    }
+                }
+                v.row("github", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v =>
+                    supd.icon.show(mut v, "gh", .Github, 19.0, t.muted)
+                }
+                v.on_click(supd.Msg.OpenBrowser)
+            }
+        }
+    }
+}
+
+fn title_block(a: supd.App, mut v: ui.View<supd.Msg>, side: f32) {
+    let t = a.theme
+    v.col("title-block", ui.Box { w: .Fill, h: .Fixed { pt: 71.0 }, gap: 5.0, pad: ui.Insets { left: side, top: 14.0, right: side, bottom: 0.0 } }) { mut v =>
+        v.row("title-row", ui.Box { w: .Fill, h: .Fixed { pt: 23.0 }, gap: 8.0, align: .Center }) { mut v =>
+            let st = ink(mut v, 18.0, ui.FACE_BOLD, t.text_bright)
+            v.text("title", a.head.title, st)
+            let st = ink(mut v, 21.0, ui.FACE_MEDIUM, t.text_secondary)
+            v.text("num", a.head.number, st)
+        }
+        v.row("meta", ui.Box { w: .Fill, h: .Fixed { pt: 17.0 }, gap: 8.0, align: .Center }) { mut v =>
+            let state = ink(mut v, 12.0, ui.FACE_SEMIBOLD, state_color(a))
+            let dot = ink(mut v, 12.0, ui.FACE_REGULAR, t.faint)
+            let author = ink(mut v, 12.0, ui.FACE_MEDIUM, t.text)
+            let branch = ink(mut v, 12.0, supd.metrics.CODE_FACE, t.text_secondary)
+            v.text("state", a.head.state, state)
+            v.text("d1", "·", dot)
+            v.text("author", a.head.author, author)
+            v.text("d2", "·", dot)
+            v.text("head", a.head.head, branch)
+            v.text("arrow", "→", dot)
+            v.text("base", a.head.base, branch)
+            v.text("d3", "·", dot)
+            v.row("stats", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                let add = ink(mut v, 12.0, supd.metrics.CODE_FACE, t.green_bright)
+                let del = ink(mut v, 12.0, supd.metrics.CODE_FACE, t.red_bright)
+                v.text("add", a.head.adds, add)
+                v.text("del", a.head.dels, del)
+            }
+        }
+    }
+}
+
+fn tab(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, which: supd.Tab, i: u64) {
+    let t = a.theme
+    let on = a.tab == which
+    v.col(key, ui.Box { w: .Hug, h: .Fixed { pt: 33.0 } }) { mut v =>
+        v.row("in", ui.Box { w: .Hug, h: .Fixed { pt: 31.0 }, gap: 6.0, align: .Center }) { mut v =>
+            let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(if on { t.text_bright } else { t.muted }), hover_color: .Some(t.text_bright), pad: ui.Insets.zero() })
+            v.text("label", label, st)
+            let tone: u8 = if i == 3 { a.head.checks_tone } else { 0 }
+            let bg = if tone == 1 { t.del_bg } else if tone == 2 { t.add_bg } else { t.surface_alt }
+            let fg = if tone == 1 { t.red_bright } else if tone == 2 { t.green_bright } else if on { t.text_secondary } else { t.muted }
+            let pill = v.style(ui.Style { bg: .Some(bg), radius: 9.0, pad: ui.Insets.zero() })
+            v.row("pill", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, style: pill, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                let st = ink(mut v, 11.0, ui.FACE_MEDIUM, fg)
+                v.text("n", a.head.counts[i], st)
+            }
+        }
+        let line = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }) })
+        v.rect("underline", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: line })
+    }
+    v.on_click(supd.Msg.SetTab { tab: which })
+}
+
+fn tabs(a: supd.App, mut v: ui.View<supd.Msg>, side: f32) {
+    v.row("tabs", ui.Box { w: .Fill, h: .Fixed { pt: 33.0 }, gap: 20.0, pad: ui.Insets { left: side, top: 0.0, right: side, bottom: 0.0 } }) { mut v =>
+        tab(a, mut v, "conversation", "Conversation", .Conversation, 0)
+        tab(a, mut v, "files", "Files changed", .Files, 1)
+        tab(a, mut v, "commits", "Commits", .Commits, 2)
+        tab(a, mut v, "checks", "Checks", .Checks, 3)
+    }
+    supd.ui_list.hline(mut v, "tabs-line", a.theme.border)
+}
+
+fn keycap(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, cap: str) {
+    let t = a.theme
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, gap: 5.0, align: .Center }) { mut v =>
+        let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)
+        v.text("label", label, st)
+        let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(t.border), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
+        v.row("cap", ui.Box { w: .Hug, h: .Fixed { pt: 17.0 }, style: kc, align: .Center, justify: .Center, pad: ui.Insets.xy(5.0, 0.0) }) { mut v =>
+            let st = ink(mut v, 10.0, ui.FACE_MEDIUM, t.muted)
+            v.text("k", cap, st)
+        }
+    }
+}
+
+fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let bg = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.zero() })
+    v.col("footer", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, style: bg }) { mut v =>
+        supd.ui_list.hline(mut v, "line", t.border)
+        v.row("in", ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+            v.row("left", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                if !a.status.is_empty() {
+                    let st = ink(mut v, 12.0, ui.FACE_MEDIUM, t.blue)
+                    v.text("status", a.status, st)
+                }
+            }
+            v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+                if a.tab == .Files {
+                    keycap(a, mut v, "layout", "Layout", "s")
+                    keycap(a, mut v, "thread", "Thread", "n")
+                }
+                keycap(a, mut v, "commands", "Commands", "⌘K")
+                keycap(a, mut v, "back", "Back", "Esc")
+                v.on_click(supd.Msg.Back)
+            }
+        }
+    }
+}
+
+pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let side = (a.win_w - a.content_w()) / 2.0 + 24.0
+    top_row(a, mut v)
+    title_block(a, mut v, side)
+    tabs(a, mut v, side)
+    v.col("pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        match a.tab {
+            .Conversation => (),
+            .Files => supd.diff_view.draw(a, mut v),
+            .Commits => supd.page.draw(a.commits_page, mut v, "commits"),
+            .Checks => supd.page.draw(a.checks_page, mut v, "checks"),
+        }
+    }
+    footer(a, mut v)
+}

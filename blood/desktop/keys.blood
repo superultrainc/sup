@@ -14,7 +14,7 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             // A second click on the selected row opens it, which also covers double-click.
             let was = a.cursor == row
             a.select_row(row)
-            if was { a.open_selected(.Conversation) }
+            if was { a.open_detail(.Conversation) }
             cmds.focus(root_id())
         }
         .Sort { by } => {
@@ -31,7 +31,22 @@ pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             cmds.focus(root_id())
         }
-        .Wheel { dy } => { let _ = a.list.scroll_by(dy) }
+        .Wheel { dy } => a.wheel(dy),
+        .Back => { a.close_detail(); cmds.focus(root_id()) }
+        .OpenBrowser => {
+            a.open_urls.push(a.prs[a.open_ix].url())
+            let n = a.prs[a.open_ix].number
+            a.status = "Opened PR #$n in browser"
+            cmds.focus(root_id())
+        }
+        .SetTab { tab } => { a.tab = tab; cmds.focus(root_id()) }
+        .Layout { split } => { a.diff.split_pref = .Some(split); a.relayout_detail(); cmds.focus(root_id()) }
+        .ToggleWrap => { a.diff.wrap = !a.diff.wrap; a.relayout_detail(); cmds.focus(root_id()) }
+        .ToggleFile { file } => {
+            a.diff.collapsed[file] = !a.diff.collapsed[file]
+            a.relayout_detail()
+            cmds.focus(root_id())
+        }
         .FocusSearch => { a.focus_search(); cmds.focus(root_id()) }
         .ClearSearch => {
             a.filter_input.set_text("")
@@ -54,12 +69,6 @@ fn App.step(mut a: App, down: bool) {
     if n == 0 { return }
     let next = if down { if a.cursor + 1 < n { a.cursor + 1 } else { n - 1 } } else if a.cursor > 0 { a.cursor - 1 } else { 0 }
     a.select_row(next)
-}
-
-pub fn App.open_selected(mut a: App, tab: Tab) {
-    if a.cursor >= a.shown.len() { return }
-    a.detail_open = true
-    a.tab = tab
 }
 
 pub fn App.toggle_preview(mut a: App) {
@@ -151,7 +160,7 @@ fn App.route_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
         if !(typing && nav) { return }
     }
     if a.detail_open {
-        if name == "escape" || name == "backspace" { a.detail_open = false }
+        a.detail_key(name, mods)
         return
     }
     if a.filter_mode {
@@ -186,7 +195,7 @@ fn App.route_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
     match key {
         .Up => a.step(false),
         .Down => a.step(true),
-        .Enter => a.open_selected(.Conversation),
+        .Enter => a.open_detail(.Conversation),
         .Space => a.toggle_preview(),
         .Home => a.select_row(0),
         .End => { if !a.shown.is_empty() { a.select_row(a.shown.len() - 1) } }
@@ -202,7 +211,7 @@ fn App.route_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
 /// Printable text: typed into the open field, otherwise a single-letter command.
 fn App.route_text(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
     if a.detail_open {
-        if text == "q" { a.detail_open = false }
+        a.detail_text(text)
         return
     }
     if a.filter_mode {
@@ -230,8 +239,8 @@ fn App.route_text(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "?" => a.help_mode = !a.help_mode,
         "a" => a.toggle_mine(),
         "r" => a.toggle_reviews(),
-        "v" => a.open_selected(.Conversation),
-        "d" => a.open_selected(.Files),
+        "v" => a.open_detail(.Conversation),
+        "d" => a.open_detail(.Files),
         "o" => {
             let url = a.current_url()
             if !url.is_empty() {
@@ -257,5 +266,108 @@ fn App.route_text(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
             }
         }
         _ => ()
+    }
+}
+
+fn App.wheel(mut a: App, dy: f32) {
+    if !a.detail_open {
+        let _ = a.list.scroll_by(dy)
+        return
+    }
+    match a.tab {
+        .Files => {
+            let file = a.diff.current_file()
+            let _ = a.diff.list.scroll_by(dy)
+            // The tree highlights the file in view; rebuild it only when that changes.
+            if a.diff.current_file() != file { a.layout_tree() }
+        }
+        .Commits => { let _ = a.commits_page.list.scroll_by(dy) }
+        .Checks => { let _ = a.checks_page.list.scroll_by(dy) }
+        .Conversation => (),
+    }
+}
+
+/// Scrolls the active tab: whole rows in the diff, points elsewhere.
+fn App.scroll_tab(mut a: App, rows: i64, points: f32) {
+    if a.tab == .Files {
+        a.diff.scroll_rows(rows)
+        a.layout_tree()
+    } else {
+        a.wheel(points)
+    }
+}
+
+fn App.scroll_end(mut a: App, bottom: bool) {
+    let to: i64 = if bottom { std.i64.MAX } else { 0 }
+    match a.tab {
+        .Files => { let _ = a.diff.list.scroll_to(to); a.layout_tree() }
+        .Commits => { let _ = a.commits_page.list.scroll_to(to) }
+        .Checks => { let _ = a.checks_page.list.scroll_to(to) }
+        .Conversation => (),
+    }
+}
+
+fn next_tab(t: Tab, back: bool) -> Tab {
+    match t {
+        .Conversation => if back { .Checks } else { .Files },
+        .Files => if back { .Conversation } else { .Commits },
+        .Commits => if back { .Files } else { .Checks },
+        .Checks => if back { .Commits } else { .Conversation },
+    }
+}
+
+fn App.detail_key(mut a: App, name: str, mods: ui.Mods) {
+    if name == "escape" || name == "backspace" || name == "left" { a.close_detail(); return }
+    if name == "tab" { a.tab = next_tab(a.tab, mods.shift); return }
+    if mods.ctrl {
+        match name {
+            "d" => a.scroll_tab(12, 280.0),
+            "u" => a.scroll_tab(-12, -280.0),
+            "f" => a.scroll_tab(24, 520.0),
+            "b" => a.scroll_tab(-24, -520.0),
+            _ => (),
+        }
+        return
+    }
+    match name {
+        "down" => a.scroll_tab(3, 72.0),
+        "up" => a.scroll_tab(-3, -72.0),
+        "space" | "pagedown" => a.scroll_tab(22, 460.0),
+        "pageup" => a.scroll_tab(-22, -460.0),
+        "home" => a.scroll_end(false),
+        "end" => a.scroll_end(true),
+        _ => (),
+    }
+}
+
+fn App.detail_text(mut a: App, text: str) {
+    match text {
+        "q" => a.close_detail(),
+        " " => a.scroll_tab(22, 460.0),
+        "j" => a.scroll_tab(3, 72.0),
+        "k" => a.scroll_tab(-3, -72.0),
+        "g" => a.scroll_end(false),
+        "G" => a.scroll_end(true),
+        "]" => { if a.tab == .Files { a.diff.jump_file(true); a.layout_tree() } }
+        "[" => { if a.tab == .Files { a.diff.jump_file(false); a.layout_tree() } }
+        "s" => {
+            if a.tab == .Files {
+                a.diff.split_pref = .Some(!a.diff.split)
+                a.relayout_detail()
+            }
+        }
+        "w" => { if a.tab == .Files { a.diff.wrap = !a.diff.wrap; a.relayout_detail() } }
+        "x" => {
+            if a.tab == .Files && !a.diff.files.is_empty() {
+                let file = a.diff.current_file()
+                a.diff.collapsed[file] = !a.diff.collapsed[file]
+                a.relayout_detail()
+            }
+        }
+        "1" => a.tab = .Conversation,
+        "2" => a.tab = .Files,
+        "3" => a.tab = .Commits,
+        "4" => a.tab = .Checks,
+        _ => (),
     }
 }

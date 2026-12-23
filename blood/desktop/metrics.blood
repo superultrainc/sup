@@ -1,0 +1,63 @@
+/// Glyph advances for laying text out in `update`, measured once from CoreText when a PR first opens.
+namespace supd.metrics
+
+pub const CODE_FACE: u8 = ui.FACE_USER
+
+pub const BODY: u64 = 0
+pub const BODY_BOLD: u64 = 1
+pub const BODY_MONO: u64 = 2
+pub const SMALL: u64 = 3
+
+pub struct Metrics {
+    /// Advances for U+0020..U+007E, one block of 95 per style.
+    pub adv: Vec<f32> = [],
+    /// The renderer's monospace advance per point of size.
+    pub mono: f32 = 0.6182,
+}
+
+fn style(k: u64) -> (f32, u8) {
+    match k {
+        0 => (14.0, ui.FACE_REGULAR), 1 => (14.0, ui.FACE_SEMIBOLD), 2 => (13.0, CODE_FACE), _ => (12.0, ui.FACE_REGULAR),
+    }
+}
+
+pub fn Metrics.ready(m: Metrics) -> bool { !m.adv.is_empty() }
+
+pub fn Metrics.load(mut m: Metrics, mut sh: ui.Window) needs { ui.WindowHost } {
+    // The baseline prefers an installed SF Mono; without it the slot falls back to the system mono.
+    let ok = sh.font(supd.metrics.CODE_FACE, "SF Mono", 0)
+    if !ok { let _ = sh.font(supd.metrics.CODE_FACE, "/System/Library/Fonts/SFNSMono.ttf", 0) }
+    let w = sh.measure_text("0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 13.0, supd.metrics.CODE_FACE, "")
+    if w > 0.0 { m.mono = w / 1300.0 }
+
+    for k in 0..4u64 {
+        let (size, face) = style(k)
+        for c in 32u32..127u32 {
+            let one = std.text.from_scalar(c)
+            m.adv.push(sh.measure_text(one, size, face, ""))
+        }
+    }
+}
+
+/// Width of `s`; unmeasured scalars count as an "n" (wide ones double).
+pub fn Metrics.width(m: Metrics, k: u64, s: str) -> f32 {
+    if m.adv.is_empty() { return std.text.char_count(s).to_f32() * 7.0 }
+    let base = k * 95
+    let w: f32 = 0.0
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b >= 32 && b < 127 {
+            let at: u8 = b - 32
+            w += m.adv[base + at.to_u64()]
+            i += 1
+        } else {
+            let d = std.text.decode_char(s, i)
+            let c: u32 = d.c
+            let n = m.adv[base + 78]
+            w += if c >= 0x2e80u32 { n * 2.0 } else if c >= 0x20u32 { n } else { 0.0 }
+            i += d.len
+        }
+    }
+    w
+}

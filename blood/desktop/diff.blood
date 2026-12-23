@@ -1,0 +1,248 @@
+/// The Files changed tab: rows are laid out once as (file, line) indexes with heights,
+/// then painted straight from the parsed diff, so a frame allocates nothing.
+namespace supd.diff
+
+pub const TREE_W: f32 = 244.0
+pub const CODE: f32 = 13.0
+pub const LINE_H: f32 = 21.0
+/// SF Mono's advance per point of size.
+pub const MONO_ADV: f32 = 0.6182
+
+@derive(Copy, Eq)
+pub enum RowKind { Header, Notice, Sep, Unified, Split, Spacer, Thread }
+
+@derive(Copy)
+pub struct Row {
+    pub kind: RowKind,
+    pub file: u64 = 0,
+    pub hunk: u64 = 0,
+    /// Line indexes in the hunk (split: left and right), -1 for none.
+    pub a: i64 = -1,
+    pub b: i64 = -1,
+    pub h: f32,
+}
+
+pub struct View {
+    pub files: Vec<sup.diff.DiffFile> = [],
+    pub rows: Vec<Row> = [],
+    pub file_marks: Vec<u64> = [],
+    pub collapsed: Vec<bool> = [],
+    pub split: bool = true,
+    pub tree: bool = false,
+    pub split_pref: Option<bool> = .None,
+    pub wrap: bool = true,
+    /// The code font's advance per point, as measured.
+    pub mono: f32 = MONO_ADV,
+    pub main_w: f32 = 1116.0,
+    pub list: ui.VList,
+}
+
+pub fn View.empty() -> View { View { list: ui.VList.from(1, 0, [], [], 0.0, 0.0) } }
+
+pub fn View.load(mut d: View, move files: Vec<sup.diff.DiffFile>) {
+    d.collapsed = []
+    for f in files {
+        d.collapsed.push(f.is_generated() || f.line_count() > 1500)
+    }
+    d.files = move files
+    d.rows = []
+    d.list = ui.VList.from(1, 0, [], [], 0.0, 0.0)
+}
+
+/// Display columns of one scalar in a monospace grid.
+fn cells(c: u32) -> u64 {
+    if c < 0x1100u32 { return 1 }
+    if c <= 0x115fu32 || (c >= 0x2e80u32 && c <= 0xa4cfu32) || (c >= 0xac00u32 && c <= 0xd7a3u32)
+        || (c >= 0xf900u32 && c <= 0xfaffu32) || (c >= 0xff00u32 && c <= 0xff60u32) || c >= 0x1f300u32 { return 2 }
+    1
+}
+
+/// End byte of the visual line starting at `from`: up to `cols` cells, breaking after a space.
+pub fn wrap_at(s: str, from: u64, cols: u64) -> u64 {
+    let n = s.len()
+    let i = from
+    let used: u64 = 0
+    let space: u64 = 0
+    while i < n {
+        let b = s.byte(i)
+        let w: u64 = 1
+        let step: u64 = 1
+        if b >= 128 {
+            let d = std.text.decode_char(s, i)
+            let c: u32 = d.c
+            w = cells(c)
+            step = d.len
+        }
+        if used + w > cols {
+            if b == ' ' { return i + 1 }
+            return if space > from { space } else if i > from { i } else { i + step }
+        }
+        used += w
+        i += step
+        if b == ' ' { space = i }
+    }
+    n
+}
+
+pub fn visual_lines(s: str, cols: u64) -> u64 {
+    if s.len() <= cols { return 1 }
+    let at: u64 = 0
+    let lines: u64 = 0
+    while at < s.len() {
+        at = wrap_at(s, at, cols)
+        lines += 1
+    }
+    lines
+}
+
+fn text_cols(w: f32, mono: f32) -> u64 {
+    let c = (w / (CODE * mono)).to_u64()
+    if c < 8 { 8 } else { c }
+}
+
+pub fn View.side_w(d: View) -> f32 { (d.main_w - 1.0) / 2.0 }
+
+pub fn View.split_cols(d: View) -> u64 {
+    if d.wrap { text_cols(d.side_w() - 68.0, d.mono) } else { 100000 }
+}
+
+pub fn View.unified_cols(d: View, single: bool) -> u64 {
+    if d.wrap { text_cols(d.main_w - (if single { 46.0 } else { 82.0 }) - 28.0, d.mono) } else { 100000 }
+}
+
+fn line_h(f: sup.diff.DiffFile, hunk: u64, li: i64, cols: u64) -> f32 {
+    if li < 0 { return LINE_H }
+    let l = f.hunks[hunk].lines[li.to_u64()]
+    visual_lines(f.text[l.start.to_u64()..l.end.to_u64()], cols).to_f32() * LINE_H
+}
+
+/// Rebuilds the row list for a window width; `view` is the list viewport height.
+pub fn View.layout(mut d: View, win_w: f32, view: f32) {
+    d.tree = win_w >= 1020.0 && d.files.len() > 1
+    d.main_w = if d.tree { win_w - TREE_W } else { win_w }
+    d.split = d.split_pref ?? (d.main_w >= 940.0)
+    d.rows.clear()
+    d.file_marks.clear()
+    for fi in 0..d.files.len() {
+        if fi > 0 { d.rows.push(Row { kind: .Spacer, h: 14.0 }) }
+        d.file_marks.push(d.rows.len())
+        d.rows.push(Row { kind: .Header, file: fi, h: 32.0 })
+        if d.files[fi].binary || d.files[fi].hunks.is_empty() || d.collapsed[fi] {
+            d.rows.push(Row { kind: .Notice, file: fi, h: 40.0 })
+            continue
+        }
+        let single = d.files[fi].status == "added" || d.files[fi].status == "deleted"
+        let split = d.split && !single
+        let cols = if split { d.split_cols() } else { d.unified_cols(single) }
+        let prev_end: u64 = 1
+        for hi in 0..d.files[fi].hunks.len() {
+            let start = d.files[fi].hunks[hi].new_start
+            if start > prev_end || !d.files[fi].hunks[hi].header.is_empty() {
+                d.rows.push(Row { kind: .Sep, file: fi, hunk: hi, a: if start > prev_end { (start - prev_end).to_i64() } else { 0 }, h: 22.0 })
+            }
+            prev_end = start + d.files[fi].hunks[hi].new_count
+            let n = d.files[fi].hunks[hi].lines.len()
+            if !split {
+                for li in 0..n {
+                    let h = line_h(d.files[fi], hi, li.to_i64(), cols)
+                    d.rows.push(Row { kind: .Unified, file: fi, hunk: hi, a: li.to_i64(), h })
+                }
+                continue
+            }
+            let i: u64 = 0
+            while i < n {
+                if d.files[fi].hunks[hi].lines[i].kind == .Context {
+                    let h = line_h(d.files[fi], hi, i.to_i64(), cols)
+                    d.rows.push(Row { kind: .Split, file: fi, hunk: hi, a: i.to_i64(), b: i.to_i64(), h })
+                    i += 1
+                    continue
+                }
+                let del = i
+                while i < n && d.files[fi].hunks[hi].lines[i].kind == .Del { i += 1 }
+                let add = i
+                while i < n && d.files[fi].hunks[hi].lines[i].kind == .Add { i += 1 }
+                let dels = add - del
+                let adds = i - add
+                let most = if dels > adds { dels } else { adds }
+                for k in 0..most {
+                    let a: i64 = if k < dels { (del + k).to_i64() } else { -1 }
+                    let b: i64 = if k < adds { (add + k).to_i64() } else { -1 }
+                    let left = line_h(d.files[fi], hi, a, cols)
+                    let right = line_h(d.files[fi], hi, b, cols)
+                    d.rows.push(Row { kind: .Split, file: fi, hunk: hi, a, b, h: std.f32.max(left, right) })
+                }
+            }
+        }
+    }
+    if !d.rows.is_empty() { d.rows.push(Row { kind: .Spacer, h: 14.0 }) }
+    d.seal(view)
+}
+
+fn View.seal(mut d: View, view: f32) {
+    let at = d.list.offset()
+    let hs: Vec<i64> = Vec.with_capacity<i64>(d.rows.len())
+    let heads: Vec<bool> = Vec.with_capacity<bool>(d.rows.len())
+    for r in d.rows {
+        hs.push(ui.engine.units(r.h))
+        heads.push(false)
+    }
+    d.list = ui.VList.from(d.rows.len() + 1, 0, hs, heads, view, 360.0)
+    let _ = d.list.scroll_to(at)
+}
+
+fn View.units_before(d: View, row: u64) -> i64 {
+    let y: i64 = 0
+    for i in 0..row { y += ui.engine.units(d.rows[i].h) }
+    y
+}
+
+pub fn View.top_row(d: View) -> u64 {
+    let off = d.list.offset()
+    let y: i64 = 0
+    for i in 0..d.rows.len() {
+        y += ui.engine.units(d.rows[i].h)
+        if y > off { return i }
+    }
+    0
+}
+
+pub fn View.current_file(d: View) -> u64 {
+    let top = d.top_row()
+    let at: u64 = 0
+    for fi in 0..d.file_marks.len() {
+        if d.file_marks[fi] <= top + 1 { at = fi }
+    }
+    at
+}
+
+pub fn View.jump_to_file(mut d: View, file: u64) {
+    if file < d.file_marks.len() {
+        let y = d.units_before(d.file_marks[file])
+        let _ = d.list.scroll_to(y)
+    }
+}
+
+/// Moves by whole rows, as the baseline's keys do.
+pub fn View.scroll_rows(mut d: View, delta: i64) {
+    if d.rows.is_empty() { return }
+    let next = d.top_row().to_i64() + delta
+    let most = d.rows.len().to_i64() - 1
+    let to = if next < 0 { 0 } else if next > most { most } else { next }
+    let y = d.units_before(to.to_u64())
+    let _ = d.list.scroll_to(y)
+}
+
+pub fn View.jump_file(mut d: View, forward: bool) {
+    let top = d.top_row()
+    let target: Option<u64> = .None
+    for m in d.file_marks {
+        if forward && m > top && target is .None { target = .Some(m) }
+        if !forward && m < top { target = .Some(m) }
+    }
+    if target is .Some(row) {
+        let y = d.units_before(row)
+        let _ = d.list.scroll_to(y)
+    } else if !forward {
+        let _ = d.list.scroll_to(0)
+    }
+}

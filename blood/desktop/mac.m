@@ -9,6 +9,18 @@ static const unsigned char kIconPng[] = {
 #embed "assets/machined-titanium.png"
 };
 
+void sup_ui_dump_to(const char *path);
+
+// The bench driver's `dump`: the next frames' text goes to `path`, or back to the usual place.
+uint64_t sup_mac_dump_to(const uint8_t *path, size_t len) {
+    char c[1024];
+    if (len >= sizeof(c)) return 0;
+    memcpy(c, path, len);
+    c[len] = 0;
+    sup_ui_dump_to(c);
+    return 1;
+}
+
 // The baseline's logo mask, 139 x 66 coverage bytes.
 static const unsigned char kLogoMask[] = {
 #embed "assets/sup-logo-mask.gray"

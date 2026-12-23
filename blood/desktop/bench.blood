@@ -114,6 +114,22 @@ fn Bench.wait_idle(mut b: Bench, mut a: App) needs { std.tasks.Tasks, ui.WindowH
     }
 }
 
+/// `shot <name>` writes <dir>/<name>.png, `dump <name>` the next frame's text rows to <dir>/<name>.txt.
+fn Bench.capture(mut b: Bench, mut a: App, dir: str, verb: str, name: str) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
+    if verb == "shot" {
+        let _ = b.r.with_window(.Main) { mut sh => let _ = sh.screenshot("$dir/$name.png") }
+        return
+    }
+    let path = "$dir/$name.txt"
+    let bytes: Vec<u8> = []
+    for i in 0..path.len() { bytes.push(path.byte(i)) }
+    let _ = supd.Mac.dump_to(bytes.view_of())
+    b.r.invalidate(.Main)
+    b.wait_idle(mut a)
+    let none: Vec<u8> = []
+    let _ = supd.Mac.dump_to(none.view_of())
+}
+
 /// v1.15 `hold <key> <count> <ms>` and `wheel <dy> <count> <ms>`: inputs on a fixed clock that never
 /// waits for a frame. Returns the burst's JSON, empty for a malformed line.
 fn Bench.burst(mut b: Bench, mut a: App, line: str) -> str needs { std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, Probe, supd.fonts.Families, supd.Mac } {
@@ -326,6 +342,11 @@ pub fn run_bench(mut a: App, script: str, out: str, t_main: u64) -> u8 needs { s
                 let _ = b.turn(mut a)
             }
             b.r.set_idle_wait_ms(10)
+        }
+        if verb == "shot" || verb == "dump" {
+            // For screen comparisons (bench/wide.py): the settled state, into $SUP_SHOTS.
+            if std.sys.Env.var("SUP_SHOTS") is .Some(dir) { b.capture(mut a, dir, verb, rest) }
+            continue
         }
         if (verb == "scroll" || verb == "wheel") && !aimed {
             aimed = true

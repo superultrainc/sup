@@ -11,6 +11,8 @@ pub fn click(mut v: ui.View<supd.Msg>, ev: supd.Ev) {
     v.on_input { move e =>
         match e.kind {
             .Down { .. } => .Send(supd.Msg.Dialog { ev }),
+            // Only the topmost handler is asked, so a control has to pass the wheel on itself.
+            .Wheel { dy, precise, .. } => .Send(supd.Msg.WheelOver { dy: supd.notch(dy, precise, 26.0) }),
             _ => .Pass,
         }
     }
@@ -68,8 +70,8 @@ fn pill(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, label: str, w: 
     let whole = v.style(ui.Style { opacity: if dim { 0.5 } else { 1.0 }, pressed_opacity: if dim { .None } else { .Some(0.85) }, pad: ui.Insets.zero() })
     v.stack(key, ui.Box { w, h: .Fixed { pt: 30.0 }, style: whole }) { mut v =>
         v.rect("fill", ui.Box { w: .Fill, h: .Fill, style: st })
-        // A tenth of white over both stops is the baseline's hover gradient.
-        let lit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, if dim { 0.0 } else { 0.10 })), radius: 15.0, inherit_hover: true, pad: ui.Insets.zero() })
+        // The baseline lays a tenth of white over both stops; blending here is linear, so less does it.
+        let lit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, if dim { 0.0 } else { 0.045 })), radius: 15.0, inherit_hover: true, pad: ui.Insets.zero() })
         v.rect("lit", ui.Box { w: .Fill, h: .Fill, style: lit })
         v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
             let st = ink(mut v, 12.0, ui.FACE_MEDIUM, fg)
@@ -163,7 +165,8 @@ fn merge(a: supd.App, mut v: ui.View<supd.Msg>) {
             let st = ink(mut v, 15.5, ui.FACE_SEMIBOLD, t.text_bright)
             line(mut v, "title", "Merge PR #$number", 23.0, st)
             let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
-            line(mut v, "sub", "${title_of(a)} · ${a.prs[ix].slug()}", 16.0, st)
+            let sub = supd.ui_list.cut(mut v, "${title_of(a)} · ${a.prs[ix].slug()}", ui.Font.sized(12.0, ui.FACE_REGULAR), 452.0)
+            line(mut v, "sub", sub, 16.0, st)
         }
         v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 16.0, pad: pad(20.0, 22.0, 20.0, 20.0) }) { mut v =>
             let box = v.style(ui.Style { bg: .Some(t.bg), border_w: 1.0, border: .Some(t.border), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
@@ -219,7 +222,14 @@ fn confirm(a: supd.App, mut v: ui.View<supd.Msg>) {
         let st = ink(mut v, 16.0, ui.FACE_SEMIBOLD, t.text_bright)
         line(mut v, "title", a.confirm_title(), 21.0, st)
         let st = ink(mut v, 13.5, ui.FACE_REGULAR, t.text)
-        line(mut v, "pr", title_of(a), 19.0, st)
+        // The baseline wraps the title here; everywhere else it is cut short.
+        let title = title_of(a)
+        let lines = wrap(mut v, title, 368.0, 13.5)
+        v.col("pr", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            for i in 0..lines.len() {
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 19.0 }, align: .Center }) { mut v => v.text("t", lines[i], st) }
+            }
+        }
         let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
         line(mut v, "meta", "${a.prs[ix].slug()} · ${a.prs[ix].author_login()}", 16.0, st)
         v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: pad(0.0, 16.0, 0.0, 0.0) }) { mut v =>
@@ -314,7 +324,7 @@ fn comment(a: supd.App, mut v: ui.View<supd.Msg>) {
                         let p = a.dlg.matches[k]
                         let on = k == a.dlg.pick
                         let row = v.style(ui.Style { bg: .Some(if on { t.row_selected } else { t.bg }), pad: ui.Insets.zero() })
-                        v.row_ix(k, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, style: row, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        v.row_ix(k, ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, style: row, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                             let st = ink(mut v, 12.0, ui.FACE_SEMIBOLD, if on { t.accent } else { t.text_bright })
                             v.text("id", "@${a.dlg.people[p].id}", st)
                             if !a.dlg.people[p].name.is_empty() {
@@ -402,7 +412,7 @@ fn picker(a: supd.App, mut v: ui.View<supd.Msg>) {
             }
         }
         v.col("search-pad", ui.Box { w: .Fill, h: .Hug, pad: pad(16.0, 0.0, 16.0, 8.0) }) { mut v =>
-            let box = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 17.0, squircle: true, pad: ui.Insets.zero() })
+            let box = v.style(ui.Style { bg: .Some(t.chrome_surface()), border_w: 1.0, border: .Some(t.border), radius: 12.0, squircle: true, pad: ui.Insets.zero() })
             v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, style: box, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
                 supd.field.show(mut v, t, a.modal_input, "Filter people or teams…", 13.0)
             }
@@ -726,9 +736,10 @@ fn step(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, n: str, title: 
             }
         }
         if !action.is_empty() {
-            let box = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border), radius: 8.0, squircle: true, pad: ui.Insets.zero() })
+            let done = action.starts_with("✓")
+            let box = v.style(ui.Style { bg: .Some(t.surface_alt), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(if done { t.blue } else { t.border }), radius: 8.0, squircle: true, pad: ui.Insets.zero() })
             v.row("act", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, style: box, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                let st = ink(mut v, 11.5, ui.FACE_MEDIUM, t.text_secondary)
+                let st = ink(mut v, 11.5, ui.FACE_MEDIUM, if done { t.blue } else { t.text_secondary })
                 v.text("t", action, st)
             }
             click(mut v, ev)

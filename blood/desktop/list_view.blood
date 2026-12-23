@@ -33,6 +33,31 @@ fn ink(mut v: ui.View<supd.Msg>, size: f32, face: u8, color: ui.Color) -> ui.Sty
     v.style(ui.Style { font: font(size, face), color: .Some(color), pad: ui.Insets.zero() })
 }
 
+// Brightens with its interactive row.
+fn hover_ink(mut v: ui.View<supd.Msg>, size: f32, color: ui.Color, over: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: font(size, ui.FACE_REGULAR), color: .Some(color), hover_color: .Some(over), inherit_hover: true, pad: ui.Insets.zero() })
+}
+
+/// `Metrics.clip`'s rule for a size the tables don't cover.
+pub fn cut(mut v: ui.View<supd.Msg>, s: str, font: ui.Font, max: f32) -> str {
+    let dots = v.measure_text("…", font)
+    let at: u64 = 0
+    let keep: u64 = 0
+    let w: f32 = 0.0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if w + dots < max { keep = at }
+        w += v.measure_text(s[at..at + d.len], font)
+        if std.f32.floor(w) > max {
+            while keep > 0 && s.byte(keep - 1) == 32u8 { keep -= 1 }
+            let head = s[0..keep]
+            return "${head}…"
+        }
+        at += d.len
+    }
+    "$s"
+}
+
 fn right(mut v: ui.View<supd.Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
     v.style(ui.Style { font: font(size, face), color: .Some(color), text_align: .Some(.Right), pad: ui.Insets.zero() })
 }
@@ -89,18 +114,13 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
         }
     }
     // One focused handler for the whole window, so keys go through `route_key` like the baseline.
+    let typing = a.filter_mode
     v.on_input { move e =>
         match e.kind {
             .Key { key, .. } => .Send(supd.Msg.Key { key, mods: e.mods }),
             .Text { text } => .Send(supd.Msg.Text { text: text.clone() }),
             .Blur => .Send(supd.Msg.Refocus),
-            _ => .Pass,
-        }
-    }
-    // Presses that no control takes.
-    let typing = a.filter_mode
-    v.on_input { move e =>
-        match e.kind {
+            // A press that no control takes.
             .Down { .. } => if typing { .Send(supd.Msg.Dialog { ev: .LeaveSearch }) } else { .Pass },
             _ => .Pass,
         }
@@ -164,7 +184,7 @@ fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
     let fill = if a.filter_mode { t.control_bg() } else { t.chrome_surface() }
     // The focused field is outlined in a stronger neutral, not the accent.
     let edge = if !a.filter_mode { t.seam() } else if t.glass { ui.Color.with_alpha(if t.is_dark { t.text } else { ui.Color.from_rgb(0xffffffu32, 1.0) }, 0.5) } else { t.border_strong }
-    let pill = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(edge), radius: 9.0, squircle: true, pad: ui.Insets { left: 11.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+    let pill = v.style(ui.Style { bg: .Some(fill), hover_bg: if a.filter_mode { .None } else { .Some(t.surface_hover) }, hover_border: if a.filter_mode { .None } else { .Some(ui.Color.clear()) }, border_w: 1.0, border: .Some(edge), radius: 9.0, squircle: true, pad: ui.Insets { left: 11.0, top: 0.0, right: 6.0, bottom: 0.0 } })
     let typed = std.text.char_count(a.filter_input.text).to_f32() * 7.6 + 98.0
     let most = std.f32.min(std.f32.max(v.width() * 0.5 - 76.0, 240.0), 520.0)
     let chips = !a.filter_mode && !a.chips.is_empty()
@@ -381,7 +401,8 @@ fn preview(a: supd.App, mut v: ui.View<supd.Msg>) {
                 v.text("sub", a.rows[r].subtitle, st)
             }
             let st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD), color: .Some(t.text_bright), hover_color: .Some(t.accent), pad: ui.Insets.zero() })
-            v.text_box("title", a.rows[r].title, .Fixed { pt: text_w }, .Fixed { pt: 20.0 }, st)
+            let title = cut(mut v, a.rows[r].title, ui.Font.sized(14.5, ui.FACE_SEMIBOLD), text_w)
+            v.text_box("title", title, .Fixed { pt: text_w }, .Fixed { pt: 20.0 }, st)
             v.on_click(supd.Msg.CopyTitle)
         }
         v.row("actions", ui.Box { w: .Fixed { pt: 93.0 }, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
@@ -533,9 +554,9 @@ fn stats(a: supd.App, mut v: ui.View<supd.Msg>, r: u64, selected: bool) {
 
 fn hint(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, cap: str, cap_w: f32) {
     let t = a.theme
-    let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
+    let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 5.0, squircle: true, pad: ui.Insets.zero(), inherit_hover: true })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, style: soft, gap: 5.0, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
-        let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)
+        let st = hover_ink(mut v, 11.5, t.faint, t.text_secondary)
         // gpui rounds every text box up to whole points.
         let lw = (v.measure_text(label, ui.Font.sized(11.5, ui.FACE_REGULAR)) + 0.999).to_u64().to_f32()
         v.row("l", ui.Box { w: .Fixed { pt: lw }, h: .Hug }) { mut v => v.text("label", label, st) }
@@ -584,7 +605,7 @@ fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                 let soft = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.surface_hover), radius: 5.0, squircle: true, pad: ui.Insets.zero() })
                 v.row("feedback", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, style: soft, gap: 4.5, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
                     supd.icon.show(mut v, "icon", .Comment, 11.0, t.faint)
-                    let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)
+                    let st = hover_ink(mut v, 11.5, t.faint, t.text_secondary)
                     v.text("label", "Feedback", st)
                 }
                 supd.dialog_view.click(mut v, .Footer { help: false })

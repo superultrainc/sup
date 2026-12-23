@@ -90,6 +90,7 @@ pub fn App.open_detail(mut a: App, tab: Tab) {
     let at = a.shown[a.cursor]
     a.open_ix = at
     a.merge_menu = false
+    a.status = ""
     a.dlg.preferred = ""
     a.preview_for = 0
     a.detail_open = true
@@ -146,6 +147,7 @@ pub fn App.load_diff(mut a: App) needs { std.tasks.Tasks } {
 pub fn App.close_detail(mut a: App) {
     a.close_tab_search()
     a.merge_menu = false
+    a.status = ""
     a.from_detail = true
     a.detail_open = false
 }

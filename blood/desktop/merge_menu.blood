@@ -21,7 +21,7 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
             for i in 0..methods.len() {
                 let m = methods[i]
                 let bg = if m == active { t.surface_alt } else { ui.Color.clear() }
-                let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(t.surface_hover), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
+                let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if m == active { bg } else { t.surface_hover }), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
                 v.row_ix(m, ui.Box { w: .Fill, h: .Fixed { pt: 67.0 }, style: st, gap: 8.0, pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 8.0 } }) { mut v =>
                     v.col("mark", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 16.0 }, align: .Center, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                         if m == active { supd.icon.show(mut v, "on", .CheckMark, 12.0, t.accent) }

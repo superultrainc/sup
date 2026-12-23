@@ -71,7 +71,7 @@ fn merge_parts(a: supd.App, mut v: ui.View<supd.Msg>, shown: bool) {
     let t = a.theme
     let ink_color = if !shown { ui.Color.clear() } else if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text_bright }
     // Half of the capsule is hovered, so a ready button is tinted rather than covered.
-    let tint = if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 0.14) } else { t.surface_hover }
+    let tint = if a.head.can_merge { ui.Color.from_rgb(0xffffffu32, 0.065) } else { t.surface_hover }
     let left = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(tint), radii: .Some(ui.CornerRadii.new(15.0, 0.0, 0.0, 15.0)), pad: ui.Insets.zero() })
     let right = v.style(ui.Style { bg: .Some(if a.merge_menu { tint } else { ui.Color.clear() }), hover_bg: .Some(tint), radii: .Some(ui.CornerRadii.new(0.0, 15.0, 15.0, 0.0)), pad: ui.Insets.zero() })
     v.row("go", ui.Box { w: .Hug, h: .Fill, style: left, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
@@ -126,7 +126,7 @@ fn tab(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, which: supd.
         v.on_click(supd.Msg.SetTab { tab: which })
         // gpui rounds the label and the counter up to whole points; the extra point of gap stands for that.
         v.row("in", ui.Box { w: .Hug, h: .Fixed { pt: 31.0 }, gap: 6.5, align: .Center, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(if on { t.text_bright } else { t.muted }), hover_color: .Some(t.text_bright), pad: ui.Insets.zero() })
+            let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(if on { t.text_bright } else { t.muted }), hover_color: .Some(t.text_bright), pad: ui.Insets.zero(), inherit_hover: true })
             v.text("label", label, st)
             let tone: u8 = if i == 3 { a.head.checks_tone } else { 0 }
             let bg = if tone == 1 { t.del_bg } else if tone == 2 { t.add_bg } else { t.surface_alt }
@@ -190,7 +190,7 @@ pub fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
                     keycap(a, mut v, "layout", "Layout", "s")
                     keycap(a, mut v, "thread", "Thread", "n")
                 }
-                if a.tab != .Files && !a.conv_page.images.is_empty() { keycap(a, mut v, "images", "Images", "g") }
+                if a.tab != .Files && !a.conv_page.images.is_empty() { keycap(a, mut v, "images", "Images", "i") }
                 keycap(a, mut v, "commands", "Commands", "⌘K")
                 v.row("back-hit", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                     v.on_click(supd.Msg.Back)

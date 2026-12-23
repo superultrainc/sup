@@ -43,10 +43,26 @@ fn odd(s: str) -> bool {
     false
 }
 
+/// The last character boundary of `s` within `units` of the mono grid.
+fn cut_at(s: str, units: u64) -> u64 {
+    let at: u64 = 0
+    let used: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        used += supd.diff.units_of(s[at..at + d.len])
+        if used > units { break }
+        at += d.len
+    }
+    at
+}
+
 /// Word-diff background and syntax colours for one wrapped line of code.
-fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: sup.diff.DiffLine, breaks: Vec<u32>, wrap: u64, x: f32, cols: u64, emph: ui.Color, mono: f32) {
+fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: sup.diff.DiffLine, breaks: Vec<u32>, wrap: u64, x: f32, cols: u64, room: u64, emph: ui.Color, mono: f32) {
     let text: view str = f.text[l.start.to_u64()..l.end.to_u64()]
     let n = text.len()
+    // Unwrapped, a line too long for its column is cut short with an ellipsis, as the baseline cuts it.
+    let cut = cols >= 100000 && supd.diff.units_of(text) > room * 100
+    if cut { n = cut_at(text, (room - 1) * 100) }
     let adv = supd.diff.CODE * mono
     let from: u64 = 0
     let y: f32 = 0.0
@@ -101,6 +117,7 @@ fn code(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, l: 
             cx += w
             at = end
         }
+        if cut { paint_text(mut v, "…", cx, y + 1.0, 24.0, supd.diff.CODE, supd.metrics.CODE_FACE, t.text) }
         from = to
         y += supd.diff.LINE_H
     }
@@ -124,7 +141,8 @@ fn side(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, f: sup.diff.DiffFile, hun
     fill(mut v, x, 0.0, w, h, bg)
     number(mut v, (if left { l.old_no } else { l.new_no }).to_u64(), x + 8.0, 1.0, 30.0, ink, mono)
     paint_text(mut v, sign, x + 46.0, 1.0, 14.0, 12.0, supd.metrics.CODE_FACE, ink)
-    code(mut v, t, f, l, breaks, wrap, x + 60.0, cols, emph, mono)
+    let room = ((w - 68.0) / (supd.diff.CODE * mono)).to_u64()
+    code(mut v, t, f, l, breaks, wrap, x + 60.0, cols, std.num.max(room, 8), emph, mono)
 }
 
 fn status_color(t: supd.theme.Theme, status: str) -> ui.Color {
@@ -179,7 +197,7 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                     paint_right(mut v, a.file_threads[r.file], right - 100.0, 6.0, 100.0, 11.5, ui.FACE_REGULAR, t.muted)
                 }
                 // The row's hover, as a tint over what is painted.
-                let lit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color { a: 0.05, ..t.text }), pad: ui.Insets.zero(), inherit_hover: true })
+                let lit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color { a: if t.is_dark { 0.008 } else { 0.14 }, ..t.text }), pad: ui.Insets.zero(), inherit_hover: true })
                 v.rect("lit", ui.Box { w: .Fill, h: .Fill, style: lit })
             }
             .Notice => {
@@ -228,7 +246,8 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                     code_x = 82.0
                 }
                 paint_text(mut v, sign, code_x, 1.0, 16.0, 12.0, supd.metrics.CODE_FACE, ink)
-                code(mut v, t, a.diff.files[r.file], l, a.diff.breaks, r.wa, code_x + 16.0, a.diff.unified_cols(single), emph, a.diff.mono)
+                let room = ((a.diff.main_w - (if single { 46.0 } else { 82.0 }) - 28.0) / (supd.diff.CODE * a.diff.mono)).to_u64()
+                code(mut v, t, a.diff.files[r.file], l, a.diff.breaks, r.wa, code_x + 16.0, a.diff.unified_cols(single), std.num.max(room, 8), emph, a.diff.mono)
             }
             .Split => {
                 let w = a.diff.side_w()

@@ -149,6 +149,15 @@ uint64_t sup_mac_install(void) {
                          item(@"Review Requests", @"reviews", @"", 0), SEP ]);
 
         NSMenu *window = top_menu(@"Window", 4);
+        // Moved, not remade: the toolkit keeps a pointer to this item.
+        NSInteger close = [window indexOfItemWithTarget:nil andAction:@selector(performClose:)];
+        if (close >= 0) {
+            NSMenuItem *it = [window itemAtIndex:close];
+            [window removeItemAtIndex:close];
+            it.title = @"Close Window";
+            [file addItem:SEP];
+            [file addItem:it];
+        }
         [window addItem:SEP];
         NSMenuItem *front = [[NSMenuItem alloc] initWithTitle:@"Bring All to Front" action:@selector(arrangeInFront:) keyEquivalent:@""];
         front.target = NSApp;

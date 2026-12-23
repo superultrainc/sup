@@ -188,7 +188,7 @@ pub fn place_wides(p: Page, mut v: ui.View<supd.Msg>, item: u64, thread: bool) {
             // Attaches to the node just closed, the clip box.
             v.on_input { move e =>
                 match e.kind {
-                    .Wheel { dx, dy, .. } => if std.f32.abs(dx) > std.f32.abs(dy) { .Send(supd.Msg.Slide { thread, k, dx }) } else { .Pass },
+                    .Wheel { dx, dy, precise, .. } => if std.f32.abs(dx) > std.f32.abs(dy) { .Send(supd.Msg.Slide { thread, k, dx }) } else { .Send(supd.Msg.WheelOver { dy: supd.notch(dy, precise, 26.0) }) },
                     _ => .Pass,
                 }
             }
@@ -225,10 +225,19 @@ fn place_hots(p: Page, mut v: ui.View<supd.Msg>, item: u64, t: supd.theme.Theme)
         if s.item != item { continue }
         v.col_at("hot", k, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: s.x, top: s.y, right: 0.0, bottom: 0.0 } }) { mut v =>
             // A tint over the painted text, standing in for the baseline's hover fill under it.
-            let tint = ui.Color { a: 0.05, ..t.text }
+            // Blending is linear here, so a faint step takes very little on a dark ground.
+            let tint = ui.Color { a: if t.is_dark { 0.003 } else { 0.07 }, ..t.text }
             let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(tint), radius: s.radius, pad: ui.Insets.zero() })
             v.row("area", ui.Box { w: .Fixed { pt: s.w }, h: .Fixed { pt: s.h }, style: st }) { _ => {} }
-            v.on_input { move _ => .Pass }
+            // Interactive for the hover alone; a wheel still has to reach the page.
+            if s.kind == 0 {
+                v.on_input { move e =>
+                    match e.kind {
+                        .Wheel { dy, precise, .. } => .Send(supd.Msg.WheelOver { dy: supd.notch(dy, precise, 26.0) }),
+                        _ => .Pass,
+                    }
+                }
+            }
             if s.kind == 1 { supd.dialog_view.click(mut v, .CopySha { ix: s.ix }) }
             if s.kind == 2 { supd.dialog_view.click(mut v, .JumpFile { file: s.ix }) }
         }
@@ -262,7 +271,7 @@ fn expand_badge(mut v: ui.View<supd.Msg>, t: supd.theme.Theme) {
         let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), radius: 4.0, pad: ui.Insets.zero() })
         v.row("cap", ui.Box { w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, style: kc, align: .Center, justify: .Center }) { mut v =>
             let st = supd.prview.ink(mut v, 10.0, ui.FACE_MEDIUM, t.muted)
-            v.text("k", "g", st)
+            v.text("k", "i", st)
         }
     }
 }

@@ -36,6 +36,8 @@ pub enum Msg {
     DividerUp,
     DividerHover { on: bool },
     PreviewWheel { dy: f32 },
+    /// A wheel over a control: whatever scrolls under it.
+    WheelOver { dy: f32 },
     /// A sideways scroll over a wide table.
     Slide { thread: bool, k: u64, dx: f32 },
     OpenSelected,

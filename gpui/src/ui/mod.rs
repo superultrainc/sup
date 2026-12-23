@@ -149,6 +149,8 @@ pub struct SupApp {
     pub help_input: TextInputState,
     pub help_scroll: ScrollHandle,
     pub merging: HashMap<String, i64>,
+    /// Row the selected PR sat on before a re-sort moved it out of view; j and k go on from here.
+    cursor_left_row: Option<usize>,
     pub approving_workflows: HashSet<String>,
 
     // Stage b & c: PR detail view, diff view, split preview, and bounded LRU caches
@@ -301,6 +303,7 @@ impl SupApp {
             help_input: TextInputState::single_line(),
             help_scroll: ScrollHandle::new(),
             merging: HashMap::new(),
+            cursor_left_row: None,
             approving_workflows: HashSet::new(),
             detail: None,
             detail_open: false,
@@ -655,11 +658,18 @@ impl SupApp {
         let prev = std::mem::take(&mut self.filtered);
         self.filtered = self.filter.apply(&self.prs);
         self.hovered_row = None;
+        let left_row = self.cursor_left_row.take();
         let mut top = self.list_state.logical_scroll_top();
-        let cursor_in_view = self
-            .list_state
-            .bounds_for_item(self.cursor)
-            .is_some_and(|b| b.intersects(&self.list_state.viewport_bounds()));
+        let old_top = top.item_ix;
+        let viewport = self.list_state.viewport_bounds();
+        let in_view = (old_top..prev.len())
+            .take_while(|&ix| {
+                self.list_state
+                    .bounds_for_item(ix)
+                    .is_some_and(|b| b.intersects(&viewport))
+            })
+            .count();
+        let cursor_in_view = (old_top..old_top + in_view).contains(&self.cursor);
         let list_len = self.filtered.len();
         if self.list_state.item_count() != list_len {
             self.list_state.reset(list_len);
@@ -669,15 +679,23 @@ impl SupApp {
             self.reveal_row_with_inset(0);
             return;
         }
+        let row = self.cursor.saturating_sub(old_top);
         self.cursor = kept_index(&prev, &self.filtered, self.cursor);
         // A list resting at the top stays there, so new PRs show up.
         if top.item_ix > 0 || top.offset_in_item > gpui::px(0.0) {
             top.item_ix = kept_count(&prev[..top.item_ix.min(prev.len())], &self.filtered);
         }
         self.list_state.scroll_to(top);
-        // Don't pull the list back to a cursor that was scrolled out of view.
+        // Don't pull the list to a cursor that was scrolled out of view, or to a PR that a re-sort
+        // just moved away: approving one sends it to the top on the next refresh.
         if cursor_in_view {
-            self.reveal_row_with_inset(self.cursor);
+            if (top.item_ix..top.item_ix + in_view).contains(&self.cursor) {
+                self.reveal_row_with_inset(self.cursor);
+            } else {
+                self.cursor_left_row = Some((top.item_ix + row).min(list_len.saturating_sub(1)));
+            }
+        } else {
+            self.cursor_left_row = left_row.map(|r| r.min(list_len.saturating_sub(1)));
         }
     }
 
@@ -870,6 +888,7 @@ impl SupApp {
     pub fn select_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix < self.filtered.len() {
             self.cursor = ix;
+            self.cursor_left_row = None;
             self.reveal_row_with_inset(ix);
             if self.preview_on {
                 self.preview_scroll
@@ -887,7 +906,8 @@ impl SupApp {
         }
         self.pointer_active = false;
         let max_ix = (self.filtered.len() - 1) as isize;
-        let next = (self.cursor as isize + delta).clamp(0, max_ix) as usize;
+        let from = self.cursor_left_row.unwrap_or(self.cursor);
+        let next = (from as isize + delta).clamp(0, max_ix) as usize;
         self.select_row(next, cx);
     }
 

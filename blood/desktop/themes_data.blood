@@ -1,0 +1,45 @@
+/// Generated from baseline gpui/src/theme.rs: the 34 built-in themes.
+namespace supd.theme
+
+@derive(Copy)
+pub struct Spec { pub is_dark: bool, pub bg: u32, pub fg: u32, pub pill: u32, pub accent: u32, pub red: u32, pub green: u32, pub yellow: u32, pub blue: u32, pub magenta: u32, pub cyan: u32 }
+
+pub const THEME_COUNT: u64 = 34
+pub const THEME_IDS: [str; 34] = ["cinder-peak", "cobalt-foundry", "ember-hollow", "heliotrope-haze", "ink-meridian", "midnight-tundra", "misty-forest", "moss-cathedral", "neon-arcade", "nocturne-rose", "oxblood-library", "petrol-lagoon", "phosphor-archive", "polar-aurora", "roasted-umber", "saffron-nightfall", "silver-point-dark", "sonoran-dusk", "static-noir", "velvet-dusk", "whitby-bay", "merino-light", "alpine-milk", "buttercream-diner", "coastal-linen", "glacier-mint", "lavender-postcard", "newsprint-fog", "orchard-breeze", "peach-veranda", "porcelain-morning", "silver-point-light", "sunlit-parchment", "terracotta-noon"]
+pub const THEME_NAMES: [str; 34] = ["Cinder Peak", "Cobalt Foundry", "Ember Hollow", "Heliotrope Haze", "Ink Meridian", "Midnight Tundra", "Misty Forest", "Moss Cathedral", "Neon Arcade", "Nocturne Rose", "Oxblood Library", "Petrol Lagoon", "Phosphor Archive", "Polar Aurora", "Roasted Umber", "Saffron Nightfall", "Silver Point Dark", "Sonoran Dusk", "Static Noir", "Velvet Dusk", "Whitby Bay", "Merino Light", "Alpine Milk", "Buttercream Diner", "Coastal Linen", "Glacier Mint", "Lavender Postcard", "Newsprint Fog", "Orchard Breeze", "Peach Veranda", "Porcelain Morning", "Silver Point Light", "Sunlit Parchment", "Terracotta Noon"]
+pub const THEMES: [Spec; 34] = [
+    Spec { is_dark: true, bg: 0x161213, fg: 0xe3d6d0, pill: 0x392326, accent: 0xf75530, red: 0xe4483b, green: 0x90a469, yellow: 0xdf9740, blue: 0x857db9, magenta: 0xc56c88, cyan: 0x8ba79e },
+    Spec { is_dark: true, bg: 0x12151a, fg: 0xd1d8e2, pill: 0x223258, accent: 0x5e9cff, red: 0xd76364, green: 0x7fab5c, yellow: 0xc59f59, blue: 0x5b88db, magenta: 0x8f7ac7, cyan: 0x5caac2 },
+    Spec { is_dark: true, bg: 0x171312, fg: 0xe2d8d7, pill: 0x3a2b26, accent: 0xe58747, red: 0xcd6047, green: 0x9ba75f, yellow: 0xd79f52, blue: 0x8794a7, magenta: 0xba7d85, cyan: 0x8ba696 },
+    Spec { is_dark: true, bg: 0x14111c, fg: 0xe6e0fc, pill: 0x312553, accent: 0xfa64e1, red: 0xed5a84, green: 0x79df9e, yellow: 0xf3c54d, blue: 0x778ef6, magenta: 0xb973f5, cyan: 0x68cae5 },
+    Spec { is_dark: true, bg: 0x13161f, fg: 0xd9e0f3, pill: 0x262f50, accent: 0x819df0, red: 0xcf5f6d, green: 0x7eb780, yellow: 0xcaa767, blue: 0x6c8be1, magenta: 0x987adc, cyan: 0x6aaccb },
+    Spec { is_dark: true, bg: 0x11141b, fg: 0xd9e0ea, pill: 0x243142, accent: 0x8eafd2, red: 0xc9636f, green: 0x7eb27a, yellow: 0xcca769, blue: 0x6e98c9, magenta: 0x9580be, cyan: 0x73abaf },
+    Spec { is_dark: true, bg: 0x141915, fg: 0xd7ded6, pill: 0x2b382e, accent: 0x9aba94, red: 0xc16d62, green: 0x8eb783, yellow: 0xbda366, blue: 0x739aae, magenta: 0x9988af, cyan: 0x7caa96 },
+    Spec { is_dark: true, bg: 0x111610, fg: 0xd6e1d0, pill: 0x263724, accent: 0x93ce83, red: 0xc6695d, green: 0x77b666, yellow: 0xc5aa51, blue: 0x6b92b7, magenta: 0x947cb3, cyan: 0x6db095 },
+    Spec { is_dark: true, bg: 0x100f15, fg: 0xe5e6ff, pill: 0x272741, accent: 0xf822dd, red: 0xfa355c, green: 0x4cdc81, yellow: 0xfbc94d, blue: 0x5991ff, magenta: 0xb568f6, cyan: 0x45d2e1 },
+    Spec { is_dark: true, bg: 0x181317, fg: 0xebdae2, pill: 0x382832, accent: 0xe66e9b, red: 0xde5d7a, green: 0x8ab286, yellow: 0xd2a46e, blue: 0x848ace, magenta: 0xbb79b7, cyan: 0x83ada8 },
+    Spec { is_dark: true, bg: 0x171314, fg: 0xe5d6cf, pill: 0x382426, accent: 0xc7594c, red: 0xb85148, green: 0x8ca466, yellow: 0xcc9b53, blue: 0x868cae, magenta: 0xad7387, cyan: 0x87a495 },
+    Spec { is_dark: true, bg: 0x101518, fg: 0xd2e4e4, pill: 0x1b3337, accent: 0x46ceba, red: 0xcf6562, green: 0x71be7a, yellow: 0xc5ab59, blue: 0x5e93c4, magenta: 0x9080c4, cyan: 0x4bbdb2 },
+    Spec { is_dark: true, bg: 0x0e130d, fg: 0xc7e1c6, pill: 0x20391b, accent: 0x71ef43, red: 0xbf9155, green: 0x64cd3d, yellow: 0xa4d852, blue: 0x58b473, magenta: 0x90c865, cyan: 0x65d8a4 },
+    Spec { is_dark: true, bg: 0x101116, fg: 0xdee5ef, pill: 0x1f2e41, accent: 0x7df2ac, red: 0xde627a, green: 0x5fe08d, yellow: 0xddbc5d, blue: 0x6999e1, magenta: 0x9a7ce9, cyan: 0x54cdd4 },
+    Spec { is_dark: true, bg: 0x16120f, fg: 0xe1d1c2, pill: 0x352d22, accent: 0xb77f42, red: 0xb86747, green: 0x8e9f5d, yellow: 0xc69951, blue: 0x838a9f, magenta: 0xa77f88, cyan: 0x89a086 },
+    Spec { is_dark: true, bg: 0x14141e, fg: 0xdad8d9, pill: 0x2e2c42, accent: 0xf9b91e, red: 0xce6350, green: 0x96ac62, yellow: 0xf8ba20, blue: 0x7485c7, magenta: 0xa97cb5, cyan: 0x74aca3 },
+    Spec { is_dark: true, bg: 0x141414, fg: 0xd4d4d4, pill: 0x2c2c2c, accent: 0xf2f2f2, red: 0xbababa, green: 0x969696, yellow: 0xc8c8c8, blue: 0x8c8c8c, magenta: 0xb0b0b0, cyan: 0x9e9e9e },
+    Spec { is_dark: true, bg: 0x151412, fg: 0xe6ded1, pill: 0x372f24, accent: 0xda9f53, red: 0xc2654c, green: 0x96a760, yellow: 0xcd9b52, blue: 0x7e8ea6, magenta: 0xad7e97, cyan: 0x89a992 },
+    Spec { is_dark: true, bg: 0x0e0e0e, fg: 0xf4f4f4, pill: 0x2a2a2a, accent: 0xf71312, red: 0xf43229, green: 0x9fc982, yellow: 0xddb757, blue: 0x7ea9e3, magenta: 0xbc8cc7, cyan: 0x7ac8cd },
+    Spec { is_dark: true, bg: 0x16131e, fg: 0xddd2f2, pill: 0x2f2645, accent: 0xbb97f0, red: 0xcf668a, green: 0x80b57d, yellow: 0xd1a371, blue: 0x798bd5, magenta: 0xa67fe0, cyan: 0x7eafbd },
+    Spec { is_dark: true, bg: 0x262632, fg: 0xf8f8f2, pill: 0x3d3f56, accent: 0xf6f6ec, red: 0xf74440, green: 0x59f76e, yellow: 0xf3f07f, blue: 0xa989fa, magenta: 0xf864d5, cyan: 0x9bdeed },
+    Spec { is_dark: false, bg: 0xffffff, fg: 0x0c0d11, pill: 0xe9edf7, accent: 0x2457ec, red: 0xb5202c, green: 0x267330, yellow: 0xb36800, blue: 0x5758a8, magenta: 0x6e46db, cyan: 0x316e7e },
+    Spec { is_dark: false, bg: 0xf9f9f9, fg: 0x212226, pill: 0xd3e2f5, accent: 0x5285d6, red: 0xb14a44, green: 0x4d8a50, yellow: 0xa17629, blue: 0x416fca, magenta: 0x7856a3, cyan: 0x3f869e },
+    Spec { is_dark: false, bg: 0xf9f2d8, fg: 0x2f2615, pill: 0xeedba1, accent: 0xbb5737, red: 0xb53c2e, green: 0x5f7c3c, yellow: 0x986f12, blue: 0x4168a0, magenta: 0x8b4c81, cyan: 0x397e72 },
+    Spec { is_dark: false, bg: 0xf8f6ea, fg: 0x2d2d2d, pill: 0xcbdfe5, accent: 0x4285a6, red: 0xaf4d41, green: 0x5e834a, yellow: 0x997424, blue: 0x3d69aa, magenta: 0x7a508d, cyan: 0x3f86a6 },
+    Spec { is_dark: false, bg: 0xeff8f5, fg: 0x1e2925, pill: 0xc7e8d8, accent: 0x38a27e, red: 0xa84941, green: 0x47894f, yellow: 0x927323, blue: 0x426db9, magenta: 0x724f9f, cyan: 0x328b87 },
+    Spec { is_dark: false, bg: 0xf5f2f9, fg: 0x292533, pill: 0xdbd1f4, accent: 0x6a51b6, red: 0xb04c4c, green: 0x467f48, yellow: 0x9b7022, blue: 0x4b63bd, magenta: 0x764dab, cyan: 0x447792 },
+    Spec { is_dark: false, bg: 0xf0f0ee, fg: 0x1d1d1b, pill: 0xd8d7d2, accent: 0x9b3a29, red: 0x993b2c, green: 0x5b744e, yellow: 0x8a6924, blue: 0x4c608b, magenta: 0x755773, cyan: 0x4a7470 },
+    Spec { is_dark: false, bg: 0xf5f8ed, fg: 0x272f20, pill: 0xd3e9bb, accent: 0x619845, red: 0xae483d, green: 0x59883f, yellow: 0x957426, blue: 0x436dac, magenta: 0x7f4c92, cyan: 0x3c816e },
+    Spec { is_dark: false, bg: 0xfbf1e8, fg: 0x32251d, pill: 0xf3d1b5, accent: 0xcc7145, red: 0xa94834, green: 0x5e7f3c, yellow: 0x986d1c, blue: 0x4365a8, magenta: 0x894a84, cyan: 0x3a816c },
+    Spec { is_dark: false, bg: 0xf7f8fa, fg: 0x1b2228, pill: 0xccdef6, accent: 0x3669d6, red: 0xae483f, green: 0x458242, yellow: 0x977026, blue: 0x3462be, magenta: 0x744a9e, cyan: 0x3a7683 },
+    Spec { is_dark: false, bg: 0xf2f2f2, fg: 0x111111, pill: 0xdedede, accent: 0x191919, red: 0x454545, green: 0x595959, yellow: 0x666666, blue: 0x4f4f4f, magenta: 0x5e5e5e, cyan: 0x525252 },
+    Spec { is_dark: false, bg: 0xf6f1de, fg: 0x302a1a, pill: 0xe7d39e, accent: 0xa36623, red: 0xa03e2c, green: 0x557135, yellow: 0x86680f, blue: 0x3c629f, magenta: 0x804d82, cyan: 0x367266 },
+    Spec { is_dark: false, bg: 0xf6ece2, fg: 0x2c2218, pill: 0xeaceab, accent: 0xab512f, red: 0xa5412e, green: 0x5e7d37, yellow: 0x946d14, blue: 0x476297, magenta: 0x874c75, cyan: 0x3f7c64 },
+]

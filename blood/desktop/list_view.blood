@@ -1,0 +1,309 @@
+/// The PR list screen: title bar, column header, rows and footer, at the baseline's metrics.
+namespace supd.ui_list
+
+const COL_STATUS: f32 = 94.0
+const COL_REPO: f32 = 132.0
+const COL_NUM: f32 = 56.0
+const COL_AUTHOR: f32 = 112.0
+const COL_REVIEWER: f32 = 128.0
+const COL_BRANCH: f32 = 176.0
+const COL_SIZE: f32 = 98.0
+const GAP: f32 = 16.0
+
+@derive(Copy)
+pub struct Cols { pub author: bool, pub reviewer: bool, pub branch: bool, pub size: bool, pub title_w: f32 }
+
+pub fn columns(w: f32) -> Cols {
+    let author = w >= 765.0
+    let reviewer = w >= 1020.0
+    let branch = w >= 1480.0
+    let size = w >= 760.0
+    let fixed = 48.0 + COL_STATUS + GAP + COL_REPO + GAP + COL_NUM + GAP
+        + (if author { GAP + COL_AUTHOR } else { 0.0 })
+        + (if reviewer { GAP + COL_REVIEWER } else { 0.0 })
+        + (if branch { GAP + COL_BRANCH } else { 0.0 })
+        + (if size { GAP + COL_SIZE } else { 0.0 })
+    let t = w - fixed
+    Cols { author, reviewer, branch, size, title_w: if t < 120.0 { 120.0 } else { t } }
+}
+
+fn font(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
+
+fn ink(mut v: ui.View<supd.Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: font(size, face), color: .Some(color), pad: ui.Insets.zero() })
+}
+
+fn right(mut v: ui.View<supd.Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: font(size, face), color: .Some(color), text_align: .Some(.Right), pad: ui.Insets.zero() })
+}
+
+fn cell(mut v: ui.View<supd.Msg>, key: str, s: str, w: f32, st: ui.StyleId) {
+    v.text_box(key, s, .Fixed { pt: w }, .Fixed { pt: 20.0 }, st)
+}
+
+fn hline(mut v: ui.View<supd.Msg>, key: str, color: ui.Color) {
+    let st = v.style(ui.Style { bg: .Some(color) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
+}
+
+fn spacer(mut v: ui.View<supd.Msg>, key: str, w: f32) {
+    v.spacer(key, .Fixed { pt: w }, .Fixed { pt: 1.0 })
+}
+
+pub fn status_color(t: supd.theme.Theme, k: sup.model.StatusKind) -> ui.Color {
+    match k {
+        .Draft => t.faint, .Approved => t.green_bright, .Denied => t.red_bright, .Commented => t.purple,
+        .Review => t.amber, .Open => t.cyan, .Pending => t.faint, .Merging => t.accent,
+    }
+}
+
+pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let w = v.width()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.zero() })
+    v.col("list-screen", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        keys(mut v)
+        top_bar(a, mut v, w)
+        header(a, mut v, w)
+        body(a, mut v, w)
+        footer(a, mut v)
+    }
+}
+
+fn keys(mut v: ui.View<supd.Msg>) {
+    let none = ui.Mods {}
+    v.key(ui.KeyIn.Down, none, supd.Msg.Down)
+    v.key(ui.KeyIn.Up, none, supd.Msg.Up)
+    v.key(ui.KeyIn.Char { ch: 106u32 }, none, supd.Msg.Down)
+    v.key(ui.KeyIn.Char { ch: 107u32 }, none, supd.Msg.Up)
+    v.key(ui.KeyIn.PageDown, none, supd.Msg.PageDown)
+    v.key(ui.KeyIn.PageUp, none, supd.Msg.PageUp)
+    v.key(ui.KeyIn.Home, none, supd.Msg.Top)
+    v.key(ui.KeyIn.End, none, supd.Msg.Bottom)
+    v.key(ui.KeyIn.Char { ch: 103u32 }, none, supd.Msg.Top)
+    v.key(ui.KeyIn.Char { ch: 71u32 }, ui.Mods { shift: true }, supd.Msg.Bottom)
+    v.key(ui.KeyIn.Char { ch: 115u32 }, none, supd.Msg.CycleSort)
+    v.key(ui.KeyIn.Char { ch: 83u32 }, ui.Mods { shift: true }, supd.Msg.ReverseSort)
+    v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, supd.Msg.SetScope { scope: .All })
+    v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true }, supd.Msg.SetScope { scope: .Mine })
+    v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true }, supd.Msg.SetScope { scope: .Reviews })
+}
+
+fn scope_button(mut v: ui.View<supd.Msg>, a: supd.App, key: str, label: str, scope: supd.Scope) {
+    let t = a.theme
+    let on = a.scope() == scope
+    let st = v.style(ui.Style {
+        font: ui.Font { align: .Center, ..font(12.5, ui.FACE_MEDIUM) },
+        color: .Some(if on { t.text_bright } else { t.muted }),
+        hover_color: .Some(t.text_bright),
+        bg: .Some(if on { t.surface_alt } else { ui.Color.clear() }),
+        hover_bg: .Some(if on { t.surface_alt } else { ui.Color.clear() }),
+        radius: 8.0, squircle: true, pad: ui.Insets.zero(),
+        border_w: 1.0, border: .Some(if on { ui.Color.over_srgb(t.surface_alt, t.text, 0.14) } else { ui.Color.clear() }),
+    })
+    v.button_box(key, label, .Fixed { pt: 68.0 }, .Fixed { pt: 24.0 }, st, supd.Msg.SetScope { scope })
+}
+
+fn top_bar(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
+    let t = a.theme
+    v.stack("top", ui.Box { w: .Fill, h: .Fixed { pt: 49.0 } }) { mut v =>
+        v.row("logo-row", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, pad: ui.Insets { left: 0.0, top: 1.5, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.image("logo", ui.Size { w: supd.logo.W, h: supd.logo.H }, a.logo)
+        }
+        v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 88.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
+            let seg = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 9.0, squircle: true, pad: ui.Insets.all(2.0) })
+            v.row("scope", ui.Box { w: .Hug, h: .Hug, gap: 2.0, style: seg }) { mut v =>
+                scope_button(mut v, a, "all", "All", .All)
+                scope_button(mut v, a, "mine", "Mine", .Mine)
+                scope_button(mut v, a, "reviews", "Reviews", .Reviews)
+            }
+            search_pill(a, mut v)
+        }
+    }
+    hline(mut v, "top-line", t.border)
+}
+
+fn search_pill(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let pill = v.style(ui.Style { bg: .Some(t.surface), hover_bg: .Some(t.surface_hover), border_w: 1.0, border: .Some(t.border), radius: 9.0, squircle: true, pad: ui.Insets { left: 11.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+    v.row("search", ui.Box { w: .Fixed { pt: 228.0 }, h: .Fixed { pt: 30.0 }, style: pill, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.row("lead", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+            supd.icon.show(mut v, "icon", .Search, 12.5, t.faint)
+            let st = ink(mut v, 12.5, ui.FACE_REGULAR, t.muted)
+            v.text("label", "Search", st)
+        }
+        let cap = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(cap_border(t)), radius: 4.0, squircle: true, pad: ui.Insets.zero() })
+        v.row("key", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: cap, align: .Center, justify: .Center }) { mut v =>
+            supd.icon.show(mut v, "slash", .SlashKey, 10.5, t.muted)
+        }
+    }
+}
+
+fn cap_border(t: supd.theme.Theme) -> ui.Color {
+    let base = if t.is_dark { 0xffffffu32 } else { 0x000000u32 }
+    ui.Color.over_srgb(t.surface, ui.Color.from_rgb(base, 1.0), if t.is_dark { 0.11 } else { 0.10 })
+}
+
+fn header_button(mut v: ui.View<supd.Msg>, a: supd.App, key: str, label: str, col: sup.sort.SortColumn, w: f32, align_right: bool) {
+    let t = a.theme
+    let active = a.sort.by == col
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 20.0 }, gap: 5.0, align: .Center, justify: if align_right { .End } else { .Start } }) { mut v =>
+        let st = v.style(ui.Style { font: font(10.5, ui.FACE_SEMIBOLD), color: .Some(if active { t.text_bright } else { t.faint }), hover_color: .Some(t.text), pad: ui.Insets.zero(), inherit_hover: true })
+        if align_right {
+            sort_icon(mut v, a, active)
+            v.text("label", label, st)
+        } else {
+            v.text("label", label, st)
+            sort_icon(mut v, a, active)
+        }
+    }
+    v.on_click(supd.Msg.Sort { by: col })
+}
+
+fn sort_icon(mut v: ui.View<supd.Msg>, a: supd.App, active: bool) {
+    if active {
+        supd.icon.show(mut v, "chev", if a.sort.reverse { .ChevronUp } else { .ChevronDown }, 10.0, a.theme.text_secondary)
+    } else {
+        spacer(mut v, "chev", 10.0)
+    }
+}
+
+fn header(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
+    let c = columns(w)
+    v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: 33.0 }, gap: GAP, align: .Center, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
+        header_button(mut v, a, "status", "STATUS", .Status, COL_STATUS, false)
+        header_button(mut v, a, "repo", "REPO", .Repo, COL_REPO, false)
+        header_button(mut v, a, "number", "#", .Number, COL_NUM, true)
+        header_button(mut v, a, "title", "TITLE", .Title, c.title_w, false)
+        if c.author { header_button(mut v, a, "author", "AUTHOR", .Author, COL_AUTHOR, false) }
+        if c.reviewer { header_button(mut v, a, "reviewer", "REVIEWER", .Reviewer, COL_REVIEWER, false) }
+        if c.branch { header_button(mut v, a, "branch", "BRANCH", .Branch, COL_BRANCH, false) }
+        if c.size { header_button(mut v, a, "size", "+/−", .Size, COL_SIZE, true) }
+    }
+    hline(mut v, "header-line", a.theme.border)
+}
+
+fn body(a: supd.App, mut v: ui.View<supd.Msg>, w: f32) {
+    let c = columns(w)
+    let at = a.list.shown()
+    v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list("rows", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
+            for i in at.first..at.end {
+                row(a, mut v, c, i)
+            }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => .Send(supd.Msg.Wheel { dy }),
+            _ => .Pass,
+        }
+    }
+}
+
+fn row(a: supd.App, mut v: ui.View<supd.Msg>, c: Cols, i: u64) {
+    let t = a.theme
+    let selected = i == a.cursor
+    let r = a.shown[i]
+    let bg = if selected { t.row_selected } else { t.bg }
+    let outer = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { t.row_selected } else { t.surface_hover }), pad: ui.Insets.zero() })
+    v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: supd.ROW_H }, style: outer }) { mut v =>
+        v.row("cells", ui.Box { w: .Fill, h: .Fixed { pt: 37.0 }, gap: GAP, align: .Center, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 0.0 } }) { mut v =>
+            let title_color = if selected { t.text_bright } else if a.rows[r].is_draft { t.muted } else { t.text }
+            let dim = if selected { t.text_secondary } else { t.muted }
+            let st = ink(mut v, 12.5, ui.FACE_MEDIUM, status_color(t, a.rows[r].kind))
+            cell(mut v, "status", a.rows[r].kind.label(), COL_STATUS, st)
+            let st = ink(mut v, 12.5, ui.FACE_REGULAR, dim)
+            cell(mut v, "repo", a.rows[r].repo, COL_REPO, st)
+            let st = right(mut v, 12.5, ui.FACE_REGULAR, if selected { t.text_secondary } else { t.faint })
+            cell(mut v, "num", a.rows[r].number, COL_NUM, st)
+            let st = ink(mut v, 13.5, ui.FACE_MEDIUM, title_color)
+            cell(mut v, "title", a.rows[r].title, c.title_w, st)
+            if c.author {
+                let st = ink(mut v, 12.5, ui.FACE_REGULAR, dim)
+                cell(mut v, "author", a.rows[r].author, COL_AUTHOR, st)
+            }
+            if c.reviewer {
+                let st = ink(mut v, 12.5, ui.FACE_REGULAR, if a.rows[r].reviewer.is_empty() { t.faint } else { dim })
+                cell(mut v, "reviewer", a.rows[r].reviewer, COL_REVIEWER, st)
+            }
+            if c.branch {
+                let st = ink(mut v, 11.5, ui.FACE_MONO, if selected { t.muted } else { t.faint })
+                cell(mut v, "branch", a.rows[r].branch, COL_BRANCH, st)
+            }
+            if c.size { stats(a, mut v, r, selected) }
+        }
+        hline(mut v, "line", t.divider)
+    }
+    v.on_click(supd.Msg.Click { row: i })
+}
+
+fn stats(a: supd.App, mut v: ui.View<supd.Msg>, r: u64, selected: bool) {
+    let t = a.theme
+    v.row("size", ui.Box { w: .Fixed { pt: COL_SIZE }, h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
+        if a.rows[r].partial {
+            let st = right(mut v, 12.0, ui.FACE_REGULAR, t.faint)
+            cell(mut v, "dash", "—", COL_SIZE, st)
+        } else {
+            let draft = a.rows[r].is_draft
+            let add = if draft || a.rows[r].add_zero { t.faint } else if selected { t.green_bright } else { supd.theme.mix(t.green_bright, t.muted, 0.22) }
+            let del = if draft || a.rows[r].del_zero { t.faint } else if selected { t.red_bright } else { supd.theme.mix(t.red_bright, t.muted, 0.22) }
+            let st = right(mut v, 12.0, ui.FACE_REGULAR, add)
+            cell(mut v, "add", a.rows[r].additions, 48.0, st)
+            let st = right(mut v, 12.0, ui.FACE_REGULAR, del)
+            cell(mut v, "del", a.rows[r].deletions, 44.0, st)
+        }
+    }
+}
+
+fn hint(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, cap: str, cap_w: f32) {
+    let t = a.theme
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, gap: 5.0, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+        let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)
+        v.text("label", label, st)
+        let kc = v.style(ui.Style { bg: .Some(t.keycap_bg), border_w: 1.0, border: .Some(cap_border(t)), radius: 3.5, squircle: true, pad: ui.Insets.zero() })
+        v.row("cap", ui.Box { w: .Fixed { pt: cap_w }, h: .Fixed { pt: 17.0 }, style: kc, align: .Center, justify: .Center }) { mut v =>
+            let st = ink(mut v, 10.0, ui.FACE_MEDIUM, t.muted)
+            v.text("k", cap, st)
+        }
+    }
+}
+
+fn dot(mut v: ui.View<supd.Msg>, a: supd.App, key: str, color: ui.Color) {
+    let st = ink(mut v, 11.5, ui.FACE_REGULAR, color)
+    v.text(key, "·", st)
+}
+
+fn footer(a: supd.App, mut v: ui.View<supd.Msg>) {
+    let t = a.theme
+    let bg = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.zero() })
+    v.col("footer", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, style: bg }) { mut v =>
+        hline(mut v, "line", t.border)
+        v.row("in", ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+            v.row("left", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                // The baseline draws this group at 74% opacity.
+                let count = ui.Color.mix_srgb(t.surface, t.muted, 0.74)
+                let quiet = ui.Color.mix_srgb(t.surface, t.faint, 0.74)
+                let st = ink(mut v, 11.5, ui.FACE_REGULAR, count)
+                v.text("count", a.count_label, st)
+                dot(mut v, a, "d1", quiet)
+                let st = ink(mut v, 11.5, ui.FACE_REGULAR, quiet)
+                v.text("orgs", a.orgs_label, st)
+                dot(mut v, a, "d2", quiet)
+                let st = ink(mut v, 11.5, ui.FACE_REGULAR, quiet)
+                v.text("sort", a.sort_label, st)
+            }
+            v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                v.row("feedback", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, gap: 4.5, align: .Center, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                    supd.icon.show(mut v, "icon", .Comment, 11.0, t.faint)
+                    let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.faint)
+                    v.text("label", "Feedback", st)
+                }
+                dot(mut v, a, "d", t.border_strong)
+                hint(a, mut v, "commands", "Commands", "⌘K", 24.0)
+                hint(a, mut v, "preview", "Preview", "Space", 38.0)
+                hint(a, mut v, "shortcuts", "Shortcuts", "?", 17.0)
+            }
+        }
+    }
+}

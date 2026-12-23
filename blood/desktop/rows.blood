@@ -1,0 +1,25 @@
+/// Precomputed list-row strings, so a warm frame formats nothing.
+namespace supd
+
+pub struct RowVM {
+    pub kind: sup.model.StatusKind,
+    pub repo: str, pub number: str, pub title: str, pub author: str, pub reviewer: str, pub branch: str,
+    pub additions: str, pub deletions: str,
+    pub add_zero: bool, pub del_zero: bool, pub is_draft: bool, pub partial: bool,
+}
+
+pub fn RowVM.from_pr(pr: sup.model.PR) -> RowVM {
+    RowVM {
+        kind: sup.model.status_kind(pr),
+        repo: pr.repository.name.clone(),
+        number: "#${pr.number}",
+        title: pr.title.clone(),
+        author: pr.author_login().to_owned(),
+        reviewer: sup.model.get_reviewer(pr).to_owned(),
+        branch: pr.head_ref_name.clone(),
+        additions: if pr.additions == 0 { "0" } else { "+${pr.additions}" },
+        deletions: if pr.deletions == 0 { "0" } else { "−${pr.deletions}" },
+        add_zero: pr.additions == 0, del_zero: pr.deletions == 0,
+        is_draft: pr.is_draft, partial: pr.partial,
+    }
+}

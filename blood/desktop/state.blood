@@ -1,0 +1,153 @@
+namespace supd
+
+@derive(Copy, Eq)
+pub enum Scope { All, Mine, Reviews }
+
+@derive(Eq, Copy)
+pub enum Msg {
+    Down, Up, PageDown, PageUp, Top, Bottom,
+    Click { row: u64 },
+    Sort { by: sup.sort.SortColumn },
+    CycleSort, ReverseSort,
+    SetScope { scope: Scope },
+    Wheel { dy: f32 },
+    Quit,
+}
+
+pub const ROW_H: f32 = 38.0
+
+pub struct App {
+    pub prs: Vec<sup.model.PR> = [],
+    pub rows: Vec<RowVM> = [],
+    /// Indices into `prs`/`rows`, in display order.
+    pub shown: Vec<u64> = [],
+    pub cursor: u64 = 0,
+    pub sort: sup.sort.SortState = sup.sort.SortState {},
+    pub filter: sup.filter.FilterState,
+    pub me: str = "",
+    pub orgs_label: str = "",
+    pub count_label: str = "",
+    pub sort_label: str = "",
+    pub theme: supd.theme.Theme,
+    pub logo: ui.ImageId = ui.ImageId.none(),
+    pub list: ui.VList,
+    pub win_w: f32 = 1360.0,
+    pub win_h: f32 = 860.0,
+}
+
+/// Height of the list viewport: window minus top bar, table header and footer.
+pub fn list_height(win_h: f32) -> f32 {
+    let h = win_h - 50.0 - 34.0 - 32.0
+    if h < 0.0 { 0.0 } else { h }
+}
+
+pub fn make_list(n: u64, view: f32) -> ui.VList {
+    let hs: Vec<i64> = Vec.with_capacity<i64>(n)
+    let heads: Vec<bool> = Vec.with_capacity<bool>(n)
+    for _ in 0..n {
+        hs.push(ui.engine.units(ROW_H))
+        heads.push(false)
+    }
+    ui.VList.from(n + 1, 0, hs, heads, view, ROW_H)
+}
+
+pub fn App.new(move prs: Vec<sup.model.PR>, me: str, orgs_label: str, theme: u64) -> App {
+    let rows: Vec<RowVM> = Vec.with_capacity<RowVM>(prs.len())
+    for i in 0..prs.len() { rows.push(RowVM.from_pr(prs[i])) }
+    let a = App {
+        filter: sup.filter.FilterState.new(prs),
+        prs: move prs, rows: move rows, me: me.clone(), orgs_label: orgs_label.clone(),
+        theme: supd.theme.Theme.from_index(theme),
+        list: make_list(0, list_height(860.0)),
+    }
+    a.refilter(false)
+    a
+}
+
+pub fn App.scope(a: App) -> Scope {
+    if a.me.is_empty() { return .All }
+    if a.filter.author_filter == "!${a.me}" { .Mine } else if a.filter.author_filter == "@${a.me}" { .Reviews } else { .All }
+}
+
+/// Rebuilds the shown order and its labels after a filter or sort change.
+pub fn App.refilter(mut a: App, keep_cursor: bool) {
+    a.filter.apply_into(a.prs, mut a.shown)
+    sup.sort.sort_indices(a.prs, mut a.shown, a.sort)
+    if !keep_cursor || a.cursor >= a.shown.len() { a.cursor = 0 }
+    let n = a.shown.len()
+    let total = a.prs.len()
+    a.count_label = if n != total { "$n / $total PRs" } else if total == 1 { "1 PR" } else { "$total PRs" }
+    let by = a.sort.by.name()
+    a.sort_label = if a.sort.reverse { "Sorted by $by ↑" } else { "Sorted by $by" }
+    a.list = make_list(n, list_height(a.win_h))
+}
+
+pub fn App.resize(mut a: App, w: f32, h: f32) {
+    a.win_w = w
+    a.win_h = h
+    let at = a.list.offset()
+    a.list = make_list(a.shown.len(), list_height(h))
+    let _ = a.list.scroll_to(at)
+}
+
+/// Scrolls just enough to show the cursor row.
+pub fn App.reveal(mut a: App) {
+    let top = ui.engine.units(ROW_H) * a.cursor.to_i64()
+    let bottom = top + ui.engine.units(ROW_H)
+    let view = ui.engine.units(list_height(a.win_h))
+    let off = a.list.offset()
+    if top < off {
+        let _ = a.list.scroll_to(top)
+    } else if bottom > off + view {
+        let _ = a.list.scroll_to(bottom - view)
+    }
+}
+
+pub fn App.move_to(mut a: App, row: u64) {
+    if a.shown.is_empty() { return }
+    a.cursor = if row >= a.shown.len() { a.shown.len() - 1 } else { row }
+    a.reveal()
+}
+
+fn sort_index(c: sup.sort.SortColumn) -> u64 {
+    for i in 0..9u64 {
+        if sup.sort.COLUMNS[i] == c { return i }
+    }
+    0
+}
+
+pub fn update(mut a: App, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    let page = (list_height(a.win_h) / ROW_H).to_u64()
+    match m {
+        .Down => a.move_to(a.cursor + 1),
+        .Up => a.move_to(if a.cursor == 0 { 0 } else { a.cursor - 1 }),
+        .PageDown => a.move_to(a.cursor + page),
+        .PageUp => a.move_to(if a.cursor < page { 0 } else { a.cursor - page }),
+        .Top => a.move_to(0),
+        .Bottom => a.move_to(a.shown.len()),
+        .Click { row } => a.move_to(row),
+        .Sort { by } => {
+            a.sort.pick(by)
+            a.refilter(false)
+        }
+        .CycleSort => {
+            a.sort.by = sup.sort.COLUMNS[(sort_index(a.sort.by) + 1) % 9]
+            a.sort.reverse = false
+            a.refilter(false)
+        }
+        .ReverseSort => {
+            a.sort.reverse = !a.sort.reverse
+            a.refilter(false)
+        }
+        .SetScope { scope } => {
+            match scope {
+                .All => a.filter.clear_all(),
+                .Mine => a.filter.toggle_my_prs(a.me),
+                .Reviews => a.filter.toggle_my_reviews(a.me),
+            }
+            a.refilter(false)
+        }
+        .Wheel { dy } => { let _ = a.list.scroll_by(dy) }
+        .Quit => cmds.quit(),
+    }
+}

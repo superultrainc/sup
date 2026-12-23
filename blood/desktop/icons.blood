@@ -1,0 +1,47 @@
+/// The baseline's 16px-grid SVG icons as canvas strokes: tinted per call, no textures, no startup work.
+namespace supd.icon
+
+@derive(Copy, Eq)
+pub enum Kind { Search, ChevronDown, ChevronUp, XMark, CheckMark, SortArrows, Comment, SlashKey, ArrowLeft, Refresh }
+
+fn seg(mut c: ui.canvas.Ctx, k: f32, x0: f32, y0: f32, x1: f32, y1: f32, st: ui.canvas.StrokeStyle) {
+    c.line(ui.canvas.Pt.new(x0 * k, y0 * k), ui.canvas.Pt.new(x1 * k, y1 * k), st)
+}
+
+pub fn paint(mut c: ui.canvas.Ctx, kind: Kind, size: f32, ink: ui.Color) {
+    let k = size / 16.0
+    let w: f32 = match kind { .Search => 1.4, .ChevronDown | .ChevronUp => 1.6, .SlashKey => 1.25, .Comment | .Refresh => 1.35, _ => 1.5 }
+    let st = ui.canvas.StrokeStyle { width: w * k, ink, caps: ui.CAP_ROUND }
+    match kind {
+        .Search => {
+            c.arc(ui.canvas.Pt.new(7.25 * k, 7.25 * k), 4.75 * k, 0.0, 6.2831855, st)
+            seg(mut c, k, 10.8, 10.8, 13.75, 13.75, st)
+        }
+        .ChevronDown => { seg(mut c, k, 4.25, 6.25, 8.0, 10.0, st); seg(mut c, k, 8.0, 10.0, 11.75, 6.25, st) }
+        .ChevronUp => { seg(mut c, k, 4.25, 9.75, 8.0, 6.0, st); seg(mut c, k, 8.0, 6.0, 11.75, 9.75, st) }
+        .XMark => { seg(mut c, k, 4.5, 4.5, 11.5, 11.5, st); seg(mut c, k, 11.5, 4.5, 4.5, 11.5, st) }
+        .CheckMark => { seg(mut c, k, 3.5, 8.5, 6.5, 11.5, st); seg(mut c, k, 6.5, 11.5, 12.5, 4.75, st) }
+        .SortArrows => {
+            seg(mut c, k, 5.25, 6.25, 8.0, 3.5, st); seg(mut c, k, 8.0, 3.5, 10.75, 6.25, st)
+            seg(mut c, k, 5.25, 9.75, 8.0, 12.5, st); seg(mut c, k, 8.0, 12.5, 10.75, 9.75, st)
+        }
+        .Comment => {
+            seg(mut c, k, 3.0, 3.75, 13.0, 3.75, st); seg(mut c, k, 13.0, 3.75, 13.0, 10.75, st)
+            seg(mut c, k, 13.0, 10.75, 6.5, 10.75, st); seg(mut c, k, 6.5, 10.75, 3.5, 13.25, st)
+            seg(mut c, k, 3.5, 13.25, 3.5, 10.75, st); seg(mut c, k, 3.0, 10.75, 3.0, 3.75, st)
+        }
+        .SlashKey => {
+            let j = size / 12.0
+            seg(mut c, j, 7.35, 2.4, 4.65, 9.6, ui.canvas.StrokeStyle { width: 1.25 * j, ink, caps: ui.CAP_ROUND })
+        }
+        .ArrowLeft => { seg(mut c, k, 12.75, 8.0, 3.5, 8.0, st); seg(mut c, k, 7.25, 4.25, 3.5, 8.0, st); seg(mut c, k, 3.5, 8.0, 7.25, 11.75, st) }
+        .Refresh => {
+            c.arc(ui.canvas.Pt.new(8.0 * k, 8.0 * k), 5.25 * k, 0.0, 5.49, st)
+            seg(mut c, k, 13.25, 2.75, 13.25, 5.5, st); seg(mut c, k, 13.25, 5.5, 10.5, 5.5, st)
+        }
+    }
+}
+
+pub fn show(mut v: ui.View<supd.Msg>, key: str, kind: Kind, size: f32, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c => supd.icon.paint(mut c, kind, size, ink) }
+}

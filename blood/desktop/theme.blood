@@ -1,0 +1,85 @@
+/// Port of baseline gpui/src/theme.rs: every derived color, mixed in encoded sRGB.
+namespace supd.theme
+
+@derive(Copy)
+pub struct Theme {
+    pub spec: u64, pub is_dark: bool, pub glass: bool,
+    pub bg: ui.Color, pub fg_ink: ui.Color, pub surface: ui.Color, pub surface_alt: ui.Color, pub surface_hover: ui.Color,
+    pub row_selected: ui.Color, pub border: ui.Color, pub border_strong: ui.Color, pub divider: ui.Color,
+    pub text_bright: ui.Color, pub text: ui.Color, pub text_secondary: ui.Color, pub muted: ui.Color, pub faint: ui.Color,
+    pub accent: ui.Color, pub accent_bg: ui.Color, pub blue: ui.Color, pub green: ui.Color, pub green_bright: ui.Color,
+    pub red: ui.Color, pub red_bright: ui.Color, pub amber: ui.Color, pub amber_bg: ui.Color, pub purple: ui.Color,
+    pub purple_bg: ui.Color, pub cyan: ui.Color, pub rose: ui.Color,
+    pub add_bg: ui.Color, pub add_emph: ui.Color, pub add_num: ui.Color, pub del_bg: ui.Color, pub del_emph: ui.Color,
+    pub del_num: ui.Color, pub sep_bg: ui.Color, pub empty_bg: ui.Color, pub branch_bg: ui.Color, pub branch_fg: ui.Color,
+    pub author_band: ui.Color, pub hunk_bg: ui.Color, pub thread_bg: ui.Color, pub thread_border: ui.Color,
+    pub badge_bg: ui.Color, pub chip_bg: ui.Color, pub keycap_bg: ui.Color, pub modal_surface: ui.Color,
+    pub modal_surface_alt: ui.Color, pub pill: ui.Color,
+}
+
+@inline
+pub fn mix(a: ui.Color, b: ui.Color, t: f32) -> ui.Color { ui.Color.mix_srgb(a, b, t) }
+
+pub fn Theme.from_index(ix: u64) -> Theme {
+    let k = ix % THEME_COUNT
+    let s = THEMES[k]
+    let bg = ui.Color.from_rgb(s.bg, 1.0)
+    let fg = ui.Color.from_rgb(s.fg, 1.0)
+    let pill = ui.Color.from_rgb(s.pill, 1.0)
+    let accent = ui.Color.from_rgb(s.accent, 1.0)
+    let red = ui.Color.from_rgb(s.red, 1.0)
+    let green = ui.Color.from_rgb(s.green, 1.0)
+    let amber = ui.Color.from_rgb(s.yellow, 1.0)
+    let blue = ui.Color.from_rgb(s.blue, 1.0)
+    let rose = ui.Color.from_rgb(s.magenta, 1.0)
+    let cyan = ui.Color.from_rgb(s.cyan, 1.0)
+    if s.is_dark {
+        let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+        let surface = mix(bg, fg, 0.042)
+        let surface_alt = mix(bg, fg, 0.085)
+        let green_bright = mix(green, white, 0.18)
+        let red_bright = mix(red, white, 0.16)
+        Theme {
+            spec: ix % THEME_COUNT, is_dark: true, glass: false,
+            bg, fg_ink: fg, surface, surface_alt, surface_hover: mix(bg, fg, 0.042),
+            row_selected: mix(bg, fg, 0.068), border: mix(bg, fg, 0.12), border_strong: mix(bg, fg, 0.20), divider: mix(bg, fg, 0.048),
+            text_bright: mix(fg, white, 0.40), text: fg, text_secondary: mix(fg, bg, 0.14), muted: mix(fg, bg, 0.27), faint: mix(fg, bg, 0.39),
+            accent, accent_bg: mix(bg, accent, 0.17), blue, green, green_bright, red, red_bright, amber,
+            amber_bg: mix(bg, amber, 0.14), purple: blue, purple_bg: mix(bg, blue, 0.15), cyan, rose,
+            add_bg: mix(bg, green, 0.085), add_emph: mix(bg, green, 0.25), add_num: green_bright,
+            del_bg: mix(bg, red, 0.085), del_emph: mix(bg, red, 0.25), del_num: red_bright,
+            sep_bg: mix(bg, fg, 0.032), empty_bg: mix(bg, fg, 0.024), branch_bg: mix(bg, blue, 0.15), branch_fg: mix(blue, white, 0.18),
+            author_band: mix(bg, accent, 0.10), hunk_bg: mix(bg, blue, 0.11), thread_bg: mix(bg, fg, 0.055), thread_border: mix(bg, amber, 0.42),
+            badge_bg: mix(bg, fg, 0.08), chip_bg: mix(bg, fg, 0.095), keycap_bg: mix(bg, fg, 0.095),
+            modal_surface: surface, modal_surface_alt: surface_alt, pill,
+        }
+    } else {
+        let black = ui.Color.from_rgb(0x000000u32, 1.0)
+        let surface = mix(bg, fg, 0.028)
+        let surface_alt = mix(bg, fg, 0.062)
+        let green_bright = mix(green, black, 0.10)
+        let red_bright = mix(red, black, 0.08)
+        Theme {
+            spec: ix % THEME_COUNT, is_dark: false, glass: false,
+            bg, fg_ink: fg, surface, surface_alt, surface_hover: mix(bg, fg, 0.032),
+            row_selected: mix(bg, fg, 0.052), border: mix(bg, fg, 0.12), border_strong: mix(bg, fg, 0.22), divider: mix(bg, fg, 0.055),
+            text_bright: mix(fg, black, 0.25), text: fg, text_secondary: mix(fg, bg, 0.10), muted: mix(fg, bg, 0.18), faint: mix(fg, bg, 0.28),
+            accent, accent_bg: mix(bg, accent, 0.12), blue, green, green_bright, red, red_bright, amber,
+            amber_bg: mix(bg, amber, 0.12), purple: blue, purple_bg: mix(bg, blue, 0.12), cyan, rose,
+            add_bg: mix(bg, green, 0.06), add_emph: mix(bg, green, 0.18), add_num: green_bright,
+            del_bg: mix(bg, red, 0.06), del_emph: mix(bg, red, 0.18), del_num: red_bright,
+            sep_bg: mix(bg, blue, 0.08), empty_bg: mix(bg, fg, 0.025), branch_bg: mix(bg, blue, 0.11), branch_fg: blue,
+            author_band: mix(bg, accent, 0.08), hunk_bg: mix(bg, blue, 0.08), thread_bg: mix(bg, fg, 0.04), thread_border: mix(bg, amber, 0.45),
+            badge_bg: mix(bg, fg, 0.065), chip_bg: mix(bg, fg, 0.075), keycap_bg: mix(bg, fg, 0.075),
+            modal_surface: surface, modal_surface_alt: surface_alt, pill,
+        }
+    }
+}
+
+/// Theme by id or name; `.None` if unknown.
+pub fn find(query: str) -> Option<u64> {
+    for i in 0..THEME_COUNT {
+        if THEME_IDS[i] == query || THEME_NAMES[i] == query { return .Some(i) }
+    }
+    .None
+}

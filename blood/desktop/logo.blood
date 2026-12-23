@@ -1,0 +1,14 @@
+/// The official sup mark, rasterized from the baseline's SVG and tinted to the theme.
+namespace supd.logo
+
+pub const W: f32 = 67.0
+pub const H: f32 = 31.0
+
+pub fn pixels(rgb: [u8; 3]) -> Vec<u8> {
+    let surf = try { svg.render(SVG, 134, 62)? } catch { _ => return [] }
+    let out: Vec<u8> = Vec.with_capacity<u8>(134 * 62 * 4)
+    for i in 0..134u64 * 62 {
+        out.push(rgb[0]); out.push(rgb[1]); out.push(rgb[2]); out.push(surf.pixels[i * 4 + 3])
+    }
+    out
+}

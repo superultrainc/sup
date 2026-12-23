@@ -1,0 +1,97 @@
+namespace supd
+
+@derive(Copy, Eq)
+enum Win { Main }
+
+fn env(name: str) -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(v) && !v.is_empty() { .Some(v.clone()) } else { .None }
+}
+
+fn env_size(name: str, fallback: f32) -> f32 needs { std.sys.Env } {
+    if env(name) is .Some(v) { return (std.num.parse_u64(v) ?? fallback.to_u64()).to_f32() }
+    fallback
+}
+
+fn demo_app(theme: u64) -> App {
+    let demo = sup.demo.load_demo()
+    let prs: Vec<sup.model.PR> = Vec.with_capacity<sup.model.PR>(demo.prs.len())
+    for e in move demo.prs { prs.push(e.pr.clone()) }
+    App.new(move prs, "mchen-dev", "kestrel-labs, kestrel-infra · demo", theme)
+}
+
+fn upload_logo(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
+    let c = a.theme.text_bright
+    let px = supd.logo.pixels([ui.linear_to_srgb_u8(c.r), ui.linear_to_srgb_u8(c.g), ui.linear_to_srgb_u8(c.b)])
+    if !px.is_empty() { a.logo = sh.upload_image(px.view_of(), 134, 62) }
+}
+
+/// Renders one frame offscreen through Metal and writes it to `path`.
+fn screenshot(mut a: App, path: str, w: f32, h: f32) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
+    let sh = ui.Window.open(w, h, "Sup", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless)
+    if !sh.is_open() { return 2 }
+    a.resize(w, h)
+    upload_logo(mut a, mut sh)
+    let scene = ui.Scene.open<Msg>(4096, w, h)
+    // The same phases ui.app.Runner runs, so text is measured by CoreText as in the live window.
+    scene.invalidate()
+    let ht = scene.slab.laid.begin_host(sh)
+    ui.prepare_host_measure_window(mut scene, ht)
+    let ctx = ui.step_begin(mut scene, mut sh)
+    ui.swap_draw_target(mut scene)
+    let pass: u8 = 0
+    loop {
+        supd.ui_list.draw(a, mut scene.draft)
+        if !ui.finish_or_retry_measure_window(mut scene.draft, pass) { break }
+        pass += 1
+    }
+    ui.swap_draw_target(mut scene)
+    ui.step_end_draw(mut scene, ctx.kind)
+    let kind = ui.engine.step_finish_host(mut scene, mut sh, ht, ctx)
+    scene.slab.laid.end_host()
+    let _ = sh.present_offscreen(mut scene, kind, false)
+    let ok = sh.screenshot(path)
+    sh.close()
+    if ok { 0 } else { 1 }
+}
+
+fn run_window(mut a: App) -> u8 needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    let theme_uploaded = false
+    loop {
+        let more = r.next(mut a,
+            { _, mut sh => sh.window(.Main, "Sup", 1360.0, 860.0) },
+            { _, s, mut v => supd.ui_list.draw(s, mut v) },
+            { mut s, move m, mut cmds => update(mut s, move m, mut cmds) })
+        if !theme_uploaded && r.is_open(.Main) {
+            let _ = r.with_window(.Main) { mut sh => upload_logo(mut a, mut sh) }
+            r.invalidate(.Main)
+            theme_uploaded = true
+        }
+        if !more { break }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let args = std.os.args()
+        let demo = false
+        for x in args {
+            if x == "--demo" { demo = true }
+            if x == "--version" {
+                std.sys.Stdio.eprintln("sup-blood 1.1.0")
+                return 0
+            }
+        }
+        let theme: u64 = 0
+        if env("SUP_THEME") is .Some(t) { theme = supd.theme.find(t) ?? 0 }
+        let a = if demo { demo_app(theme) } else { App.new([], "", "", theme) }
+        if env("SUP_SCREENSHOT") is .Some(path) {
+            let w = env_size("SUP_WINDOW_W", 1360.0)
+            let h = env_size("SUP_WINDOW_H", 860.0)
+            return screenshot(mut a, path, w, h)
+        }
+        run_window(mut a)
+    }
+}

@@ -291,15 +291,34 @@ pub struct Input {
     thread: Option<JoinHandle<()>>,
 }
 
+/// The read end of `watch_pipe`.
+static HEARD: AtomicI32 = AtomicI32::new(-1);
+
+/// Takes over the signals that end the app, which from here quits the ordinary way. Call
+/// before touching the terminal: the default action would leave it as it then is.
+pub fn catch_signals() {
+    fatal::arm();
+    // Before the handlers, so no signal goes unheard.
+    HEARD.store(watch_pipe(), Ordering::Relaxed);
+    for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+        let handler: extern "C" fn(libc::c_int) = on_signal;
+        // SAFETY: the handler only stores to an atomic and writes to a pipe.
+        unsafe { libc::signal(sig, handler as libc::sighandler_t) };
+    }
+}
+
+/// Call once the terminal is back: the checkout and any last requests run after the UI,
+/// and ctrl+c should end them.
+pub fn release_signals() {
+    for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+        // SAFETY: restores the default action.
+        unsafe { libc::signal(sig, libc::SIG_DFL) };
+    }
+}
+
 impl Input {
     pub fn start(tx: Sender<Msg>) -> Input {
-        // Before the handlers, so no signal goes unheard.
-        let pipe = watch_pipe();
-        for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
-            let handler: extern "C" fn(libc::c_int) = on_signal;
-            // SAFETY: the handler only stores to an atomic and writes to a pipe.
-            unsafe { libc::signal(sig, handler as libc::sighandler_t) };
-        }
+        let pipe = HEARD.load(Ordering::Relaxed);
         let stop = Arc::new(AtomicBool::new(false));
         // On its own thread: crossterm's read never returns once the terminal is gone.
         let (stopped, quit) = (stop.clone(), tx.clone());
@@ -362,11 +381,6 @@ impl Input {
                 unsafe { libc::raise(libc::SIGWINCH) };
                 std::thread::sleep(Duration::from_millis(2));
             }
-        }
-        // The checkout and any last requests run after the UI; ctrl+c should end them.
-        for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
-            // SAFETY: restores the default action.
-            unsafe { libc::signal(sig, libc::SIG_DFL) };
         }
     }
 }
@@ -542,7 +556,6 @@ impl Drop for Screen {
 
 impl Screen {
     pub fn open(caps: &Caps) -> io::Result<Screen> {
-        fatal::arm();
         terminal::enable_raw_mode()?;
         let default_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
@@ -560,6 +573,7 @@ impl Screen {
             height: 0,
         };
         let mut out = io::stdout();
+        fatal::took_screen();
         out.write_all(ENTER.as_bytes())?;
         if caps.grapheme_mode {
             GRAPHEMES.store(true, Ordering::Relaxed);

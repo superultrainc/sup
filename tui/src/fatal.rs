@@ -18,8 +18,10 @@ const FATAL: [libc::c_int; 7] = [
     libc::SIGTRAP,
 ];
 
-/// Whether the screen is taken, so there is something to put back.
+/// Whether the terminal's settings are ours to put back.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Whether the alternate screen and its modes are on too.
+static SCREEN: AtomicBool = AtomicBool::new(false);
 /// Set when the process was continued and the screen needs drawing again.
 pub static RESUMED: AtomicBool = AtomicBool::new(false);
 static TTY: AtomicI32 = AtomicI32::new(0);
@@ -27,6 +29,11 @@ static TTY: AtomicI32 = AtomicI32::new(0);
 static COOKED: AtomicPtr<libc::termios> = AtomicPtr::new(std::ptr::null_mut());
 /// What each of `FATAL` did before, such as std's stack overflow report.
 static PREVIOUS: OnceLock<[libc::sigaction; FATAL.len()]> = OnceLock::new();
+
+/// The screen is about to be taken over.
+pub fn took_screen() {
+    SCREEN.store(true, Ordering::Release);
+}
 
 /// Call before raw mode, so the settings saved are the ones to go back to.
 pub fn arm() {
@@ -49,6 +56,7 @@ pub fn arm() {
 
 /// The screen has been put back the ordinary way.
 pub fn disarm() {
+    SCREEN.store(false, Ordering::Release);
     ACTIVE.store(false, Ordering::Release);
 }
 
@@ -98,6 +106,17 @@ fn write(seq: &str) {
 }
 
 fn put_back() {
+    if SCREEN.load(Ordering::Acquire) {
+        leave_screen();
+    }
+    let cooked = COOKED.load(Ordering::Acquire);
+    if !cooked.is_null() {
+        // SAFETY: set once from a whole struct and never freed.
+        unsafe { libc::tcsetattr(TTY.load(Ordering::Relaxed), libc::TCSANOW, cooked) };
+    }
+}
+
+fn leave_screen() {
     // Ends a sequence or a synchronized frame cut off half way.
     write("\x1b\\\x1b[?2026l");
     if images::kitty_enabled() && kitty::SENT.load(Ordering::Relaxed) {
@@ -106,11 +125,6 @@ fn put_back() {
     write(term::LEAVE);
     if term::GRAPHEMES.load(Ordering::Relaxed) {
         write(term::GRAPHEMES_OFF);
-    }
-    let cooked = COOKED.load(Ordering::Acquire);
-    if !cooked.is_null() {
-        // SAFETY: set once from a whole struct and never freed.
-        unsafe { libc::tcsetattr(TTY.load(Ordering::Relaxed), libc::TCSANOW, cooked) };
     }
 }
 
@@ -162,7 +176,7 @@ extern "C" fn on_stop(sig: libc::c_int, _: *mut libc::siginfo_t, _: *mut libc::c
             libc::tcsetattr(tty, libc::TCSANOW, raw.as_ptr());
         }
     }
-    if taken {
+    if SCREEN.load(Ordering::Acquire) {
         write(term::ENTER);
         if term::GRAPHEMES.load(Ordering::Relaxed) {
             write(term::GRAPHEMES_ON);

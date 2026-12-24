@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { parseGitHubPrUrl, stripBypassParam, isExternalNavigation } = require("./lib.js");
+const { parseGitHubPrUrl, stripBypassParam, supUrlForClick, isExternalNavigation } = require("./lib.js");
 
 test("parses GitHub PR URLs and tabs into sup:// deep links", () => {
   const conv = parseGitHubPrUrl("https://github.com/superultrainc/sup/pull/54");
@@ -103,10 +103,32 @@ test("declarativeNetRequest regex rules intercept PRs before network and respect
   assert.equal(shouldRedirect("https://github.com/acme/web/pull/7/commits"), true);
   assert.equal(shouldRedirect("https://github.com/acme/web/pull/7/checks"), true);
 
+  assert.equal(shouldRedirect("https://github.com/acme/web/pull/7#issuecomment-1"), true);
+  assert.equal(shouldRedirect("https://github.com/acme/web/pull/7/files?w=1#diff-a"), true);
+
+  assert.equal(shouldRedirect("https://github.com/acme/web/pull/7?sup_web=1#issuecomment-1"), false);
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55?sup_web=1"), false);
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/files?w=1&sup_web=1"), false);
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/edit"), false);
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup/pull/55/conflicts"), false);
   assert.equal(shouldRedirect("https://github.com/superultrainc/sup"), false);
   assert.equal(shouldRedirect("https://meet.google.com/wus-yiht-wnx"), false);
+});
+
+test("takes plain clicks on PR links and leaves the rest to GitHub", () => {
+  const pr = "https://github.com/acme/web/pull/7";
+  const link = (href, target = "") => ({ href, target, hasAttribute: () => false });
+  const click = (href, over = {}, page = "https://github.com/acme/web/pulls") =>
+    supUrlForClick({ button: 0, ...over }, link(href, over.target), page);
+
+  assert.equal(click(pr), "sup://github.com/acme/web/pull/7");
+  assert.equal(click(`${pr}/files`), "sup://github.com/acme/web/pull/7/files");
+  assert.equal(click("https://github.com/acme/web/issues/7"), null);
+  assert.equal(click(`${pr}?sup_web=1`), null);
+  assert.equal(click(pr, { metaKey: true }), null);
+  assert.equal(click(pr, { button: 1 }), null);
+  assert.equal(click(pr, { defaultPrevented: true }), null);
+  assert.equal(click(pr, { target: "_blank" }), null);
+  assert.equal(click(`${pr}#issuecomment-1`, {}, pr), null);
+  assert.equal(supUrlForClick({ button: 0 }, undefined, pr), null);
 });

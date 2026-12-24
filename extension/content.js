@@ -84,6 +84,34 @@
     window.location.href = parsed.supUrl;
   }
 
+  // Kept in memory: a click can't wait for storage before it is cancelled.
+  let settings = { ...DEFAULTS, enabled: false };
+  void loadSettings().then((loaded) => {
+    settings = loaded;
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "sync") return;
+    for (const key of Object.keys(DEFAULTS)) {
+      if (changes[key]) settings[key] = changes[key].newValue ?? DEFAULTS[key];
+    }
+  });
+
+  // GitHub loads a clicked PR into the page itself, so no redirect rule sees it. Take the click
+  // before GitHub does; `turbo:load` below only comes once the whole PR page has loaded.
+  window.addEventListener(
+    "click",
+    (e) => {
+      if (!settings.enabled || !settings.interceptInGitHub) return;
+      const link = e.composedPath().find((el) => el instanceof HTMLAnchorElement);
+      const supUrl = globalThis.SupLink?.supUrlForClick(e, link, window.location.href);
+      if (!supUrl) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      window.location.href = supUrl;
+    },
+    true
+  );
+
   void handlePage(false);
 
   const onDomReady = () => {

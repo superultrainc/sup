@@ -9,8 +9,8 @@ const RULE_IDS = [1, 2, 3]; // 3: an old rule, still removed on update
 // Pure RE2 regexes used by Chrome declarativeNetRequest so PR navigations redirect
 // before any HTTP request to github.com is even sent.
 const PR_REGEX_FILTER =
-  "^https://(?:www\\.)?github\\.com/([^/]+)/([^/]+)/pull/([1-9][0-9]*)(?:/(files|changes|commits|checks))?/?(?:\\?.*)?$";
-const BYPASS_REGEX_FILTER = "[?&]sup_web=1(?:&|$)";
+  "^https://(?:www\\.)?github\\.com/([^/]+)/([^/]+)/pull/([1-9][0-9]*)(?:/(files|changes|commits|checks))?/?(?:[?#].*)?$";
+const BYPASS_REGEX_FILTER = "[?&]sup_web=1(?:[&#]|$)";
 
 function buildDynamicRules(settings, redirectBaseUrl) {
   if (!settings.enabled) {

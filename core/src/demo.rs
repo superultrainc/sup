@@ -40,7 +40,17 @@ pub fn decode_demo() -> DemoData {
     decoder
         .read_to_string(&mut json)
         .expect("embedded demo.json.deflate must decompress");
-    serde_json::from_str(&json).expect("embedded testdata/demo.json must be valid JSON")
+    let mut data: DemoData =
+        serde_json::from_str(&json).expect("embedded testdata/demo.json must be valid JSON");
+    // The desktop app only offers Reply and Resolve on threads that have an id.
+    let threads = data
+        .prs
+        .iter_mut()
+        .flat_map(|e| &mut e.detail.review_threads.nodes);
+    for (i, t) in threads.enumerate() {
+        t.id = format!("demo-thread-{i}");
+    }
+    data
 }
 
 pub fn demo_prs() -> Vec<PR> {

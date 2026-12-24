@@ -114,6 +114,8 @@ pub struct PrDetailViewState {
     pub commits_scroll: ScrollHandle,
     pub checks_scroll: ScrollHandle,
     pub search: Option<DetailSearch>,
+    /// Review thread whose reply field was clicked.
+    pub reply_focus: Option<String>,
     pub gallery: Option<GalleryState>,
     pub merge_menu_open: bool,
     pub preferred_merge_method: Option<&'static str>,
@@ -144,6 +146,7 @@ impl PrDetailViewState {
             commits_scroll: ScrollHandle::new(),
             checks_scroll: ScrollHandle::new(),
             search: None,
+            reply_focus: None,
             gallery: None,
             merge_menu_open: false,
             preferred_merge_method: None,
@@ -990,12 +993,7 @@ fn render_pr_header(
                 .justify_center()
                 .when(merge_menu_open, |s| s.bg(btn_hover))
                 .hover(move |s| s.bg(btn_hover))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(v) = this.detail.as_mut() {
-                        v.merge_menu_open = !v.merge_menu_open;
-                    }
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_merge_menu(cx)))
                 .child(chevron_down_icon(11.0, btn_fg)),
         );
     let merge_btn = div()

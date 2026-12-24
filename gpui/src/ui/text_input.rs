@@ -37,6 +37,8 @@ pub enum InputId {
     Help,
     TabSearch,
     Filter,
+    /// The reply field of the focused review thread.
+    ThreadReply,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,6 +193,15 @@ impl TextInputState {
             anchor: len,
             ..Self::default()
         }
+    }
+
+    /// Rows the text takes as last drawn, for a field that grows with it.
+    pub fn rows_shown(&self) -> usize {
+        if self.text.is_empty() {
+            return 1;
+        }
+        let hard = self.text.split('\n').count();
+        self.view.borrow().rows.len().max(hard)
     }
 
     pub fn as_str(&self) -> &str {
@@ -994,6 +1005,7 @@ pub fn text_field(
     let view = state.view.clone();
     let paint_view = state.view.clone();
     let app = cx.entity();
+    let paint_app = app.clone();
 
     let body = canvas(
         move |bounds, window, cx| {
@@ -1062,6 +1074,11 @@ pub fn text_field(
                 }
                 v.scroll_x = v.scroll_x.clamp(0.0, (content_w - w).max(0.0));
                 v.scroll_y = v.scroll_y.clamp(0.0, (content_h - h).max(0.0));
+                // The box around a reply was sized before these rows were known.
+                if id == InputId::ThreadReply && !v.rows.is_empty() && v.rows.len() != rows.len() {
+                    let app = paint_app.clone();
+                    window.on_next_frame(move |_, cx| cx.notify(app.entity_id()));
+                }
                 v.text.clone_from(&text);
                 v.rows.clone_from(&rows);
                 v.inner = inner;

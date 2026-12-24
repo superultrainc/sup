@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::model::{Actor, PR, PrDetail, Pull, Repository, null_as_default};
+use crate::model::{Actor, Comment, PR, PrDetail, Pull, Repository, null_as_default};
 use crate::openarg::slug_from_remote;
 
 pub const DEFAULT_GITHUB_API: &str = "https://api.github.com";
@@ -57,7 +57,7 @@ const PR_DETAIL_QUERY: &str = r#"{
 			comments(first: 100) { nodes { author { login } body bodyHTML createdAt } }
 			reviews(first: 100) { nodes { author { login } state body bodyHTML submittedAt } }
 			reviewThreads(first: 100) { nodes {
-				path line startLine originalLine diffSide isResolved isOutdated
+				id path line startLine originalLine diffSide isResolved isOutdated
 				comments(first: 50) { nodes { author { login } body bodyHTML createdAt diffHunk } }
 			} }
 		}
@@ -1400,6 +1400,36 @@ pub fn submit_review(action: &str, pr: &PR, body: &str) -> Result<()> {
     Ok(())
 }
 
+/// Posts a reply on a review thread. The flag is set when GitHub holds it in a pending review.
+pub fn reply_to_thread(thread_id: &str, body: &str) -> Result<(Comment, bool)> {
+    let id = serde_json::to_string(thread_id)?;
+    let body = serde_json::to_string(body)?;
+    let out = graphql_post(&format!(
+        "mutation {{ addPullRequestReviewThreadReply(input: {{pullRequestReviewThreadId: {id}, body: {body}}}) {{ comment {{ state author {{ login }} body bodyHTML createdAt diffHunk }} }} }}"
+    ))?;
+    graphql_errors(&out)?;
+    let val: serde_json::Value = decode_json(&out)?;
+    let comment = val
+        .pointer("/data/addPullRequestReviewThreadReply/comment")
+        .filter(|c| !c.is_null())
+        .context("GitHub did not return the reply")?;
+    let pending = comment["state"] == "PENDING";
+    Ok((Comment::deserialize(comment)?, pending))
+}
+
+pub fn set_thread_resolved(thread_id: &str, resolved: bool) -> Result<()> {
+    let id = serde_json::to_string(thread_id)?;
+    let mutation = if resolved {
+        "resolveReviewThread"
+    } else {
+        "unresolveReviewThread"
+    };
+    let out = graphql_post(&format!(
+        "mutation {{ {mutation}(input: {{threadId: {id}}}) {{ thread {{ isResolved }} }} }}"
+    ))?;
+    graphql_errors(&out)
+}
+
 fn approve_run_path(pr: &PR, run_id: i64) -> String {
     format!("{}/actions/runs/{run_id}/approve", repo_path(pr))
 }
@@ -2468,6 +2498,80 @@ mod tests {
             seen.lock().unwrap()[0],
             (format!("POST {PULL}/reviews"), want)
         );
+    }
+
+    #[test]
+    fn replying_to_a_thread_returns_the_new_comment() {
+        let reply = r#"{"data":{"addPullRequestReviewThreadReply":{"comment":
+            {"state":"SUBMITTED","author":{"login":"max"},"body":"done","createdAt":"2026-12-01T10:00:00Z"}}}}"#;
+        let seen = fake_github(&[("POST /graphql", 200, reply)]);
+        let (c, pending) = reply_to_thread("PRRT_1", "say \"hi\"\nnow").unwrap();
+        assert!(!pending);
+        assert_eq!(
+            (c.body.as_str(), c.author.unwrap().login.as_str()),
+            ("done", "max")
+        );
+        let query = seen.lock().unwrap()[0].1["query"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for part in [
+            "addPullRequestReviewThreadReply",
+            "comment { state ",
+            r#"pullRequestReviewThreadId: "PRRT_1""#,
+            r#"body: "say \"hi\"\nnow""#,
+        ] {
+            assert!(query.contains(part), "{query}");
+        }
+    }
+
+    #[test]
+    fn a_reply_held_in_a_pending_review_says_so() {
+        let reply = r#"{"data":{"addPullRequestReviewThreadReply":{"comment":
+            {"state":"PENDING","body":"later"}}}}"#;
+        fake_github(&[("POST /graphql", 200, reply)]);
+        assert!(reply_to_thread("PRRT_1", "later").unwrap().1);
+    }
+
+    #[test]
+    fn resolving_and_unresolving_use_their_mutations() {
+        let seen = fake_github(&[]);
+        set_thread_resolved("PRRT_1", true).unwrap();
+        set_thread_resolved("PRRT_1", false).unwrap();
+        let seen = seen.lock().unwrap();
+        for (i, name) in ["{ resolveReviewThread", "{ unresolveReviewThread"]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(seen[i].0, "POST /graphql");
+            let query = seen[i].1["query"].as_str().unwrap();
+            assert!(
+                query.contains(name) && query.contains("\"PRRT_1\""),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_thread_mutation_says_why() {
+        let reply = r#"{"data":null,"errors":[{"message":"Resource not accessible"}]}"#;
+        fake_github(&[("POST /graphql", 200, reply)]);
+        let err = set_thread_resolved("PRRT_1", true).unwrap_err();
+        assert_eq!(err.to_string(), "Resource not accessible");
+        let err = reply_to_thread("PRRT_1", "x").unwrap_err();
+        assert_eq!(err.to_string(), "Resource not accessible");
+    }
+
+    #[test]
+    fn threads_cached_without_an_id_still_load() {
+        let d = detail(json!({"reviewThreads": {"nodes": [
+            {"path": "a.rs", "isResolved": true, "comments": {"nodes": [{"body": "hm"}]}},
+            {"id": null, "path": "b.rs"},
+        ]}}));
+        let threads = &d.review_threads.nodes;
+        assert!(threads.iter().all(|t| t.id.is_empty()));
+        assert!(threads[0].is_resolved);
+        assert_eq!(threads[0].comments.nodes[0].body, "hm");
     }
 
     #[test]

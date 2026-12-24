@@ -854,6 +854,18 @@ pub fn handle_reopen(default_cfg: LaunchConfig, cx: &mut App) {
     }
 }
 
+/// The Edit menu's keys, apart so a test can type them.
+pub fn bind_edit_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-z", Undo, None),
+        KeyBinding::new("cmd-shift-z", Redo, None),
+        KeyBinding::new("cmd-x", Cut, None),
+        KeyBinding::new("cmd-c", Copy, None),
+        KeyBinding::new("cmd-v", Paste, None),
+        KeyBinding::new("cmd-a", SelectAll, None),
+    ]);
+}
+
 /// Registers native macOS menus, keybindings, Dock menu, and app-level lifecycle actions.
 pub fn setup_native_app(default_cfg: LaunchConfig, cx: &mut App) {
     sync_macos_appearance(current_theme().is_dark);
@@ -869,13 +881,8 @@ pub fn setup_native_app(default_cfg: LaunchConfig, cx: &mut App) {
         KeyBinding::new("cmd-k", OpenCommandPalette, None),
         KeyBinding::new("cmd-,", OpenThemePicker, None),
         KeyBinding::new("cmd-f", FocusSearch, None),
-        KeyBinding::new("cmd-z", Undo, None),
-        KeyBinding::new("cmd-shift-z", Redo, None),
-        KeyBinding::new("cmd-x", Cut, None),
-        KeyBinding::new("cmd-c", Copy, None),
-        KeyBinding::new("cmd-v", Paste, None),
-        KeyBinding::new("cmd-a", SelectAll, None),
     ]);
+    bind_edit_keys(cx);
 
     cx.on_action(|_: &About, cx| {
         cx.activate(true);

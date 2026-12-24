@@ -6,6 +6,7 @@ pub mod lazy;
 pub mod list_view;
 pub mod modals;
 pub mod pr_view;
+pub mod row_hints;
 pub mod squircle;
 pub mod star_fx;
 pub mod text_input;
@@ -131,6 +132,8 @@ pub struct SupApp {
     pub filtered: Vec<PR>,
     pub cursor: usize,
     pub list_state: gpui::ListState,
+    /// PR list width its unmeasured rows were last given a height at.
+    pub list_hinted_width: std::rc::Rc<std::cell::Cell<f32>>,
     pub hovered_row: Option<usize>,
 
     pub filter: FilterState,
@@ -295,6 +298,7 @@ impl SupApp {
             filtered,
             cursor: 0,
             list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(240.0)),
+            list_hinted_width: Default::default(),
             hovered_row: None,
             filter,
             filter_mode: false,
@@ -676,18 +680,19 @@ impl SupApp {
         let left_row = self.cursor_left_row.take();
         let mut top = self.list_state.logical_scroll_top();
         let old_top = top.item_ix;
-        let viewport = self.list_state.viewport_bounds();
-        let in_view = (old_top..prev.len())
-            .take_while(|&ix| {
-                self.list_state
-                    .bounds_for_item(ix)
-                    .is_some_and(|b| b.intersects(&viewport))
-            })
-            .count();
+        // From the row heights, not the list's measurements: those are dropped for a frame
+        // after a width change.
+        let in_view = rows_in_view(
+            top,
+            prev.len(),
+            self.list_state.viewport_bounds().size.height.as_f32(),
+            crate::theme::current_material().is_glass(),
+        );
         let cursor_in_view = (old_top..old_top + in_view).contains(&self.cursor);
         let list_len = self.filtered.len();
         if self.list_state.item_count() != list_len {
-            self.list_state.reset(list_len);
+            self.list_state
+                .reset_with_uniform_height(list_len, list_view::row_hint());
         }
         if !keep_place || prev.is_empty() {
             self.cursor = 0;
@@ -6181,8 +6186,40 @@ fn kept_count(rows: &[PR], new: &[PR]) -> usize {
     rows.iter().filter(|p| new.contains(&id(p))).count()
 }
 
+/// How many PR rows from `top` show at least partly in a viewport `height` tall.
+fn rows_in_view(top: gpui::ListOffset, count: usize, height: f32, glass: bool) -> usize {
+    let row = |ix: usize| match glass {
+        false => 38.0,
+        true if ix == 0 || ix + 1 == count => 44.0,
+        true => 40.0,
+    };
+    let mut y = -top.offset_in_item.as_f32();
+    (top.item_ix..count)
+        .take_while(|&ix| {
+            let shows = y < height && y + row(ix) > 0.0;
+            y += row(ix);
+            shows
+        })
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rows_in_view_counts_partly_shown_rows() {
+        let at = |item_ix, y: f32| gpui::ListOffset {
+            item_ix,
+            offset_in_item: gpui::px(y),
+        };
+        // 44, then 40 each, 44 last.
+        assert_eq!(rows_in_view(at(0, 0.0), 10, 84.0, true), 2);
+        assert_eq!(rows_in_view(at(0, 0.0), 10, 85.0, true), 3);
+        assert_eq!(rows_in_view(at(0, 43.0), 10, 84.0, true), 4);
+        assert_eq!(rows_in_view(at(8, 0.0), 10, 500.0, true), 2);
+        assert_eq!(rows_in_view(at(0, 0.0), 10, 76.0, false), 2);
+        assert_eq!(rows_in_view(at(0, 0.0), 10, 0.0, true), 0);
+    }
+
     use super::*;
 
     #[test]

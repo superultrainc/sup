@@ -2,6 +2,7 @@
 
 pub mod diff_view;
 pub mod images_on_screen;
+pub mod lazy;
 pub mod list_view;
 pub mod modals;
 pub mod pr_view;
@@ -186,6 +187,9 @@ pub struct SupApp {
     pub stage_velocity: f32,
     pub stage_last_tick: Option<Instant>,
     pub preview_scroll: ScrollHandle,
+    pub preview_heights: lazy::SharedHeights,
+    /// Bumped when an image arrives, since that changes card heights.
+    pub image_generation: u64,
 
     // Stage d: modals & unsent comment drafts
     pub palette: Option<PaletteState>,
@@ -338,6 +342,8 @@ impl SupApp {
             stage_velocity: 0.0,
             stage_last_tick: None,
             preview_scroll: ScrollHandle::new(),
+            preview_heights: Default::default(),
+            image_generation: 0,
             palette: None,
             merge_modal: None,
             confirm_modal: None,
@@ -1297,6 +1303,7 @@ impl SupApp {
             ImageEntry::Loading => {}
         }
         self.image_cache.insert(key.clone(), entry);
+        self.image_generation += 1;
         self.evict_images(Self::MAX_IMAGE_CACHE_BYTES, Some(&key));
     }
 

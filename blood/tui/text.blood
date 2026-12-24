@@ -11,6 +11,11 @@ pub fn cluster_width(g: str) -> u64 {
     if w > 2 { 2 } else { w }
 }
 
+/// Whether a box or block glyph (U+2500..U+259F) starts at `i`.
+pub fn is_box(b: [u8], i: u64) -> bool {
+    i + 2 < b.len && b[i] == 0xe2 && (b[i + 1] == 0x94 || b[i + 1] == 0x95 || (b[i + 1] == 0x96 && b[i + 2] <= 0x9f))
+}
+
 /// How many printable ASCII bytes start at `from`, sixteen at a time while they last.
 pub fn plain_prefix(b: [u8], from: u64) -> u64 {
     let n: u64 = b.len
@@ -31,6 +36,10 @@ pub fn width(s: str) -> u64 {
     if plain_prefix(b, 0) == n { return n }
     loop (i: u64 = 0, w: u64 = 0) {
         if i >= n { break w }
+        // ASCII before ASCII and box glyphs, which rules are made of, are clusters of their
+        // own, one cell each: no need to ask where they end.
+        if b[i] >= 32 && b[i] < 127 && (i + 1 >= n || b[i + 1] < 128) { continue(i + 1, w + 1) }
+        if is_box(b, i) && (i + 3 >= n || b[i + 3] < 128 || is_box(b, i + 3)) { continue(i + 3, w + 1) }
         let next: u64 = std.text.next_grapheme(s, i)
         continue(next, w + cluster_width(s[i..next]))
     }

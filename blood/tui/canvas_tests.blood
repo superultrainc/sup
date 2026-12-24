@@ -151,3 +151,18 @@ test "a run of plain text matches writing it cell by cell, around wide clusters 
         }
     }
 }
+
+test "width counts box glyphs and plain text as the grapheme walk does" {
+    let lines: [str; 6] = ["──│╭╮", "─\u{301}─", "a─b漢─", "▟▟x\u{301}", "é─", "ab\tc─"]
+    for t in 0u64..6 {
+        let s: str = lines[t].clone()
+        let w: u64 = 0
+        loop (i: u64 = 0) {
+            if i >= s.len() { break }
+            let next: u64 = std.text.next_grapheme(s, i)
+            w += cluster_width(s[i..next].clone())
+            continue(next)
+        }
+        assert width(s) == w
+    }
+}

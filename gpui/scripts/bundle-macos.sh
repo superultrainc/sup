@@ -89,7 +89,7 @@ if [[ "$NO_SIGN" -eq 0 ]]; then
   if [[ "$SIGN_IDENTITY" == "-" ]]; then
     codesign --force --deep --sign - "$STAGE"
   else
-    codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$STAGE"
+    codesign --force --deep --options runtime --timestamp --entitlements "$GPUI_DIR/macos/Sup.entitlements" --sign "$SIGN_IDENTITY" "$STAGE"
   fi
 fi
 

@@ -6,6 +6,7 @@ mod highlight;
 mod images;
 mod macos_app;
 mod markdown;
+mod open_in;
 mod power;
 mod theme;
 mod ui;

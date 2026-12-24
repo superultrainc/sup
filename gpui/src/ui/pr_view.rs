@@ -13,7 +13,7 @@ use gpui::{
 
 use crate::assets::{
     arrow_left_icon, check_icon, chevron_down_icon, comment_icon, draft_icon, expand_icon,
-    github_icon, spinner_icon, sup_logo_embossed, x_icon,
+    github_icon, spinner_icon, sup_logo_embossed, terminal_icon, x_icon,
 };
 use crate::diffparse::DiffFile;
 use crate::images::{ImageEntry, find_images, is_bot_action_image, is_inline_badge_image};
@@ -24,6 +24,7 @@ use crate::model::{
     CheckContext, PR, PrCommit, PrDetail, ReviewThread, StatusKind, get_requested_reviewer_names,
     login, status_kind,
 };
+use crate::open_in::OpenIn;
 use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
 use crate::ui::diff_view::{DiffViewState, render_diff_tab};
@@ -1135,6 +1136,26 @@ fn render_pr_header(
                     )
                 })
                 .child(merge_btn)
+                .when(!OpenIn::installed().is_empty(), |s| {
+                    s.child(
+                        div()
+                            .id("pr-open-in-btn")
+                            .cursor_pointer()
+                            .w(px(32.0))
+                            .h(px(32.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(move |s| s.bg(t.surface_hover))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(p) = this.current_pr() {
+                                    this.open_pr_in(p, None, cx);
+                                }
+                            }))
+                            .child(terminal_icon(17.0, t.muted)),
+                    )
+                })
                 .child(
                     div()
                         .id("pr-open-browser-btn")

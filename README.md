@@ -56,6 +56,7 @@ cargo run --release --manifest-path gpui/Cargo.toml -- --demo
   ```md
   In Claude Code, write GitHub PR links in chat as `[repo #123](sup://github.com/owner/repo/pull/123)` so they open in Sup. Keep https links in PRs, commits and anything teammates read.
   ```
+- **Open in Rex, Herdr or T3 Code**: Press `e`, or click the terminal icon on a PR, to open it with its link typed in but not sent. `⌘K` lists the apps you have; the one you pick is used from then on. Rex and Herdr start Claude Code in a separate git worktree under `~/.sup/worktrees`, so your checkout isn't touched; this needs a local clone (see `SUP_DEV_DIR`). To remove one, run `git worktree remove ~/.sup/worktrees/<owner>/<repo>-<number>` in your clone.
 - **Command Palette & Feedback**: Press `⌘K` for any action, `?` for searchable keyboard shortcuts, or click `Feedback` to file an issue directly in `superultrainc/sup`.
 
 ---

@@ -614,7 +614,7 @@ impl Screen {
                 continue;
             }
             // GitHub text may hold a line break where one line is expected.
-            let row = if row.contains(['\n', '\r', '\t']) {
+            let row = if row.bytes().any(|b| matches!(b, b'\n' | b'\r' | b'\t')) {
                 row.replace(['\n', '\r', '\t'], " ")
             } else {
                 row

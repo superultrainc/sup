@@ -337,7 +337,7 @@ fn App.mark_merging(mut a: App) {
 pub fn in_progress(status: str) -> bool { status.ends_with("…") }
 
 /// True while a spinner is on screen.
-pub fn App.spinning(a: App) -> bool { a.net.refreshing || !a.merging.is_empty() || in_progress(a.status) }
+pub fn App.spinning(a: App) -> bool { a.net.refreshing || !a.merging.is_empty() || in_progress(a.status) || a.net.auth == 1 || a.net.auth == 2 || (a.net.loading && a.shown.is_empty()) }
 
 pub fn App.resize(mut a: App, w: f32, h: f32) {
     a.win_w = w

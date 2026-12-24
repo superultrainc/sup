@@ -271,12 +271,16 @@ fn row(a: supd.App, mut v: ui.View<supd.Msg>, i: u64) {
                 supd.page.place_images(a.thread_page, mut v, m, t, true)
                 let mark = a.diff.threads[m]
                 let label: view str = if r.hunk == 0 { mark.at_line } else if r.hunk == 1 { mark.off_line } else { mark.outdated }
-                let y: f32 = if mark.resolved { 11.0 } else { 13.0 }
-                paint_text(mut v, "·", mark.tag_x, y, 8.0, 12.0, ui.FACE_REGULAR, t.faint)
+                // The collapsed header reads "· file:line" in the UI face; an open one tags it in code.
+                if mark.resolved {
+                    if !label.is_empty() { paint_text(mut v, "· $label", mark.tag_x, 11.0, 320.0, 12.0, ui.FACE_REGULAR, t.faint) }
+                } else {
+                    paint_text(mut v, "·", mark.tag_x, 13.0, 8.0, 12.0, ui.FACE_REGULAR, t.faint)
+                }
                 let width = std.text.char_count(label).to_f32() * 11.0 * a.diff.mono
-                paint_text(mut v, label, mark.tag_x + 10.0, y + 1.0, width + 8.0, 11.0, supd.metrics.CODE_FACE, if mark.resolved { t.faint } else { t.muted })
+                if !mark.resolved { paint_text(mut v, label, mark.tag_x + 10.0, 14.0, width + 8.0, 11.0, supd.metrics.CODE_FACE, t.muted) }
                 if !mark.resolved && r.b > 0 && r.hunk < 2 {
-                    paint_text(mut v, if r.b == 1 { "(before)" } else { "(after)" }, mark.tag_x + 10.0 + width + 11.0 * a.diff.mono, y + 1.0, 70.0, 11.0, supd.metrics.CODE_FACE, t.muted)
+                    paint_text(mut v, if r.b == 1 { "(before)" } else { "(after)" }, mark.tag_x + 10.0 + width + 11.0 * a.diff.mono, 14.0, 70.0, 11.0, supd.metrics.CODE_FACE, t.muted)
                 }
             }
         }

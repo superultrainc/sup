@@ -13,6 +13,8 @@ pub struct Net {
     pub user_code: str = "",
     pub uri: str = "",
     pub copied: bool = false,
+    /// Set by each copy so the loop restarts the 1.6 s the note stays up.
+    pub copy_fresh: bool = false,
     pub detail_loading: bool = false,
     pub detail_error: str = "",
     /// Keys of the PRs with a detail and patch fetch under way.
@@ -54,7 +56,7 @@ pub fn App.net_act(mut a: App, act: NetAct) {
         .Refresh => a.net.want_refresh = true,
         .SignIn => a.net.want_signin = true,
         .CancelSignIn => a.net.want_cancel = true,
-        .CopyCode => { a.copy_out = .Some(a.net.user_code.clone()); a.net.copied = true }
+        .CopyCode => { a.copy_out = .Some(a.net.user_code.clone()); a.net.copied = true; a.net.copy_fresh = true }
         .OpenVerify => a.open_urls.push(a.net.uri.clone()),
         .SignOut => a.net.want_signout = true,
         .OpenImage { file, left } => a.open_diff_image(file, left),
@@ -71,12 +73,16 @@ fn text_line(mut v: ui.View<Msg>, key: str, s: str, size: f32, face: u8, color: 
     v.text(key, s, st)
 }
 
+// The baseline's secondary button surfaces.
+fn sec_bg(t: supd.theme.Theme) -> ui.Color { ui.Color.mix_srgb(t.bg, t.surface_alt, if t.is_dark { 0.42 } else { 0.92 }) }
+fn sec_hover(t: supd.theme.Theme) -> ui.Color { ui.Color.mix_srgb(t.bg, t.surface_hover, if t.is_dark { 0.62 } else { 0.96 }) }
+
 fn button(mut v: ui.View<Msg>, a: App, key: str, label: str, primary: bool, h: f32, move msg: Msg) {
     let t = a.theme
     let white = ui.Color.from_rgb(0xffffffu32, 1.0)
     let box = v.style(ui.Style {
-        bg: .Some(if primary { t.blue } else { t.surface_alt }),
-        hover_bg: .Some(if primary { ui.Color.mix_srgb(t.blue, white, 0.10) } else { t.surface_hover }),
+        bg: .Some(if primary { t.blue } else { sec_bg(t) }),
+        hover_bg: .Some(if primary { ui.Color.mix_srgb(t.blue, white, 0.10) } else { sec_hover(t) }),
         border_w: 1.0, border: .Some(if primary { ui.Color.over_srgb(t.blue, white, 0.18) } else { t.border }),
         radius: if h > 34.0 { 9.5 } else { 9.0 }, squircle: true, pad: ui.Insets.zero(),
     })
@@ -85,7 +91,7 @@ fn button(mut v: ui.View<Msg>, a: App, key: str, label: str, primary: bool, h: f
         v.on_click(move msg)
         if key == "signin" { v.image("gh", ui.Size { w: 14.5, h: 14.5 }, a.github_button) }
         text_line(mut v, "label", label, if h > 34.0 { 13.0 } else { 12.5 }, ui.FACE_MEDIUM, if primary { white } else { t.text })
-        if key == "open" { supd.icon.show(mut v, "out", .Expand, 12.0, white) }
+        if key == "open" { supd.icon.show(mut v, "out", .External, 12.0, ui.Color.from_rgb(0xffffffu32, 0.85)) }
     }
 }
 
@@ -124,13 +130,13 @@ pub fn state_screen(a: App, mut v: ui.View<Msg>) {
             }
         } else if a.net.loading && a.shown.is_empty() {
             v.row("loading", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                supd.icon.show(mut v, "spin", .Refresh, 16.0, t.accent)
+                supd.spinner(mut v, "spin", 16.0, t.accent, a.stars.spin)
                 text_line(mut v, "text", "Loading pull requests", 14.0, ui.FACE_REGULAR, t.muted)
             }
         } else {
             v.col("none", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
-                text_line(mut v, "a", "No pull requests match the current filter", 14.0, ui.FACE_MEDIUM, t.text_secondary)
-                text_line(mut v, "b", "Press Esc to clear filters", 12.0, ui.FACE_REGULAR, t.muted)
+                v.row("aa", ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center }) { mut v => text_line(mut v, "a", "No pull requests match the current filter", 14.0, ui.FACE_MEDIUM, t.text_secondary) }
+                v.row("bb", ui.Box { w: .Hug, h: .Fixed { pt: 19.0 }, align: .Center }) { mut v => text_line(mut v, "b", "Press Esc to clear filters", 12.0, ui.FACE_REGULAR, t.muted) }
             }
         }
     }
@@ -141,7 +147,7 @@ fn setup(a: App, mut v: ui.View<Msg>) {
     gh_badge(mut v, a)
     if a.net.auth == 1 {
         v.row("req", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            supd.icon.show(mut v, "spin", .Refresh, 14.0, t.blue)
+            supd.spinner(mut v, "spin", 14.0, t.blue, a.stars.spin)
             text_line(mut v, "text", "Connecting to GitHub...", 13.5, ui.FACE_MEDIUM, t.text)
         }
         return
@@ -161,7 +167,7 @@ fn setup(a: App, mut v: ui.View<Msg>) {
     if waiting {
         v.col("codes", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.row("code", ui.Box { w: .Hug, h: .Fixed { pt: 48.0 }, gap: 6.0, align: .Center }) { mut v =>
-                let cell = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(if a.net.copied { ui.Color.mix_srgb(t.bg, t.blue, 0.65) } else { t.border }), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
+                let cell = v.style(ui.Style { bg: .Some(sec_bg(t)), hover_bg: .Some(sec_hover(t)), border_w: 1.0, border: .Some(if a.net.copied { ui.Color.mix_srgb(t.bg, t.blue, 0.65) } else { t.border }), radius: 10.0, squircle: true, pad: ui.Insets.zero() })
                 let glyph = v.style(ui.Style { font: ui.Font { align: .Center, ..ui.Font.sized(21.0, ui.FACE_SEMIBOLD) }, color: .Some(t.text_bright), pad: ui.Insets.zero() })
                 let dash = v.style(ui.Style { bg: .Some(t.border_strong), radius: 1.0, pad: ui.Insets.zero() })
                 for i in 0..a.net.user_code.len() {
@@ -179,12 +185,12 @@ fn setup(a: App, mut v: ui.View<Msg>) {
             }
             v.row("hint", ui.Box { w: .Hug, h: .Fixed { pt: 19.0 }, gap: 4.0, align: .Center }) { mut v =>
                 v.on_click(Msg.Net { act: .CopyCode })
-                if a.net.copied { supd.icon.show(mut v, "ok", .CheckMark, 12.0, t.blue) }
+                if a.net.copied { supd.icon.show(mut v, "ok", .CheckMark, 12.0, t.blue) } else { supd.icon.show(mut v, "copy", .Copy, 12.0, t.muted) }
                 text_line(mut v, "text", if a.net.copied { "Copied to clipboard" } else { "Click code to copy" }, 11.5, ui.FACE_REGULAR, if a.net.copied { t.blue } else { t.muted })
             }
         }
         v.row("wait", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, gap: 8.0, align: .End }) { mut v =>
-            supd.icon.show(mut v, "spin", .Refresh, 12.0, t.blue)
+            supd.spinner(mut v, "spin", 12.0, t.blue, a.stars.spin)
             text_line(mut v, "text", "Waiting for browser authorization...", 12.0, ui.FACE_REGULAR, t.muted)
         }
         v.row("actions", ui.Box { w: .Hug, h: .Fixed { pt: 38.0 }, gap: 8.0, align: .End }) { mut v =>

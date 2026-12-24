@@ -186,8 +186,8 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
     let body = a.details[ix].body.clone()
     let h: f32 = 0.0
     if body.is_empty() {
-        a.conv_page.label(left, 30.0, w, 20.0, "No description provided.", 14.0, ui.FACE_REGULAR, t.faint)
-        h = 20.0
+        a.conv_page.label(left, 30.0, w, 23.0, "No description provided.", 14.0, supd.metrics.UI_ITALIC, t.faint)
+        h = 23.0
     } else {
         h = supd.conv.blocks(mut a.conv_page, sh, t, a.images, body, left, 31.0, w)
     }
@@ -559,8 +559,8 @@ fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost }
         y += 28.0
     }
     if names.is_empty() && asked.is_empty() {
-        a.side_page.label(x, y, w, 16.0, "No reviewers", 12.0, ui.FACE_REGULAR, t.faint)
-        y += 24.0
+        a.side_page.label(x, y, w, 19.0, "No reviewers", 12.0, ui.FACE_REGULAR, t.faint)
+        y += 27.0
     }
     y += 4.0
     a.side_page.rect(x, y, w, 1.0, t.divider, 0.0)
@@ -568,8 +568,8 @@ fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost }
     a.side_page.label(x, y, w, 15.0, "ASSIGNEES", 11.0, ui.FACE_SEMIBOLD, t.muted)
     y += 23.0
     if a.details[ix].assignees.nodes.is_empty() {
-        a.side_page.label(x, y, w, 16.0, "No one assigned", 12.0, ui.FACE_REGULAR, t.faint)
-        y += 26.0
+        a.side_page.label(x, y, w, 19.0, "No one assigned", 12.0, ui.FACE_REGULAR, t.faint)
+        y += 29.0
     }
     for i in 0..a.details[ix].assignees.nodes.len() {
         let login = a.details[ix].assignees.nodes[i].login.clone()
@@ -582,8 +582,8 @@ fn App.layout_sidebar(mut a: App, sh: ui.Window, x: f32) needs { ui.WindowHost }
     a.side_page.label(x, y, w, 15.0, "LABELS", 11.0, ui.FACE_SEMIBOLD, t.muted)
     y += 24.0
     if a.details[ix].labels.nodes.is_empty() {
-        a.side_page.label(x, y, w, 16.0, "None yet", 12.0, ui.FACE_REGULAR, t.faint)
-        y += 22.0
+        a.side_page.label(x, y, w, 19.0, "None yet", 12.0, ui.FACE_REGULAR, t.faint)
+        y += 25.0
     }
     let lx: f32 = 0.0
     for i in 0..a.details[ix].labels.nodes.len() {

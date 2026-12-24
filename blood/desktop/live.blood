@@ -42,6 +42,7 @@ pub struct Live {
     pub device_code: str = "",
     pub interval: u64 = 5,
     pub poll_at: u64 = 0,
+    pub copy_until: u64 = 0,
     pub expires_at: u64 = 0,
     pub polling: bool = false,
     pub next_refresh: u64 = 0,
@@ -511,6 +512,7 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
             a.net.user_code = user_code.clone()
             a.net.uri = uri.clone()
             a.net.copied = true
+            a.net.copy_fresh = true
             if !l.quiet {
                 a.copy_out = .Some(user_code.clone())
                 a.open_urls.push(uri.clone())
@@ -628,6 +630,15 @@ pub fn pump(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>) -> bo
         a.net.refreshing = false
         a.net.error = "not signed in to GitHub — sign in to continue"
         a.status = "Signed out of GitHub"
+    }
+    if a.net.copy_fresh {
+        a.net.copy_fresh = false
+        l.copy_until = now + 1_600_000_000
+    }
+    if l.copy_until != 0 && now >= l.copy_until {
+        l.copy_until = 0
+        a.net.copied = false
+        changed = true
     }
     if l.demo { return changed }
     if l.polling && now >= l.poll_at {

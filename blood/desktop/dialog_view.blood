@@ -231,7 +231,7 @@ fn confirm(a: supd.App, mut v: ui.View<supd.Msg>) {
             }
         }
         let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
-        line(mut v, "meta", "${a.prs[ix].slug()} · ${a.prs[ix].author_login()}", 16.0, st)
+        line(mut v, "meta", "${a.prs[ix].slug()} · ${a.prs[ix].author_login()}", 19.0, st)
         v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: pad(0.0, 16.0, 0.0, 0.0) }) { mut v =>
             button(mut v, t, "cancel", "Cancel", .Hug, .Cancel)
             pill(mut v, t, "ok", a.confirm_label(), .Hug, base, false, hex(0xffffffu32), .Ok)
@@ -728,11 +728,11 @@ fn step(mut v: ui.View<supd.Msg>, t: supd.theme.Theme, key: str, n: str, title: 
                 let st = ink(mut v, 11.0, ui.FACE_SEMIBOLD, t.text_secondary)
                 v.text("n", n, st)
             }
-            v.col("texts", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-                let st = ink(mut v, 13.0, ui.FACE_SEMIBOLD, t.text_bright)
-                line(mut v, "title", title, 18.0, st)
+            v.col("texts", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                let st = ink(mut v, 13.0, ui.FACE_MEDIUM, t.text_bright)
+                line(mut v, "title", title, 21.0, st)
                 let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.muted)
-                line(mut v, "sub", sub, 16.0, st)
+                line(mut v, "sub", sub, 19.0, st)
             }
         }
         if !action.is_empty() {
@@ -751,18 +751,18 @@ fn extension(a: supd.App, mut v: ui.View<supd.Msg>) {
     let t = a.theme
     let st = card(mut v, t, 22.0)
     v.col("ext-card", ui.Box { w: .Fixed { pt: 540.0 }, h: .Hug, style: st }) { mut v =>
-        v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 5.0, pad: pad(24.0, 20.0, 24.0, 16.0) }) { mut v =>
+        v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: pad(24.0, 20.0, 24.0, 14.0) }) { mut v =>
             let st = ink(mut v, 15.5, ui.FACE_SEMIBOLD, t.text_bright)
-            line(mut v, "title", "Browser Extension", 23.0, st)
+            line(mut v, "title", "Browser Extension", 25.0, st)
             let st = ink(mut v, 12.0, ui.FACE_REGULAR, t.muted)
-            line(mut v, "sub", "Open GitHub PR links from Slack, Calendar, Mail, and Terminal in Sup", 16.0, st)
+            line(mut v, "sub", "Open GitHub PR links from Slack, Calendar, Mail, and Terminal in Sup", 19.0, st)
         }
-        v.col("steps", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: pad(24.0, 0.0, 24.0, 14.0) }) { mut v =>
+        v.col("steps", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: pad(24.0, 0.0, 24.0, 16.0) }) { mut v =>
             step(mut v, t, "s1", "1", "Open chrome://extensions in a Chromium browser", "Turn on Developer mode in the top right", if a.dlg.copied_url { "✓ Copied" } else { "Copy URL" }, .ExtensionCopy { path: false })
             step(mut v, t, "s2", "2", "Drag the extension folder onto that tab", "Or click Load unpacked and paste the copied path", if a.dlg.copied_path { "✓ Copied" } else { "Copy Path" }, .ExtensionCopy { path: true })
             step(mut v, t, "s3", "3", "Click any GitHub PR link", "Check Always allow on the first browser prompt", "", .Noop)
             let st = ink(mut v, 11.5, ui.FACE_REGULAR, t.muted)
-            line(mut v, "supports", "Supports Chrome, Helium, Arc, Dia, Brave, Edge, Vivaldi, and Firefox.", 16.0, st)
+            line(mut v, "supports", "Supports Chrome, Helium, Arc, Dia, Brave, Edge, Vivaldi, and Firefox.", 19.0, st)
         }
         v.row("foot", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, pad: pad(24.0, 4.0, 24.0, 20.0) }) { mut v =>
             let st = ink(mut v, 11.0, ui.FACE_REGULAR, t.faint)

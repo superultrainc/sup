@@ -275,7 +275,7 @@ fn help(a: supd.App, mut v: ui.View<supd.Msg>) {
             v.list("items", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
                 for i in at.first..at.end {
                     if a.help_rows[i].label.is_empty() {
-                        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .End, pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: a.help_head(i) }, align: .End, pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
                             let st = ink(mut v, 12.5, ui.FACE_MEDIUM, t.muted)
                             v.text("s", SECTIONS[a.help_rows[i].section], st)
                         }

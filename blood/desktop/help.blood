@@ -15,6 +15,10 @@ fn App.help_add(mut a: App, mut seen: u64, words: [str], section: u64, label: st
     a.help_rows.push(HelpRow { section, label: label.clone(), keys: keys.clone() })
 }
 
+pub fn App.help_head(a: supd.App, i: u64) -> f32 {
+    if !a.help_rows[i].label.is_empty() { 43.0 } else if i == 0 { 28.0 } else { 47.0 }
+}
+
 pub fn App.refresh_help(mut a: App) {
     let q = std.text.lower(a.modal_input.text)
     let words: Vec<str> = []
@@ -50,8 +54,9 @@ pub fn App.refresh_help(mut a: App) {
     a.help_add(mut s, w, 3, "Quit Sup", "⌘Q", "cmd+q quit exit")
     let hs: Vec<i64> = []
     let heads: Vec<bool> = []
-    for r in a.help_rows {
-        hs.push(ui.engine.units(if r.label.is_empty() { 36.0 } else { 43.0 }))
+    // gpui: a 20 pt title 8 above its card, cards 20 apart (the last row already leaves 1).
+    for i in 0..a.help_rows.len() {
+        hs.push(ui.engine.units(a.help_head(i)))
         heads.push(false)
     }
     a.help_list = ui.VList.from(a.help_rows.len() + 1, 0, hs, heads, 580.0 - 16.0 - 84.0, 43.0)

@@ -1505,7 +1505,9 @@ fn render_conversation_tab(
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::hash::DefaultHasher::new();
+        // The address alone can repeat: a later refresh may be allocated where this one was.
         (std::ptr::from_ref(d) as usize).hash(&mut h);
+        super::lazy::hash_shape(d, &mut h);
         d.url.hash(&mut h);
         app.preview_w.map(f32::to_bits).hash(&mut h);
         viewport.width.as_f32().to_bits().hash(&mut h);

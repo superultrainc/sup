@@ -1,8 +1,10 @@
 //! Builds only the conversation cards near the viewport; the others are blank boxes of the
 //! height they had when last built.
 
+use crate::model::PrDetail;
 use gpui::{Bounds, Pixels, Window};
 use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -16,6 +18,28 @@ pub struct Heights {
 }
 
 pub type SharedHeights = Rc<RefCell<Heights>>;
+
+/// What of a PR's content decides card heights, cheap enough for every frame: how many
+/// there are of each and how long their texts are.
+pub fn hash_shape(d: &PrDetail, h: &mut impl Hasher) {
+    d.body.len().hash(h);
+    d.comments.nodes.len().hash(h);
+    for c in &d.comments.nodes {
+        c.body.len().hash(h);
+    }
+    d.reviews.nodes.len().hash(h);
+    for r in &d.reviews.nodes {
+        (r.state.len(), r.body.len()).hash(h);
+    }
+    d.review_threads.nodes.len().hash(h);
+    for t in &d.review_threads.nodes {
+        (t.is_resolved, t.is_outdated, t.comments.nodes.len()).hash(h);
+        for c in &t.comments.nodes {
+            (c.body.len(), c.diff_hunk.len()).hash(h);
+        }
+    }
+    d.all_commits.nodes.len().hash(h);
+}
 
 /// One frame's walk down the timeline, top to bottom.
 struct Slot {
@@ -220,5 +244,24 @@ mod tests {
                 assert!(frames < 50, "scroll {scroll} never settles");
             }
         }
+    }
+
+    #[test]
+    fn a_changed_body_length_drops_the_stored_height() {
+        let key = |d: &PrDetail| {
+            let mut h = std::hash::DefaultHasher::new();
+            hash_shape(d, &mut h);
+            h.finish()
+        };
+        let mut d = PrDetail::default();
+        d.comments.nodes.push(Default::default());
+        let heights = SharedHeights::default();
+        Walk::new(heights.clone(), key(&d), 0.0, 1000.0).card(0, 100.0);
+        heights.borrow_mut().cards.fill(Some(321.0));
+        Walk::new(heights.clone(), key(&d), 0.0, 1000.0);
+        assert_eq!(heights.borrow().cards, [Some(321.0)]);
+        d.comments.nodes[0].body.push('x');
+        Walk::new(heights.clone(), key(&d), 0.0, 1000.0);
+        assert!(heights.borrow().cards.is_empty());
     }
 }

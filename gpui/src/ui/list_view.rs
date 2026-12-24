@@ -18,6 +18,7 @@ use crate::github::{self, GhAuthProblem};
 use crate::model::{PR, StatusKind, get_reviewer};
 use crate::sort::SortColumn;
 use crate::theme::{TRANSPARENT, Theme, current_theme, mix, with_alpha};
+use crate::ui::row_hints::keep_row_hints;
 use crate::ui::squircle::{
     native_pane_glass, squircle_border, squircle_fill, squircle_hover_fill, squircle_surface,
     squircle_surface_clipped,
@@ -1749,50 +1750,56 @@ fn render_table_body(
 
     let count = app.filtered.len();
     if app.list_state.item_count() != count {
-        app.list_state.reset(count);
+        app.list_state.reset_with_uniform_height(count, row_hint());
     }
     let list_state = app.list_state.clone();
+    let hinted = (list_state.clone(), app.list_hinted_width.clone());
 
     // First row owns 8px top inset and last row owns 8px bottom inset (matching 8px left/right inset,
     // 100% concentric with 20px outer squircle → 12px row squircle!) so scrolling to the very bottom
     // or selecting the last row ALWAYS displays exact symmetric 8px bottom padding.
     let is_glass = crate::theme::current_material().is_glass();
-    div()
-        .flex_1()
-        .w_full()
-        .overflow_hidden()
-        .child(
-            list(
-                list_state,
-                cx.processor(move |this, ix: usize, _window, cx| {
-                    let pointer_active = this.pointer_active;
-                    let hovered = pointer_active && this.hovered_row == Some(ix);
-                    let total = this.filtered.len();
-                    if let Some(pr) = this.filtered.get(ix) {
-                        let selected = this.cursor == ix;
-                        let kind = this.row_kind(pr);
-                        render_pr_row(
-                            ix,
-                            total,
-                            pr,
-                            kind,
-                            this.merging.contains_key(&pr.key()),
-                            selected,
-                            hovered,
-                            pointer_active,
-                            is_glass,
-                            t,
-                            cols,
-                            cx,
-                        )
-                    } else {
-                        div().into_any_element()
-                    }
-                }),
-            )
-            .size_full(),
+    let rows = div().flex_1().w_full().overflow_hidden().child(
+        list(
+            list_state,
+            cx.processor(move |this, ix: usize, _window, cx| {
+                let pointer_active = this.pointer_active;
+                let hovered = pointer_active && this.hovered_row == Some(ix);
+                let total = this.filtered.len();
+                if let Some(pr) = this.filtered.get(ix) {
+                    let selected = this.cursor == ix;
+                    let kind = this.row_kind(pr);
+                    render_pr_row(
+                        ix,
+                        total,
+                        pr,
+                        kind,
+                        this.merging.contains_key(&pr.key()),
+                        selected,
+                        hovered,
+                        pointer_active,
+                        is_glass,
+                        t,
+                        cols,
+                        cx,
+                    )
+                } else {
+                    div().into_any_element()
+                }
+            }),
         )
-        .into_any_element()
+        .size_full(),
+    );
+    keep_row_hints(rows, hinted.0, hinted.1, row_hint()).into_any_element()
+}
+
+/// Height of a row not measured yet. In glass the first and last are 4px taller.
+pub(super) fn row_hint() -> gpui::Pixels {
+    px(if crate::theme::current_material().is_glass() {
+        40.0
+    } else {
+        38.0
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

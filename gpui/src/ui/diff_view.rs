@@ -24,6 +24,7 @@ use crate::model::{PrDetail, ReviewThread, login};
 use crate::theme::{TRANSPARENT, current_theme, hex, with_alpha};
 use crate::ui::SupApp;
 use crate::ui::pr_view::rel_time;
+use crate::ui::row_hints::keep_row_hints;
 use crate::ui::squircle::squircle_surface;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -646,20 +647,8 @@ pub fn render_diff_tab(
         .h_full()
         .when(is_glass, |s| s.rounded_br(px(13.0)))
         .bg(t.diff_bg())
-        .child(list_el)
-        // The list forgets every height when its width changes, the first layout included,
-        // and a row without one counts as empty: a wheel step would stop at the last
-        // measured row. Put the guesses back once it has laid out.
-        .on_children_prepainted(move |children, _, _| {
-            let (list, width) = &hinted;
-            let Some(now) = children.first().map(|b| b.size.width.as_f32()) else {
-                return;
-            };
-            if width.replace(now) != now {
-                // Fills only the rows without a height, and leaves the scroll position alone.
-                let _ = list.clone().with_uniform_item_height(ROW_HINT);
-            }
-        });
+        .child(list_el);
+    let main_diff = keep_row_hints(main_diff, hinted.0, hinted.1, ROW_HINT);
 
     let body = if show_tree {
         div()

@@ -88,6 +88,7 @@ use crate::images::{
     is_inline_badge_image, load_render_image, resolve_diff_refs,
 };
 use crate::model::{PR, PrDetail, RequestedReviewer, ReviewRequest, StatusKind, status_kind};
+use crate::open_in::OpenIn;
 use crate::sort::{SortColumn, SortState, sort_prs};
 use crate::theme::{current_theme, set_theme_by_id};
 use crate::ui::diff_view::{DiffLayout, DiffRow};
@@ -159,6 +160,8 @@ pub struct SupApp {
     pub merging: HashMap<String, i64>,
     /// Row the selected PR sat on before a re-sort moved it out of view; j and k go on from here.
     cursor_left_row: Option<usize>,
+    /// Keys of PRs on their way to another app.
+    opening_in: HashSet<String>,
     pub approving_workflows: HashSet<String>,
 
     // Stage b & c: PR detail view, diff view, split preview, and bounded LRU caches
@@ -321,6 +324,7 @@ impl SupApp {
             help_scroll: ScrollHandle::new(),
             merging: HashMap::new(),
             cursor_left_row: None,
+            opening_in: HashSet::new(),
             approving_workflows: HashSet::new(),
             detail: None,
             detail_open: false,
@@ -3547,6 +3551,11 @@ impl SupApp {
                     cx.notify();
                 }
             }
+            Some("e") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_pr_in(pr, None, cx);
+                }
+            }
             Some("c") => self.copy_current_pr_link(cx),
             Some("?") => {
                 self.help_mode = true;
@@ -4166,6 +4175,39 @@ impl SupApp {
         .detach();
     }
 
+    /// Opens `pr` in a terminal or agent app: `app`, which `e` then uses too, or the last one.
+    pub fn open_pr_in(&mut self, pr: PR, app: Option<OpenIn>, cx: &mut Context<Self>) {
+        let Some(to) = app.or_else(OpenIn::preferred) else {
+            self.action_status =
+                Some("Error: install Rex, Herdr or T3 Code, then restart Sup".to_string());
+            cx.notify();
+            return;
+        };
+        if self.demo_mode {
+            self.action_status = Some(format!("Opened #{} in {}", pr.number, to.name()));
+            cx.notify();
+            return;
+        }
+        let key = pr.key();
+        if !self.opening_in.insert(key.clone()) {
+            return;
+        }
+        self.action_status = Some(format!("Opening #{} in {}…", pr.number, to.name()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { to.open(&pr).inspect(|_| to.save_preferred()) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.opening_in.remove(&key);
+                app.action_status = Some(res.unwrap_or_else(|e| format!("Error: {e}")));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn run_palette_action(&mut self, action: PaletteAction, cx: &mut Context<Self>) {
         match action {
             PaletteAction::OpenPr => self.open_selected_pr(false, cx),
@@ -4219,6 +4261,11 @@ impl SupApp {
                     self.open_in_browser(&pr);
                     self.action_status = Some(format!("Opened PR #{} in browser", pr.number));
                     cx.notify();
+                }
+            }
+            PaletteAction::OpenIn(to) => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_pr_in(pr, Some(to), cx);
                 }
             }
             PaletteAction::OpenAllInBrowser => {
@@ -5766,6 +5813,11 @@ impl SupApp {
                 }
                 self.action_status = Some(format!("Opened {n} PRs in browser"));
                 cx.notify();
+            }
+            Some("e") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_pr_in(pr, None, cx);
+                }
             }
             Some("c") => self.copy_current_pr_link(cx),
             _ => {}

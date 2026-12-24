@@ -13,6 +13,7 @@ use gpui::{
 use crate::assets::spinner_icon;
 use crate::github::{ReviewerCandidate, format_byte_size};
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
+use crate::open_in::OpenIn;
 use crate::sort::SortColumn;
 use crate::theme::{THEMES, TRANSPARENT, Theme, ThemeSpec, current_theme, hex, with_alpha};
 use crate::ui::SupApp;
@@ -515,6 +516,7 @@ pub enum PaletteAction {
     ClosePr,
     EditReviewers,
     OpenInBrowser,
+    OpenIn(OpenIn),
     OpenAllInBrowser,
     CopyLink,
     Refresh,
@@ -928,6 +930,15 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
             shortcut: "O",
             action: PaletteAction::OpenInBrowser,
         });
+        let preferred = OpenIn::preferred();
+        for &to in OpenIn::installed() {
+            actions.push(PaletteItem {
+                section: "Actions",
+                label: format!("Open in {}", to.name()),
+                shortcut: if Some(to) == preferred { "E" } else { "" },
+                action: PaletteAction::OpenIn(to),
+            });
+        }
         actions.push(PaletteItem {
             section: "Actions",
             label: "Copy PR link".into(),

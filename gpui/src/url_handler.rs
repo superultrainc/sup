@@ -502,12 +502,17 @@ pub fn open_url_in_app(bundle_id: &str, url: &str) {
     let _ = Command::new("open").args(["-b", bundle_id, url]).spawn();
 }
 
-#[cfg(target_os = "macos")]
 fn current_system_https_handler_bundle_id() -> Option<String> {
+    handler_bundle_id("https://example.com")
+}
+
+/// The app macOS opens `url` with.
+#[cfg(target_os = "macos")]
+pub fn handler_bundle_id(url: &str) -> Option<String> {
     use objc2_app_kit::NSWorkspace;
     use objc2_foundation::{NSBundle, NSString, NSURL};
 
-    let url_str = NSString::from_str("https://example.com");
+    let url_str = NSString::from_str(url);
     let url = NSURL::URLWithString(&url_str)?;
     let ws = NSWorkspace::sharedWorkspace();
     let app_url = ws.URLForApplicationToOpenURL(&url)?;
@@ -516,7 +521,7 @@ fn current_system_https_handler_bundle_id() -> Option<String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn current_system_https_handler_bundle_id() -> Option<String> {
+pub fn handler_bundle_id(_url: &str) -> Option<String> {
     None
 }
 

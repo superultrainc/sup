@@ -2449,6 +2449,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                 ("Approve Pull Request", "a", "approve lgtm review"),
                 ("Comment on Pull Request", "c", "comment review"),
                 ("Open in Browser", "o", "github web url"),
+                ("Open in Terminal or Agent", "e", "rex herdr t3 code claude"),
                 ("Open All in Browser", "O", "github web all"),
                 ("Copy Pull Request Link", "y / c", "clipboard copy url"),
                 ("Refresh List", "R / ⌘R", "cmd+r reload sync"),

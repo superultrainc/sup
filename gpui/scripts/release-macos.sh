@@ -146,7 +146,7 @@ submit_notary() {
 }
 
 echo "==> Signing Sup.app with: $IDENTITY"
-codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$APP_STAGE"
+codesign --force --deep --options runtime --timestamp --entitlements "$SCRIPT_DIR/../macos/Sup.entitlements" --sign "$IDENTITY" "$APP_STAGE"
 
 echo "==> Verifying Sup.app signature..."
 codesign --verify --deep --strict --verbose=2 "$APP_STAGE"

@@ -13,6 +13,9 @@ pub mod row_hints;
 pub mod squircle;
 pub mod star_fx;
 pub mod text_input;
+pub mod threads;
+#[cfg(test)]
+mod threads_app_tests;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -158,6 +161,8 @@ pub struct SupApp {
     pub help_input: TextInputState,
     pub help_scroll: ScrollHandle,
     pub merging: HashMap<String, i64>,
+    /// Collapse state and reply drafts of review threads.
+    pub threads: HashMap<String, threads::ThreadUi>,
     /// Row the selected PR sat on before a re-sort moved it out of view; j and k go on from here.
     cursor_left_row: Option<usize>,
     /// Keys of PRs on their way to another app.
@@ -325,6 +330,7 @@ impl SupApp {
             help_input: TextInputState::single_line(),
             help_scroll: ScrollHandle::new(),
             merging: HashMap::new(),
+            threads: HashMap::new(),
             cursor_left_row: None,
             opening_in: HashSet::new(),
             approving_workflows: HashSet::new(),
@@ -1035,6 +1041,8 @@ impl SupApp {
             .is_some_and(|s| s.typing)
         {
             Some(InputId::TabSearch)
+        } else if self.reply_thread().is_some() {
+            Some(InputId::ThreadReply)
         } else if self.filter_mode {
             Some(InputId::Filter)
         } else {
@@ -1057,6 +1065,10 @@ impl SupApp {
                 Some(&search.input)
             }
             InputId::Filter => Some(&self.filter_input),
+            InputId::ThreadReply => {
+                let (pr_key, key) = self.reply_thread()?;
+                self.thread_ui(&pr_key, &key).map(|ui| &ui.input)
+            }
         }
     }
 
@@ -1075,6 +1087,13 @@ impl SupApp {
                 Some(&mut search.input)
             }
             InputId::Filter => Some(&mut self.filter_input),
+            InputId::ThreadReply => {
+                let (pr_key, key) = self.reply_thread()?;
+                let key = Self::thread_ui_key(&pr_key, &key);
+                // A reply on its way can't be edited.
+                let ui = self.threads.get_mut(&key).filter(|ui| !ui.sending)?;
+                Some(&mut ui.input)
+            }
         }
     }
 
@@ -1223,6 +1242,14 @@ impl SupApp {
             && s.typing
         {
             if f(&mut s.input) {
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
+        if self.active_input_id() == Some(InputId::ThreadReply) {
+            if self.input_mut(InputId::ThreadReply).is_some_and(f) {
+                self.reveal_reply();
                 cx.notify();
                 return true;
             }
@@ -1471,6 +1498,14 @@ impl SupApp {
                 }
             }
             let entry = self.pr_cache.entry(key.clone()).or_default();
+            // Threads cached without ids can't be answered, so that copy counts as stale. Only
+            // one not fetched by this run, or a reply without ids would be asked for forever.
+            let lacks_ids = detail
+                .as_ref()
+                .is_some_and(|d| d.review_threads.nodes.iter().any(|t| t.id.is_empty()));
+            if lacks_ids && entry.detail_fetched_instant.is_none() {
+                entry.detail_at = None;
+            }
             let need_detail = detail.is_none() || !entry.detail_fresh(&pr);
             let need_patch = !entry.patch_fresh(&pr);
             loading = entry.detail_pending || need_detail;
@@ -2190,6 +2225,7 @@ impl SupApp {
         let pr_key = self.detail.as_ref().map(|v| v.pr.key());
         if let Some(v) = self.detail.as_mut() {
             v.tab = tab;
+            v.reply_focus = None;
             cx.notify();
         }
         if tab == PrTab::Files
@@ -2335,7 +2371,7 @@ impl SupApp {
                     {
                         if changed || v.detail.is_none() {
                             v.detail = Some(detail);
-                            v.diff.rows.clear();
+                            v.diff.refresh_rows(v.detail.as_deref());
                         }
                         v.loading = false;
                         v.err = None;
@@ -2541,12 +2577,21 @@ impl SupApp {
             .unwrap_or(0);
         if let Some(v) = self.detail.as_mut() {
             v.gallery = Some(GalleryState { images, index });
+            v.reply_focus = None;
             cx.notify();
         }
     }
 
     pub fn open_gallery(&mut self, cx: &mut Context<Self>) {
         self.open_gallery_at("", cx);
+    }
+
+    pub fn toggle_merge_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(v) = self.detail.as_mut() {
+            v.merge_menu_open = !v.merge_menu_open;
+            v.reply_focus = None;
+        }
+        cx.notify();
     }
 
     pub fn open_in_browser(&mut self, pr: &PR) {
@@ -3329,6 +3374,34 @@ impl SupApp {
         let mods = event.keystroke.modifiers;
         let key_char = event.keystroke.key_char.as_deref();
 
+        // A reply field with the keyboard takes every key, so no shortcut fires while typing.
+        if self.active_input_id() == Some(InputId::ThreadReply) {
+            if key == "escape" {
+                if let Some(v) = self.detail.as_mut() {
+                    v.reply_focus = None;
+                }
+            } else if let Some(input) = self.input_mut(InputId::ThreadReply) {
+                let handled = if key == "enter" {
+                    input.insert_str("\n")
+                } else {
+                    input
+                        .handle_key(
+                            key,
+                            key_char,
+                            mods,
+                            || cx.read_from_clipboard().and_then(|c| c.text()),
+                            |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                        )
+                        .handled()
+                };
+                if handled {
+                    self.reveal_reply();
+                }
+            }
+            cx.notify();
+            return;
+        }
+
         // Image gallery modal intercepts keys first
         if let Some(v) = self.detail.as_mut()
             && let Some(g) = v.gallery.as_mut()
@@ -3390,6 +3463,7 @@ impl SupApp {
 
         if key == "tab" {
             if let Some(v) = self.detail.as_mut() {
+                v.reply_focus = None;
                 v.tab = if mods.shift {
                     v.tab.prev()
                 } else {
@@ -3620,6 +3694,7 @@ impl SupApp {
                         .as_ref()
                         .map(|s| s.input.text.clone())
                         .unwrap_or_default();
+                    v.reply_focus = None;
                     v.search = Some(DetailSearch {
                         typing: true,
                         input: TextInputState::with_text(existing),
@@ -5647,6 +5722,13 @@ impl SupApp {
                 self.submit_feedback(cx);
                 return;
             }
+            if key == "enter"
+                && self.active_input_id() == Some(InputId::ThreadReply)
+                && let Some((_, thread)) = self.reply_thread()
+            {
+                self.send_reply(&thread, cx);
+                return;
+            }
             if !(any_text_input_active && is_text_nav_key(key)) {
                 return;
             }
@@ -6190,6 +6272,7 @@ impl Render for SupApp {
                             .as_ref()
                             .map(|s| s.input.text.clone())
                             .unwrap_or_default();
+                        v.reply_focus = None;
                         v.search = Some(DetailSearch {
                             input: TextInputState::with_text(existing),
                             typing: true,

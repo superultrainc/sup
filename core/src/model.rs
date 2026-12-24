@@ -386,6 +386,9 @@ pub struct Review {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ReviewThread {
+    /// Empty in data cached before replies and resolving needed it.
+    #[serde(deserialize_with = "null_as_default")]
+    pub id: String,
     #[serde(deserialize_with = "null_as_default")]
     pub path: String,
     pub line: Option<i64>,
@@ -607,6 +610,18 @@ pub struct BaseRef {
 pub struct AutoMerge {
     #[serde(deserialize_with = "null_as_default")]
     pub merge_method: String,
+}
+
+impl ReviewThread {
+    /// Adds a comment just posted, unless a refetch already brought it in.
+    pub fn add_reply(&mut self, reply: Comment) {
+        let known = self.comments.nodes.iter().any(|c| {
+            (c.created_at, &c.author, &c.body) == (reply.created_at, &reply.author, &reply.body)
+        });
+        if !known {
+            self.comments.nodes.push(reply);
+        }
+    }
 }
 
 /// Everything the PR view shows.

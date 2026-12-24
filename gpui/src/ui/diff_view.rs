@@ -27,6 +27,8 @@ use crate::ui::diff_line::{DiffLineEl, Half, Side};
 use crate::ui::pr_view::rel_time;
 use crate::ui::row_hints::keep_row_hints;
 use crate::ui::squircle::squircle_surface;
+use crate::ui::text_input::{FieldStyle, InputId, TextInputState, text_field};
+use crate::ui::threads::{ThreadUi, thread_key};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum DiffLayout {
@@ -464,6 +466,40 @@ impl DiffViewState {
             } else if let Some(fi) = prev_file {
                 self.jump_to_file(fi.min(self.file_marks.len().saturating_sub(1)));
             }
+        }
+    }
+
+    fn thread_rows(&self, key: &str) -> impl Iterator<Item = usize> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(move |(ix, r)| match r {
+                DiffRow::ReviewThreadCard { thread, .. } if thread_key(thread) == key => Some(ix),
+                _ => None,
+            })
+    }
+
+    /// A thread changed height; keeps the scroll position, unlike a rebuild.
+    pub fn remeasure_thread(&self, key: &str) {
+        for ix in self.thread_rows(key) {
+            self.list_state.remeasure_items(ix..ix + 1);
+        }
+    }
+
+    pub fn replace_thread(&mut self, changed: &ReviewThread) {
+        let key = thread_key(changed);
+        for ix in self.thread_rows(&key).collect::<Vec<_>>() {
+            if let DiffRow::ReviewThreadCard { thread, .. } = &mut self.rows[ix] {
+                thread.clone_from(changed);
+            }
+        }
+        self.remeasure_thread(&key);
+    }
+
+    /// Rebuilds in place, so the refetch after a reply or resolve keeps the scroll position.
+    pub fn refresh_rows(&mut self, detail: Option<&PrDetail>) {
+        if !self.rows.is_empty() {
+            self.rebuild_rows(detail, self.last_split);
         }
     }
 
@@ -1617,9 +1653,19 @@ fn render_inline_diff_thread(
         return div().into_any_element();
     };
     let th = current_theme();
+    let key = thread_key(t);
+    let pr_key = app.detail.as_ref().map(|v| v.pr.key()).unwrap_or_default();
+    let ui = app.thread_ui(&pr_key, &key);
+    let collapsed = ui.map_or(t.is_resolved, |ui| ui.is_collapsed(t.is_resolved));
+    // Keyed by thread, so a reused list row never keeps another's click state.
+    let element_id = gpui::SharedString::from(key.clone());
+    let toggle = {
+        let key = key.clone();
+        cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.toggle_thread(&key, cx))
+    };
 
-    // Collapse resolved inline review threads to a compact single summary row
-    if t.is_resolved {
+    // A collapsed thread is one summary row
+    if collapsed {
         let count = t.comments.nodes.len();
         let reply_label = if count == 1 {
             "1 comment".to_string()
@@ -1635,6 +1681,9 @@ fn render_inline_diff_thread(
             .border_color(th.border)
             .child(
                 div()
+                    .id(element_id)
+                    .cursor_pointer()
+                    .on_click(toggle)
                     .w_full()
                     .h(px(28.0))
                     .px_3()
@@ -1657,8 +1706,10 @@ fn render_inline_diff_thread(
                                     .child(login(&first.author).to_string()),
                             )
                             .child(div().text_color(th.faint).child("·"))
-                            .child(div().text_color(th.green_bright).child("Resolved"))
-                            .child(div().text_color(th.faint).child("·"))
+                            .when(t.is_resolved, |s| {
+                                s.child(div().text_color(th.green_bright).child("Resolved"))
+                                    .child(div().text_color(th.faint).child("·"))
+                            })
                             .child(div().text_color(th.faint).child(reply_label))
                             .when(!label.is_empty(), |s| {
                                 s.child(div().text_color(th.faint).child(format!("· {label}")))
@@ -1691,6 +1742,8 @@ fn render_inline_diff_thread(
         .flex_col()
         .gap_2p5();
 
+    // The first comment's header holds the only Collapse control, so it is taken once.
+    let mut collapse = Some(toggle);
     for (idx, c) in t.comments.nodes.iter().enumerate() {
         inner = inner.child(
             div()
@@ -1733,9 +1786,12 @@ fn render_inline_diff_thread(
                                         )
                                 }),
                         )
-                        .when(idx == 0, |s| {
+                        .when_some(collapse.take(), |s, toggle| {
                             s.child(
                                 div()
+                                    .id(element_id.clone())
+                                    .cursor_pointer()
+                                    .on_click(toggle)
                                     .flex()
                                     .items_center()
                                     .gap_1()
@@ -1759,49 +1815,123 @@ fn render_inline_diff_thread(
         );
     }
 
-    // Full-width Reply field (with ⌘↵ submit hint) + independent Comment / Resolve actions
-    inner = inner.child(
-        div()
-            .pt_1()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(30.0))
-                    .px_3()
-                    .bg(th.chrome_surface())
-                    .border_1()
-                    .border_color(th.border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().text_xs().text_color(th.muted).child("Reply…"))
-                    .child(div().text_size(px(11.0)).text_color(th.faint).child("⌘↵")),
-            )
-            .child(
-                div()
-                    .w(px(78.0))
-                    .h(px(30.0))
-                    .flex_none()
-                    .bg(th.control_bg())
-                    .border_1()
-                    .border_color(th.border)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(th.text_bright)
-                    .child("Resolve"),
-            ),
-    );
+    // Data cached before threads had ids can't be answered until it is refetched.
+    if !t.id.is_empty() {
+        inner = inner.child(render_thread_actions(app, t, &key, ui, cx));
+    }
 
     // Full-width flush sharp-edged panel spanning both split panes (no empty left-pane hole)
     inner.into_any_element()
+}
+
+/// The full-width reply field, sent with ⌘↵, and Resolve or Unresolve.
+fn render_thread_actions(
+    app: &SupApp,
+    t: &ReviewThread,
+    key: &str,
+    ui: Option<&ThreadUi>,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
+    let th = current_theme();
+    let sending = ui.is_some_and(|ui| ui.sending);
+    let resolving = ui.is_some_and(|ui| ui.resolving);
+    let focused = app
+        .detail
+        .as_ref()
+        .is_some_and(|v| v.reply_focus.as_deref() == Some(key));
+    let empty = TextInputState::multiline(String::new());
+    let input = ui.map_or(&empty, |ui| &ui.input);
+    let resolve = !t.is_resolved;
+    let resolve_label = match (resolve, resolving) {
+        (true, false) => "Resolve",
+        (true, true) => "Resolving…",
+        (false, false) => "Unresolve",
+        (false, true) => "Reopening…",
+    };
+    // Grows with the reply up to eight rows, then scrolls.
+    let height = 12.0 + 18.0 * input.rows_shown().min(8) as f32;
+    let (focus_key, blur_key, resolve_key) = (key.to_string(), key.to_string(), key.to_string());
+
+    div()
+        .pt_1()
+        .flex()
+        .flex_row()
+        .items_end()
+        .gap_2()
+        .child(
+            div()
+                .id(gpui::SharedString::from(format!("reply {key}")))
+                .flex_1()
+                .min_w_0()
+                .h(px(height))
+                .pr_3()
+                .bg(th.chrome_surface())
+                .border_1()
+                .border_color(if focused && !sending {
+                    th.accent
+                } else {
+                    th.border
+                })
+                .flex()
+                .items_end()
+                .gap_2()
+                // Capture, so the thread has focus before the field handles the same click.
+                .capture_any_mouse_down(
+                    cx.listener(move |this, _, _, cx| this.focus_reply(&focus_key, cx)),
+                )
+                .on_mouse_down_out(
+                    cx.listener(move |this, _, _, cx| this.blur_reply(&blur_key, cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .when(sending, |s| s.opacity(0.5))
+                        .child(text_field(
+                            InputId::ThreadReply,
+                            input,
+                            "Reply…",
+                            FieldStyle::padded(12.0, 12.0, 5.0),
+                            focused && !sending,
+                            cx,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .h(px(28.0))
+                        .w(px(52.0))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .text_size(px(11.0))
+                        .text_color(th.faint)
+                        .child(if sending { "Sending…" } else { "⌘↵" }),
+                ),
+        )
+        .child(
+            div()
+                .id(gpui::SharedString::from(format!("resolve {key}")))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_thread_resolved(&resolve_key, resolve, cx)
+                }))
+                .w(px(78.0))
+                .h(px(30.0))
+                .flex_none()
+                .bg(th.control_bg())
+                .border_1()
+                .border_color(th.border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if resolving { th.muted } else { th.text_bright })
+                .child(resolve_label),
+        )
+        .into_any_element()
 }
 
 fn render_diff_image_preview(
@@ -2057,5 +2187,31 @@ fn render_diff_image_card(
                 None => format!("Loading {badge_label}…"),
             }))
             .into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_thread_data_keeps_the_scroll_position() {
+        let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n";
+        let files = Arc::new(crate::diffparse::parse_unified_diff(patch));
+        let mut detail: PrDetail = serde_json::from_value(serde_json::json!({
+            "reviewThreads": {"nodes": [{"path": "a.rs", "line": 1, "comments": {"nodes": [{}]}}]},
+        }))
+        .unwrap();
+        let mut view = DiffViewState::new(Some(files), false);
+        view.rebuild_rows(Some(&detail), false);
+        let at = ListOffset {
+            item_ix: 3,
+            offset_in_item: px(7.0),
+        };
+        view.list_state.scroll_to(at);
+        detail.review_threads.nodes[0].is_resolved = true;
+        view.refresh_rows(Some(&detail));
+        let top = view.list_state.logical_scroll_top();
+        assert_eq!((top.item_ix, top.offset_in_item), (3, px(7.0)));
     }
 }

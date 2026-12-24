@@ -21,8 +21,8 @@ use crate::markdown::{
     InlineSpan, MdBlock, MdTable, TableAlign, parse_inline_cached, parse_markdown_cached,
 };
 use crate::model::{
-    CheckContext, PR, PrCommit, PrDetail, ReviewThread, get_requested_reviewer_names, login,
-    status_kind,
+    CheckContext, PR, PrCommit, PrDetail, ReviewThread, StatusKind, get_requested_reviewer_names,
+    login, status_kind,
 };
 use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
@@ -251,6 +251,7 @@ pub fn render_pr_detail_parts(
     };
 
     let is_glass = crate::theme::current_material().is_glass();
+    let merging = app.merging.contains_key(&pr.key());
     let (pr_top_bar, pr_title_block) = render_pr_header(
         &pr,
         detail.as_deref(),
@@ -258,6 +259,7 @@ pub fn render_pr_detail_parts(
         loading,
         preferred_merge_method,
         merge_menu_open,
+        merging,
         cx,
     );
     let pane_inner = div()
@@ -833,6 +835,7 @@ fn render_merge_dropdown_overlay(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_pr_header(
     pr: &PR,
     detail: Option<&PrDetail>,
@@ -840,6 +843,7 @@ fn render_pr_header(
     loading: bool,
     preferred_merge_method: Option<&'static str>,
     merge_menu_open: bool,
+    merging: bool,
     cx: &mut Context<SupApp>,
 ) -> (AnyElement, AnyElement) {
     let title = detail
@@ -893,6 +897,10 @@ fn render_pr_header(
     let (state_label, state_fg) = match detail.map(|d| d.state.as_str()) {
         Some("MERGED") => ("Merged", t.purple),
         Some("CLOSED") => ("Closed", t.red_bright),
+        _ if merging => (
+            StatusKind::Merging.label(),
+            t.status_color(StatusKind::Merging),
+        ),
         _ => (list_status.label(), t.status_color(list_status)),
     };
 
@@ -901,6 +909,13 @@ fn render_pr_header(
     let can_clean_merge = detail.is_some_and(|d| {
         d.state == "OPEN" && !d.is_draft && d.merge_state_status == "CLEAN" && !is_blocked
     });
+    // While merging and once merged or closed, the button shows that instead of offering a merge.
+    let settled = match detail.map(|d| d.state.as_str()) {
+        Some("MERGED") => Some("Merged"),
+        Some("CLOSED") => Some("Closed"),
+        _ if merging => Some("Merging…"),
+        _ => None,
+    };
 
     let active_method = resolve_merge_method(detail, preferred_merge_method);
     let active_method_id = active_method.id;
@@ -913,7 +928,7 @@ fn render_pr_header(
         gpui::Rgba,
         gpui::Rgba,
         Vec<gpui::BoxShadow>,
-    ) = if can_clean_merge {
+    ) = if can_clean_merge && settled.is_none() {
         (
             green_pill.fill,
             green_pill.hover_overlay,
@@ -932,14 +947,12 @@ fn render_pr_header(
     };
 
     // Apple Liquid Glass split merge capsule: directional tinted gradient + continuous squircle rim + lift shadow
-    let merge_btn = div()
-        .relative()
-        .h(px(30.0))
-        .rounded(px(15.0))
-        .shadow(btn_shadow)
+    let merge_btn_parts = div()
+        .h_full()
         .flex()
         .items_center()
-        .child(squircle_surface(15.0, btn_bg, btn_border, None))
+        // Hidden, not removed, so the header doesn't shift.
+        .when(settled.is_some(), |s| s.invisible())
         .child(
             div()
                 .id("pr-merge-btn")
@@ -983,6 +996,34 @@ fn render_pr_header(
                 }))
                 .child(chevron_down_icon(11.0, btn_fg)),
         );
+    let merge_btn = div()
+        .relative()
+        .h(px(30.0))
+        .rounded(px(15.0))
+        .shadow(btn_shadow)
+        .flex()
+        .items_center()
+        .child(squircle_surface(15.0, btn_bg, btn_border, None))
+        .child(merge_btn_parts)
+        .when_some(settled, |s, label| {
+            s.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .text_xs()
+                    .line_height(px(14.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(state_fg)
+                    .when(label == "Merging…", |s| {
+                        s.child(spinner_icon("pr-merge-spin", 12.0, state_fg))
+                    })
+                    .child(label),
+            )
+        });
 
     let is_glass = crate::theme::current_material().is_glass();
     // Center: dark-debossed Sup logo locked dead-center in the window titlebar (matches list view)
@@ -4297,6 +4338,11 @@ fn render_gallery_modal(
         .into_any_element()
 }
 
+/// Statuses for work still running end in an ellipsis.
+pub fn in_progress(status: &str) -> bool {
+    status.ends_with('…')
+}
+
 fn render_pr_footer(app: &SupApp, tab: PrTab, search: Option<&DetailSearch>) -> AnyElement {
     let t = current_theme();
     let left = if let Some(status) = &app.action_status {
@@ -4308,6 +4354,8 @@ fn render_pr_footer(app: &SupApp, tab: PrTab, search: Option<&DetailSearch>) -> 
             .gap_1p5()
             .child(if is_err {
                 x_icon(11.0, fg).into_any_element()
+            } else if in_progress(status) {
+                spinner_icon("pr-ftr-status-spin", 12.0, fg).into_any_element()
             } else {
                 check_icon(11.0, fg).into_any_element()
             })

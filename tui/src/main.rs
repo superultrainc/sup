@@ -263,6 +263,7 @@ fn finish_writes(app: &mut App, tx: &mpsc::Sender<Msg>, rx: &mpsc::Receiver<Msg>
 }
 
 fn run_ui(cfg: Config) -> std::io::Result<App> {
+    term::catch_signals();
     let caps = term::query_caps(env);
     style::set_profile(style::detect_profile(env));
     theme::set_light(caps.light);
@@ -354,6 +355,7 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
     };
     input.stop();
     drop(screen);
+    term::release_signals();
     app.finish_install();
     finish_writes(&mut app, &tx, &rx);
     result.map(|()| app)

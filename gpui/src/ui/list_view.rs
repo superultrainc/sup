@@ -1776,6 +1776,7 @@ fn render_table_body(
                             total,
                             pr,
                             kind,
+                            this.merging.contains_key(&pr.key()),
                             selected,
                             hovered,
                             pointer_active,
@@ -1800,6 +1801,7 @@ fn render_pr_row(
     total: usize,
     pr: &PR,
     kind: StatusKind,
+    merging: bool,
     selected: bool,
     hovered: bool,
     pointer_active: bool,
@@ -1884,7 +1886,17 @@ fn render_pr_row(
                 .line_height(px(20.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(status_fg)
-                .child(kind.label()),
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(kind.label())
+                .when(merging, |s| {
+                    s.child(spinner_icon(
+                        format!("row-merge-spin-{ix}"),
+                        11.0,
+                        status_fg,
+                    ))
+                }),
         )
         // Repository
         .child(
@@ -2166,6 +2178,9 @@ fn render_footer(app: &SupApp, t: Theme, cx: &mut Context<SupApp>) -> AnyElement
         let is_err = status.starts_with("Error");
         left = left
             .child(div().text_size(px(11.0)).text_color(t.faint).child("·"))
+            .when(super::pr_view::in_progress(status), |s| {
+                s.child(spinner_icon("list-ftr-status-spin", 12.0, t.blue))
+            })
             .child(
                 div()
                     .text_xs()

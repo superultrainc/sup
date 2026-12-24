@@ -1,3 +1,4 @@
+mod agent_links;
 mod app_icon;
 mod assets;
 mod fonts;

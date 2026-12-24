@@ -447,7 +447,9 @@ impl DiffViewState {
         self.thread_marks = thread_marks;
         self.tree_rows = tree_rows;
         self.file_to_tree_row = file_to_tree_row;
-        self.list_state.reset(self.rows.len());
+        // Unmeasured rows need a height, or one wheel step can only reach the measured ones.
+        self.list_state
+            .reset_with_uniform_height(self.rows.len(), px(21.0));
         if prev_top.item_ix > 0 && !self.rows.is_empty() {
             if self.rows.len() == old_len && split == old_split {
                 self.list_state.scroll_to(prev_top);

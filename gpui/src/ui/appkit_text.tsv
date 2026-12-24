@@ -1,0 +1,130 @@
+# Recorded from a real NSTextView (macOS 27): keys, before, after. | is the caret, [] the selection, ⏎ a newline.
+alt-left	one two|	one |two
+alt-backspace	one two|	one |
+alt-left	one two |	one |two 
+alt-backspace	one two |	one |
+alt-left	one⏎|two	|one⏎two
+alt-backspace	one⏎|two	|two
+alt-left	one|⏎two	|one⏎two
+alt-backspace	one|⏎two	|⏎two
+alt-left	foo-bar|	foo-|bar
+alt-backspace	foo-bar|	foo-|
+alt-left	foo_bar|	|foo_bar
+alt-backspace	foo_bar|	|
+alt-left	don't|	|don't
+alt-backspace	don't|	|
+alt-left	a.b|	|a.b
+alt-backspace	a.b|	|
+alt-left	x [two] y	|x two y
+alt-backspace	x [two] y	x | y
+alt-left	  |one	|  one
+alt-backspace	  |one	|one
+alt-left	hello, |world	|hello, world
+alt-backspace	hello, |world	|world
+alt-left	https://a.com/b|	https://a.com/|b
+alt-backspace	https://a.com/b|	https://a.com/|
+alt-right	|one two	one| two
+alt-delete	|one two	| two
+alt-right	one| two	one two|
+alt-delete	one| two	one|
+alt-right	one|⏎two	one⏎two|
+alt-delete	one|⏎two	one|
+alt-right	|foo-bar	foo|-bar
+alt-delete	|foo-bar	|-bar
+alt-right	|foo_bar	foo_bar|
+alt-delete	|foo_bar	|
+alt-right	|don't x	don't| x
+alt-delete	|don't x	| x
+alt-right	x [two] yy	x two yy|
+alt-delete	x [two] yy	x | yy
+alt-right	one|, two	one, two|
+alt-delete	one|, two	one|
+alt-right	one  |  	one    |
+alt-delete	one  |  	one  |
+cmd-left	one two|	|one two
+cmd-backspace	one two|	|
+cmd-left	one⏎|two	one⏎|two
+cmd-backspace	one⏎|two	one⏎|two
+cmd-left	a [b] c	|a b c
+cmd-backspace	a [b] c	a | c
+cmd-left	one⏎two|	one⏎|two
+cmd-backspace	one⏎two|	one⏎|
+cmd-right	|one	one|
+ctrl-k	|one	|
+cmd-right	a [b] c	a b c|
+ctrl-k	a [b] c	a | c
+cmd-right	one|⏎two	one|⏎two
+ctrl-k	one|⏎two	one|two
+up	ab⏎c[de]f⏎gh	a|b⏎cdef⏎gh
+up up	ab⏎c[de]f⏎gh	|ab⏎cdef⏎gh
+down	ab⏎c[de]f⏎gh	ab⏎cdef⏎g|h
+down down	ab⏎c[de]f⏎gh	ab⏎cdef⏎gh|
+up	abcdef⏎ab⏎abcde|f	abcdef⏎ab|⏎abcdef
+up up	abcdef⏎ab⏎abcde|f	abcde|f⏎ab⏎abcdef
+down	abcdef⏎ab⏎abcde|f	abcdef⏎ab⏎abcdef|
+down down	abcdef⏎ab⏎abcde|f	abcdef⏎ab⏎abcdef|
+up	ab|c	|abc
+up up	ab|c	|abc
+down	ab|c	abc|
+down down	ab|c	abc|
+up	abcdef⏎ab|	ab|cdef⏎ab
+up up	abcdef⏎ab|	|abcdef⏎ab
+down	abcdef⏎ab|	abcdef⏎ab|
+down down	abcdef⏎ab|	abcdef⏎ab|
+up	abcde|f⏎ab⏎abcdef	|abcdef⏎ab⏎abcdef
+up up	abcde|f⏎ab⏎abcdef	|abcdef⏎ab⏎abcdef
+down	abcde|f⏎ab⏎abcdef	abcdef⏎ab|⏎abcdef
+down down	abcde|f⏎ab⏎abcdef	abcdef⏎ab⏎abcde|f
+backspace	a👩‍👩‍👧|	a|
+backspace	é|	|
+backspace	🇨🇦|	|
+backspace	👍🏽|	|
+backspace	a|	|
+ctrl-t	ab|	ba|
+ctrl-t	a|b	ba|
+ctrl-t	|ab	|ab
+ctrl-t	ab|⏎c	ba|⏎c
+wrap cmd-left	aaaa bbbb cccc| dddd	aaaa bbbb |cccc dddd
+wrap cmd-right	aaaa bbbb cccc| dddd	aaaa bbbb cccc dddd|
+wrap cmd-backspace	aaaa bbbb cccc| dddd	aaaa bbbb | dddd
+wrap cmd-right cmd-backspace	aaaa bbbb cccc| dddd	aaaa bbbb |
+wrap cmd-right right	aaaa bbbb cccc| dddd	aaaa bbbb cccc dddd|
+wrap up	aaaa bbbb cccc| dddd	aaaa| bbbb cccc dddd
+wrap down	aaaa bbbb cccc| dddd	aaaa bbbb cccc dddd|
+wrap cmd-right down	aaaa bbbb cccc| dddd	aaaa bbbb cccc dddd|
+wrap cmd-left	aaaa bbbb |cccc dddd	|aaaa bbbb cccc dddd
+wrap cmd-right	aaaa bbbb |cccc dddd	aaaa bbbb |cccc dddd
+wrap cmd-backspace	aaaa bbbb |cccc dddd	|cccc dddd
+wrap cmd-right cmd-backspace	aaaa bbbb |cccc dddd	|cccc dddd
+wrap cmd-right right	aaaa bbbb |cccc dddd	aaaa bbbb c|ccc dddd
+wrap up	aaaa bbbb |cccc dddd	|aaaa bbbb cccc dddd
+wrap down	aaaa bbbb |cccc dddd	aaaa bbbb cccc dddd|
+wrap cmd-right down	aaaa bbbb |cccc dddd	aaaa bbbb cccc dddd|
+wrap cmd-left	aaaa |bbbb cccc dddd	|aaaa bbbb cccc dddd
+wrap cmd-right	aaaa |bbbb cccc dddd	aaaa bbbb |cccc dddd
+wrap cmd-backspace	aaaa |bbbb cccc dddd	|bbbb cccc dddd
+wrap cmd-right cmd-backspace	aaaa |bbbb cccc dddd	|cccc dddd
+wrap cmd-right right	aaaa |bbbb cccc dddd	aaaa bbbb c|ccc dddd
+wrap up	aaaa |bbbb cccc dddd	|aaaa bbbb cccc dddd
+wrap down	aaaa |bbbb cccc dddd	aaaa bbbb cccc |dddd
+wrap cmd-right down	aaaa |bbbb cccc dddd	aaaa bbbb cccc dddd|
+wrap cmd-left	aaaa bbbb cccc dddd|	aaaa bbbb |cccc dddd
+wrap cmd-right	aaaa bbbb cccc dddd|	aaaa bbbb cccc dddd|
+wrap cmd-backspace	aaaa bbbb cccc dddd|	aaaa bbbb |
+wrap cmd-right cmd-backspace	aaaa bbbb cccc dddd|	aaaa bbbb |
+wrap cmd-right right	aaaa bbbb cccc dddd|	aaaa bbbb cccc dddd|
+wrap up	aaaa bbbb cccc dddd|	aaaa bbbb| cccc dddd
+wrap down	aaaa bbbb cccc dddd|	aaaa bbbb cccc dddd|
+wrap cmd-right down	aaaa bbbb cccc dddd|	aaaa bbbb cccc dddd|
+wrap left*4 cmd-backspace	aaaa bbbb cccc| dddd	aaaa bbbb |cccc dddd
+wrap left*4 cmd-left	aaaa bbbb cccc| dddd	aaaa bbbb |cccc dddd
+wrap left*4 cmd-right	aaaa bbbb cccc| dddd	aaaa bbbb cccc dddd|
+wrap cmd-left cmd-backspace	aaaa bbbb cccc| dddd	aaaa bbbb |cccc dddd
+wrap cmd-left cmd-left	aaaa bbbb cccc| dddd	aaaa bbbb |cccc dddd
+wrap cmd-left up	aaaa bbbb cccc| dddd	|aaaa bbbb cccc dddd
+wrap cmd-left left	aaaa bbbb cccc| dddd	aaaa bbbb| cccc dddd
+wrap cmd-right cmd-right	aaaa bbbb cccc| dddd	aaaa bbbb cccc dddd|
+wrap cmd-right cmd-right	aaaa |bbbb cccc dddd	aaaa bbbb |cccc dddd
+wrap cmd-right cmd-left	aaaa |bbbb cccc dddd	|aaaa bbbb cccc dddd
+wrap cmd-right left	aaaa |bbbb cccc dddd	aaaa bbbb| cccc dddd
+wrap cmd-right up	aaaa |bbbb cccc dddd	|aaaa bbbb cccc dddd

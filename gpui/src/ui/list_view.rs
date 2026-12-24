@@ -23,7 +23,7 @@ use crate::ui::squircle::{
     native_pane_glass, squircle_border, squircle_fill, squircle_hover_fill, squircle_surface,
     squircle_surface_clipped,
 };
-use crate::ui::text_input::render_single_line_input;
+use crate::ui::text_input::{FieldStyle, InputId, text_field};
 use crate::ui::{DeviceAuthState, SupApp};
 
 const COL_GAP: f32 = 16.0;
@@ -702,15 +702,13 @@ fn render_top_bar(app: &SupApp, t: Theme, win_w: f32, cx: &mut Context<SupApp>) 
     };
 
     let search_inner: AnyElement = if app.filter_mode {
-        let query_text = render_single_line_input(
+        let query_text = text_field(
+            InputId::Filter,
             &app.filter_input,
-            "search-caret",
             "Search PRs, #repo, @reviewer…",
-            px(12.5),
-            14.5,
-            t.text_bright,
-            t.faint,
-            t.accent,
+            FieldStyle::size(12.5),
+            true,
+            cx,
         );
 
         let right_ctrl: AnyElement = if !app.filter_input.is_empty() {
@@ -2694,15 +2692,13 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                             .min_w_0()
                             .flex_1()
                             .child(search_icon(13.0, t.muted))
-                            .child(render_single_line_input(
+                            .child(text_field(
+                                InputId::Help,
                                 &app.help_input,
-                                "help-filter-caret",
                                 "Filter shortcuts…",
-                                px(13.0),
-                                14.5,
-                                t.text_bright,
-                                t.faint,
-                                t.accent,
+                                FieldStyle::size(13.0),
+                                true,
+                                cx,
                             )),
                     )
                     .when(!app.help_input.is_empty(), |s| {

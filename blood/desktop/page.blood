@@ -51,11 +51,20 @@ pub struct Page {
     pub text: str = "",
     mark: u64 = 0,
     pub list: ui.VList,
+    /// The height of the items closed so far.
+    pub y: f32 = 0.0,
+    /// Where the items left as blank boxes of a guessed height begin.
+    pub built_to: f32 = ALL_BUILT,
+    /// A jump to the end is waiting for a page with every item built.
+    pub want_end: bool = false,
     /// What laying out again at another width does not change; `clear` keeps it.
     pub md: Map<str, Vec<sup.markdown.MdBlock>> = Map.new(),
     pub md_dark: bool = false,
     pub shaped: Map<str, Vec<Word>> = Map.new(),
 }
+
+/// Above every page height: nothing was left unbuilt.
+pub const ALL_BUILT: f32 = 1.0e9
 
 /// A word of a run with its measured width.
 pub struct Word { pub text: str, pub w: f32 }
@@ -72,6 +81,8 @@ pub fn Page.clear(mut p: Page) {
     p.items.clear()
     p.text = ""
     p.mark = 0
+    p.y = 0.0
+    p.built_to = ALL_BUILT
 }
 
 /// Makes a rect of the item being built hot.
@@ -132,7 +143,17 @@ pub fn Page.end(mut p: Page, h: f32) {
     let n = p.ops.len()
     p.items.push(Item { h, first: p.mark, n: n - p.mark })
     p.mark = n
+    p.y += h
 }
+
+/// Closes an item without building it: only for one wholly below the view.
+pub fn Page.blank(mut p: Page, h: f32) {
+    if p.built_to == ALL_BUILT { p.built_to = p.y }
+    p.end(h)
+}
+
+/// True if a view `view` tall now reaches an item that was left blank.
+pub fn Page.short(p: Page, view: f32) -> bool { ui.engine.points(p.list.offset()) + view > p.built_to }
 
 pub fn Page.height(p: Page) -> f32 {
     let h: f32 = 0.0

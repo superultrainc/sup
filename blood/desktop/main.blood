@@ -247,6 +247,8 @@ fn load_preview_width() -> Option<f32> needs { std.sys.Fs, std.sys.Env } {
 fn effects(mut r: ui.app.Runner<Win, Msg>, mut a: App) -> bool needs { supd.Mac, std.tasks.Tasks, ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, supd.fonts.Families } {
     let laid = dialog_effects(mut r, mut a)
     supd.save_material(mut a)
+    // A scroll may have reached cards that were left unbuilt.
+    a.build_shown()
     if a.preview_on && !a.detail_open {
         let changed = false
         let _ = r.with_window(.Main) { mut sh => changed = a.layout_preview(mut sh) }

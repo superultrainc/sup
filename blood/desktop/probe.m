@@ -26,6 +26,12 @@ static uint64_t thread_ins(void) {
     return thread_selfcounts(1, counts, sizeof(counts)) == 0 ? counts[0] : 0;
 }
 
+// Cycles beside instructions: cycles over CPU time is the clock the thread ran at.
+static uint64_t thread_cyc(void) {
+    uint64_t counts[2] = {0, 0};
+    return thread_selfcounts(1, counts, sizeof(counts)) == 0 ? counts[1] : 0;
+}
+
 // v1.15: every frame of a paced burst: how many, when each reached the screen, the longest drawable wait.
 #define BURST_CAP 4096
 static _Atomic uint64_t g_burst, g_burst_frames, g_burst_wait, g_burst_n;
@@ -65,7 +71,7 @@ static IMP swap(Class c, SEL sel, id block) {
 
 // CONTRACT v1.19/v1.20 `resize`: sizes set from a timer, and what each one cost.
 #define RZ_CAP 1024
-typedef struct { uint64_t t, cpu, ins, wait, drawables, built, gpu; double w, h; } RzMark;
+typedef struct { uint64_t t, cpu, ins, wait, drawables, built, gpu; double w, h; uint64_t cyc; } RzMark;
 static RzMark g_rz[RZ_CAP];
 static _Atomic uint64_t g_drawables, g_rz_wait, g_rz_at, g_rz_gpu[RZ_CAP];
 static uint64_t g_rz_n, g_rz_i, g_rz_ins_last;
@@ -76,7 +82,7 @@ uint64_t sup_mac_built(void);
 static NSWindow *rz_window(void) { return NSApp.windows.firstObject; }
 static void rz_mark(uint64_t i) {
     NSSize s = rz_window().contentView.frame.size;
-    g_rz[i] = (RzMark){ now_ns(), thread_ns(), thread_ins(), atomic_load(&g_rz_wait), atomic_load(&g_drawables), sup_mac_built(), 0, s.width, s.height };
+    g_rz[i] = (RzMark){ now_ns(), thread_ns(), thread_ins(), atomic_load(&g_rz_wait), atomic_load(&g_drawables), sup_mac_built(), 0, s.width, s.height, thread_cyc() };
 }
 
 uint64_t sup_probe_resize_set(uint64_t w, uint64_t h) {
@@ -120,7 +126,7 @@ uint64_t sup_probe_resize_json(const uint8_t *cmd, size_t cmd_len, uint8_t *out,
             RzMark a = g_rz[i], b = g_rz[i + 1];
             drawn += b.built - a.built;
             [sizes addObject:@{ @"w": @(b.w), @"h": @(b.h), @"t_set": @(a.t), @"thread_cpu": @(b.cpu - a.cpu),
-                @"thread_ins": @(b.ins - a.ins), @"layout": NSNull.null, @"draw": NSNull.null,
+                @"thread_ins": @(b.ins - a.ins), @"thread_cyc": @(b.cyc - a.cyc), @"layout": NSNull.null, @"draw": NSNull.null,
                 @"gpu": @(atomic_load(&g_rz_gpu[i])), @"drawable_wait": @(b.wait - a.wait), @"frames": @(b.built - a.built) }];
         }
         // Frames after the last interval belong to the sweep too.

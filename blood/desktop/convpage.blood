@@ -169,6 +169,9 @@ fn App.compact_row(mut a: App, sh: ui.Window, x: f32, w: f32) needs { ui.WindowH
 
 fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar: bool, preview: bool, view: f32) needs { ui.WindowHost } {
     a.load_images(mut sh)
+    // Only what is above the bottom of the view, and half a view more, is wrapped. All of it above
+    // must be: a guessed height there would move what is on screen.
+    let bottom = if a.conv_page.want_end { supd.page.ALL_BUILT } else { ui.engine.points(a.conv_page.list.offset()) + view * 1.5 }
     let t = a.theme
     let ix = a.open_ix
     let d_author = owned_str(sup.model.login(a.details[ix].author))
@@ -223,6 +226,20 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
     while i < entries.len() {
         a.connector(left)
         let e = entries[i]
+        if a.conv_page.y > bottom {
+            // Low guesses: too little scroll range is found out by scrolling, and built then.
+            if e.kind == 3 {
+                let j = i
+                while j < entries.len() && entries[j].kind == 3 { j += 1 }
+                let n = j - i
+                a.conv_page.blank(28.0 + 26.0 * std.num.min(n, 5).to_f32() + (if n > 5 { 24.0 } else { 0.0 }))
+                i = j
+            } else {
+                a.conv_page.blank(if e.kind == 1 { 33.0 } else if e.kind == 2 { 100.0 } else { 72.0 })
+                i += 1
+            }
+            continue
+        }
         if e.kind == 0 {
             let who = owned_str(sup.model.login(a.details[ix].comments.nodes[e.ix].author))
             let when = "commented ${rel_time(a.details[ix].comments.nodes[e.ix].created_at, a.now, a.tz)}"
@@ -301,12 +318,16 @@ fn App.layout_timeline(mut a: App, mut sh: ui.Window, left: f32, w: f32, sidebar
         }
     }
     a.connector(left)
-    a.merge_box(left, w)
+    if a.conv_page.y > bottom { a.conv_page.blank(120.0) } else { a.merge_box(left, w) }
     // gpui ends the timeline with a 32pt spacer inside 32pt of bottom padding.
     a.conv_page.end(64.0)
     // A window narrowed past the sidebar must not keep the wide layout's one.
     if sidebar { a.layout_sidebar(sh, left + w + 32.0) } else { a.side_page.clear() }
     a.conv_page.seal(view)
+    if a.conv_page.want_end {
+        a.conv_page.want_end = false
+        let _ = a.conv_page.list.scroll_to(std.i64.MAX)
+    }
 }
 
 /// The last three lines of the hunk a thread hangs on, headers left out.

@@ -459,7 +459,14 @@ fn App.scroll_end(mut a: App, bottom: bool) {
         .Files => { let _ = a.diff.list.scroll_to(to); a.layout_tree() }
         .Commits => { let _ = a.commits_page.list.scroll_to(to) }
         .Checks => { let _ = a.checks_page.list.scroll_to(to) }
-        .Conversation => { let _ = a.conv_page.list.scroll_to(to) }
+        .Conversation => {
+            // The end is only known once every card is built.
+            if bottom && a.conv_page.built_to < supd.page.ALL_BUILT {
+                a.conv_page.want_end = true
+                a.conv_dirty = true
+            }
+            let _ = a.conv_page.list.scroll_to(to)
+        }
     }
 }
 

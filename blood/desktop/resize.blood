@@ -17,6 +17,15 @@ pub struct Held {
     a: App,
 }
 
+/// Has a conversation laid out again if the view now reaches cards that were left blank.
+pub fn App.build_shown(mut a: App) {
+    if a.detail_open {
+        if a.tab == .Conversation && a.conv_page.short(a.pr_pane_h()) { a.conv_dirty = true }
+    } else if a.preview_on && a.conv_page.short(std.f32.max(a.win_h - 119.0 - 32.0, 0.0)) {
+        a.preview_laid = 0.0
+    }
+}
+
 /// Gives the app the window's size if it changed, and redoes the layout that hangs on it.
 pub fn reflow(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, Pump } {
     // The diff is only laid out while its tab shows; catch up when it is switched to.
@@ -34,9 +43,11 @@ pub fn reflow(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost,
     // Nothing wraps to the height, so a new one alone only moves the bottom of each scroller.
     if w == a.win_w {
         a.resize_height(h)
-        return
+    } else {
+        a.resize_width(w, h)
     }
-    a.resize_width(w, h)
+    // A taller view may reach further than what was built: before the draw, not after.
+    a.build_shown()
     if a.preview_on && !a.detail_open {
         let _ = r.with_window(.Main) { mut sh => let _ = a.layout_preview(mut sh) }
     }

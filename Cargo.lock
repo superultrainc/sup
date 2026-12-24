@@ -5132,6 +5132,7 @@ dependencies = [
  "smallvec",
  "sup-core",
  "tempfile",
+ "unicode-segmentation",
  "ureq",
 ]
 

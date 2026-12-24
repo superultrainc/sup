@@ -10,7 +10,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use crate::assets::spinner_icon;
+use crate::assets::{check_icon, spinner_icon};
 use crate::github::{ReviewerCandidate, format_byte_size};
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::open_in::OpenIn;
@@ -24,7 +24,7 @@ use crate::ui::squircle::{
 use crate::ui::star_fx::{
     StarBurstOrigin, active_samples as active_star_samples, animated_star_icon, star_pill_shimmer,
 };
-use crate::ui::text_input::{TextInputState, render_multiline_input, render_single_line_input};
+use crate::ui::text_input::{FieldStyle, InputId, TextInputState, text_field};
 
 fn modal_shadow() -> Vec<gpui::BoxShadow> {
     current_theme().modal_shadow()
@@ -342,10 +342,7 @@ impl CommentModalState {
             return;
         };
         let replacement = format!("{} ", chosen.id);
-        self.input.text.replace_range(start..end, &replacement);
-        let next_cur = start + replacement.len();
-        self.input.cursor = next_cur;
-        self.input.anchor = next_cur;
+        self.input.replace_range(start..end, &replacement);
         self.matches.clear();
         self.pick = 0;
     }
@@ -647,10 +644,21 @@ pub struct FeedbackModalState {
     pub details: TextInputState,
     pub focus: FeedbackFocus,
     pub submitting: bool,
+    /// The issue number once GitHub has it; shown briefly before the modal closes.
+    pub sent: Option<u64>,
     pub err: Option<String>,
 }
 
 impl FeedbackModalState {
+    /// The report is on its way, so its text can't change any more.
+    pub fn busy(&self) -> bool {
+        self.submitting || self.sent.is_some()
+    }
+
+    pub fn is_blank(&self) -> bool {
+        self.title.text.trim().is_empty() && self.details.text.trim().is_empty()
+    }
+
     pub fn new() -> Self {
         Self {
             category: FeedbackCategory::Feedback,
@@ -658,6 +666,7 @@ impl FeedbackModalState {
             details: TextInputState::multiline(String::new()),
             focus: FeedbackFocus::Title,
             submitting: false,
+            sent: None,
             err: None,
         }
     }
@@ -1378,15 +1387,13 @@ pub fn render_palette_modal(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(render_single_line_input(
+                .child(text_field(
+                    InputId::Palette,
                     &palette.input,
-                    "pal-caret",
                     "Search commands, repositories, or sort…",
-                    px(14.0),
-                    16.0,
-                    t_pal.text_bright,
-                    t_pal.faint,
-                    t_pal.accent,
+                    FieldStyle::size(14.0),
+                    true,
+                    cx,
                 ))
                 .child(
                     div()
@@ -1858,7 +1865,8 @@ pub fn render_merge_modal(
                             .text_xs()
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(green_pill.fg)
-                            .hover(move |s| s.bg(green_pill.hover_overlay))
+                            .hover(move |s| s.bg(green_pill.hover_fill))
+                            .active(|s| s.opacity(0.85))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.confirm_merge(cx);
                             }))
@@ -2047,7 +2055,8 @@ pub fn render_confirm_modal(cm: &ConfirmModalState, cx: &mut Context<SupApp>) ->
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(pill.fg)
-                                .hover(move |s| s.bg(pill.hover_overlay))
+                                .hover(move |s| s.bg(pill.hover_fill))
+                                .active(|s| s.opacity(0.85))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.execute_confirm(cx);
                                 }))
@@ -2216,22 +2225,17 @@ pub fn render_comment_modal(cd: &CommentModalState, cx: &mut Context<SupApp>) ->
                 .child(
                     div()
                         .relative()
-                        .min_h(px(140.0))
-                        .max_h(px(260.0))
-                        .p_3p5()
+                        .h(px(184.0))
                         .rounded(px(12.0))
                         .cursor(gpui::CursorStyle::IBeam)
                         .child(squircle_surface(12.0, t.chrome_surface(), t.border, None))
-                        .child(render_multiline_input(
+                        .child(text_field(
+                            InputId::Comment,
                             &cd.input,
-                            "comment-caret",
                             "Write a comment… type @ to mention someone",
-                            px(13.0),
-                            px(20.0),
-                            15.5,
-                            t.text_bright,
-                            t.faint,
-                            t.accent,
+                            FieldStyle::padded(13.0, 14.0, 12.0),
+                            true,
+                            cx,
                         )),
                 )
                 .child(mentions_el),
@@ -2313,7 +2317,8 @@ pub fn render_comment_modal(cd: &CommentModalState, cx: &mut Context<SupApp>) ->
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(pill.fg)
-                                .hover(move |s| s.bg(pill.hover_overlay))
+                                .hover(move |s| s.bg(pill.hover_fill))
+                                .active(|s| s.opacity(0.85))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.submit_comment_modal(cx);
                                 }))
@@ -2556,15 +2561,13 @@ pub fn render_picker_modal(
                 .flex()
                 .items_center()
                 .child(squircle_surface(17.0, t.chrome_surface(), t.border, None))
-                .child(render_single_line_input(
+                .child(text_field(
+                    InputId::Picker,
                     &p.input,
-                    "picker-caret",
                     "Filter people or teams…",
-                    px(13.0),
-                    15.0,
-                    t.text_bright,
-                    t.faint,
-                    t.accent,
+                    FieldStyle::size(13.0),
+                    true,
+                    cx,
                 )),
         )
         .child(list_col)
@@ -2643,7 +2646,8 @@ pub fn render_picker_modal(
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(green_pill.fg)
-                                .hover(move |s| s.bg(green_pill.hover_overlay))
+                                .hover(move |s| s.bg(green_pill.hover_fill))
+                                .active(|s| s.opacity(0.85))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.save_picker_modal(cx);
                                 }))
@@ -2809,15 +2813,13 @@ pub fn render_theme_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement 
 
     let search_focused = tm.search_focused;
     let search_row_body: AnyElement = if search_focused {
-        render_single_line_input(
+        text_field(
+            InputId::Theme,
             &tm.input,
-            "theme-caret",
             "Filter themes (dark, light, name)…",
-            px(14.0),
-            15.5,
-            t.text_bright,
-            t.faint,
-            t.accent,
+            FieldStyle::size(14.0),
+            true,
+            cx,
         )
     } else if !tm.input.is_empty() {
         div()
@@ -3135,15 +3137,13 @@ pub fn render_font_modal(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement {
 
     let search_focused = fm.search_focused;
     let search_row_body: AnyElement = if search_focused {
-        render_single_line_input(
+        text_field(
+            InputId::Font,
             &fm.input,
-            "font-caret",
             "Filter installed fonts…",
-            px(13.5),
-            15.0,
-            t.text_bright,
-            t.faint,
-            t.accent,
+            FieldStyle::size(13.5),
+            true,
+            cx,
         )
     } else if !fm.input.is_empty() {
         div()
@@ -3509,114 +3509,38 @@ pub fn render_feedback_modal(
         ))
         .child(if starred { "Starred" } else { "Star Sup" });
 
-    let title_box = div()
-        .id("fb-title-input")
-        .relative()
-        .w_full()
-        .h(px(36.0))
-        .px_3p5()
-        .rounded(px(12.0))
-        .cursor(gpui::CursorStyle::IBeam)
+    let field_box = |id: &'static str, focused: bool, h: f32| {
+        div()
+            .id(id)
+            .relative()
+            .w_full()
+            .h(px(h))
+            .child(squircle_surface(
+                12.0,
+                t.chrome_surface(),
+                if focused { t.accent } else { t.border },
+                None,
+            ))
+    };
+    let title_box = field_box("fb-title-input", title_focused, 36.0)
         .flex()
         .items_center()
-        .on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                if let Some(m) = this.feedback_modal.as_mut() {
-                    m.focus = FeedbackFocus::Title;
-                    cx.notify();
-                }
-            }),
-        )
-        .child(squircle_surface(
-            12.0,
-            t.chrome_surface(),
-            if title_focused { t.accent } else { t.border },
-            None,
-        ))
-        .child(if title_focused {
-            render_single_line_input(
-                &fm.title,
-                "fb-title-caret",
-                "Short summary…",
-                px(13.0),
-                15.0,
-                t.text_bright,
-                t.faint,
-                t.accent,
-            )
-        } else if fm.title.text.is_empty() {
-            div()
-                .text_size(px(13.0))
-                .line_height(px(18.0))
-                .text_color(t.faint)
-                .child("Short summary…")
-                .into_any_element()
-        } else {
-            div()
-                .text_size(px(13.0))
-                .line_height(px(18.0))
-                .text_color(t.text_bright)
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(fm.title.text.clone())
-                .into_any_element()
-        });
-
-    let details_box = div()
-        .id("fb-details-input")
-        .relative()
-        .w_full()
-        .min_h(px(128.0))
-        .max_h(px(220.0))
-        .p_3p5()
-        .rounded(px(12.0))
-        .cursor(gpui::CursorStyle::IBeam)
-        .on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                if let Some(m) = this.feedback_modal.as_mut() {
-                    m.focus = FeedbackFocus::Details;
-                    cx.notify();
-                }
-            }),
-        )
-        .child(squircle_surface(
-            12.0,
-            t.chrome_surface(),
-            if details_focused { t.accent } else { t.border },
-            None,
-        ))
-        .child(if details_focused {
-            render_multiline_input(
-                &fm.details,
-                "fb-details-caret",
-                "What happened, or what would make Sup better?",
-                px(13.0),
-                px(20.0),
-                15.5,
-                t.text_bright,
-                t.faint,
-                t.accent,
-            )
-        } else if fm.details.text.is_empty() {
-            div()
-                .text_size(px(13.0))
-                .line_height(px(20.0))
-                .text_color(t.faint)
-                .child("What happened, or what would make Sup better?")
-                .into_any_element()
-        } else {
-            div()
-                .text_size(px(13.0))
-                .line_height(px(20.0))
-                .text_color(t.text_bright)
-                .child(fm.details.text.clone())
-                .into_any_element()
-        });
+        .child(text_field(
+            InputId::FeedbackTitle,
+            &fm.title,
+            "Short summary…",
+            FieldStyle::padded(13.0, 14.0, 8.0),
+            title_focused,
+            cx,
+        ));
+    let details_box = field_box("fb-details-input", details_focused, 148.0).child(text_field(
+        InputId::FeedbackDetails,
+        &fm.details,
+        "What happened, or what would make Sup better?",
+        FieldStyle::padded(13.0, 14.0, 10.0),
+        details_focused,
+        cx,
+    ));
 
     let card = div()
         .id("feedback-card")
@@ -3672,10 +3596,7 @@ pub fn render_feedback_modal(
                 .gap_3()
                 .child(cat_row)
                 .child(title_box)
-                .child(details_box)
-                .when_some(fm.err.clone(), |s, err| {
-                    s.child(div().text_xs().text_color(t.red_bright).child(err))
-                }),
+                .child(details_box),
         )
         .child(
             div()
@@ -3684,8 +3605,17 @@ pub fn render_feedback_modal(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
+                .child(match fm.err.clone() {
+                    Some(err) => div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr_3()
+                        .text_xs()
+                        .line_height(px(15.0))
+                        .line_clamp(2)
+                        .text_color(t.red_bright)
+                        .child(err),
+                    None => div()
                         .flex()
                         .items_center()
                         .gap_2()
@@ -3719,7 +3649,7 @@ pub fn render_feedback_modal(
                                 .text_color(t.faint)
                                 .child("· Tab next field"),
                         ),
-                )
+                })
                 .child(
                     div()
                         .flex()
@@ -3744,8 +3674,7 @@ pub fn render_feedback_modal(
                                 .text_color(t.text_secondary)
                                 .hover(move |s| s.bg(t.surface_hover).text_color(t.text_bright))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.feedback_modal = None;
-                                    cx.notify();
+                                    this.dismiss_feedback(cx);
                                 }))
                                 .child("Cancel"),
                         )
@@ -3754,7 +3683,8 @@ pub fn render_feedback_modal(
                                 .id("fb-submit")
                                 .cursor_pointer()
                                 .h(px(30.0))
-                                .px_4()
+                                // Fits "Submitting…" too, so the label can change without a jump
+                                .w(px(112.0))
                                 .rounded_full()
                                 .bg(pill.fill)
                                 .border_1()
@@ -3767,7 +3697,9 @@ pub fn render_feedback_modal(
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(pill.fg)
-                                .hover(move |s| s.bg(pill.hover_overlay))
+                                .when(fm.title.text.trim().is_empty(), |s| s.opacity(0.5))
+                                .hover(move |s| s.bg(pill.hover_fill))
+                                .active(|s| s.opacity(0.85))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.submit_feedback(cx);
@@ -3775,7 +3707,10 @@ pub fn render_feedback_modal(
                                 .when(fm.submitting, |s| {
                                     s.child(spinner_icon("fb-submit-spin", 12.0, pill.fg))
                                 })
-                                .child(if fm.submitting {
+                                .when(fm.sent.is_some(), |s| s.child(check_icon(12.0, pill.fg)))
+                                .child(if fm.sent.is_some() {
+                                    "Sent"
+                                } else if fm.submitting {
                                     "Submitting…"
                                 } else {
                                     "Submit Issue"
@@ -3795,8 +3730,7 @@ pub fn render_feedback_modal(
         .items_center()
         .justify_center()
         .on_click(cx.listener(|this, _, _, cx| {
-            this.feedback_modal = None;
-            cx.notify();
+            this.dismiss_feedback(cx);
         }))
         .child(if animate {
             card.with_spring(
@@ -4028,7 +3962,8 @@ pub fn render_update_modal(um: &UpdateModalState, cx: &mut Context<SupApp>) -> A
             .text_xs()
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(pill.fg)
-            .hover(move |s| s.bg(pill.hover_overlay))
+            .hover(move |s| s.bg(pill.hover_fill))
+            .active(|s| s.opacity(0.85))
             .active(|s| s.opacity(0.82))
             .child(label)
     };
@@ -4831,7 +4766,8 @@ pub fn render_extension_modal(em: &ExtensionModalState, cx: &mut Context<SupApp>
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(pill.fg)
-                                    .hover(move |s| s.bg(pill.hover_overlay))
+                                    .hover(move |s| s.bg(pill.hover_fill))
+                                    .active(|s| s.opacity(0.85))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         if let Some(ref p) = reveal_path {

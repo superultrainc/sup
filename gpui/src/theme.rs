@@ -979,7 +979,8 @@ impl WindowMaterialSpec {
 #[derive(Clone)]
 pub struct GlassPillStyle {
     pub fill: gpui::Background,
-    pub hover_overlay: Rgba,
+    /// The whole fill while hovered: `.hover(bg)` replaces the fill instead of tinting it.
+    pub hover_fill: gpui::Background,
     pub border: Rgba,
     pub fg: Rgba,
     pub shadow: Vec<gpui::BoxShadow>,
@@ -1542,7 +1543,12 @@ impl Theme {
             gpui::linear_color_stop(top, 0.0),
             gpui::linear_color_stop(bot, 1.0),
         );
-        let hover_bg = with_alpha(hex(0xffffff), 0.14);
+        let lift = |c: Rgba| with_alpha(mix(c, hex(0xffffff), 0.10), c.a);
+        let hover_fill = gpui::linear_gradient(
+            180.0,
+            gpui::linear_color_stop(lift(top), 0.0),
+            gpui::linear_color_stop(lift(bot), 1.0),
+        );
         let border = with_alpha(
             mix(hex(0xffffff), base, 0.25),
             if self.is_dark { 0.34 } else { 0.28 },
@@ -1556,16 +1562,16 @@ impl Theme {
                 inset: true,
             },
             gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, if self.is_dark { 0.28 } else { 0.14 }),
-                offset: gpui::point(gpui::px(0.0), gpui::px(2.0)),
-                blur_radius: gpui::px(6.0),
+                color: gpui::hsla(0.0, 0.0, 0.0, if self.is_dark { 0.22 } else { 0.10 }),
+                offset: gpui::point(gpui::px(0.0), gpui::px(1.0)),
+                blur_radius: gpui::px(2.5),
                 spread_radius: gpui::px(0.0),
                 inset: false,
             },
         ];
         GlassPillStyle {
             fill,
-            hover_overlay: hover_bg,
+            hover_fill,
             border,
             fg: hex(0xffffff),
             shadow,
@@ -1602,9 +1608,9 @@ impl Theme {
     /// Short-throw modal elevation + top glass catch-light.
     pub fn modal_shadow(&self) -> Vec<gpui::BoxShadow> {
         let (a_main, a_tight, a_rim) = if self.is_dark {
-            (0.50, 0.36, 0.22)
+            (0.30, 0.22, 0.22)
         } else {
-            (0.22, 0.12, 0.95)
+            (0.11, 0.07, 0.95)
         };
         vec![
             gpui::BoxShadow {
@@ -1616,8 +1622,8 @@ impl Theme {
             },
             gpui::BoxShadow {
                 color: gpui::hsla(0.0, 0.0, 0.0, a_main),
-                offset: gpui::point(gpui::px(0.0), gpui::px(16.0)),
-                blur_radius: gpui::px(40.0),
+                offset: gpui::point(gpui::px(0.0), gpui::px(8.0)),
+                blur_radius: gpui::px(28.0),
                 spread_radius: gpui::px(0.0),
                 inset: false,
             },

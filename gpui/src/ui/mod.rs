@@ -100,7 +100,7 @@ use crate::ui::modals::{
 use crate::ui::pr_view::{
     DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states,
 };
-use crate::ui::text_input::{KeyOutcome, TextInputState};
+use crate::ui::text_input::{InputId, KeyOutcome, TextInputState};
 
 #[derive(Clone, Debug)]
 pub struct LaunchConfig {
@@ -223,6 +223,8 @@ pub struct SupApp {
     pub star_combo: u32,
     pub star_last_click: Option<Instant>,
     pub drafts: HashMap<String, String>,
+    /// Feedback closed before it was sent, back when the modal reopens.
+    pub feedback_draft: Option<FeedbackModalState>,
 
     // Stage e: per-PR disk/memory cache, hover prefetch, warm-up queue, coalesced saves
     pub pr_cache: HashMap<String, PrCacheEntry>,
@@ -377,6 +379,7 @@ impl SupApp {
             star_combo: 0,
             star_last_click: None,
             drafts: HashMap::new(),
+            feedback_draft: None,
             pr_cache: HashMap::new(),
             hover_seq: 0,
             warm_queue: VecDeque::new(),
@@ -427,6 +430,7 @@ impl SupApp {
         if let Some(m) = cfg.initial_modal.as_deref() {
             match m {
                 "palette" => app.open_palette(cx),
+                "feedback" => app.open_feedback_modal(cx),
                 "merge" => {
                     if let Some(pr) = app.current_pr() {
                         app.open_merge_modal(pr, cx);
@@ -1002,76 +1006,130 @@ impl SupApp {
         self.apply_filter(false);
     }
 
-    fn active_text_input(&self) -> Option<&TextInputState> {
-        if let Some(p) = self.palette.as_ref() {
-            Some(&p.input)
-        } else if let Some(tm) = self.theme_modal.as_ref()
-            && tm.search_focused
-        {
-            Some(&tm.input)
-        } else if let Some(fm) = self.font_modal.as_ref()
-            && fm.search_focused
-        {
-            Some(&fm.input)
-        } else if let Some(pk) = self.picker_modal.as_ref() {
-            Some(&pk.input)
-        } else if let Some(cm) = self.comment_modal.as_ref() {
-            Some(&cm.input)
+    fn active_input_id(&self) -> Option<InputId> {
+        if self.palette.is_some() {
+            Some(InputId::Palette)
+        } else if self.merge_modal.is_some() || self.confirm_modal.is_some() {
+            None
+        } else if self.comment_modal.is_some() {
+            Some(InputId::Comment)
+        } else if self.picker_modal.is_some() {
+            Some(InputId::Picker)
+        } else if let Some(m) = self.theme_modal.as_ref() {
+            m.search_focused.then_some(InputId::Theme)
+        } else if let Some(m) = self.font_modal.as_ref() {
+            m.search_focused.then_some(InputId::Font)
         } else if let Some(fb) = self.feedback_modal.as_ref() {
             Some(match fb.focus {
-                FeedbackFocus::Title => &fb.title,
-                FeedbackFocus::Details => &fb.details,
+                FeedbackFocus::Title => InputId::FeedbackTitle,
+                FeedbackFocus::Details => InputId::FeedbackDetails,
             })
+        } else if self.update_modal.is_some() || self.extension_modal.is_some() {
+            None
         } else if self.help_mode {
-            Some(&self.help_input)
-        } else if let Some(v) = self.detail.as_ref()
-            && let Some(s) = v.search.as_ref()
-            && s.typing
+            Some(InputId::Help)
+        } else if self
+            .detail
+            .as_ref()
+            .and_then(|v| v.search.as_ref())
+            .is_some_and(|s| s.typing)
         {
-            Some(&s.input)
+            Some(InputId::TabSearch)
         } else if self.filter_mode {
-            Some(&self.filter_input)
+            Some(InputId::Filter)
         } else {
             None
         }
     }
 
-    fn select_all_active_input(&mut self, cx: &mut Context<Self>) -> bool {
-        let input = if let Some(p) = self.palette.as_mut() {
-            Some(&mut p.input)
-        } else if let Some(tm) = self.theme_modal.as_mut()
-            && tm.search_focused
-        {
-            Some(&mut tm.input)
-        } else if let Some(fm) = self.font_modal.as_mut()
-            && fm.search_focused
-        {
-            Some(&mut fm.input)
-        } else if let Some(pk) = self.picker_modal.as_mut() {
-            Some(&mut pk.input)
-        } else if let Some(cm) = self.comment_modal.as_mut() {
-            Some(&mut cm.input)
-        } else if let Some(fb) = self.feedback_modal.as_mut() {
-            Some(fb.active_input_mut())
-        } else if self.help_mode {
-            Some(&mut self.help_input)
-        } else if let Some(v) = self.detail.as_mut()
-            && let Some(s) = v.search.as_mut()
-            && s.typing
-        {
-            Some(&mut s.input)
-        } else if self.filter_mode {
-            Some(&mut self.filter_input)
-        } else {
-            None
-        };
-        if let Some(inp) = input {
-            inp.select_all();
-            cx.notify();
-            true
-        } else {
-            false
+    fn input(&self, id: InputId) -> Option<&TextInputState> {
+        match id {
+            InputId::Palette => self.palette.as_ref().map(|m| &m.input),
+            InputId::Theme => self.theme_modal.as_ref().map(|m| &m.input),
+            InputId::Font => self.font_modal.as_ref().map(|m| &m.input),
+            InputId::Picker => self.picker_modal.as_ref().map(|m| &m.input),
+            InputId::Comment => self.comment_modal.as_ref().map(|m| &m.input),
+            InputId::FeedbackTitle => self.feedback_modal.as_ref().map(|m| &m.title),
+            InputId::FeedbackDetails => self.feedback_modal.as_ref().map(|m| &m.details),
+            InputId::Help => Some(&self.help_input),
+            InputId::TabSearch => {
+                let search = self.detail.as_ref()?.search.as_ref()?;
+                Some(&search.input)
+            }
+            InputId::Filter => Some(&self.filter_input),
         }
+    }
+
+    fn input_mut(&mut self, id: InputId) -> Option<&mut TextInputState> {
+        match id {
+            InputId::Palette => self.palette.as_mut().map(|m| &mut m.input),
+            InputId::Theme => self.theme_modal.as_mut().map(|m| &mut m.input),
+            InputId::Font => self.font_modal.as_mut().map(|m| &mut m.input),
+            InputId::Picker => self.picker_modal.as_mut().map(|m| &mut m.input),
+            InputId::Comment => self.comment_modal.as_mut().map(|m| &mut m.input),
+            InputId::FeedbackTitle => self.feedback_modal.as_mut().map(|m| &mut m.title),
+            InputId::FeedbackDetails => self.feedback_modal.as_mut().map(|m| &mut m.details),
+            InputId::Help => Some(&mut self.help_input),
+            InputId::TabSearch => {
+                let search = self.detail.as_mut()?.search.as_mut()?;
+                Some(&mut search.input)
+            }
+            InputId::Filter => Some(&mut self.filter_input),
+        }
+    }
+
+    fn active_text_input(&self) -> Option<&TextInputState> {
+        self.input(self.active_input_id()?)
+    }
+
+    fn active_text_input_mut(&mut self) -> Option<&mut TextInputState> {
+        self.input_mut(self.active_input_id()?)
+    }
+
+    pub fn input_mouse_down(
+        &mut self,
+        id: InputId,
+        ev: &gpui::MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        self.note_user_activity(cx);
+        if let Some(fb) = self.feedback_modal.as_mut() {
+            match id {
+                InputId::FeedbackTitle => fb.focus = FeedbackFocus::Title,
+                InputId::FeedbackDetails => fb.focus = FeedbackFocus::Details,
+                _ => {}
+            }
+        }
+        if let Some(input) = self.input_mut(id) {
+            input.mouse_down(ev.position, ev.click_count, ev.modifiers.shift);
+        }
+        if let Some(cm) = self.comment_modal.as_mut() {
+            cm.refresh_mentions();
+        }
+        cx.notify();
+    }
+
+    pub fn input_mouse_drag(
+        &mut self,
+        id: InputId,
+        pos: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .input_mut(id)
+            .is_some_and(|input| input.mouse_drag(pos))
+        {
+            cx.notify();
+        }
+    }
+
+    fn select_all_active_input(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(input) = self.active_text_input_mut() else {
+            return false;
+        };
+        input.select_all();
+        cx.notify();
+        true
     }
 
     fn edit_active_input(
@@ -1079,6 +1137,9 @@ impl SupApp {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut TextInputState) -> bool,
     ) -> bool {
+        if self.active_input_id().is_none() {
+            return false;
+        }
         if let Some(p) = self.palette.as_mut() {
             if f(&mut p.input) {
                 p.select_first();
@@ -1143,7 +1204,7 @@ impl SupApp {
             return false;
         }
         if let Some(fb) = self.feedback_modal.as_mut() {
-            if f(fb.active_input_mut()) {
+            if !fb.busy() && f(fb.active_input_mut()) {
                 fb.err = None;
                 cx.notify();
                 return true;
@@ -2779,15 +2840,55 @@ impl SupApp {
         self.palette = None;
         self.theme_modal = None;
         self.font_modal = None;
-        self.feedback_modal = Some(FeedbackModalState::new());
+        if self.feedback_modal.is_none() {
+            self.feedback_modal = Some(self.feedback_draft.take().unwrap_or_default());
+        }
         cx.notify();
+    }
+
+    pub fn dismiss_feedback(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut fm) = self.feedback_modal.take()
+            && fm.sent.is_none()
+            && !fm.is_blank()
+        {
+            fm.submitting = false;
+            self.feedback_draft = Some(fm);
+        }
+        cx.notify();
+    }
+
+    fn feedback_sent(&mut self, num: u64, status: String, cx: &mut Context<Self>) {
+        self.feedback_draft = None;
+        self.action_status = Some(status);
+        cx.notify();
+        let Some(m) = self.feedback_modal.as_mut() else {
+            return;
+        };
+        m.submitting = false;
+        m.sent = Some(num);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(900))
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app
+                    .feedback_modal
+                    .as_ref()
+                    .is_some_and(|m| m.sent == Some(num))
+                {
+                    app.feedback_modal = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn submit_feedback(&mut self, cx: &mut Context<Self>) {
         let Some(fm) = self.feedback_modal.as_mut() else {
             return;
         };
-        if fm.submitting {
+        if fm.busy() {
             return;
         }
         let title = fm.title.text.trim().to_string();
@@ -2799,29 +2900,32 @@ impl SupApp {
         }
         let details = fm.details.text.clone();
         let cat = fm.category.label();
-        if self.demo_mode {
-            self.feedback_modal = None;
-            self.action_status = Some("Demo mode — feedback issue simulated".to_string());
-            cx.notify();
-            return;
-        }
         fm.submitting = true;
         fm.err = None;
+        let demo = self.demo_mode;
         cx.notify();
 
         cx.spawn(async move |this, cx| {
+            if demo {
+                cx.background_executor()
+                    .timer(Duration::from_millis(700))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    let status = "Demo mode — feedback issue simulated".to_string();
+                    app.feedback_sent(0, status, cx);
+                });
+                return;
+            }
             let res = run_blocking(move || {
                 github::create_sup_feedback_issue(env!("CARGO_PKG_VERSION"), cat, &title, &details)
             })
             .await;
             let _ = this.update(cx, |app, cx| match res {
                 Ok((num, url)) => {
-                    app.feedback_modal = None;
                     cx.write_to_clipboard(ClipboardItem::new_string(url));
-                    app.action_status = Some(format!(
-                        "Feedback submitted (#{num} in superultrainc/sup) — link copied"
-                    ));
-                    cx.notify();
+                    let status =
+                        format!("Feedback submitted (#{num} in superultrainc/sup) — link copied");
+                    app.feedback_sent(num, status, cx);
                 }
                 Err(e) => {
                     if let Some(m) = app.feedback_modal.as_mut() {
@@ -2932,8 +3036,10 @@ impl SupApp {
         let mods = event.keystroke.modifiers;
         let key_char = event.keystroke.key_char.as_deref();
         if key == "escape" {
-            self.feedback_modal = None;
-            cx.notify();
+            self.dismiss_feedback(cx);
+            return;
+        }
+        if self.feedback_modal.as_ref().is_some_and(|m| m.busy()) {
             return;
         }
         if key == "tab" {
@@ -2942,6 +3048,9 @@ impl SupApp {
                     FeedbackFocus::Title => FeedbackFocus::Details,
                     FeedbackFocus::Details => FeedbackFocus::Title,
                 };
+                if m.focus == FeedbackFocus::Title {
+                    m.title.select_all();
+                }
                 cx.notify();
             }
             return;
@@ -2961,6 +3070,18 @@ impl SupApp {
                 cx.notify();
                 return;
             }
+            // In a one-line field ↑ and ↓ go to its ends
+            let (key, mods) = match (m.focus, key) {
+                (FeedbackFocus::Title, "up" | "down") => (
+                    if key == "up" { "left" } else { "right" },
+                    gpui::Modifiers {
+                        shift: mods.shift,
+                        platform: true,
+                        ..Default::default()
+                    },
+                ),
+                _ => (key, mods),
+            };
             let out = m.active_input_mut().handle_key(
                 key,
                 key_char,
@@ -5485,34 +5606,33 @@ impl SupApp {
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let was_editing = self.active_input_id().is_some();
+        self.route_key(event, window, cx);
+        let input = self.active_text_input();
+        // Text goes on to the system, which inserts it through `EntityInputHandler`. Any other
+        // key stops here, or the one that opens a field would also be typed into it.
+        let is_text = input.is_some_and(TextInputState::take_awaiting_text);
+        let key = event.keystroke.key.as_str();
+        let menu_key = event.keystroke.modifiers.platform && !is_text_nav_key(key);
+        if !is_text && !menu_key && (was_editing || input.is_some()) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn route_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
         let key_char = event.keystroke.key_char.as_deref();
         self.note_user_activity(cx);
 
-        if mods.control && key == "c" {
+        if mods.control && key == "c" && self.active_input_id().is_none() {
             cx.quit();
             return;
         }
-        let any_text_input_active = self.palette.is_some()
-            || self
-                .theme_modal
-                .as_ref()
-                .is_some_and(|tm| tm.search_focused)
-            || self.font_modal.as_ref().is_some_and(|fm| fm.search_focused)
-            || self.comment_modal.is_some()
-            || self.feedback_modal.is_some()
-            || self.picker_modal.is_some()
-            || self.help_mode
-            || self.filter_mode
-            || self
-                .detail
-                .as_ref()
-                .and_then(|v| v.search.as_ref())
-                .is_some_and(|s| s.typing);
+        let any_text_input_active = self.active_input_id().is_some();
 
         // Let macOS Command shortcuts (Cmd+H, Cmd+Q, Cmd+W, Cmd+M, Cmd+N, Cmd+K, Cmd+,, Cmd+R,
         // Cmd+F, Cmd+A/C/X/V/Z/Shift+Z) flow cleanly to GPUI's menu & action keymap —
@@ -5527,11 +5647,7 @@ impl SupApp {
                 self.submit_feedback(cx);
                 return;
             }
-            let text_nav_cmd = matches!(
-                key,
-                "backspace" | "delete" | "left" | "right" | "up" | "down" | "home" | "end"
-            );
-            if !(any_text_input_active && text_nav_cmd) {
+            if !(any_text_input_active && is_text_nav_key(key)) {
                 return;
             }
         }
@@ -5581,17 +5697,11 @@ impl SupApp {
         }
 
         // Ctrl+K / Cmd+K opens Command Palette when not typing in a text prompt
-        let text_prompt_active = self.filter_mode
-            || self
-                .detail
-                .as_ref()
-                .and_then(|v| v.search.as_ref())
-                .is_some_and(|s| s.typing);
-        if (mods.control || mods.platform) && key == "k" && !text_prompt_active {
+        if (mods.control || mods.platform) && key == "k" && !any_text_input_active {
             self.open_palette(cx);
             return;
         }
-        if !text_prompt_active
+        if !any_text_input_active
             && !mods.control
             && !mods.platform
             && !mods.alt
@@ -5825,6 +5935,123 @@ impl SupApp {
     }
 }
 
+/// Keys that edit or move through text while ⌘ is held; the menu gets the rest.
+fn is_text_nav_key(key: &str) -> bool {
+    matches!(
+        key,
+        "backspace" | "delete" | "left" | "right" | "up" | "down" | "home" | "end"
+    )
+}
+
+/// How macOS types into the active text field: plain keys, held-key accents, dead keys, input
+/// methods, dictation and the emoji panel. Offsets are in UTF-16 units.
+impl gpui::EntityInputHandler for SupApp {
+    fn text_for_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        adjusted: &mut Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let input = self.active_text_input()?;
+        let r = input.range_of_utf16(&range);
+        *adjusted = Some(input.to_utf16(r.start)..input.to_utf16(r.end));
+        input.text.get(r).map(str::to_string)
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<gpui::UTF16Selection> {
+        let input = self.active_text_input()?;
+        let r = input.selection();
+        Some(gpui::UTF16Selection {
+            range: input.to_utf16(r.start)..input.to_utf16(r.end),
+            reversed: input.cursor < input.anchor,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        let input = self.active_text_input()?;
+        let r = input.marked.clone()?;
+        Some(input.to_utf16(r.start)..input.to_utf16(r.end))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = self.active_text_input_mut() {
+            input.marked = None;
+            cx.notify();
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_active_input(cx, |input| input.system_insert(range, text));
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        text: &str,
+        selected: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_active_input(cx, |input| {
+            input.system_mark(range, text, selected);
+            true
+        });
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let input = self.active_text_input()?;
+        Some(input.screen_bounds(input.range_of_utf16(&range)))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        pos: gpui::Point<gpui::Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        let input = self.active_text_input()?;
+        Some(input.to_utf16(input.index_at(pos)))
+    }
+
+    fn set_selected_text_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(input) = self.active_text_input_mut() {
+            input.select_utf16(&range);
+            cx.notify();
+        }
+    }
+
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.active_input_id().is_some()
+    }
+}
+
 impl Focusable for SupApp {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -6033,14 +6260,13 @@ impl Render for SupApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::Copy, _, cx| {
-                if let Some(sel) = this
-                    .active_text_input()
-                    .and_then(|inp| inp.selected_text())
-                    .map(|s| s.to_string())
-                {
-                    cx.write_to_clipboard(ClipboardItem::new_string(sel));
-                } else {
-                    this.copy_current_pr_link(cx);
+                match this.active_text_input() {
+                    Some(inp) => {
+                        if let Some(sel) = inp.selected_text().map(|s| s.to_string()) {
+                            cx.write_to_clipboard(ClipboardItem::new_string(sel));
+                        }
+                    }
+                    None => this.copy_current_pr_link(cx),
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::macos_app::Paste, _, cx| {

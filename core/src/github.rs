@@ -1903,7 +1903,7 @@ pub fn raw_repo_file_url(owner: &str, repo: &str, git_ref: &str, path: &str) -> 
     format!("https://api.github.com/repos/{enc_owner}/{enc_repo}/contents/{enc_path}?ref={enc_ref}")
 }
 
-fn is_github_contents_api_url(url: &str) -> bool {
+pub fn is_github_contents_api_url(url: &str) -> bool {
     url.starts_with("https://api.github.com/repos/") && url.contains("/contents/")
 }
 

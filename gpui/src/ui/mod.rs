@@ -2,6 +2,8 @@
 
 mod diff_line;
 pub mod diff_view;
+#[cfg(test)]
+mod images_app_tests;
 pub mod images_on_screen;
 pub mod lazy;
 pub mod list_view;
@@ -1337,13 +1339,21 @@ impl SupApp {
         );
     }
 
-    /// Loads an evicted image again, ahead of the images nobody is looking at.
+    /// Loads an image that is on screen but evicted or never queued, ahead of the images
+    /// nobody is looking at.
     pub fn request_image(&mut self, key: &str, cx: &mut Context<Self>) {
         if self.image_cache.contains_key(key) {
             return;
         }
-        let Some(job) = self.image_jobs.get(key).cloned() else {
-            return;
+        let job = match self.image_jobs.get(key) {
+            Some(job) => job.clone(),
+            // A diff image at a commit or base that arrived after the images were queued.
+            None if crate::github::is_github_contents_api_url(key) => ImageJob {
+                key: key.to_string(),
+                download_url: key.to_string(),
+                alt: String::new(),
+            },
+            None => return,
         };
         self.image_cache
             .insert(job.key.clone(), ImageEntry::Loading);
@@ -2258,9 +2268,6 @@ impl SupApp {
                         .is_some_and(|v| v.pr.key() == key && v.tab == PrTab::Files);
                     if want_images {
                         app.queue_images(&detail, true, cx);
-                        if on_files_tab {
-                            app.queue_diff_images(&key, cx);
-                        }
                     }
                     if let Some(v) = app.detail.as_mut()
                         && v.pr.key() == key
@@ -2271,6 +2278,10 @@ impl SupApp {
                         }
                         v.loading = false;
                         v.err = None;
+                    }
+                    // After the new detail is in place: its commits are in the image URLs.
+                    if want_images && on_files_tab {
+                        app.queue_diff_images(&key, cx);
                     }
                     cx.notify();
                 }
@@ -2345,7 +2356,13 @@ impl SupApp {
                         Self::touch_lru(&mut self.image_cache_order, &job.key);
                         continue;
                     }
-                    ImageEntry::Loading => continue,
+                    ImageEntry::Loading => {
+                        // GitHub's signed links expire: one still waiting takes the new link.
+                        if let Some(q) = self.image_queue.iter_mut().find(|q| q.key == job.key) {
+                            *q = job;
+                        }
+                        continue;
+                    }
                     ImageEntry::Failed(_) if !retry_failed => continue,
                     ImageEntry::Failed(_) => {}
                 }
@@ -2377,6 +2394,15 @@ impl SupApp {
                 let res = run_blocking(move || load_render_image(&key, &dl)).await;
                 let _ = this.update(cx, |app, cx| {
                     app.images_in_flight = app.images_in_flight.saturating_sub(1);
+                    // The link had expired, and a new one came in meanwhile.
+                    if res.is_err()
+                        && let Some(newer) = app.image_jobs.get(&job.key)
+                        && newer.download_url != job.download_url
+                    {
+                        app.image_queue.push_front(newer.clone());
+                        app.pump_image_queue(cx);
+                        return;
+                    }
                     let entry = match res {
                         Ok(loaded) => ImageEntry::Ready(loaded),
                         Err(e) => ImageEntry::Failed(e.to_string()),

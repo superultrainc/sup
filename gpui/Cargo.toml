@@ -28,6 +28,11 @@ regex-lite.workspace = true
 smallvec = "1"
 sha2 = "0.10"
 
+[dev-dependencies]
+# A headless app, for tests that press keys and talk to a local fake GitHub.
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "8b275c12f6cf8a08607308fdada607dc163741e9", default-features = false, features = ["test-support"] }
+tempfile = "3"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppearance", "NSApplication", "NSColor", "NSDockTile", "NSGraphics", "NSImage", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }

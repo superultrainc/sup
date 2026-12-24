@@ -640,7 +640,8 @@ const RESET: &str = "\x1b[0m";
 /// `row` without trailing blanks that no style colours: erasing to the end of the line does the same.
 fn without_blank_tail(mut row: String) -> String {
     let kept = row.strip_suffix(RESET).unwrap_or(&row);
-    let text = kept.trim_end_matches(' ');
+    let end = kept.bytes().rposition(|b| b != b' ').map_or(0, |i| i + 1);
+    let text = &kept[..end];
     // Fewer blanks than the erase takes are cheaper written.
     if kept.len() - text.len() > 3 && !style_is_open(text) {
         row.truncate(text.len());
@@ -788,11 +789,15 @@ fn push_changes(out: &mut String, y: usize, width: usize, old: &str, new: &str) 
 
 /// Whether the last style written is not a reset.
 fn style_is_open(out: &str) -> bool {
-    out.rmatch_indices("\x1b[")
-        .find_map(|(at, _)| {
-            let rest = &out[at..];
-            let end = rest[2..].find(|c: char| !matches!(c, '0'..='9' | ';'))?;
-            (rest.as_bytes()[2 + end] == b'm').then(|| &rest[..end + 3] != RESET)
+    let b = out.as_bytes();
+    // A byte search from the end: every changed row asks, and most end in a style.
+    memchr::memrchr_iter(b'\x1b', b)
+        .find_map(|at| {
+            let params = b[at + 1..].strip_prefix(b"[")?;
+            let end = params
+                .iter()
+                .position(|c| !matches!(c, b'0'..=b'9' | b';'))?;
+            (params[end] == b'm').then(|| &out[at..at + end + 3] != RESET)
         })
         .unwrap_or(false)
 }

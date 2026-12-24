@@ -115,8 +115,23 @@
     }
   }
 
+  /** The `sup://` link for a plain click on another page's PR link, or `null` to leave it alone. */
+  function supUrlForClick(event, link, pageUrl) {
+    if (event.defaultPrevented || event.button !== 0) return null;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
+    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) {
+      return null;
+    }
+    const parsed = parseGitHubPrUrl(link.href);
+    if (!parsed || parsed.bypass) return null;
+    // Links to a comment or line on the page already open.
+    if (new URL(link.href).pathname === new URL(pageUrl).pathname) return null;
+    return parsed.supUrl;
+  }
+
   const api = {
     parseGitHubPrUrl,
+    supUrlForClick,
     stripBypassParam,
     isExternalNavigation,
   };

@@ -789,8 +789,10 @@ fn gallery(a: supd.App, mut v: ui.View<supd.Msg>) {
     let w = if img.w > 0.0 { std.f32.max(img.w * scale, 120.0) } else { 360.0 }
     let h = if img.w > 0.0 { std.f32.max(img.h * scale, 80.0) } else { 80.0 }
     let st = card(mut v, t, 20.0)
-    v.col("gallery-card", ui.Box { w: .Fixed { pt: w + 48.0 }, h: .Hug, style: st, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        v.row("head", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 16.0 }) { mut v =>
+    // With no picture the card is only as wide as its text, as the baseline's is.
+    let shown = img.w > 0.0 && !img.gone
+    v.col("gallery-card", ui.Box { w: if img.w > 0.0 { .Fixed { pt: w + 48.0 } } else { .Hug }, h: .Hug, style: st, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 23.0 }, align: .Center, justify: .SpaceBetween, gap: 16.0 }) { mut v =>
             let alt = a.dlg.shots[a.dlg.shot].alt.clone()
             let st = ink(mut v, 14.0, ui.FACE_SEMIBOLD, t.text_bright)
             if alt.is_empty() { v.text("alt", "Image Preview", st) } else { v.text("alt", alt, st) }
@@ -799,8 +801,8 @@ fn gallery(a: supd.App, mut v: ui.View<supd.Msg>) {
             v.text("esc", if total > 1 { "$at / $total   Esc to close" } else { "Esc to close" }, st)
         }
         let well = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.zero() })
-        v.col("well", ui.Box { w: .Fill, h: .Hug, style: well, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
-            if img.w > 0.0 && !img.gone {
+        v.col("well", ui.Box { w: .Fill, h: .Hug, style: well, align: .Center, pad: ui.Insets.all(if shown { 8.0 } else { 32.0 }) }) { mut v =>
+            if shown {
                 v.image("img", ui.Size { w, h }, img.id)
             } else {
                 if img.err.is_empty() {

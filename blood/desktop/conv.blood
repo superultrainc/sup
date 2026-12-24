@@ -237,9 +237,11 @@ pub fn blocks(mut p: supd.page.Page, sh: ui.Window, t: supd.theme.Theme, images:
                     // The baseline's box: at most 560x300, never upscaled.
                     let asked = width ?? 560u32
                     let most = std.f32.min(std.f32.min(560.0, w), asked.to_f32())
+                    let full = std.f32.min(std.f32.min(std.f32.min(560.0, asked.to_f32()) / found.w, 300.0 / found.h), 1.0)
                     let k = std.f32.min(std.f32.min(most / found.w, 300.0 / found.h), 1.0)
                     p.image(url, found.id, found.gone, x, at, found.w * k, found.h * k)
-                    at += found.h * k
+                    // A narrow pane shrinks the baseline's picture but not the height it takes.
+                    at += found.h * full
                     continue
                 }
                 p.image(url, ui.ImageId.none(), true, x, at, w, 37.0)

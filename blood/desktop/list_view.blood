@@ -101,7 +101,7 @@ pub fn draw(a: supd.App, mut v: ui.View<supd.Msg>) {
                     } else {
                         let c = columns(w - a.inset() * 2.0)
                         v.col("list-screen", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(a.inset(), 0.0) }) { mut v =>
-                            if a.net.error.is_empty() { header(a, mut v, c) }
+                            if a.net.error.is_empty() || sup.github.classify_gh_error(a.net.error) is .None { header(a, mut v, c) }
                             if a.list_blocked() { supd.state_screen(a, mut v) } else { card(a, mut v, c) }
                         }
                     }

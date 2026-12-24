@@ -4982,7 +4982,6 @@ version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eeb7109d23f319619d4cc0de5464613c8b7b1a09db2774a58101459cf6be2f10"
 dependencies = [
- "borsh",
  "serde_core",
 ]
 
@@ -5073,7 +5072,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sup"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5082,6 +5081,7 @@ dependencies = [
  "flate2",
  "image",
  "libc",
+ "memchr",
  "pulldown-cmark",
  "regex-lite",
  "serde",
@@ -5097,23 +5097,23 @@ dependencies = [
 
 [[package]]
 name = "sup-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "chrono",
  "flate2",
- "regex-lite",
+ "foldhash",
+ "memchr",
  "serde",
  "serde_json",
  "sha1",
- "smol_str",
  "tempfile",
  "ureq",
 ]
 
 [[package]]
 name = "sup-gpui"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5130,7 +5130,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "smallvec",
- "smol_str",
  "sup-core",
  "ureq",
 ]

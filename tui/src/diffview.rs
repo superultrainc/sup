@@ -5,12 +5,13 @@ use std::collections::{BTreeMap, HashMap};
 use sup_core::diffparse::{DiffFile, DiffHunk, DiffLine, DiffLineKind, HighlightSpan, Span};
 use sup_core::github::format_byte_size;
 use sup_core::model::{PrDetail, ReviewThread, login};
+use sup_core::par;
 
 use crate::ansi::{self, ellipsis, fit, pad_left, spaces};
 use crate::app::{BinarySizes, plural, rel_time};
 use crate::conversation::threads_by_path;
 use crate::images::rich_body;
-use crate::style::{Attrs, Color, bold, fg, sty};
+use crate::style::{Attrs, Color, Painter, bold, fg, sty};
 use crate::theme::theme;
 use crate::ui::{self, NONE};
 
@@ -40,6 +41,8 @@ impl Layout {
 }
 
 const COLLAPSE_LINES: usize = 1500;
+/// Smaller diffs lay out on the calling thread.
+const PARALLEL_LINES: usize = 3000;
 
 pub fn is_collapsed(overrides: Option<&HashMap<String, bool>>, f: &DiffFile) -> bool {
     match overrides.and_then(|m| m.get(f.path())) {
@@ -110,70 +113,138 @@ fn line_colors(kind: DiffLineKind) -> LineColors {
 fn render_code(l: &DiffLine, width: usize, wrap: bool, bg: Color, emph_bg: Color) -> Vec<String> {
     let width = width.max(2);
     let cut = !wrap && ansi::width(&l.text) > width;
-    let limit = if cut { width - 1 } else { width };
-    let mut rows = Vec::new();
-    let mut row = String::new();
-    let mut run = String::new();
-    let mut style = Attrs::default();
-    let mut w = 0;
-    let mut at = 0u32;
+    let mut code = CodeRows {
+        rows: Vec::new(),
+        // Room for the text and the codes around a handful of tokens.
+        row: String::with_capacity(width + 160),
+        run: String::with_capacity(width),
+        style: Attrs::default(),
+        w: 0,
+        width,
+        limit: if cut { width - 1 } else { width },
+        wrap,
+        bg,
+        blank: sty(NONE, bg, false, false),
+    };
     // Spans are sorted and don't overlap, so one cursor over each is enough.
     let mut spans = l.spans.iter().peekable();
     let mut emph = l.emph.iter().peekable();
-    let blank = sty(NONE, bg, false, false);
-    for p in ansi::pieces(&l.text) {
-        // Stray escape sequences in code show as text would: not at all.
-        let (g, gw) = match p {
-            ansi::Piece::Text(g, gw) => (g, gw),
-            ansi::Piece::Escape(e) => {
-                at += e.len() as u32;
-                continue;
-            }
-        };
+    // The style at byte `at`, and where the next one may start.
+    let mut style_at = |at: u32| {
         while spans.next_if(|s: &&HighlightSpan| s.end <= at).is_some() {}
         while emph.next_if(|s: &&Span| s.end <= at).is_some() {}
-        let token = spans.peek().filter(|s| s.start <= at);
-        let next = Attrs {
+        let until = |start: u32, end: u32| if start <= at { end } else { start };
+        let token = spans.peek().copied().copied();
+        let mark = emph.peek().copied().copied();
+        let next = token
+            .map_or(u32::MAX, |s| until(s.start, s.end))
+            .min(mark.map_or(u32::MAX, |s| until(s.start, s.end)));
+        let token = token.filter(|s| s.start <= at);
+        let changed = mark.is_some_and(|s| s.start <= at);
+        let attrs = Attrs {
             fg: token.map_or(theme().text, |s| {
                 Color::Rgb(s.rgba[0], s.rgba[1], s.rgba[2])
             }),
-            bg: if emph.peek().is_some_and(|s| s.start <= at) {
-                emph_bg
-            } else {
-                bg
-            },
+            bg: if changed { emph_bg } else { bg },
             bold: token.is_some_and(|s| s.bold()),
             italic: token.is_some_and(|s| s.italic()),
             ..Attrs::default()
         };
-        at += g.len() as u32;
-        let full = w + gw > limit;
-        if full || next != style {
-            style.painter().push(&mut row, &run);
-            run.clear();
-            style = next;
+        (attrs, next)
+    };
+    let text: &str = &l.text;
+    if ansi::is_plain_ascii(text) {
+        // One byte, one cell: copy each same-styled stretch in one piece.
+        let mut at = 0;
+        'line: while at < text.len() {
+            let (attrs, next) = style_at(at as u32);
+            let end = (next as usize).min(text.len());
+            while at < end {
+                if !code.make_room(1, attrs) {
+                    break 'line;
+                }
+                let n = (end - at).min(code.limit - code.w);
+                code.run.push_str(&text[at..at + n]);
+                code.w += n;
+                at += n;
+            }
         }
-        if full {
-            if !wrap {
+    } else {
+        let mut at = 0u32;
+        for p in ansi::pieces(text) {
+            // Stray escape sequences in code show as text would: not at all.
+            let (g, gw) = match p {
+                ansi::Piece::Text(g, gw) => (g, gw),
+                ansi::Piece::Escape(e) => {
+                    at += e.len() as u32;
+                    continue;
+                }
+            };
+            let (attrs, _) = style_at(at);
+            at += g.len() as u32;
+            if !code.make_room(gw, attrs) {
                 break;
             }
-            blank.push(&mut row, &spaces(width - w));
-            rows.push(std::mem::take(&mut row));
-            w = 0;
+            code.run.push_str(g);
+            code.w += gw;
         }
-        run.push_str(g);
-        w += gw;
     }
-    style.painter().push(&mut row, &run);
-    if cut {
-        // A wide character may have left a one-cell hole before the marker.
-        blank.push(&mut row, &spaces(limit - w));
-        sty(theme().sep_fg, bg, false, false).push(&mut row, "›");
-        w = width;
+    code.finish(cut)
+}
+
+/// The rows `render_code` is filling.
+struct CodeRows {
+    rows: Vec<String>,
+    row: String,
+    /// Text in `style` not yet painted into `row`.
+    run: String,
+    style: Attrs,
+    w: usize,
+    width: usize,
+    /// Cells for text; one less than `width` when the line is cut.
+    limit: usize,
+    wrap: bool,
+    bg: Color,
+    blank: &'static Painter,
+}
+
+impl CodeRows {
+    fn paint(&mut self) {
+        self.style.painter().push(&mut self.row, &self.run);
+        self.run.clear();
     }
-    blank.push(&mut row, &spaces(width - w));
-    rows.push(row);
-    rows
+
+    /// Readies the row for `w` more cells in `style`; false when the line is cut off.
+    fn make_room(&mut self, w: usize, style: Attrs) -> bool {
+        let full = self.w + w > self.limit;
+        if full || style != self.style {
+            self.paint();
+            self.style = style;
+        }
+        if full {
+            if !self.wrap {
+                return false;
+            }
+            self.blank.push(&mut self.row, &spaces(self.width - self.w));
+            let next = String::with_capacity(self.row.len());
+            self.rows.push(std::mem::replace(&mut self.row, next));
+            self.w = 0;
+        }
+        true
+    }
+
+    fn finish(mut self, cut: bool) -> Vec<String> {
+        self.paint();
+        if cut {
+            // A wide character may have left a one-cell hole before the marker.
+            self.blank.push(&mut self.row, &spaces(self.limit - self.w));
+            sty(theme().sep_fg, self.bg, false, false).push(&mut self.row, "›");
+            self.w = self.width;
+        }
+        self.blank.push(&mut self.row, &spaces(self.width - self.w));
+        self.rows.push(self.row);
+        self.rows
+    }
 }
 
 fn line_no(n: u32, w: usize) -> String {
@@ -246,13 +317,41 @@ impl<'a> DiffRenderer<'a> {
         if self.summary {
             self.file_list(files);
         }
-        for (i, f) in files.iter().enumerate() {
+        for (i, (f, ready)) in files.iter().zip(self.render_ahead(files)).enumerate() {
             if i > 0 || self.summary {
                 self.lines.push(String::new());
             }
             self.file_marks.push(self.lines.len());
-            self.file(f);
+            match ready {
+                Some(mut lines) => self.lines.append(&mut lines),
+                None => self.file(f),
+            }
         }
+    }
+
+    /// Big diffs: lays out the files that need no review threads across threads.
+    /// Threads stay here, since their markdown and images live on this one.
+    fn render_ahead(&self, files: &[DiffFile]) -> Vec<Option<Vec<String>>> {
+        let mut ready: Vec<Option<Vec<String>>> = files.iter().map(|_| None).collect();
+        if files.iter().map(DiffFile::line_count).sum::<usize>() < PARALLEL_LINES {
+            return ready;
+        }
+        let (width, split, wrap) = (self.width, self.split, self.wrap);
+        let (collapsed, sizes) = (self.collapsed, self.sizes);
+        let jobs: Vec<_> = files
+            .iter()
+            .zip(&mut ready)
+            .filter(|(f, _)| self.threads_for(f).is_empty())
+            .collect();
+        let threads = jobs.len();
+        par::for_each(jobs.into_iter(), threads, |(f, ready)| {
+            let mut one = DiffRenderer::new(width, split, wrap);
+            one.collapsed = collapsed;
+            one.sizes = sizes;
+            one.file(f);
+            *ready = Some(one.lines);
+        });
+        ready
     }
 
     fn file_list(&mut self, files: &[DiffFile]) {
@@ -622,4 +721,54 @@ pub fn file_tree(
     };
     out.extend(rows.into_iter().skip(start).take(room));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn big_diffs_lay_out_the_same_across_threads() {
+        let patch: String = (0..40)
+            .map(|i| {
+                format!(
+                    "diff --git a/f{i}.rs b/f{i}.rs\n--- a/f{i}.rs\n+++ b/f{i}.rs\n@@ -1,100 +1,100 @@\n{}{}",
+                    " let kept = \"日本\"; // a long enough line to wrap when narrow\n".repeat(99),
+                    "-fn old() {}\n+fn new() {}\n",
+                )
+            })
+            .collect();
+        let files = crate::app::parse(&patch);
+        assert!(files.iter().map(DiffFile::line_count).sum::<usize>() > PARALLEL_LINES);
+        let thread = ReviewThread {
+            path: "f3.rs".into(),
+            line: Some(1),
+            comments: sup_core::model::Nodes {
+                nodes: vec![Default::default()],
+            },
+            ..Default::default()
+        };
+        let threads = [thread];
+        for split in [false, true] {
+            let renderer = || {
+                let mut r = DiffRenderer::new(60, split, true);
+                (r.summary, r.threads) = (false, &threads);
+                r
+            };
+            let mut together = renderer();
+            together.render(&files);
+            let mut one_by_one = renderer();
+            for (i, f) in files.iter().enumerate() {
+                if i > 0 {
+                    one_by_one.lines.push(String::new());
+                }
+                one_by_one.file_marks.push(one_by_one.lines.len());
+                one_by_one.file(f);
+            }
+            assert_eq!(together.lines, one_by_one.lines);
+            assert_eq!(together.file_marks, one_by_one.file_marks);
+            assert_eq!(together.thread_marks, one_by_one.thread_marks);
+            assert!(!together.thread_marks.is_empty());
+        }
+    }
 }

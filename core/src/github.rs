@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::model::{Actor, PR, PrDetail, Repository, null_as_default};
+use crate::model::{Actor, PR, PrDetail, Pull, Repository, null_as_default};
 use crate::openarg::slug_from_remote;
 
 pub const DEFAULT_GITHUB_API: &str = "https://api.github.com";
@@ -74,6 +74,13 @@ const SEARCH_PAGE_SIZE: usize = 100;
 fn api_root() -> String {
     #[cfg(test)]
     if let Some(url) = tests::API_ROOT.with_borrow(Clone::clone) {
+        return url;
+    }
+    // Debug builds only, and only to this machine: a test needs a request left in flight.
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("SUP_TEST_API_ROOT")
+        && url.starts_with("http://127.0.0.1:")
+    {
         return url;
     }
     DEFAULT_GITHUB_API.to_string()
@@ -463,39 +470,248 @@ pub fn is_control(c: char) -> bool {
 }
 
 pub fn strip_controls(s: &str) -> String {
-    s.chars().filter(|&c| !is_control(c)).collect()
+    let b = s.as_bytes();
+    let (blocks, _) = b.as_chunks::<16>();
+    let clean = blocks
+        .iter()
+        .take_while(|block| suspects(block) == 0)
+        .count()
+        * 16;
+    if !b[clean..].iter().any(|&b| is_suspect(b)) {
+        return s.to_string();
+    }
+    let out = compact(b, clean);
+    // SAFETY: `compact` drops only whole characters of `s`.
+    unsafe { String::from_utf8_unchecked(out) }
 }
 
-/// Drops terminal control characters (ESC, BEL, C1...) from a JSON reply while keeping `\n`, `\r`, `\t`.
-pub fn strip_json_controls(b: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
-        if c == b'\\' && i + 1 < b.len() {
-            if b[i + 1] == b'u'
-                && i + 6 <= b.len()
-                && let Ok(hex_str) = std::str::from_utf8(&b[i + 2..i + 6])
-                && let Ok(v) = u32::from_str_radix(hex_str, 16)
-                && let Some(ch) = char::from_u32(v)
-                && is_control(ch)
-            {
-                i += 6;
-                continue;
+/// `b` without its control characters, in one pass that never restarts a search, so
+/// text dense with them costs no more than clean text. `b[..clean]` has none.
+fn compact(b: &[u8], clean: usize) -> Vec<u8> {
+    const ALL: u64 = 0x1111_1111_1111_1111;
+    let mut out = vec![0; b.len()];
+    out[..clean].copy_from_slice(&b[..clean]);
+    let (mut at, mut len) = (clean, clean);
+    // Set when the last block ended with the first byte of a C1 pair.
+    let mut carry = 0;
+    while at + 17 <= b.len() {
+        let window: &[u8; 17] = b[at..at + 17].try_into().expect("17 bytes");
+        let (single, pair) = control_masks(window);
+        let drop = single | pair | (pair << 4) | carry;
+        carry = pair >> 60;
+        if drop == 0 {
+            out[len..len + 16].copy_from_slice(&window[..16]);
+            len += 16;
+        } else if drop != ALL {
+            // `len <= at`, so there is room for all 16.
+            let to: &mut [u8; 16] = (&mut out[len..len + 16]).try_into().expect("16 bytes");
+            let mut kept = 0;
+            for (i, &byte) in window[..16].iter().enumerate() {
+                to[kept & 15] = byte;
+                kept += usize::from((drop >> (4 * i)) & 1 == 0);
             }
-            out.push(c);
-            out.push(b[i + 1]);
-            i += 2;
-        } else if c == 0x7f {
-            i += 1;
-        } else if c == 0xc2 && i + 1 < b.len() && (0x80..=0x9f).contains(&b[i + 1]) {
-            i += 2;
-        } else {
-            out.push(c);
-            i += 1;
+            len += kept;
+        }
+        at += 16;
+    }
+    at += carry as usize;
+    while at < b.len() {
+        match b[at] {
+            0xc2 if b.get(at + 1).is_some_and(|b| (0x80..=0x9f).contains(b)) => at += 2,
+            c => {
+                if c == 0xc2 || !is_suspect(c) {
+                    out[len] = c;
+                    len += 1;
+                }
+                at += 1;
+            }
         }
     }
+    out.truncate(len);
     out
+}
+
+/// For the first 16 bytes, a bit at `4 * index` for each one-byte control and for
+/// each first byte of a C1 pair.
+#[inline]
+#[cfg(target_arch = "aarch64")]
+fn control_masks(window: &[u8; 17]) -> (u64, u64) {
+    use std::arch::aarch64::*;
+    // SAFETY: NEON is part of every aarch64 target, and both loads stay inside `window`.
+    unsafe {
+        let x = vld1q_u8(window.as_ptr());
+        let y = vld1q_u8(window.as_ptr().add(1));
+        let is = |c| vceqq_u8(x, vdupq_n_u8(c));
+        let kept = vorrq_u8(vorrq_u8(is(b'\n'), is(b'\r')), is(b'\t'));
+        let c0 = vbicq_u8(vcltq_u8(x, vdupq_n_u8(0x20)), kept);
+        // 0x80..=0x9f, as one unsigned comparison.
+        let c1_tail = vcltq_u8(vsubq_u8(y, vdupq_n_u8(0x80)), vdupq_n_u8(0x20));
+        let nibbles = |v| {
+            let narrowed = vshrn_n_u16::<4>(vreinterpretq_u16_u8(v));
+            vget_lane_u64::<0>(vreinterpret_u64_u8(narrowed)) & 0x1111_1111_1111_1111
+        };
+        (
+            nibbles(vorrq_u8(c0, is(0x7f))),
+            nibbles(vandq_u8(is(0xc2), c1_tail)),
+        )
+    }
+}
+
+#[inline]
+#[cfg(not(target_arch = "aarch64"))]
+fn control_masks(window: &[u8; 17]) -> (u64, u64) {
+    (0..16).fold((0, 0), |(single, pair), i| {
+        let (x, y) = (window[i], window[i + 1]);
+        let one = is_suspect(x) && x != 0xc2;
+        let two = x == 0xc2 && (0x80..=0x9f).contains(&y);
+        (
+            single | (u64::from(one) << (4 * i)),
+            pair | (u64::from(two) << (4 * i)),
+        )
+    })
+}
+
+/// Whether `b` is, or may begin, a character `is_control` drops.
+#[inline]
+fn is_suspect(b: u8) -> bool {
+    ((b < 0x20) & (b != b'\n') & (b != b'\r') & (b != b'\t')) | (b == 0x7f) | (b == 0xc2)
+}
+
+/// One bit per suspect byte of `block`, at bit `4 * index`.
+#[inline]
+#[cfg(target_arch = "aarch64")]
+fn suspects(block: &[u8; 16]) -> u64 {
+    use std::arch::aarch64::*;
+    // SAFETY: NEON is part of every aarch64 target, and the load reads exactly `block`.
+    unsafe {
+        let v = vld1q_u8(block.as_ptr());
+        let eq = |c| vceqq_u8(v, vdupq_n_u8(c));
+        let kept = vorrq_u8(vorrq_u8(eq(b'\n'), eq(b'\r')), eq(b'\t'));
+        let c0 = vbicq_u8(vcltq_u8(v, vdupq_n_u8(0x20)), kept);
+        let hit = vorrq_u8(c0, vorrq_u8(eq(0x7f), eq(0xc2)));
+        // Narrowing each 16-bit lane by 4 leaves a nibble per byte.
+        let nibbles = vshrn_n_u16::<4>(vreinterpretq_u16_u8(hit));
+        vget_lane_u64::<0>(vreinterpret_u64_u8(nibbles)) & 0x1111_1111_1111_1111
+    }
+}
+
+#[inline]
+#[cfg(not(target_arch = "aarch64"))]
+fn suspects(block: &[u8; 16]) -> u64 {
+    block
+        .iter()
+        .enumerate()
+        .fold(0, |m, (i, &b)| m | (u64::from(is_suspect(b)) << (4 * i)))
+}
+
+/// Decodes JSON bytes, checking UTF-8 once up front instead of string by string.
+pub fn decode_json<'a, T: Deserialize<'a>>(data: &'a [u8]) -> serde_json::Result<T> {
+    match std::str::from_utf8(data) {
+        Ok(text) => serde_json::from_str(text),
+        // Let serde report where the bytes go wrong.
+        Err(_) => serde_json::from_slice(data),
+    }
+}
+
+/// Drops terminal control characters (ESC, BEL, C1...) from a JSON reply, raw or
+/// escaped (`\u`, `\b`, `\f`), while keeping `\n`, `\r`, `\t`.
+pub fn strip_json_controls(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(b.len());
+    // `b[kept..]` is not yet copied, so long clean runs go out in one memcpy.
+    let mut kept = 0;
+    let mut visit = |at: usize| {
+        if at >= kept {
+            let drop = dropped_at(b, at);
+            if drop > 0 {
+                out.extend_from_slice(&b[kept..at]);
+                kept = at + drop;
+            }
+        }
+    };
+    // Only `\u`, `\b`, `\f`, DEL and a C1 pair can be dropped. Looking for the pairs, the many
+    // `\n` and `\"` of a reply cost nothing.
+    let mut at = 0;
+    while at + 65 <= b.len() {
+        let window: &[u8; 65] = b[at..at + 65].try_into().expect("65 bytes");
+        json_suspects(window, |i| visit(at + i));
+        at += 64;
+    }
+    (at..b.len()).for_each(&mut visit);
+    out.extend_from_slice(&b[kept..]);
+    out
+}
+
+/// How many bytes to drop at `at`: a control character starting there, unless a
+/// backslash escapes its first byte.
+fn dropped_at(b: &[u8], at: usize) -> usize {
+    let drop = match b[at] {
+        // JSON's short forms of backspace and form feed.
+        b'\\' if matches!(b.get(at + 1), Some(b'b' | b'f')) => 2,
+        b'\\'
+            if b.get(at + 1) == Some(&b'u')
+                && at + 6 <= b.len()
+                && std::str::from_utf8(&b[at + 2..at + 6])
+                    .ok()
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                    .and_then(char::from_u32)
+                    .is_some_and(is_control) =>
+        {
+            6
+        }
+        0x7f => 1,
+        0xc2 if b.get(at + 1).is_some_and(|b| (0x80..=0x9f).contains(b)) => 2,
+        _ => 0,
+    };
+    // An odd run of backslashes before it means this byte is the escaped one.
+    if drop > 0 && b[..at].iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 1 {
+        0
+    } else {
+        drop
+    }
+}
+
+/// Calls `visit` with each of the first 64 positions that starts `\u`, `\b` or `\f`,
+/// is DEL, or starts a C1 pair.
+#[inline]
+#[cfg(target_arch = "aarch64")]
+fn json_suspects(window: &[u8; 65], mut visit: impl FnMut(usize)) {
+    use std::arch::aarch64::*;
+    // SAFETY: NEON is part of every aarch64 target, and every load stays inside `window`.
+    unsafe {
+        let hits = [0, 16, 32, 48].map(|at| {
+            let x = vld1q_u8(window.as_ptr().add(at));
+            let y = vld1q_u8(window.as_ptr().add(at + 1));
+            let is = |v, c| vceqq_u8(v, vdupq_n_u8(c));
+            let letter = vorrq_u8(is(y, b'u'), vorrq_u8(is(y, b'b'), is(y, b'f')));
+            let escape = vandq_u8(is(x, b'\\'), letter);
+            let lead = vandq_u8(is(x, 0xc2), vcltq_u8(y, vdupq_n_u8(0xa0)));
+            vorrq_u8(escape, vorrq_u8(is(x, 0x7f), lead))
+        });
+        let any = vorrq_u8(vorrq_u8(hits[0], hits[1]), vorrq_u8(hits[2], hits[3]));
+        if vmaxvq_u8(any) == 0 {
+            return;
+        }
+        for (n, hit) in hits.into_iter().enumerate() {
+            // Narrowing each 16-bit lane by 4 leaves a nibble per byte.
+            let nibbles = vshrn_n_u16::<4>(vreinterpretq_u16_u8(hit));
+            let mut mask = vget_lane_u64::<0>(vreinterpret_u64_u8(nibbles)) & 0x1111_1111_1111_1111;
+            while mask != 0 {
+                visit(n * 16 + mask.trailing_zeros() as usize / 4);
+                mask &= mask - 1;
+            }
+        }
+    }
+}
+
+#[inline]
+#[cfg(not(target_arch = "aarch64"))]
+fn json_suspects(window: &[u8; 65], mut visit: impl FnMut(usize)) {
+    for i in 0..64 {
+        let (x, y) = (window[i], window[i + 1]);
+        if (x == b'\\' && matches!(y, b'u' | b'b' | b'f')) || x == 0x7f || (x == 0xc2 && y < 0xa0) {
+            visit(i);
+        }
+    }
 }
 
 fn graphql_post_once(query: &str, token: &str) -> Result<(u16, Vec<u8>)> {
@@ -759,7 +975,7 @@ pub fn fetch_viewer() -> Result<(String, Vec<String>)> {
     struct Resp {
         data: Data,
     }
-    let resp: Resp = serde_json::from_slice(&out)?;
+    let resp: Resp = decode_json(&out)?;
     let orgs = resp
         .data
         .viewer
@@ -790,7 +1006,7 @@ pub struct PrStub {
 
 impl PrStub {
     pub fn as_pr(&self) -> PR {
-        PR {
+        PR::from(Pull {
             number: self.number,
             updated_at: self.updated_at,
             head_ref_oid: self.head_ref_oid.clone(),
@@ -801,7 +1017,7 @@ impl PrStub {
             repository: self.repository.clone(),
             partial: true,
             ..Default::default()
-        }
+        })
     }
 }
 
@@ -871,7 +1087,7 @@ fn fetch_search_page(query: &str, after: &str) -> Result<SearchPage> {
         data: Data,
     }
 
-    let resp: Resp = serde_json::from_slice(&out).context("failed to parse PRs")?;
+    let resp: Resp = decode_json(&out).context("failed to parse PRs")?;
     let Some(s) = resp.data.search else {
         bail!("failed to fetch PRs: no search results in reply");
     };
@@ -953,7 +1169,7 @@ pub fn fetch_pr_batch(prs: &[PR]) -> Result<Vec<PR>> {
         #[serde(default)]
         data: HashMap<String, Option<RepoWrap>>,
     }
-    let resp: Resp = serde_json::from_slice(&out)?;
+    let resp: Resp = decode_json(&out)?;
     let mut updated = Vec::new();
     for (i, p) in prs.iter().enumerate() {
         let key = format!("p{i}");
@@ -998,7 +1214,7 @@ pub fn fetch_pr_detail(pr: &PR) -> Result<(PrDetail, Vec<u8>)> {
         #[serde(default)]
         errors: Vec<ErrItem>,
     }
-    let resp: Resp = serde_json::from_slice(&out).context("failed to parse PR detail")?;
+    let resp: Resp = decode_json(&out).context("failed to parse PR detail")?;
     let detail = resp
         .data
         .and_then(|d| d.repository)
@@ -1255,7 +1471,7 @@ pub fn set_draft(pr: &PR, draft: bool) -> Result<()> {
     struct Resp {
         data: Data,
     }
-    let resp: Resp = serde_json::from_slice(&out)?;
+    let resp: Resp = decode_json(&out)?;
     let id_json = serde_json::to_string(&resp.data.repository.pull_request.id)?;
     let mutation = if draft {
         "convertPullRequestToDraft"
@@ -2229,6 +2445,20 @@ mod tests {
     }
 
     #[test]
+    fn strip_controls_drops_exactly_the_control_characters() {
+        let chars = (0..0x180)
+            .filter_map(char::from_u32)
+            .chain(['é', '€', '🚀']);
+        for c in chars {
+            for pad in [0, 1, 15, 16, 17, 40] {
+                let s = format!("{}{c}{c}tail{c}", "a".repeat(pad));
+                let want: String = s.chars().filter(|&c| !is_control(c)).collect();
+                assert_eq!(strip_controls(&s), want, "{c:?} {pad}");
+            }
+        }
+    }
+
+    #[test]
     fn test_strip_controls() {
         assert_eq!(
             strip_controls("hello\x1b[31mworld\n\t\r"),
@@ -2239,6 +2469,11 @@ mod tests {
         assert_eq!(
             String::from_utf8(cleaned).unwrap(),
             r#"{"a":"ok[0m\n\t","b":"hi"}"#
+        );
+        let j = br#"{"a":"x\b\by\f","path":"C:\\b\\f","n":"\r\n\t"}"#;
+        assert_eq!(
+            String::from_utf8(strip_json_controls(j)).unwrap(),
+            r#"{"a":"xy","path":"C:\\b\\f","n":"\r\n\t"}"#
         );
     }
 
@@ -2374,5 +2609,104 @@ mod tests {
             search_shards(&orgs, true),
             vec!["involves:@me is:pr is:open"]
         );
+    }
+}
+
+#[cfg(test)]
+mod strip_tests {
+    use super::{is_control, strip_controls, strip_json_controls};
+
+    /// The byte-at-a-time walk the block scan replaced.
+    fn walk(b: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(b.len());
+        // `b[kept..i]` is clean and not yet copied, so long runs go out in one memcpy.
+        let (mut kept, mut i) = (0, 0);
+        while let Some(at) = memchr::memchr3(b'\\', 0x7f, 0xc2, &b[i..]) {
+            i += at;
+            let skip = match b[i] {
+                b'\\' if i + 1 < b.len() => {
+                    if matches!(b[i + 1], b'b' | b'f') {
+                        2
+                    } else if b[i + 1] == b'u'
+                        && i + 6 <= b.len()
+                        && let Ok(hex_str) = std::str::from_utf8(&b[i + 2..i + 6])
+                        && let Ok(v) = u32::from_str_radix(hex_str, 16)
+                        && let Some(ch) = char::from_u32(v)
+                        && is_control(ch)
+                    {
+                        6
+                    } else {
+                        i += 2;
+                        continue;
+                    }
+                }
+                0x7f => 1,
+                0xc2 if i + 1 < b.len() && (0x80..=0x9f).contains(&b[i + 1]) => 2,
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            };
+            out.extend_from_slice(&b[kept..i]);
+            i += skip;
+            kept = i;
+        }
+        out.extend_from_slice(&b[kept..]);
+        out
+    }
+
+    #[test]
+    fn json_strip_matches_the_scalar_walk() {
+        let atoms: [&[u8]; 17] = [
+            b"a", b" ", b"\\", b"u", b"\"", b"n", b"0", b"1", b"b", b"f", b"00", b"\x7f", b"\xc2",
+            b"\x80", b"\x9f", b"\xa0", b"\\u001",
+        ];
+        let mut seed = 1u64;
+        for len in (0..300).cycle().take(40_000) {
+            let mut s = Vec::new();
+            for _ in 0..len {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                s.extend_from_slice(atoms[(seed >> 33) as usize % atoms.len()]);
+            }
+            assert_eq!(strip_json_controls(&s), walk(&s), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn json_strip_drops_backspace_and_form_feed_escapes() {
+        let j = br#"{"a":"x\b\by\f","path":"C:\\b\\f","n":"\r\n\t"}"#;
+        let want = r#"{"a":"xy","path":"C:\\b\\f","n":"\r\n\t"}"#;
+        assert_eq!(String::from_utf8(strip_json_controls(j)).unwrap(), want);
+        // At every offset, so each block lane and the tail are covered.
+        for pad in 0..140 {
+            let p = "a".repeat(pad);
+            let got = strip_json_controls(format!(r"{p}\b|\\b|\\\f{p}").as_bytes());
+            assert_eq!(got, format!(r"{p}|\\b|\\{p}").as_bytes(), "{pad}");
+        }
+    }
+
+    #[test]
+    fn matches_the_char_filter_at_every_offset() {
+        let atoms = [
+            "a", " ", "\n", "\r", "\t", "\0", "\x1b", "\x7f", "\u{80}", "\u{9f}", "\u{a0}", "é",
+            "京", "🚀",
+        ];
+        let mut seed = 1u64;
+        for len in (0..300).cycle().take(30_000) {
+            // Some rounds are dense with controls, to reach the all-dropped path.
+            let atoms = if len % 3 == 0 {
+                &atoms[4..10]
+            } else {
+                &atoms[..]
+            };
+            let s: String = (0..len)
+                .map(|_| {
+                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    atoms[(seed >> 33) as usize % atoms.len()]
+                })
+                .collect();
+            let want: String = s.chars().filter(|&c| !is_control(c)).collect();
+            assert_eq!(strip_controls(&s), want, "{s:?}");
+        }
     }
 }

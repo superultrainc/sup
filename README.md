@@ -49,7 +49,7 @@ cargo run --release --manifest-path gpui/Cargo.toml -- --demo
 
 - **Fast & lightweight**: Native Rust + GPUI Metal renderer (~10 MB `.app` bundle, instant cached PR opens, background PR warming, near-0% idle CPU).
 - **Liquid Glass & 34 themes**: Dark and light themes (`⌘,` or `⌘K` → Theme), Liquid Glass / Frosted / Opaque materials, configurable UI and code fonts, and a matching dynamic macOS app icon.
-- **Side-by-side preview & full PR view**: Press `Space` for an animated preview pane or `Enter` for the full PR view — Conversation (Markdown, GFM tables, inline images + lightbox), Files changed (split/unified syntax-highlighted diffs with word-level highlights, inline review threads, file tree, binary sizes), Commits, and Checks.
+- **Side-by-side preview & full PR view**: Press `Space` for an animated preview pane (drag its edge to resize, double-click to reset) or `Enter` for the full PR view — Conversation (Markdown, GFM tables, inline images + lightbox), Files changed (split/unified syntax-highlighted diffs with word-level highlights, inline review threads, file tree, binary sizes), Commits, and Checks.
 - **Full review actions**: Approve (`A`), request changes (`D`), comment (`M`), convert to draft / ready (`W`), close (`X`), merge (`m` or top-right split menu), manage reviewers (`r`), and click any PR title to copy it.
 - **Open GitHub PR links in Sup**: Sup offers to set this up after you sign in, or use `Sup → Open GitHub PR Links in Sup…` (or `⌘K`). The browser extension redirects `github.com/<owner>/<repo>/pull/<n>` links straight to Sup via `sup://` before the page loads.
 - **Claude Code links open in Sup**: The same screen can add a rule to `~/.claude/CLAUDE.md` so PR links in Claude Code go straight to Sup, with no browser in between. To add it by hand, paste:
@@ -118,7 +118,7 @@ Or pick "Check for updates…" from the `ctrl+k` palette to see what's new, inst
 
 Once a day sup checks GitHub in the background and shows `sup vX.Y.Z available · sup update` in the footer. It never installs on its own, and you can skip a version from the palette's dialog. Set `SUP_NO_UPDATE_CHECK=1` to turn the check off. If you installed with `cargo install`, run that command again instead.
 
-Tab completion (zsh) suggests PRs from the last listing; `sup web <tab>` lists just that repo's PRs. `install.sh` sets it up; otherwise add this to `~/.zshrc` after `compinit`:
+Tab completion (zsh) suggests PRs from the last listing; `sup web <tab>` lists just that repo's PRs. `install.sh` sets it up; otherwise add this to `~/.zshrc`, after `compinit` if you have one:
 ```bash
 source <(sup --zsh-completion)
 ```

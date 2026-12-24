@@ -9,6 +9,7 @@ mod demo;
 mod detail;
 mod diffview;
 mod editor;
+mod fatal;
 mod feedback;
 mod gallery;
 mod images;
@@ -262,6 +263,7 @@ fn finish_writes(app: &mut App, tx: &mpsc::Sender<Msg>, rx: &mpsc::Receiver<Msg>
 }
 
 fn run_ui(cfg: Config) -> std::io::Result<App> {
+    term::catch_signals();
     let caps = term::query_caps(env);
     style::set_profile(style::detect_profile(env));
     theme::set_light(caps.light);
@@ -280,6 +282,8 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
 
     let mut timers: BinaryHeap<Reverse<Timer>> = BinaryHeap::new();
     let mut seq = 0;
+    let mut changed = true;
+    let mut zone_read = false;
     let result = loop {
         for cmd in std::mem::take(&mut app.cmds) {
             match cmd {
@@ -301,8 +305,14 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
                 }
             }
         }
-        if let Err(e) = screen.draw(&kitty::take_pending(), app.view()) {
+        if std::mem::take(&mut changed)
+            && let Err(e) = screen.draw(&kitty::take_pending(), app.view())
+        {
             break Err(e);
+        }
+        // The first local time reads the zone file: after the first frame, not on a key.
+        if !std::mem::replace(&mut zone_read, true) {
+            std::hint::black_box(chrono::Local::now());
         }
         // Wait for something to happen, then take everything already waiting,
         // so a burst of replies or key repeats draws one frame.
@@ -315,10 +325,17 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
             Err(RecvTimeoutError::Disconnected) => break Ok(()),
         };
         let burst_ends = Instant::now() + Duration::from_millis(12);
-        while let Some(msg) = next {
+        while let Some(mut msg) = next {
+            // The terminal was someone else's meanwhile: send everything again.
+            if let Msg::Resumed = msg {
+                kitty::forget();
+                let (w, h) = screen.size();
+                msg = Msg::Resize(w, h);
+            }
             if let Msg::Resize(w, h) = msg {
                 screen.resize(w, h);
             }
+            changed |= !app.is_superseded(&msg);
             app.update(msg);
             next = if app.quitting || Instant::now() > burst_ends {
                 None
@@ -328,6 +345,7 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
         }
         while timers.peek().is_some_and(|t| t.0.0 <= Instant::now()) {
             if let Some(Reverse(Timer(_, _, msg))) = timers.pop() {
+                changed |= !app.is_superseded(&msg);
                 app.update(msg);
             }
         }
@@ -337,6 +355,7 @@ fn run_ui(cfg: Config) -> std::io::Result<App> {
     };
     input.stop();
     drop(screen);
+    term::release_signals();
     app.finish_install();
     finish_writes(&mut app, &tx, &rx);
     result.map(|()| app)

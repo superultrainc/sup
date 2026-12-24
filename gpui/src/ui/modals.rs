@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, SpringAnimation, SpringConfig, Styled, div, ease_out_quint, prelude::*, px,
+    ScrollHandle, SharedString, SpringAnimation, SpringConfig, Styled, div, ease_out_quint,
+    prelude::*, px,
 };
 
 use crate::assets::spinner_icon;
@@ -786,10 +787,17 @@ pub struct PaletteItem {
     pub action: PaletteAction,
 }
 
+/// Fixed, so the palette keeps its size while you type or scroll. Cuts a row at the bottom edge,
+/// which shows there is more.
+const PALETTE_LIST_H: f32 = 424.0;
+/// Space above the palette, its search field and footer, and a margin below.
+const PALETTE_CHROME_H: f32 = 204.0;
+
 #[derive(Clone, Debug)]
 pub struct PaletteState {
     pub input: TextInputState,
     pub cursor: usize,
+    pub scroll: ScrollHandle,
     pub is_default_browser: bool,
     pub fallback_browser_name: String,
 }
@@ -799,9 +807,22 @@ impl PaletteState {
         Self {
             input: TextInputState::single_line(),
             cursor: 0,
+            scroll: ScrollHandle::new(),
             is_default_browser: crate::url_handler::is_sup_default_browser(),
             fallback_browser_name: crate::url_handler::fallback_browser_name(),
         }
+    }
+}
+
+impl PaletteState {
+    pub fn select(&mut self, ix: usize) {
+        self.cursor = ix;
+        self.scroll.scroll_to_item(ix);
+    }
+
+    pub fn select_first(&mut self) {
+        self.cursor = 0;
+        self.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
     }
 }
 
@@ -1186,18 +1207,21 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
 pub fn render_palette_modal(
     app: &SupApp,
     palette: &PaletteState,
+    win_h: f32,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let items = build_palette_items(app, palette.input.as_str());
-    let max_shown = 12usize;
-    let start = if palette.cursor >= max_shown {
-        palette.cursor - max_shown + 1
-    } else {
-        0
-    };
-    let end = (start + max_shown).min(items.len());
+    let list_h = PALETTE_LIST_H.min(win_h - PALETTE_CHROME_H).max(120.0);
 
-    let mut list_col = div().flex().flex_col().w_full().py_1();
+    let mut list_col = div()
+        .id("palette-list")
+        .flex()
+        .flex_col()
+        .w_full()
+        .h(px(list_h))
+        .py_1()
+        .overflow_y_scroll()
+        .track_scroll(&palette.scroll);
     if items.is_empty() {
         list_col = list_col.child(
             div()
@@ -1211,10 +1235,11 @@ pub fn render_palette_modal(
         );
     } else {
         let mut last_section: Option<&str> = None;
-        for (idx, it) in items.iter().enumerate().take(end).skip(start) {
+        for (idx, it) in items.iter().enumerate() {
+            let mut heading = None;
             if last_section != Some(it.section) {
                 last_section = Some(it.section);
-                list_col = list_col.child(
+                heading = Some(
                     div()
                         .px_4()
                         .pt_2()
@@ -1235,83 +1260,83 @@ pub fn render_palette_modal(
                 PaletteAction::ToggleMatchIconTheme if crate::app_icon::match_theme_enabled()
             );
             let t = current_theme();
-            list_col = list_col.child(
-                div()
-                    .id(("pal-item", idx))
-                    .relative()
-                    .cursor_pointer()
-                    .h(px(34.0))
-                    .mx(px(10.0))
-                    .px_3()
-                    .rounded(px(12.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .when(selected, |s| {
-                        s.child(squircle_surface(
-                            12.0,
-                            t.row_selected_fill(),
-                            TRANSPARENT,
-                            Some(t.row_top_highlight()),
-                        ))
-                    })
-                    .when(!selected, |s| s.bg(TRANSPARENT))
-                    .when(!selected, |s| s.hover(move |h| h.bg(t.row_hover_bg())))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.palette = None;
-                        this.run_palette_action(action.clone(), cx);
-                    }))
-                    .child(
-                        div().flex().items_center().gap_2().child(
-                            div()
-                                .text_size(px(13.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(if selected {
-                                    t.text_bright
-                                } else {
-                                    t.text_secondary
-                                })
-                                .child(it.label.clone()),
-                        ),
+            // The heading goes in its first row's child, so child index == item index for scrolling
+            let row = div()
+                .id(("pal-item", idx))
+                .relative()
+                .cursor_pointer()
+                .h(px(34.0))
+                .mx(px(10.0))
+                .px_3()
+                .rounded(px(12.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .when(selected, |s| {
+                    s.child(squircle_surface(
+                        12.0,
+                        t.row_selected_fill(),
+                        TRANSPARENT,
+                        Some(t.row_top_highlight()),
+                    ))
+                })
+                .when(!selected, |s| s.bg(TRANSPARENT))
+                .when(!selected, |s| s.hover(move |h| h.bg(t.row_hover_bg())))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.palette = None;
+                    this.run_palette_action(action.clone(), cx);
+                }))
+                .child(
+                    div().flex().items_center().gap_2().child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if selected {
+                                t.text_bright
+                            } else {
+                                t.text_secondary
+                            })
+                            .child(it.label.clone()),
+                    ),
+                )
+                .when(is_active_choice, |s| {
+                    s.child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(t.accent)
+                            .child("Active"),
                     )
-                    .when(is_active_choice, |s| {
-                        s.child(
-                            div()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(t.accent)
-                                .child("Active"),
-                        )
-                    })
-                    .when(!it.shortcut.is_empty(), |s| {
-                        s.child(
-                            div()
-                                .relative()
-                                .h(px(19.0))
-                                .min_w(px(22.0))
-                                .px(px(5.0))
-                                .rounded(px(5.0))
-                                .shadow(t.keycap_shadow())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(squircle_surface(
-                                    5.0,
-                                    t.keycap_fill(),
-                                    t.keycap_border(),
-                                    None,
-                                ))
-                                .child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .line_height(px(11.0))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(t.muted)
-                                        .child(it.shortcut),
-                                ),
-                        )
-                    }),
-            );
+                })
+                .when(!it.shortcut.is_empty(), |s| {
+                    s.child(
+                        div()
+                            .relative()
+                            .h(px(19.0))
+                            .min_w(px(22.0))
+                            .px(px(5.0))
+                            .rounded(px(5.0))
+                            .shadow(t.keycap_shadow())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(squircle_surface(
+                                5.0,
+                                t.keycap_fill(),
+                                t.keycap_border(),
+                                None,
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .line_height(px(11.0))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(t.muted)
+                                    .child(it.shortcut),
+                            ),
+                    )
+                });
+            list_col = list_col.child(div().flex_none().children(heading).child(row));
         }
     }
 

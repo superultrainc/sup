@@ -791,8 +791,8 @@ fn highlighted(lang: &str, code: &str) -> Vec<DiffLine> {
             old_no: 0,
             new_no: 0,
             text: l.replace('\t', "    ").into(),
-            emph: Box::default(),
-            spans: Box::default(),
+            emph: Default::default(),
+            spans: Default::default(),
         })
         .collect();
     let mut file = DiffFile {

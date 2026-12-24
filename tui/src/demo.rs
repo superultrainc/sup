@@ -5,7 +5,7 @@ use std::sync::{LazyLock, Mutex};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::Value;
-use sup_core::demo::{DemoData, DemoEntry, load_demo};
+use sup_core::demo::{DemoData, DemoEntry, decode_demo};
 use sup_core::github::{FileByteSizes, PrStub, ReviewerCandidate};
 use sup_core::model::{Actor, PR, PrDetail, RowReview};
 
@@ -28,7 +28,7 @@ static DATA: LazyLock<Vec<DemoEntry>> = LazyLock::new(|| {
     let shift = DateTime::parse_from_rfc3339(&data.now)
         .map(|t| Utc::now() - t.with_timezone(&Utc))
         .unwrap_or_default();
-    data.prs.iter().map(|e| shifted(e, shift)).collect()
+    data.prs.into_iter().map(|e| shifted(e, shift)).collect()
 });
 
 #[cfg(debug_assertions)]
@@ -38,46 +38,48 @@ fn source() -> DemoData {
         let json = std::fs::read_to_string(&path).expect("SUP_DEMO_DATA is readable");
         return serde_json::from_str(&json).expect("SUP_DEMO_DATA is demo JSON");
     }
-    load_demo().clone()
+    decode_demo()
 }
 
 #[cfg(not(debug_assertions))]
 fn source() -> DemoData {
-    load_demo().clone()
+    decode_demo()
 }
 
-fn shift_times(v: &mut Value, by: TimeDelta) {
-    match v {
-        Value::Object(m) => {
-            for (k, v) in m {
-                match v {
-                    Value::String(s) if k.ends_with("At") || k.ends_with("Date") => {
-                        if let Ok(t) = DateTime::parse_from_rfc3339(s) {
-                            *s = (t.with_timezone(&Utc) + by).to_rfc3339();
-                        }
-                    }
-                    v => shift_times(v, by),
-                }
-            }
-        }
-        Value::Array(a) => a.iter_mut().for_each(|v| shift_times(v, by)),
-        _ => {}
+/// Moves every timestamp in the entry.
+fn shifted(mut e: DemoEntry, by: TimeDelta) -> DemoEntry {
+    let mv = |t: &mut Option<DateTime<Utc>>| *t = t.map(|t| t + by);
+    mv(&mut e.pr.updated_at);
+    // Auto-merge stays raw JSON on list rows.
+    if let Some(Value::String(at)) =
+        e.pr.auto_merge_request
+            .as_mut()
+            .and_then(|a| a.get_mut("enabledAt"))
+        && let Ok(t) = DateTime::parse_from_rfc3339(at)
+    {
+        *at = (t.with_timezone(&Utc) + by).to_rfc3339();
     }
-}
-
-fn shifted(e: &DemoEntry, by: TimeDelta) -> DemoEntry {
-    fn go<T: serde::Serialize + serde::de::DeserializeOwned + Clone>(v: &T, by: TimeDelta) -> T {
-        let Ok(mut json) = serde_json::to_value(v) else {
-            return v.clone();
-        };
-        shift_times(&mut json, by);
-        serde_json::from_value(json).unwrap_or_else(|_| v.clone())
+    let d = &mut e.detail;
+    mv(&mut d.created_at);
+    mv(&mut d.updated_at);
+    d.comments
+        .nodes
+        .iter_mut()
+        .for_each(|c| mv(&mut c.created_at));
+    d.reviews
+        .nodes
+        .iter_mut()
+        .for_each(|r| mv(&mut r.submitted_at));
+    for t in &mut d.review_threads.nodes {
+        t.comments
+            .nodes
+            .iter_mut()
+            .for_each(|c| mv(&mut c.created_at));
     }
-    DemoEntry {
-        pr: go(&e.pr, by),
-        detail: go(&e.detail, by),
-        patch: e.patch.clone(),
+    for c in &mut d.all_commits.nodes {
+        mv(&mut c.commit.committed_date);
     }
+    e
 }
 
 pub fn record(pr: &PR, action: &str) {
@@ -260,5 +262,45 @@ mod tests {
         let newest = DATA.iter().filter_map(|e| e.pr.updated_at).max().unwrap();
         let age = Utc::now() - newest;
         assert!(age < TimeDelta::days(1) && age > TimeDelta::zero(), "{age}");
+    }
+}
+
+#[cfg(test)]
+mod shift_tests {
+    use super::*;
+    use sup_core::demo::load_demo;
+
+    fn shift_json(v: &mut Value, by: TimeDelta) {
+        match v {
+            Value::Object(m) => {
+                for (k, v) in m {
+                    match v {
+                        Value::String(s) if k.ends_with("At") || k.ends_with("Date") => {
+                            if let Ok(t) = DateTime::parse_from_rfc3339(s) {
+                                *s = (t.with_timezone(&Utc) + by).to_rfc3339();
+                            }
+                        }
+                        v => shift_json(v, by),
+                    }
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|v| shift_json(v, by)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn moves_every_timestamp_the_sample_data_has() {
+        let by = TimeDelta::seconds(12345);
+        for e in &load_demo().prs {
+            let got = shifted(e.clone(), by);
+            let mut pr = serde_json::to_value(&e.pr).unwrap();
+            let mut detail = serde_json::to_value(&e.detail).unwrap();
+            shift_json(&mut pr, by);
+            shift_json(&mut detail, by);
+            assert_eq!(got.pr, serde_json::from_value(pr).unwrap());
+            assert_eq!(got.detail, serde_json::from_value(detail).unwrap());
+            assert_eq!(got.patch, e.patch);
+        }
     }
 }

@@ -14,6 +14,7 @@ build:
 # gpui only builds on macOS; `cargo test --workspace` covers it there.
 test:
 	cargo test --locked -p sup-core -p sup
+	python3 -B -m unittest discover -s scripts
 
 fmt:
 	cargo fmt --all

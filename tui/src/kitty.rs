@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -70,7 +71,21 @@ pub fn evictions() -> u64 {
 /// Deletes every image we transmitted; write on exit.
 pub fn free_all_sequence() -> Option<&'static str> {
     let sent = STATE.with_borrow(|s| s.next_id > 1);
-    (images::kitty_enabled() && sent).then_some("\x1b_Ga=d,d=A,q=2\x1b\\")
+    (images::kitty_enabled() && sent).then_some(FREE_ALL)
+}
+
+pub const FREE_ALL: &str = "\x1b_Ga=d,d=A,q=2\x1b\\";
+/// Whether any image went to the terminal; what a signal handler can read.
+pub static SENT: AtomicBool = AtomicBool::new(false);
+
+/// Forgets what the terminal holds, so each image is sent again when next drawn.
+pub fn forget() {
+    STATE.with_borrow_mut(|s| {
+        s.ids.clear();
+        s.images.clear();
+        s.bytes = 0;
+        s.pending.clear();
+    });
 }
 
 /// Placeholder rows for `img` in at most `max_cols` x `max_rows` cells, queueing the transmission the first time.
@@ -122,6 +137,7 @@ impl State {
         }
         let id = self.next_id;
         self.next_id += 1;
+        SENT.store(true, Ordering::Relaxed);
         let (w, h) = img.rgba.dimensions();
         let mut bytes = w as usize * h as usize * 4 * (1 + img.frames.len());
         let fallback;

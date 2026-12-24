@@ -1,6 +1,7 @@
 //! Root GPUI application state, input dispatch, async GitHub refresh, PR view, and modal routing.
 
 pub mod diff_view;
+pub mod images_on_screen;
 pub mod list_view;
 pub mod modals;
 pub mod pr_view;
@@ -166,9 +167,19 @@ pub struct SupApp {
     pub image_cache_order: VecDeque<String>,
     pub image_cache_bytes: usize,
     pub image_queue: VecDeque<ImageJob>,
+    /// How to load each image again, and how big it was, so an evicted one keeps its box.
+    pub image_jobs: HashMap<String, ImageJob>,
+    pub image_sizes: HashMap<String, (u32, u32, f32)>,
+    /// Images the last frame put on screen. They are never evicted.
+    pub images_on_screen: images_on_screen::Shown,
     pub images_in_flight: usize,
     pub dropped_images: Vec<Arc<gpui::RenderImage>>,
     pub preview_on: bool,
+    /// Width the preview was dragged to; `None` follows the window.
+    pub preview_w: Option<f32>,
+    pub preview_w_unsaved: bool,
+    /// Pointer x plus preview width when the divider was grabbed; the sum holds while dragging.
+    pub preview_grab: f32,
     pub stage_progress: f32,
     pub stage_velocity: f32,
     pub stage_last_tick: Option<Instant>,
@@ -311,9 +322,15 @@ impl SupApp {
             image_cache_order: VecDeque::new(),
             image_cache_bytes: 0,
             image_queue: VecDeque::new(),
+            image_jobs: HashMap::new(),
+            image_sizes: HashMap::new(),
+            images_on_screen: Default::default(),
             images_in_flight: 0,
             dropped_images: Vec::new(),
             preview_on: cfg.initial_preview,
+            preview_w: load_preview_width(),
+            preview_w_unsaved: false,
+            preview_grab: 0.0,
             stage_progress: if cfg.initial_preview { 1.0 } else { 0.0 },
             stage_velocity: 0.0,
             stage_last_tick: None,
@@ -641,26 +658,50 @@ impl SupApp {
         }
     }
 
-    pub fn apply_filter(&mut self, keep_cursor: bool) {
-        let prev = if keep_cursor {
-            self.filtered.get(self.cursor).cloned()
-        } else {
-            None
-        };
+    /// With `keep_place` (the data changed, not the filter) the cursor stays on its PR and
+    /// the list doesn't jump. Otherwise both go to the top.
+    pub fn apply_filter(&mut self, keep_place: bool) {
+        let prev = std::mem::take(&mut self.filtered);
         self.filtered = self.filter.apply(&self.prs);
         self.hovered_row = None;
+        let mut top = self.list_state.logical_scroll_top();
+        let cursor_in_view = self
+            .list_state
+            .bounds_for_item(self.cursor)
+            .is_some_and(|b| b.intersects(&self.list_state.viewport_bounds()));
         let list_len = self.filtered.len();
         if self.list_state.item_count() != list_len {
             self.list_state.reset(list_len);
         }
-        self.cursor = 0;
-        if let Some(sel) = prev
-            && let Some(idx) = self.filtered.iter().position(|p| p.same(&sel))
-        {
-            self.cursor = idx;
+        if !keep_place || prev.is_empty() {
+            self.cursor = 0;
+            self.reveal_row_with_inset(0);
+            return;
         }
-        if !self.filtered.is_empty() {
+        self.cursor = kept_index(&prev, &self.filtered, self.cursor);
+        // A list resting at the top stays there, so new PRs show up.
+        if top.item_ix > 0 || top.offset_in_item > gpui::px(0.0) {
+            top.item_ix = kept_count(&prev[..top.item_ix.min(prev.len())], &self.filtered);
+        }
+        self.list_state.scroll_to(top);
+        // Don't pull the list back to a cursor that was scrolled out of view.
+        if cursor_in_view {
             self.reveal_row_with_inset(self.cursor);
+        }
+    }
+
+    /// Filters again after the data changed, and loads the preview if the selected PR left the list.
+    fn refilter(&mut self, cx: &mut Context<Self>) {
+        let before = self.filtered.get(self.cursor).cloned();
+        self.apply_filter(true);
+        let moved = match (&before, self.filtered.get(self.cursor)) {
+            (Some(a), Some(b)) => !a.same(b),
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if moved && self.preview_on {
+            self.preview_scroll
+                .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+            self.ensure_preview_loaded(cx);
         }
     }
 
@@ -748,6 +789,15 @@ impl SupApp {
             self.ensure_preview_loaded(cx);
         }
         cx.notify();
+    }
+
+    pub fn save_preview_width(&mut self) {
+        self.preview_w_unsaved = false;
+        let path = preview_width_path();
+        let _ = match self.preview_w {
+            Some(w) => std::fs::write(path, format!("{w:.0}")),
+            None => std::fs::remove_file(path),
+        };
     }
 
     pub fn stage_target(&self) -> f32 {
@@ -993,7 +1043,7 @@ impl SupApp {
     ) -> bool {
         if let Some(p) = self.palette.as_mut() {
             if f(&mut p.input) {
-                p.cursor = 0;
+                p.select_first();
                 cx.notify();
                 return true;
             }
@@ -1200,17 +1250,9 @@ impl SupApp {
 
         // Trim decoded images down to 4 MB when returning to the PR list, freeing both
         // Malloc Large pixel buffers and GPUI Metal atlas textures on next paint.
-        while self.image_cache_bytes > Self::IDLE_IMAGE_CACHE_BYTES {
-            let Some(oldest) = self.image_cache_order.pop_front() else {
-                break;
-            };
-            if let Some(evicted) = self.image_cache.remove(&oldest)
-                && let ImageEntry::Ready(loaded) = evicted
-            {
-                self.image_cache_bytes = self.image_cache_bytes.saturating_sub(loaded.pixel_bytes);
-                self.dropped_images.push(loaded.render);
-            }
-        }
+        // Nothing of the closed page counts as on screen any more.
+        self.images_on_screen.urls.borrow_mut().clear();
+        self.evict_images(Self::IDLE_IMAGE_CACHE_BYTES, None);
         // Also clear accumulated failed-image tombstones so dead URLs don't linger forever.
         self.image_cache
             .retain(|_, v| !matches!(v, ImageEntry::Failed(_)));
@@ -1222,31 +1264,54 @@ impl SupApp {
             self.image_cache_bytes = self.image_cache_bytes.saturating_sub(old.pixel_bytes);
             self.dropped_images.push(old.render.clone());
         }
-        if let ImageEntry::Ready(ref loaded) = entry {
-            self.image_cache_bytes = self.image_cache_bytes.saturating_add(loaded.pixel_bytes);
-            Self::touch_lru(&mut self.image_cache_order, &key);
+        match &entry {
+            ImageEntry::Ready(loaded) => {
+                self.image_cache_bytes = self.image_cache_bytes.saturating_add(loaded.pixel_bytes);
+                Self::touch_lru(&mut self.image_cache_order, &key);
+                let size = (loaded.width, loaded.height, loaded.scale);
+                self.image_sizes.insert(key.clone(), size);
+            }
+            ImageEntry::Failed(_) => {
+                self.image_sizes.remove(&key);
+            }
+            ImageEntry::Loading => {}
         }
         self.image_cache.insert(key.clone(), entry);
+        self.evict_images(Self::MAX_IMAGE_CACHE_BYTES, Some(&key));
+    }
 
-        // Evict oldest images once total decoded pixel memory exceeds 32 MB.
-        // Keep at least the just-inserted image so large images aren't immediately self-evicted.
-        while self.image_cache_bytes > Self::MAX_IMAGE_CACHE_BYTES
-            && self.image_cache_order.len() > 1
-        {
-            let Some(oldest) = self.image_cache_order.pop_front() else {
-                break;
-            };
-            if oldest == key {
-                self.image_cache_order.push_back(oldest);
-                break;
-            }
-            if let Some(evicted) = self.image_cache.remove(&oldest)
-                && let ImageEntry::Ready(loaded) = evicted
-            {
-                self.image_cache_bytes = self.image_cache_bytes.saturating_sub(loaded.pixel_bytes);
-                self.dropped_images.push(loaded.render);
-            }
+    /// Drops the least recently used images over `budget`, but none that is on screen.
+    fn evict_images(&mut self, budget: usize, just_added: Option<&str>) {
+        let shown = self.images_on_screen.urls.borrow();
+        let cache = &mut self.image_cache;
+        let dropped = &mut self.dropped_images;
+        images_on_screen::evict(
+            &mut self.image_cache_order,
+            &mut self.image_cache_bytes,
+            budget,
+            |key| just_added == Some(key) || shown.contains(key),
+            |key| match cache.remove(key) {
+                Some(ImageEntry::Ready(loaded)) => {
+                    dropped.push(loaded.render);
+                    loaded.pixel_bytes
+                }
+                _ => 0,
+            },
+        );
+    }
+
+    /// Loads an evicted image again, ahead of the images nobody is looking at.
+    pub fn request_image(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.image_cache.contains_key(key) {
+            return;
         }
+        let Some(job) = self.image_jobs.get(key).cloned() else {
+            return;
+        };
+        self.image_cache
+            .insert(job.key.clone(), ImageEntry::Loading);
+        self.image_queue.push_front(job);
+        self.pump_image_queue(cx);
     }
 
     pub fn open_detail(&mut self, pr: PR, tab: PrTab, cx: &mut Context<Self>) {
@@ -2236,6 +2301,7 @@ impl SupApp {
         cx: &mut Context<Self>,
     ) {
         for job in jobs {
+            self.image_jobs.insert(job.key.clone(), job.clone());
             if let Some(entry) = self.image_cache.get(&job.key) {
                 match entry {
                     ImageEntry::Ready(_) => {
@@ -2403,7 +2469,7 @@ impl SupApp {
                     let token = format!("#{repo}");
                     self.filter.filter_text = token.clone();
                     self.filter_input = TextInputState::with_text(token);
-                    self.apply_filter(true);
+                    self.apply_filter(false);
                 }
                 cx.notify();
             }
@@ -2851,7 +2917,7 @@ impl SupApp {
             self.prs = demo::demo_prs();
             sort_prs(&mut self.prs, self.sort);
             self.filter.sync_repo_list(&self.prs);
-            self.apply_filter(true);
+            self.refilter(cx);
             self.last_refresh = Some(Instant::now());
             self.action_status = Some("Demo PR list refreshed".to_string());
             cx.notify();
@@ -3010,7 +3076,7 @@ impl SupApp {
 
                 sort_prs(&mut app.prs, app.sort);
                 app.filter.sync_repo_list(&app.prs);
-                app.apply_filter(true);
+                app.refilter(cx);
                 if !app.prs.is_empty() {
                     app.loading = false;
                 }
@@ -3047,7 +3113,7 @@ impl SupApp {
                         }
                         sort_prs(&mut app.prs, app.sort);
                         app.filter.sync_repo_list(&app.prs);
-                        app.apply_filter(true);
+                        app.refilter(cx);
                         app.loading = false;
                         app.mark_prs_dirty(cx);
                         cx.notify();
@@ -3523,7 +3589,7 @@ impl SupApp {
                     method.label.to_lowercase()
                 ));
             }
-            self.apply_filter(true);
+            self.refilter(cx);
             cx.notify();
             return;
         }
@@ -3591,7 +3657,7 @@ impl SupApp {
                                 .detach();
                             }
                         }
-                        app.apply_filter(true);
+                        app.refilter(cx);
                         save_cached_prs(&app.prs);
                     }
                     Err(e) => {
@@ -3649,7 +3715,7 @@ impl SupApp {
                 }
                 _ => {}
             }
-            self.apply_filter(true);
+            self.refilter(cx);
             cx.notify();
             return;
         }
@@ -3703,7 +3769,7 @@ impl SupApp {
                         }
                         _ => {}
                     }
-                    app.apply_filter(true);
+                    app.refilter(cx);
                     save_cached_prs(&app.prs);
                     if app.detail.as_ref().is_some_and(|v| v.pr.same(&pr)) {
                         app.fetch_detail_async(pr, cx);
@@ -5048,16 +5114,16 @@ impl SupApp {
             return;
         };
         match key {
-            "up" if !mods.platform => p.cursor = p.cursor.saturating_sub(1),
-            "p" if mods.control => p.cursor = p.cursor.saturating_sub(1),
+            "up" if !mods.platform => p.select(p.cursor.saturating_sub(1)),
+            "p" if mods.control => p.select(p.cursor.saturating_sub(1)),
             "down" if !mods.platform => {
                 if !items.is_empty() {
-                    p.cursor = (p.cursor + 1).min(items.len() - 1);
+                    p.select((p.cursor + 1).min(items.len() - 1));
                 }
             }
             "n" | "j" if mods.control => {
                 if !items.is_empty() {
-                    p.cursor = (p.cursor + 1).min(items.len() - 1);
+                    p.select((p.cursor + 1).min(items.len() - 1));
                 }
             }
             _ => {
@@ -5069,7 +5135,7 @@ impl SupApp {
                     |text| cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 ) == KeyOutcome::Changed
                 {
-                    p.cursor = 0;
+                    p.select_first();
                 }
             }
         }
@@ -5667,6 +5733,9 @@ impl Render for SupApp {
             self.on_window_power_state_changed(window, cx);
         }
 
+        // Refilled as this frame prepaints.
+        self.images_on_screen.urls.borrow_mut().clear();
+        self.images_on_screen.app = Some(cx.weak_entity());
         let stage = self.step_stage_spring(window);
         self.step_star_bursts(window);
         let main_view = if stage >= 1.999 && self.detail_open && self.detail.is_some() {
@@ -5885,7 +5954,12 @@ impl Render for SupApp {
             root = root.child(list_view::render_help_overlay(self, cx));
         }
         if let Some(p) = self.palette.clone() {
-            root = root.child(modals::render_palette_modal(self, &p, cx));
+            root = root.child(modals::render_palette_modal(
+                self,
+                &p,
+                window.viewport_size().height.as_f32(),
+                cx,
+            ));
         }
         if let Some(m) = self.merge_modal.clone() {
             root = root.child(modals::render_merge_modal(self, &m, cx));
@@ -5933,6 +6007,15 @@ impl Render for SupApp {
 
         root
     }
+}
+
+fn preview_width_path() -> std::path::PathBuf {
+    github::cache_dir().join("preview-width")
+}
+
+fn load_preview_width() -> Option<f32> {
+    let text = std::fs::read_to_string(preview_width_path()).ok()?;
+    text.trim().parse::<f32>().ok().filter(|w| w.is_finite())
 }
 
 fn demo_update_release() -> crate::updater::ReleaseInfo {
@@ -6040,5 +6123,59 @@ fn apply_reviewer_change_to_detail(d: &mut PrDetail, add: &[String], remove: &[S
         d.review_requests.nodes.push(ReviewRequest {
             requested_reviewer: Some(rr),
         });
+    }
+}
+
+/// Where the row at `ix` in `old` is in `new`: the same PR, or the next one still listed if it left.
+fn kept_index(old: &[PR], new: &[PR], ix: usize) -> usize {
+    old.iter()
+        .skip(ix)
+        .find_map(|o| new.iter().position(|n| n.same(o)))
+        .unwrap_or(new.len().saturating_sub(1))
+}
+
+/// How many of `rows` are still in `new`: a scroll offset that ignores rows moved by a re-sort.
+fn kept_count(rows: &[PR], new: &[PR]) -> usize {
+    let id = |p: &PR| {
+        (
+            p.number,
+            p.repository.name.clone(),
+            p.repository.owner.login.clone(),
+        )
+    };
+    let new: HashSet<_> = new.iter().map(id).collect();
+    rows.iter().filter(|p| new.contains(&id(p))).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_index_follows_the_pr_or_the_row_that_took_its_place() {
+        let old: Vec<PR> = demo::demo_prs().into_iter().take(6).collect();
+        assert_eq!(old.len(), 6);
+        let without = |gone: &[usize]| -> Vec<PR> {
+            (0..old.len())
+                .filter(|i| !gone.contains(i))
+                .map(|i| old[i].clone())
+                .collect()
+        };
+        assert_eq!(kept_index(&old, &old, 3), 3);
+        // The PR itself left: the next one now sits at its index.
+        assert_eq!(kept_index(&old, &without(&[3]), 3), 3);
+        assert_eq!(kept_index(&old, &without(&[3, 4]), 3), 3);
+        // One above left: same PR, one row up.
+        assert_eq!(kept_index(&old, &without(&[0]), 3), 2);
+        // The last one left: the new last row.
+        assert_eq!(kept_index(&old, &without(&[5]), 5), 4);
+        assert_eq!(kept_index(&old, &[], 2), 0);
+
+        // Scroll offset: only rows that left above it move it.
+        assert_eq!(kept_count(&old[..3], &without(&[4])), 3);
+        assert_eq!(kept_count(&old[..3], &without(&[0, 1])), 1);
+        let mut resorted = old.clone();
+        resorted.rotate_right(3);
+        assert_eq!(kept_count(&old[..3], &resorted), 3);
     }
 }

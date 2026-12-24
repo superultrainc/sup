@@ -1,10 +1,11 @@
 //! Unified diff parser and word-level LCS differ.
 
 use std::path::Path;
-
-use smol_str::SmolStr;
+use std::sync::Arc;
 
 use crate::github::strip_controls;
+use crate::par;
+use crate::shared::{Slice, Text};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum DiffLineKind {
@@ -48,9 +49,9 @@ pub struct DiffLine {
     pub kind: DiffLineKind,
     pub old_no: u32,
     pub new_no: u32,
-    pub text: SmolStr,
-    pub emph: Box<[Span]>,
-    pub spans: Box<[HighlightSpan]>,
+    pub text: Text,
+    pub emph: Slice<Span>,
+    pub spans: Slice<HighlightSpan>,
 }
 
 #[derive(Clone, Debug)]
@@ -153,6 +154,11 @@ pub fn expand_tabs(s: &str) -> String {
         return s.to_string();
     }
     let mut out = String::with_capacity(s.len() + 8);
+    expand_tabs_into(s, &mut out);
+    out
+}
+
+fn expand_tabs_into(s: &str, out: &mut String) {
     let mut col = 0;
     for ch in s.chars() {
         if ch == '\t' {
@@ -166,12 +172,111 @@ pub fn expand_tabs(s: &str) -> String {
             col += 1;
         }
     }
-    out
 }
+
+/// Whether the line holds a control to clean: C0 but tab, DEL, or C1 (`C2 80`-`C2 9F`),
+/// which some terminals obey even as UTF-8. `line` is UTF-8.
+/// Folds whole 16-byte blocks so it vectorizes; an early exit per byte wouldn't.
+fn has_control_bytes(line: &[u8]) -> bool {
+    let bad = |b: u8| ((b < 0x20) & (b != b'\t')) | (b == 0x7f);
+    let scan = |block: &[u8]| {
+        block.iter().fold((false, false), |(hit, lead), &b| {
+            (hit | bad(b), lead | (b == 0xc2))
+        })
+    };
+    let (blocks, tail) = line.as_chunks::<16>();
+    let mut lead = false;
+    for block in blocks {
+        let (hit, c2) = scan(block);
+        if hit {
+            return true;
+        }
+        lead |= c2;
+    }
+    let (hit, c2) = scan(tail);
+    // `C2` also starts £, ¢ and the no-break space; only 80-9F after it is a control.
+    hit || ((lead | c2)
+        && memchr::memchr_iter(0xc2, line).any(|at| line.get(at + 1).is_some_and(|&b| b < 0xa0)))
+}
+
+/// Appends a diff line's text to its hunk's buffer.
+fn push_text(rest: &str, buf: &mut String) -> Text {
+    let start = buf.len();
+    if memchr::memchr(b'\t', rest.as_bytes()).is_none() {
+        buf.push_str(rest);
+    } else {
+        expand_tabs_into(rest, buf);
+    }
+    Text::pending(start, buf.len() - start)
+}
+
+/// The hunk being read, in buffers reused from hunk to hunk.
+#[derive(Default)]
+struct OpenHunk {
+    lines: Vec<DiffLine>,
+    text: String,
+}
+
+impl OpenHunk {
+    /// Moves the lines into the last hunk of `file`, their text in one allocation.
+    fn close(&mut self, file: Option<&mut DiffFile>) {
+        if self.lines.is_empty() {
+            return;
+        }
+        let Some(hunk) = file.and_then(|f| f.hunks.last_mut()) else {
+            return;
+        };
+        let text = Arc::new(self.text.as_str().to_owned());
+        hunk.lines = self
+            .lines
+            .drain(..)
+            .map(|mut l| {
+                l.text.attach(&text);
+                l
+            })
+            .collect();
+        self.text.clear();
+    }
+}
+
+/// Below this a diff is parsed on the calling thread; spawning costs more than it saves.
+const PARALLEL_PARSE_BYTES: usize = 128 * 1024;
 
 /// Parses `git diff` unified output. File headers are only recognized before a file's first hunk.
 /// Streams line-by-line without copying the entire patch buffer (avoiding 30-50 MB peaks on large PRs).
 pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
+    if patch.len() < PARALLEL_PARSE_BYTES {
+        return parse_files(patch);
+    }
+    let mut parts: Vec<(&str, Vec<DiffFile>)> = split_at_files(patch, patch.len() / 32)
+        .into_iter()
+        .map(|p| (p, Vec::new()))
+        .collect();
+    let threads = parts.len();
+    par::for_each(parts.iter_mut(), threads, |(patch, files)| {
+        *files = parse_files(patch)
+    });
+    parts.into_iter().flat_map(|(_, files)| files).collect()
+}
+
+/// Cuts a patch into runs of whole files, each at least `min` bytes. The newline
+/// before a cut is dropped, so splitting each run into lines yields the same lines.
+fn split_at_files(patch: &str, min: usize) -> Vec<&str> {
+    let header = memchr::memmem::Finder::new("\ndiff --git ");
+    let mut parts = Vec::new();
+    let mut from = 0;
+    while let Some(tail) = patch.as_bytes().get(from + min..)
+        && let Some(at) = header.find(tail)
+    {
+        let cut = from + min + at;
+        parts.push(&patch[from..cut]);
+        from = cut + 1;
+    }
+    parts.push(&patch[from..]);
+    parts
+}
+
+fn parse_files(patch: &str) -> Vec<DiffFile> {
     let mut files: Vec<DiffFile> = Vec::new();
     let mut cur_file: Option<usize> = None;
     let mut cur_hunk: Option<usize> = None;
@@ -179,20 +284,22 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
     let mut new_no = 0usize;
     let mut old_left = 0isize;
     let mut new_left = 0isize;
+    let mut open = OpenHunk::default();
 
     for raw_piece in patch.split('\n') {
         let trimmed_cr = raw_piece.strip_suffix('\r').unwrap_or(raw_piece);
         let cleaned_owned;
-        let raw_line: &str = if trimmed_cr
-            .bytes()
-            .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
-        {
-            cleaned_owned = strip_controls(trimmed_cr);
+        let raw_line: &str = if has_control_bytes(trimmed_cr.as_bytes()) {
+            let mut cleaned = strip_controls(trimmed_cr);
+            // A carriage return inside a line would overwrite the start of its row.
+            cleaned.retain(|c| c != '\r');
+            cleaned_owned = cleaned;
             &cleaned_owned
         } else {
             trimmed_cr
         };
         if let Some(rest) = raw_line.strip_prefix("diff --git ") {
+            open.close(files.last_mut());
             let (old_p, new_p) = split_git_paths(rest);
             files.push(DiffFile {
                 old_path: old_p,
@@ -248,6 +355,7 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
 
         if raw_line.starts_with("@@") {
             if let Some(hk) = parse_hunk_header(raw_line) {
+                open.close(Some(f));
                 old_no = hk.old_start;
                 new_no = hk.new_start;
                 old_left = hk.old_count as isize;
@@ -258,54 +366,50 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
             continue;
         }
 
-        if let Some(hi) = cur_hunk
-            && (!raw_line.is_empty() || (old_left > 0 && new_left > 0))
-        {
+        if cur_hunk.is_some() && (!raw_line.is_empty() || (old_left > 0 && new_left > 0)) {
             let line = if raw_line.is_empty() { " " } else { raw_line };
             let mut chars = line.chars();
             let prefix = chars.next().unwrap_or(' ');
             let rest = chars.as_str();
-            let text: SmolStr = if rest.is_empty() {
-                SmolStr::new_static("")
-            } else {
-                SmolStr::from(expand_tabs(rest))
-            };
-            let h = &mut f.hunks[hi];
+            if !matches!(prefix, '+' | '-' | ' ') {
+                continue;
+            }
+            let text = push_text(rest, &mut open.text);
             match prefix {
                 '+' => {
-                    h.lines.push(DiffLine {
+                    open.lines.push(DiffLine {
                         kind: DiffLineKind::Add,
                         old_no: 0,
                         new_no: new_no as u32,
                         text,
-                        emph: Box::new([]),
-                        spans: Box::new([]),
+                        emph: Slice::default(),
+                        spans: Slice::default(),
                     });
                     new_no += 1;
                     new_left -= 1;
                     f.additions += 1;
                 }
                 '-' => {
-                    h.lines.push(DiffLine {
+                    open.lines.push(DiffLine {
                         kind: DiffLineKind::Del,
                         old_no: old_no as u32,
                         new_no: 0,
                         text,
-                        emph: Box::new([]),
-                        spans: Box::new([]),
+                        emph: Slice::default(),
+                        spans: Slice::default(),
                     });
                     old_no += 1;
                     old_left -= 1;
                     f.deletions += 1;
                 }
                 ' ' => {
-                    h.lines.push(DiffLine {
+                    open.lines.push(DiffLine {
                         kind: DiffLineKind::Context,
                         old_no: old_no as u32,
                         new_no: new_no as u32,
                         text,
-                        emph: Box::new([]),
-                        spans: Box::new([]),
+                        emph: Slice::default(),
+                        spans: Slice::default(),
                     });
                     old_no += 1;
                     new_no += 1;
@@ -317,12 +421,14 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
         }
     }
 
+    open.close(files.last_mut());
+
+    let mut words = WordScratch::default();
     for f in &mut files {
         let run_word_diff = !f.is_generated() && f.line_count() <= 2500;
         for h in &mut f.hunks {
-            h.lines.shrink_to_fit();
             if run_word_diff {
-                pair_word_diffs(&mut h.lines);
+                pair_word_diffs(&mut h.lines, &mut words);
             }
         }
         f.hunks.shrink_to_fit();
@@ -384,7 +490,8 @@ fn parse_range(s: &str) -> (usize, usize) {
     }
 }
 
-fn pair_word_diffs(lines: &mut [DiffLine]) {
+fn pair_word_diffs(lines: &mut [DiffLine], scratch: &mut WordScratch) {
+    let mut pool = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         if lines[i].kind != DiffLineKind::Del {
@@ -401,9 +508,24 @@ fn pair_word_diffs(lines: &mut [DiffLine]) {
         }
         let pairs = (add_start - del_start).min(i - add_start);
         for k in 0..pairs {
-            let (ae, be) = word_diff(&lines[del_start + k].text, &lines[add_start + k].text);
-            lines[del_start + k].emph = ae.into_boxed_slice();
-            lines[add_start + k].emph = be.into_boxed_slice();
+            let (a, b) = (&lines[del_start + k].text, &lines[add_start + k].text);
+            if !scratch.compare(a, b) {
+                continue;
+            }
+            for (at, toks, keep) in [
+                (del_start + k, &scratch.ta, &scratch.keep_a),
+                (add_start + k, &scratch.tb, &scratch.keep_b),
+            ] {
+                let from = pool.len();
+                changed_spans(toks, keep, &mut pool);
+                lines[at].emph = Slice::pending(from, pool.len() - from);
+            }
+        }
+    }
+    if !pool.is_empty() {
+        let pool = Arc::new(pool.to_vec());
+        for l in lines {
+            l.emph.attach(&pool);
         }
     }
 }
@@ -411,117 +533,219 @@ fn pair_word_diffs(lines: &mut [DiffLine]) {
 const MAX_LINE_DIFF_LENGTH: usize = 1000;
 const MAX_WORD_TOKENS: usize = 400;
 
-struct WordToken<'a> {
-    text: &'a str,
-    start: usize,
-    end: usize,
+/// A word, a space run or one punctuation character, as a byte range of its line.
+#[derive(Copy, Clone)]
+struct WordToken {
+    /// The first 8 bytes, so most comparisons never touch the line.
+    head: u64,
+    start: u32,
+    end: u32,
+    space: bool,
 }
 
-fn tokenize_words(s: &str) -> Vec<WordToken<'_>> {
-    let mut toks = Vec::new();
-    let class = |c: char| -> u8 {
-        if c == '_' || c.is_alphanumeric() {
-            1
-        } else if c.is_whitespace() {
-            2
-        } else {
+impl WordToken {
+    fn len(&self) -> usize {
+        (self.end - self.start) as usize
+    }
+
+    #[inline]
+    fn same(&self, a: &str, o: &WordToken, b: &str) -> bool {
+        self.head == o.head
+            && self.len() == o.len()
+            && (self.len() <= 8
+                || a.as_bytes()[self.start as usize + 8..self.end as usize]
+                    == b.as_bytes()[o.start as usize + 8..o.end as usize])
+    }
+}
+
+/// Working memory reused across the line pairs of one thread.
+#[derive(Default)]
+struct WordScratch {
+    ta: Vec<WordToken>,
+    tb: Vec<WordToken>,
+    keep_a: Vec<bool>,
+    keep_b: Vec<bool>,
+    dp: Vec<u16>,
+}
+
+const WORD: u8 = 1;
+const SPACE: u8 = 2;
+
+/// The class of each ASCII byte; `NON_ASCII` for the rest.
+const NON_ASCII: u8 = 3;
+const CLASSES: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0;
+    while i < 256 {
+        let c = i as u8;
+        t[i] = if c == b'_' || c.is_ascii_alphanumeric() {
+            WORD
+        } else if c == b' ' || (c >= b'\t' && c <= b'\r') {
+            SPACE
+        } else if c.is_ascii() {
             0
-        }
+        } else {
+            NON_ASCII
+        };
+        i += 1;
+    }
+    t
+};
+
+/// The class and byte length of the character at `i`.
+#[inline]
+fn class_at(s: &str, i: usize) -> (u8, usize) {
+    let class = CLASSES[s.as_bytes()[i] as usize];
+    if class != NON_ASCII {
+        return (class, 1);
+    }
+    let ch = s[i..].chars().next().expect("on a char boundary");
+    let class = if ch.is_alphanumeric() {
+        WORD
+    } else if ch.is_whitespace() {
+        SPACE
+    } else {
+        0
     };
-    let mut start = 0usize;
-    let mut prev: Option<u8> = None;
-    for (i, ch) in s.char_indices() {
-        let c = class(ch);
-        if i > start && (prev != Some(c) || c == 0) {
-            toks.push(WordToken {
-                text: &s[start..i],
-                start,
-                end: i,
-            });
-            start = i;
+    (class, ch.len_utf8())
+}
+
+fn tokenize_words(s: &str, toks: &mut Vec<WordToken>) {
+    toks.clear();
+    let b = s.as_bytes();
+    let mut start = 0;
+    while start < b.len() {
+        let (class, width) = class_at(s, start);
+        let mut end = start + width;
+        // Punctuation stands alone; words and spaces run on.
+        if class != 0 {
+            while end < b.len() {
+                let (next, width) = class_at(s, end);
+                if next != class {
+                    break;
+                }
+                end += width;
+            }
         }
-        prev = Some(c);
-    }
-    if start < s.len() {
+        let head = match b[start..].first_chunk::<8>() {
+            Some(eight) => {
+                u64::from_le_bytes(*eight) & (u64::MAX >> (64 - 8 * (end - start).min(8)))
+            }
+            None => {
+                let mut head = [0u8; 8];
+                head[..end - start].copy_from_slice(&b[start..end]);
+                u64::from_le_bytes(head)
+            }
+        };
         toks.push(WordToken {
-            text: &s[start..],
-            start,
-            end: s.len(),
+            head,
+            start: start as u32,
+            end: end as u32,
+            space: class == SPACE,
         });
+        start = end;
     }
-    toks
 }
 
 /// Returns changed byte spans in `a` and `b`, or empty vecs when mostly different or too long.
 pub fn word_diff(a: &str, b: &str) -> (Vec<Span>, Vec<Span>) {
-    if a.len() > MAX_LINE_DIFF_LENGTH || b.len() > MAX_LINE_DIFF_LENGTH {
-        return (Vec::new(), Vec::new());
-    }
-    let ta = tokenize_words(a);
-    let tb = tokenize_words(b);
-    if ta.len() > MAX_WORD_TOKENS || tb.len() > MAX_WORD_TOKENS {
-        return (Vec::new(), Vec::new());
-    }
-    let n = ta.len();
-    let m = tb.len();
-    let mut keep_a = vec![false; n];
-    let mut keep_b = vec![false; m];
-    let mut common = 0usize;
-
-    let mut mark_keep = |i: usize, j: usize| {
-        keep_a[i] = true;
-        keep_b[j] = true;
-        if !ta[i].text.trim().is_empty() {
-            common += ta[i].text.len();
+    thread_local!(static SCRATCH: std::cell::RefCell<WordScratch> = Default::default());
+    SCRATCH.with_borrow_mut(|sc| {
+        let (mut ae, mut be) = (Vec::new(), Vec::new());
+        if sc.compare(a, b) {
+            changed_spans(&sc.ta, &sc.keep_a, &mut ae);
+            changed_spans(&sc.tb, &sc.keep_b, &mut be);
         }
-    };
-
-    let mut pre = 0;
-    while pre < n && pre < m && ta[pre].text == tb[pre].text {
-        mark_keep(pre, pre);
-        pre += 1;
-    }
-    let mut suf = 0;
-    while suf < n - pre && suf < m - pre && ta[n - 1 - suf].text == tb[m - 1 - suf].text {
-        mark_keep(n - 1 - suf, m - 1 - suf);
-        suf += 1;
-    }
-
-    let ma = &ta[pre..n - suf];
-    let mb = &tb[pre..m - suf];
-    let mut dp = vec![vec![0usize; mb.len() + 1]; ma.len() + 1];
-    for i in 1..=ma.len() {
-        for j in 1..=mb.len() {
-            if ma[i - 1].text == mb[j - 1].text {
-                dp[i][j] = dp[i - 1][j - 1] + 1;
-            } else {
-                dp[i][j] = dp[i - 1][j].max(dp[i][j - 1]);
-            }
-        }
-    }
-    let (mut i, mut j) = (ma.len(), mb.len());
-    while i > 0 && j > 0 {
-        if ma[i - 1].text == mb[j - 1].text {
-            mark_keep(pre + i - 1, pre + j - 1);
-            i -= 1;
-            j -= 1;
-        } else if dp[i - 1][j] >= dp[i][j - 1] {
-            i -= 1;
-        } else {
-            j -= 1;
-        }
-    }
-
-    let non_space = |s: &str| -> usize { s.split_whitespace().map(str::len).sum() };
-    let shorter = non_space(a).min(non_space(b));
-    if shorter == 0 || common * 10 < shorter * 4 {
-        return (Vec::new(), Vec::new());
-    }
-    (changed_spans(&ta, &keep_a), changed_spans(&tb, &keep_b))
+        (ae, be)
+    })
 }
 
-fn changed_spans(toks: &[WordToken<'_>], keep: &[bool]) -> Vec<Span> {
-    let mut out = Vec::new();
+impl WordScratch {
+    /// Marks the tokens `a` and `b` share; false when they aren't worth highlighting.
+    fn compare(&mut self, a: &str, b: &str) -> bool {
+        if a.len() > MAX_LINE_DIFF_LENGTH || b.len() > MAX_LINE_DIFF_LENGTH {
+            return false;
+        }
+        let WordScratch {
+            ta,
+            tb,
+            keep_a,
+            keep_b,
+            dp,
+        } = self;
+        tokenize_words(a, ta);
+        tokenize_words(b, tb);
+        if ta.len() > MAX_WORD_TOKENS || tb.len() > MAX_WORD_TOKENS {
+            return false;
+        }
+        let n = ta.len();
+        let m = tb.len();
+        keep_a.clear();
+        keep_a.resize(n, false);
+        keep_b.clear();
+        keep_b.resize(m, false);
+        let mut common = 0usize;
+
+        let mut mark_keep = |i: usize, j: usize| {
+            keep_a[i] = true;
+            keep_b[j] = true;
+            if !ta[i].space {
+                common += ta[i].len();
+            }
+        };
+
+        let mut pre = 0;
+        while pre < n && pre < m && ta[pre].same(a, &tb[pre], b) {
+            mark_keep(pre, pre);
+            pre += 1;
+        }
+        let mut suf = 0;
+        while suf < n - pre && suf < m - pre && ta[n - 1 - suf].same(a, &tb[m - 1 - suf], b) {
+            mark_keep(n - 1 - suf, m - 1 - suf);
+            suf += 1;
+        }
+
+        // Longest common subsequence of the middles, as one flat table of `w`-wide rows.
+        let ma = &ta[pre..n - suf];
+        let mb = &tb[pre..m - suf];
+        let w = mb.len() + 1;
+        dp.clear();
+        dp.resize((ma.len() + 1) * w, 0);
+        for (i, x) in ma.iter().enumerate() {
+            let (above, row) = dp[i * w..(i + 2) * w].split_at_mut(w);
+            let mut left = 0;
+            for (j, y) in mb.iter().enumerate() {
+                left = if x.same(a, y, b) {
+                    above[j] + 1
+                } else {
+                    above[j + 1].max(left)
+                };
+                row[j + 1] = left;
+            }
+        }
+        let (mut i, mut j) = (ma.len(), mb.len());
+        while i > 0 && j > 0 {
+            if ma[i - 1].same(a, &mb[j - 1], b) {
+                mark_keep(pre + i - 1, pre + j - 1);
+                i -= 1;
+                j -= 1;
+            } else if dp[(i - 1) * w + j] >= dp[i * w + j - 1] {
+                i -= 1;
+            } else {
+                j -= 1;
+            }
+        }
+
+        let non_space =
+            |t: &[WordToken]| -> usize { t.iter().filter(|t| !t.space).map(WordToken::len).sum() };
+        let shorter = non_space(ta).min(non_space(tb));
+        shorter != 0 && common * 10 >= shorter * 4
+    }
+}
+
+/// Appends the runs of tokens not kept.
+fn changed_spans(toks: &[WordToken], keep: &[bool], out: &mut Vec<Span>) {
+    let from = out.len();
     let mut i = 0;
     while i < toks.len() {
         if keep[i] {
@@ -529,16 +753,16 @@ fn changed_spans(toks: &[WordToken<'_>], keep: &[bool]) -> Vec<Span> {
             continue;
         }
         let mut s = Span {
-            start: toks[i].start as u32,
-            end: toks[i].end as u32,
+            start: toks[i].start,
+            end: toks[i].end,
         };
         while i + 1 < toks.len() {
             if !keep[i + 1] {
                 i += 1;
-                s.end = toks[i].end as u32;
-            } else if i + 2 < toks.len() && !keep[i + 2] && toks[i + 1].text.len() <= 2 {
+                s.end = toks[i].end;
+            } else if i + 2 < toks.len() && !keep[i + 2] && toks[i + 1].len() <= 2 {
                 i += 2;
-                s.end = toks[i].end as u32;
+                s.end = toks[i].end;
             } else {
                 break;
             }
@@ -548,17 +772,17 @@ fn changed_spans(toks: &[WordToken<'_>], keep: &[bool]) -> Vec<Span> {
     }
     // Coalesce fragmented multi-island highlights on a short rewritten expression
     // (e.g. `delete(p.inflight, j.ID)` or `[j.ID] = res`) into one clean highlight run.
-    if out.len() >= 2 {
-        let first = out.first().unwrap().start;
-        let last = out.last().unwrap().end;
+    if out.len() - from >= 2 {
+        let first = out[from].start;
+        let last = out[out.len() - 1].end;
         if last.saturating_sub(first) <= 36 {
-            return vec![Span {
+            out.truncate(from);
+            out.push(Span {
                 start: first,
                 end: last,
-            }];
+            });
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -675,6 +899,30 @@ mod tests {
     }
 
     #[test]
+    fn splitting_at_files_changes_nothing() {
+        let patch = MOCK_PATCH.repeat(40) + "trailing junk\r\n";
+        for min in [0, 1, 100, 5000, patch.len()] {
+            let parts = split_at_files(&patch, min);
+            assert_eq!(parts.join("\n"), patch);
+            let split: Vec<DiffFile> = parts.iter().flat_map(|p| parse_files(p)).collect();
+            assert_eq!(format!("{split:?}"), format!("{:?}", parse_files(&patch)));
+        }
+    }
+
+    #[test]
+    fn finds_control_bytes_in_any_position() {
+        for len in 0..40 {
+            let clean = "\t".repeat(len);
+            assert!(!has_control_bytes(clean.as_bytes()));
+            for at in 0..len {
+                let mut b = clean.clone().into_bytes();
+                b[at] = 0x1b;
+                assert!(has_control_bytes(&b));
+            }
+        }
+    }
+
+    #[test]
     fn test_word_diff() {
         let a = "\tmux.HandleFunc(\"/things\", legacyThings)";
         let b = "\tmux.HandleFunc(\"/things\", withTimeout(things, 5*time.Second))";
@@ -692,5 +940,33 @@ mod tests {
 
         let (as2, bs2) = word_diff("return a + b", "log.Fatal(err)");
         assert!(as2.is_empty() && bs2.is_empty());
+    }
+
+    #[test]
+    fn control_characters_never_reach_a_line() {
+        let patch = "diff --git a/x\u{9b}2J b/x\u{9b}2J\n--- a/x\n+++ b/x\u{9b}2J\n@@ -1,1 +1,4 @@ fn\u{9d}\n-old\n+a\u{9b}2Jb\n+real\rfake\n+\tcafé ¢ £\u{a0}日本\r\n+e\x1b[31m\x7f\n";
+        let files = parse_unified_diff(patch);
+        let h = &files[0].hunks[0];
+        let text: Vec<&str> = h.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(files[0].new_path, "x2J");
+        assert!(!h.header.contains('\u{9d}'));
+        let tab = &text[3];
+        assert_eq!(text[..3], ["old", "a2Jb", "realfake"]);
+        assert!(tab.ends_with("café ¢ £\u{a0}日本"), "{tab:?}");
+        assert_eq!(text[4], "e[31m");
+    }
+
+    #[test]
+    fn finds_c1_pairs_in_any_position() {
+        for len in 0..40 {
+            for at in 0..=len {
+                let mut s = "a".repeat(len);
+                s.insert(at, '\u{85}');
+                assert!(has_control_bytes(s.as_bytes()), "{s:?}");
+                let mut s = "a".repeat(len);
+                s.insert(at, '£');
+                assert!(!has_control_bytes(s.as_bytes()), "{s:?}");
+            }
+        }
     }
 }

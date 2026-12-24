@@ -26,7 +26,6 @@ image.workspace = true
 resvg = { version = "0.49", default-features = false, features = ["text"] }
 regex-lite.workspace = true
 smallvec = "1"
-smol_str = "0.3"
 sha2 = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]

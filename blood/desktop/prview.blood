@@ -131,10 +131,16 @@ fn tab(a: supd.App, mut v: ui.View<supd.Msg>, key: str, label: str, which: supd.
             let tone: u8 = if i == 3 { a.head.checks_tone } else { 0 }
             let bg = if tone == 1 { t.del_bg } else if tone == 2 { t.add_bg } else { t.surface_alt }
             let fg = if tone == 1 { t.red_bright } else if tone == 2 { t.green_bright } else if on { t.text_secondary } else { t.muted }
-            let pill = v.style(ui.Style { bg: .Some(bg), radius: 9.0, pad: ui.Insets.zero() })
-            v.row("pill", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, style: pill, align: .Center, justify: .Center, pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 2.0 } }) { mut v =>
-                let st = ink(mut v, 11.0, if tone == 0 { ui.FACE_MEDIUM } else { ui.FACE_SEMIBOLD }, fg)
-                v.text("n", a.head.counts[i], st)
+            if !a.head.counts[i].is_empty() {
+                let pill = v.style(ui.Style { bg: .Some(bg), radius: 9.0, pad: ui.Insets.zero() })
+                v.row("pill", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, style: pill, align: .Center, justify: .Center, pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 2.0 } }) { mut v =>
+                    let st = ink(mut v, 11.0, if tone == 0 { ui.FACE_MEDIUM } else { ui.FACE_SEMIBOLD }, fg)
+                    v.text("n", a.head.counts[i], st)
+                }
+            } else {
+                // Until there is something to count, the tab shows its number.
+                let st = ink(mut v, 10.0, ui.FACE_REGULAR, t.faint)
+                v.text("key", ["1", "2", "3", "4"][i], st)
             }
         }
         let line = v.style(ui.Style { bg: .Some(if on { t.accent } else { ui.Color.clear() }) })

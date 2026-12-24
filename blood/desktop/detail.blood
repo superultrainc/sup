@@ -173,8 +173,10 @@ fn App.load_head(mut a: App) {
     h.head = if head.is_empty() { a.prs[ix].head_ref_name.clone() } else { a.details[ix].head_ref_name.clone() }
     let base: view str = a.details[ix].base_ref_name
     h.base = if base.is_empty() { "main" } else { a.details[ix].base_ref_name.clone() }
-    let adds = a.details[ix].additions
-    let dels = a.details[ix].deletions
+    // Until the details arrive the list row has the totals, and there is nothing to count.
+    let loaded = !state.is_empty()
+    let adds = if loaded { a.details[ix].additions } else { a.prs[ix].additions }
+    let dels = if loaded { a.details[ix].deletions } else { a.prs[ix].deletions }
     h.adds = "+$adds"
     h.dels = "−$dels"
     // A header rebuilt after a write keeps what the parsed diff showed.
@@ -190,7 +192,7 @@ fn App.load_head(mut a: App) {
     let commits = a.details[ix].all_commits.nodes.len()
     let checks = passed + failed + pending
     let badge = if failed > 0 { h.checks_tone = 1; failed } else if passed > 0 && pending == 0 { h.checks_tone = 2; passed } else { checks }
-    h.counts = ["$conv", "$files", "$commits", "$badge"]
+    if loaded { h.counts = ["$conv", "$files", "$commits", "$badge"] }
     let settings = a.details[ix].repository
     let preferred: view str = if a.dlg.preferred.is_empty() { settings.viewer_default_merge_method } else { a.dlg.preferred }
     let allowed = allowed_methods(a.details[ix])

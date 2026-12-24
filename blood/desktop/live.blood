@@ -494,6 +494,8 @@ pub fn apply(mut a: App, mut l: Live, jobs: std.sync.Channel<supd.net.Job>, mut 
             } else {
                 // A zero size marks the failure, so its card says so.
                 a.images.push(supd.images.Loaded { url: url.clone(), id: ui.ImageId.none(), w: 0.0, h: 0.0, err: if err.is_empty() { "image decode failed" } else { err.clone() } })
+                a.conv_dirty = true
+                a.preview_for = 0
                 if a.detail_open { a.relayout_detail() }
             }
         }

@@ -3689,11 +3689,8 @@ fn render_commits_tab(
             .justify_center()
             .text_sm()
             .text_color(current_theme().amber)
-            .child(if loading {
-                "Loading commits…"
-            } else {
-                "No commits loaded."
-            })
+            // Blank while loading: text here only flickers in and out.
+            .when(!loading, |el| el.child("No commits loaded."))
             .into_any_element();
     };
     if d.all_commits.nodes.is_empty() {
@@ -3937,11 +3934,8 @@ fn render_checks_tab(
             .justify_center()
             .text_sm()
             .text_color(current_theme().amber)
-            .child(if loading {
-                "Loading checks…"
-            } else {
-                "No checks loaded."
-            })
+            // Blank while loading: text here only flickers in and out.
+            .when(!loading, |el| el.child("No checks loaded."))
             .into_any_element();
     };
 

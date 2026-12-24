@@ -95,6 +95,13 @@ pub fn width(s: &str) -> usize {
         if run == rest.len() {
             return width + run;
         }
+        // Borders and rules are long runs of one-cell box drawing, which needs no segmenting.
+        let (boxes, len) = box_run(&rest.as_bytes()[run..]);
+        if boxes > 0 {
+            width += run + boxes;
+            rest = &rest[run + len..];
+            continue;
+        }
         let run = run.saturating_sub(usize::from(!rest.as_bytes()[run].is_ascii()));
         width += run;
         let mut tail = pieces(&rest[run..]);
@@ -103,6 +110,21 @@ pub fn width(s: &str) -> usize {
         }
         rest = tail.0;
     }
+}
+
+/// The box drawing, block and shape characters (U+2500..U+25BF) at the start of `b` that
+/// stand alone, and their length in bytes. What follows one of them can't join it if it
+/// is ASCII or another of them; the last before anything else is left to `pieces`.
+fn box_run(b: &[u8]) -> (usize, usize) {
+    let is_box = |at: usize| matches!(b.get(at..at + 3), Some([0xe2, 0x94..=0x96, _]));
+    let mut n = 0;
+    while is_box(n * 3) {
+        n += 1;
+    }
+    if n > 0 && b.get(n * 3).is_some_and(|b| !b.is_ascii()) {
+        n -= 1;
+    }
+    (n, n * 3)
 }
 
 /// Bytes of printable ASCII at the start of `b`, sixteen at a time while they last.
@@ -279,6 +301,7 @@ mod tests {
             "\x1b[31m",
             "\x1b[0m",
             "│",
+            "─╭■",
             "\u{301}",
             "日",
             "\r\n",

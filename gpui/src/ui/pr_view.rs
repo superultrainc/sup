@@ -1430,12 +1430,9 @@ fn render_tab_bar(
 fn lazy_card(
     walk: &mut super::lazy::Walk,
     child: usize,
-    body_len: usize,
     build: impl FnOnce() -> AnyElement,
 ) -> AnyElement {
-    // A header line, then the body at 20px per 140 characters.
-    let at_least = 20.0 + (body_len / 140) as f32 * 20.0;
-    match walk.card(child, at_least) {
+    match walk.card(child) {
         None => build(),
         Some(height) => div().w_full().flex_none().h(px(height)).into_any_element(),
     }
@@ -1501,31 +1498,38 @@ fn render_conversation_tab(
         Some(v) if !is_preview => (v.conv_scroll.clone(), v.conv_heights.clone()),
         _ => (app.preview_scroll.clone(), app.preview_heights.clone()),
     };
-    // Anything that can change a card's height.
-    let key = {
+    // Anything that changes what a card says.
+    let content = {
         use std::hash::{Hash, Hasher};
         let mut h = std::hash::DefaultHasher::new();
         // The address alone can repeat: a later refresh may be allocated where this one was.
         (std::ptr::from_ref(d) as usize).hash(&mut h);
         super::lazy::hash_shape(d, &mut h);
         d.url.hash(&mut h);
-        app.preview_w.map(f32::to_bits).hash(&mut h);
-        viewport.width.as_f32().to_bits().hash(&mut h);
         app.image_generation.hash(&mut h);
         crate::fonts::ui_font_family().hash(&mut h);
         crate::fonts::code_font_family().hash(&mut h);
         h.finish()
     };
+    // What only changes how it wraps.
+    let layout = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        app.preview_w.map(f32::to_bits).hash(&mut h);
+        viewport.width.as_f32().to_bits().hash(&mut h);
+        h.finish()
+    };
     let mut walk = super::lazy::Walk::new(
         heights,
-        key,
+        content,
+        layout,
         -scroll_handle.offset().y.as_f32(),
         viewport.height.as_f32(),
     );
 
     // 1. Opening description card
     let author_login = login(&d.author);
-    timeline = timeline.child(lazy_card(&mut walk, children, d.body.len(), || {
+    timeline = timeline.child(lazy_card(&mut walk, children, || {
         render_comment_card(
             app,
             author_login,
@@ -1624,7 +1628,7 @@ fn render_conversation_tab(
         children += 1;
         match &items[i] {
             Item::Comment { at, author, body } => {
-                timeline = timeline.child(lazy_card(&mut walk, children, body.len(), || {
+                timeline = timeline.child(lazy_card(&mut walk, children, || {
                     render_comment_card(
                         app,
                         author,
@@ -1644,14 +1648,13 @@ fn render_conversation_tab(
                 state,
                 body,
             } => {
-                timeline = timeline.child(lazy_card(&mut walk, children, body.len(), || {
+                timeline = timeline.child(lazy_card(&mut walk, children, || {
                     render_review_item(app, author, *at, state, body, search_q.as_deref(), cx)
                 }));
                 i += 1;
             }
             Item::Thread { thread, .. } => {
-                let body_len = thread.comments.nodes.iter().map(|c| c.body.len()).sum();
-                timeline = timeline.child(lazy_card(&mut walk, children, body_len, || {
+                timeline = timeline.child(lazy_card(&mut walk, children, || {
                     render_thread_item(app, thread, search_q.as_deref(), cx)
                 }));
                 i += 1;
@@ -1666,7 +1669,7 @@ fn render_conversation_tab(
                         break;
                     }
                 }
-                timeline = timeline.child(lazy_card(&mut walk, children, 0, || {
+                timeline = timeline.child(lazy_card(&mut walk, children, || {
                     render_commit_group(&group).into_any_element()
                 }));
             }

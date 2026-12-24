@@ -21,8 +21,8 @@ use crate::markdown::{
     InlineSpan, MdBlock, MdTable, TableAlign, parse_inline_cached, parse_markdown_cached,
 };
 use crate::model::{
-    CheckContext, PR, PrCommit, PrDetail, ReviewThread, get_requested_reviewer_names, login,
-    status_kind,
+    CheckContext, PR, PrCommit, PrDetail, ReviewThread, StatusKind, get_requested_reviewer_names,
+    login, status_kind,
 };
 use crate::theme::{current_theme, label_colors};
 use crate::ui::SupApp;
@@ -109,6 +109,7 @@ pub struct PrDetailViewState {
     pub tab: PrTab,
     pub diff: DiffViewState,
     pub conv_scroll: ScrollHandle,
+    pub conv_heights: super::lazy::SharedHeights,
     pub commits_scroll: ScrollHandle,
     pub checks_scroll: ScrollHandle,
     pub search: Option<DetailSearch>,
@@ -138,6 +139,7 @@ impl PrDetailViewState {
             tab,
             diff,
             conv_scroll: ScrollHandle::new(),
+            conv_heights: Default::default(),
             commits_scroll: ScrollHandle::new(),
             checks_scroll: ScrollHandle::new(),
             search: None,
@@ -169,7 +171,12 @@ impl PrDetailViewState {
 
     pub fn scroll_bottom(&self) {
         let handle = self.active_scroll();
-        let max_y = handle.max_offset().y.as_f32();
+        let mut max_y = handle.max_offset().y.as_f32();
+        if self.tab == PrTab::Conversation {
+            // Not every card has been measured; build them all and let layout clamp.
+            self.conv_heights.borrow_mut().measure_all = true;
+            max_y = 1e7;
+        }
         handle.set_offset(gpui::point(px(0.0), px(-max_y)));
     }
 }
@@ -233,6 +240,7 @@ pub fn render_pr_detail_parts(
             err.as_deref(),
             show_sidebar,
             false,
+            window.viewport_size(),
             cx,
         ),
         PrTab::Files => render_diff_tab(app, window, cx),
@@ -243,6 +251,7 @@ pub fn render_pr_detail_parts(
     };
 
     let is_glass = crate::theme::current_material().is_glass();
+    let merging = app.merging.contains_key(&pr.key());
     let (pr_top_bar, pr_title_block) = render_pr_header(
         &pr,
         detail.as_deref(),
@@ -250,6 +259,7 @@ pub fn render_pr_detail_parts(
         loading,
         preferred_merge_method,
         merge_menu_open,
+        merging,
         cx,
     );
     let pane_inner = div()
@@ -357,7 +367,11 @@ pub fn render_pr_view(
 }
 
 /// Renders the right-hand preview inspector drawer beside the stable PR table.
-pub fn render_preview_pane(app: &mut SupApp, cx: &mut Context<SupApp>) -> AnyElement {
+pub fn render_preview_pane(
+    app: &mut SupApp,
+    window: &mut Window,
+    cx: &mut Context<SupApp>,
+) -> AnyElement {
     let t = current_theme();
     let Some(pr) = app.current_pr() else {
         return div()
@@ -510,6 +524,7 @@ pub fn render_preview_pane(app: &mut SupApp, cx: &mut Context<SupApp>) -> AnyEle
             None,
             false,
             true,
+            window.viewport_size(),
             cx,
         ))
         .into_any_element()
@@ -820,6 +835,7 @@ fn render_merge_dropdown_overlay(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_pr_header(
     pr: &PR,
     detail: Option<&PrDetail>,
@@ -827,6 +843,7 @@ fn render_pr_header(
     loading: bool,
     preferred_merge_method: Option<&'static str>,
     merge_menu_open: bool,
+    merging: bool,
     cx: &mut Context<SupApp>,
 ) -> (AnyElement, AnyElement) {
     let title = detail
@@ -880,6 +897,10 @@ fn render_pr_header(
     let (state_label, state_fg) = match detail.map(|d| d.state.as_str()) {
         Some("MERGED") => ("Merged", t.purple),
         Some("CLOSED") => ("Closed", t.red_bright),
+        _ if merging => (
+            StatusKind::Merging.label(),
+            t.status_color(StatusKind::Merging),
+        ),
         _ => (list_status.label(), t.status_color(list_status)),
     };
 
@@ -888,6 +909,13 @@ fn render_pr_header(
     let can_clean_merge = detail.is_some_and(|d| {
         d.state == "OPEN" && !d.is_draft && d.merge_state_status == "CLEAN" && !is_blocked
     });
+    // While merging and once merged or closed, the button shows that instead of offering a merge.
+    let settled = match detail.map(|d| d.state.as_str()) {
+        Some("MERGED") => Some("Merged"),
+        Some("CLOSED") => Some("Closed"),
+        _ if merging => Some("Merging…"),
+        _ => None,
+    };
 
     let active_method = resolve_merge_method(detail, preferred_merge_method);
     let active_method_id = active_method.id;
@@ -900,7 +928,7 @@ fn render_pr_header(
         gpui::Rgba,
         gpui::Rgba,
         Vec<gpui::BoxShadow>,
-    ) = if can_clean_merge {
+    ) = if can_clean_merge && settled.is_none() {
         (
             green_pill.fill,
             green_pill.hover_overlay,
@@ -919,14 +947,12 @@ fn render_pr_header(
     };
 
     // Apple Liquid Glass split merge capsule: directional tinted gradient + continuous squircle rim + lift shadow
-    let merge_btn = div()
-        .relative()
-        .h(px(30.0))
-        .rounded(px(15.0))
-        .shadow(btn_shadow)
+    let merge_btn_parts = div()
+        .h_full()
         .flex()
         .items_center()
-        .child(squircle_surface(15.0, btn_bg, btn_border, None))
+        // Hidden, not removed, so the header doesn't shift.
+        .when(settled.is_some(), |s| s.invisible())
         .child(
             div()
                 .id("pr-merge-btn")
@@ -970,6 +996,34 @@ fn render_pr_header(
                 }))
                 .child(chevron_down_icon(11.0, btn_fg)),
         );
+    let merge_btn = div()
+        .relative()
+        .h(px(30.0))
+        .rounded(px(15.0))
+        .shadow(btn_shadow)
+        .flex()
+        .items_center()
+        .child(squircle_surface(15.0, btn_bg, btn_border, None))
+        .child(merge_btn_parts)
+        .when_some(settled, |s, label| {
+            s.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .text_xs()
+                    .line_height(px(14.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(state_fg)
+                    .when(label == "Merging…", |s| {
+                        s.child(spinner_icon("pr-merge-spin", 12.0, state_fg))
+                    })
+                    .child(label),
+            )
+        });
 
     let is_glass = crate::theme::current_material().is_glass();
     // Center: dark-debossed Sup logo locked dead-center in the window titlebar (matches list view)
@@ -1414,6 +1468,17 @@ fn render_tab_bar(
         .into_any_element()
 }
 
+fn lazy_card(
+    walk: &mut super::lazy::Walk,
+    child: usize,
+    build: impl FnOnce() -> AnyElement,
+) -> AnyElement {
+    match walk.card(child) {
+        None => build(),
+        Some(height) => div().w_full().flex_none().h(px(height)).into_any_element(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_conversation_tab(
     app: &SupApp,
@@ -1423,6 +1488,7 @@ fn render_conversation_tab(
     err: Option<&str>,
     show_sidebar: bool,
     is_preview: bool,
+    viewport: gpui::Size<gpui::Pixels>,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     if let Some(e) = err
@@ -1460,25 +1526,63 @@ fn render_conversation_tab(
         .filter(|q| !q.is_empty());
 
     let mut timeline = div().flex().flex_col().gap_0().w_full().min_w_0();
+    let mut children = 0;
 
     if !show_sidebar {
         timeline = timeline
             .child(render_compact_sidebar(pr, d))
             .child(div().h(px(14.0)));
+        children += 2;
     }
+
+    let (scroll_handle, heights) = match app.detail.as_ref() {
+        Some(v) if !is_preview => (v.conv_scroll.clone(), v.conv_heights.clone()),
+        _ => (app.preview_scroll.clone(), app.preview_heights.clone()),
+    };
+    // Anything that changes what a card says.
+    let content = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        // The address alone can repeat: a later refresh may be allocated where this one was.
+        (std::ptr::from_ref(d) as usize).hash(&mut h);
+        super::lazy::hash_shape(d, &mut h);
+        d.url.hash(&mut h);
+        app.image_generation.hash(&mut h);
+        crate::fonts::ui_font_family().hash(&mut h);
+        crate::fonts::code_font_family().hash(&mut h);
+        h.finish()
+    };
+    // What only changes how it wraps.
+    let layout = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        app.preview_w.map(f32::to_bits).hash(&mut h);
+        viewport.width.as_f32().to_bits().hash(&mut h);
+        h.finish()
+    };
+    let mut walk = super::lazy::Walk::new(
+        heights,
+        content,
+        layout,
+        -scroll_handle.offset().y.as_f32(),
+        viewport.height.as_f32(),
+    );
 
     // 1. Opening description card
     let author_login = login(&d.author);
-    timeline = timeline.child(render_comment_card(
-        app,
-        author_login,
-        d.created_at,
-        &d.body,
-        true,
-        true,
-        search_q.as_deref(),
-        cx,
-    ));
+    timeline = timeline.child(lazy_card(&mut walk, children, || {
+        render_comment_card(
+            app,
+            author_login,
+            d.created_at,
+            &d.body,
+            true,
+            true,
+            search_q.as_deref(),
+            cx,
+        )
+    }));
+    children += 1;
 
     // 2. Build chronological timeline items
     enum Item<'a> {
@@ -1561,18 +1665,22 @@ fn render_conversation_tab(
     let mut i = 0;
     while i < items.len() {
         timeline = timeline.child(connector());
+        walk.gap(12.0);
+        children += 1;
         match &items[i] {
             Item::Comment { at, author, body } => {
-                timeline = timeline.child(render_comment_card(
-                    app,
-                    author,
-                    *at,
-                    body,
-                    *author == author_login,
-                    false,
-                    search_q.as_deref(),
-                    cx,
-                ));
+                timeline = timeline.child(lazy_card(&mut walk, children, || {
+                    render_comment_card(
+                        app,
+                        author,
+                        *at,
+                        body,
+                        *author == author_login,
+                        false,
+                        search_q.as_deref(),
+                        cx,
+                    )
+                }));
                 i += 1;
             }
             Item::Review {
@@ -1581,19 +1689,15 @@ fn render_conversation_tab(
                 state,
                 body,
             } => {
-                timeline = timeline.child(render_review_item(
-                    app,
-                    author,
-                    *at,
-                    state,
-                    body,
-                    search_q.as_deref(),
-                    cx,
-                ));
+                timeline = timeline.child(lazy_card(&mut walk, children, || {
+                    render_review_item(app, author, *at, state, body, search_q.as_deref(), cx)
+                }));
                 i += 1;
             }
             Item::Thread { thread, .. } => {
-                timeline = timeline.child(render_thread_item(app, thread, search_q.as_deref(), cx));
+                timeline = timeline.child(lazy_card(&mut walk, children, || {
+                    render_thread_item(app, thread, search_q.as_deref(), cx)
+                }));
                 i += 1;
             }
             Item::Commit { .. } => {
@@ -1606,9 +1710,12 @@ fn render_conversation_tab(
                         break;
                     }
                 }
-                timeline = timeline.child(render_commit_group(&group));
+                timeline = timeline.child(lazy_card(&mut walk, children, || {
+                    render_commit_group(&group).into_any_element()
+                }));
             }
         }
+        children += 1;
     }
 
     // 3. Merge readiness box
@@ -1617,15 +1724,7 @@ fn render_conversation_tab(
         .child(connector())
         .child(render_merge_box(d, awaiting))
         .child(div().h(px(32.0)));
-
-    let scroll_handle = if is_preview {
-        app.preview_scroll.clone()
-    } else {
-        app.detail
-            .as_ref()
-            .map(|v| v.conv_scroll.clone())
-            .unwrap_or_default()
-    };
+    let timeline = timeline.on_children_prepainted(walk.finish());
 
     if is_preview {
         return div()
@@ -4239,6 +4338,11 @@ fn render_gallery_modal(
         .into_any_element()
 }
 
+/// Statuses for work still running end in an ellipsis.
+pub fn in_progress(status: &str) -> bool {
+    status.ends_with('…')
+}
+
 fn render_pr_footer(app: &SupApp, tab: PrTab, search: Option<&DetailSearch>) -> AnyElement {
     let t = current_theme();
     let left = if let Some(status) = &app.action_status {
@@ -4250,6 +4354,8 @@ fn render_pr_footer(app: &SupApp, tab: PrTab, search: Option<&DetailSearch>) -> 
             .gap_1p5()
             .child(if is_err {
                 x_icon(11.0, fg).into_any_element()
+            } else if in_progress(status) {
+                spinner_icon("pr-ftr-status-spin", 12.0, fg).into_any_element()
             } else {
                 check_icon(11.0, fg).into_any_element()
             })

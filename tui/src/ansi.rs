@@ -265,13 +265,14 @@ pub fn pad_left(s: &str, w: usize) -> String {
 /// Truncates or pads `s` to exactly `w` cells.
 pub fn fit(s: &str, w: usize) -> String {
     let have = width(s);
-    if have == w {
-        return s.to_string();
-    }
     if have > w {
         return pad(&truncate(s, w, ""), w);
     }
-    pad(s, w)
+    // One measurement and one allocation: every row of a two-column pane comes through here.
+    let mut out = String::with_capacity(s.len() + (w - have));
+    out.push_str(s);
+    push_spaces(&mut out, w - have);
+    out
 }
 
 #[cfg(test)]

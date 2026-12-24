@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -120,7 +121,12 @@ pub struct DiffViewState {
     drawn_layout: DiffLayout,
     /// Changes when the width flips the Auto layout: a new spring starts at its target.
     thumb_epoch: usize,
+    /// List width the unmeasured rows were last given a height at.
+    hinted_width: Rc<Cell<f32>>,
 }
+
+/// Height assumed for a row not measured yet: one line of code.
+const ROW_HINT: gpui::Pixels = px(21.0);
 
 impl DiffViewState {
     pub fn new(files: Option<Arc<Vec<DiffFile>>>, loading: bool) -> Self {
@@ -142,6 +148,7 @@ impl DiffViewState {
             last_split: false,
             drawn_layout: DiffLayout::Auto,
             thumb_epoch: 0,
+            hinted_width: Default::default(),
         }
     }
 
@@ -447,9 +454,8 @@ impl DiffViewState {
         self.thread_marks = thread_marks;
         self.tree_rows = tree_rows;
         self.file_to_tree_row = file_to_tree_row;
-        // Unmeasured rows need a height, or one wheel step can only reach the measured ones.
         self.list_state
-            .reset_with_uniform_height(self.rows.len(), px(21.0));
+            .reset_with_uniform_height(self.rows.len(), ROW_HINT);
         if prev_top.item_ix > 0 && !self.rows.is_empty() {
             if self.rows.len() == old_len && split == old_split {
                 self.list_state.scroll_to(prev_top);
@@ -583,6 +589,7 @@ pub fn render_diff_tab(
     let wrap = view.diff.wrap;
     let cur_file = view.diff.current_file_index();
     let list_state = view.diff.list_state.clone();
+    let hinted = (list_state.clone(), view.diff.hinted_width.clone());
     let base_ref = view
         .detail
         .as_ref()
@@ -639,7 +646,20 @@ pub fn render_diff_tab(
         .h_full()
         .when(is_glass, |s| s.rounded_br(px(13.0)))
         .bg(t.diff_bg())
-        .child(list_el);
+        .child(list_el)
+        // The list forgets every height when its width changes, the first layout included,
+        // and a row without one counts as empty: a wheel step would stop at the last
+        // measured row. Put the guesses back once it has laid out.
+        .on_children_prepainted(move |children, _, _| {
+            let (list, width) = &hinted;
+            let Some(now) = children.first().map(|b| b.size.width.as_f32()) else {
+                return;
+            };
+            if width.replace(now) != now {
+                // Fills only the rows without a height, and leaves the scroll position alone.
+                let _ = list.clone().with_uniform_item_height(ROW_HINT);
+            }
+        });
 
     let body = if show_tree {
         div()

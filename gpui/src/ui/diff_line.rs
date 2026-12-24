@@ -259,7 +259,8 @@ impl Element for DiffLineEl {
                         continue;
                     }
                     let line = small(number.clone(), 11.0, window);
-                    let w = (line.width().as_f32() * scale).ceil() / scale;
+                    // Whole points, as gpui's text element measures, not device pixels.
+                    let w = line.width().as_f32().ceil();
                     let x = at(x0 + cell_x + cell_w - pad - w);
                     let _ = line.paint(point(x, top), px(19.0), TextAlign::Left, None, window, cx);
                 }

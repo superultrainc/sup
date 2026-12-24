@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -1877,7 +1877,7 @@ pub fn save_reviewers(pr: &PR, add: &[String], remove: &[String]) -> Result<()> 
     Ok(())
 }
 
-fn percent_encode_component(s: &str, preserve_slashes: bool) -> String {
+pub fn percent_encode_component(s: &str, preserve_slashes: bool) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         let safe = b.is_ascii_alphanumeric()
@@ -2144,6 +2144,105 @@ fn git_checkout_pr(repo: &Path, number: i64, head: &str) -> Result<()> {
     Ok(())
 }
 
+/// Runs git without the repo's hooks: with a relative `core.hooksPath`, a PR could bring its own.
+fn git_no_hooks(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = Command::new("git")
+        .args(["-c", "core.hooksPath=/dev/null"])
+        // Give up on a stalled connection.
+        .args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=20"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .output()
+        .context("failed to run git")?;
+    if !out.status.success() {
+        let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!("git {} failed: {text}", args[0]);
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The PR's own worktree, and whether it was left behind the PR because someone is using it.
+pub fn pr_worktree(pr: &PR) -> Result<(PathBuf, bool)> {
+    let slug = pr.slug();
+    let Some(repo) = find_repo_path(&pr.repository.owner.login, &pr.repository.name) else {
+        bail!("No clone of {slug} found (clone {slug} or set SUP_DEV_DIR)");
+    };
+    let dir = pr_worktree_dir(pr)?;
+    let behind = pr_worktree_at(&repo, &dir, pr.number)?;
+    Ok((dir, behind))
+}
+
+fn pr_worktree_dir(pr: &PR) -> Result<PathBuf> {
+    let home = std::env::var("HOME").context("HOME isn't set")?;
+    Ok(Path::new(&home)
+        .join(".sup/worktrees")
+        .join(format!("{}-{}", pr.slug(), pr.number)))
+}
+
+/// Changes nothing, since an agent may be working in the worktree.
+pub fn pr_worktree_behind(pr: &PR) -> bool {
+    pr_worktree_dir(pr).is_ok_and(|dir| is_behind(&dir, pr.number).unwrap_or(false))
+}
+
+fn is_behind(dir: &Path, number: i64) -> Result<bool> {
+    let pull = format!("refs/pull/{number}/head");
+    let latest = git_no_hooks(dir, &["ls-remote", "origin", &pull])?;
+    let head = git_no_hooks(dir, &["rev-parse", "HEAD"])?;
+    Ok(!latest.is_empty() && !latest.starts_with(&head))
+}
+
+/// Whether a program, such as an agent, is running in `dir`.
+fn in_use(dir: &Path) -> bool {
+    Command::new("lsof")
+        .args(["-t", "-a", "-d", "cwd", "--"])
+        .arg(dir)
+        .output()
+        .map_or(true, |out| !out.stdout.is_empty())
+}
+
+fn pr_worktree_at(repo: &Path, dir: &Path, number: i64) -> Result<bool> {
+    // A ref of its own: any other fetch in the clone rewrites FETCH_HEAD.
+    let fetched = format!("refs/sup/fetch-{number}");
+    let pull = format!("+refs/pull/{number}/head:{fetched}");
+    // The commit Sup last checked out, to tell its own checkout from someone's work.
+    let mark = format!("refs/sup/pr-{number}");
+    let fetch = |at: &Path| {
+        git_no_hooks(at, &["fetch", "origin", &pull])?;
+        git_no_hooks(at, &["rev-parse", &fetched])
+    };
+    if !dir.join(".git").exists() {
+        let latest = fetch(repo)?;
+        git_no_hooks(repo, &["update-ref", &mark, &latest])?;
+        // --force: the folder may have been deleted without telling git.
+        let path = dir.to_string_lossy();
+        let add = ["worktree", "add", "--force", "--detach", &path, &latest];
+        git_no_hooks(repo, &add)?;
+        return Ok(false);
+    }
+    if git_no_hooks(dir, &["rev-parse", "--git-dir"]).is_err() {
+        bail!(
+            "{} belongs to a clone that was moved or deleted. Remove that folder and try again",
+            dir.display()
+        );
+    }
+    let latest = fetch(dir)?;
+    let head = git_no_hooks(dir, &["rev-parse", "HEAD"])?;
+    if head == latest {
+        git_no_hooks(dir, &["update-ref", &mark, &latest])?;
+        return Ok(false);
+    }
+    let untouched = !in_use(dir)
+        && git_no_hooks(dir, &["rev-parse", &mark]).is_ok_and(|m| m == head)
+        && git_no_hooks(dir, &["status", "--porcelain"])?.is_empty();
+    if untouched {
+        git_no_hooks(dir, &["checkout", "--detach", &latest])?;
+        git_no_hooks(dir, &["update-ref", &mark, &latest])?;
+    }
+    Ok(!untouched)
+}
+
 /// Writes checkout path to `SUP_SELECTION_FILE` (without following symlinks) if configured.
 pub fn write_selection_if_env(dir: &Path) {
     let Ok(path) = std::env::var("SUP_SELECTION_FILE") else {
@@ -2227,7 +2326,69 @@ mod tests {
 
         // A PR from a fork's main doesn't move ours.
         git_checkout_pr(&clone, 7, "main").unwrap();
-        assert_eq!((at("main"), at("pr-7")), (base, pr2));
+        assert_eq!((at("main"), at("pr-7")), (base, pr2.clone()));
+
+        // It gets its own worktree and leaves the clone's checkout alone, hooks included.
+        let (before, wt) = (at("HEAD"), dir.path().join("wt/o/r-7"));
+        fs::create_dir(origin.join("hooks")).unwrap();
+        let hook = origin.join("hooks/post-checkout");
+        fs::write(&hook, "#!/bin/sh\ntouch hook-ran\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        git(&origin, &["add", "hooks"]);
+        let pr3 = commit(&origin, "pr 3");
+        git(&origin, &["update-ref", "refs/pull/7/head", &pr3]);
+        git(&clone, &["config", "core.hooksPath", "hooks"]);
+        let wt_head = || git(&wt, &["rev-parse", "HEAD"]);
+        assert!(!pr_worktree_at(&clone, &wt, 7).unwrap());
+        assert_eq!((wt_head(), at("HEAD")), (pr3.clone(), before));
+        assert!(!wt.join("hook-ran").exists());
+
+        // It follows the PR, even after a force-push.
+        git(&origin, &["update-ref", "refs/pull/7/head", &pr2]);
+        assert!(!pr_worktree_at(&clone, &wt, 7).unwrap());
+        assert_eq!(wt_head(), pr2);
+
+        assert!(!is_behind(&wt, 7).unwrap());
+
+        // Not under a running agent.
+        git(&origin, &["update-ref", "refs/pull/7/head", &pr3]);
+        let mut agent = Command::new("sleep")
+            .arg("60")
+            .current_dir(&wt)
+            .spawn()
+            .unwrap();
+        assert!(pr_worktree_at(&clone, &wt, 7).unwrap());
+        assert_eq!(wt_head(), pr2);
+        agent.kill().unwrap();
+        agent.wait().unwrap();
+
+        // One brought up to date by hand still follows the PR.
+        git(&wt, &["checkout", "--detach", &pr3]);
+        assert!(!pr_worktree_at(&clone, &wt, 7).unwrap());
+        git(&origin, &["update-ref", "refs/pull/7/head", &pr2]);
+        assert!(!pr_worktree_at(&clone, &wt, 7).unwrap());
+        assert_eq!(wt_head(), pr2);
+
+        // Not over someone's changes.
+        git(&origin, &["update-ref", "refs/pull/7/head", &pr3]);
+        fs::write(wt.join("notes"), "mine").unwrap();
+        assert!(pr_worktree_at(&clone, &wt, 7).unwrap());
+        assert_eq!(wt_head(), pr2);
+        assert!(is_behind(&wt, 7).unwrap());
+
+        // A folder deleted by hand comes back.
+        fs::remove_dir_all(&wt).unwrap();
+        assert!(!pr_worktree_at(&clone, &wt, 7).unwrap());
+        assert_eq!(wt_head(), pr3);
+
+        // One whose clone is gone says what to do.
+        fs::rename(&clone, dir.path().join("moved")).unwrap();
+        let err = pr_worktree_at(&dir.path().join("moved"), &wt, 7).unwrap_err();
+        assert!(err.to_string().contains("Remove that folder"), "{err}");
     }
     use std::cell::RefCell;
     use std::io::{BufRead, BufReader, Write};

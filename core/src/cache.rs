@@ -3,20 +3,20 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
+use std::hash::BuildHasher;
 use std::hash::{Hash, Hasher};
-use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::path::PathBuf;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
-use regex_lite::Regex;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::github::{MetaCache, ReviewerCandidate, cache_dir, strip_json_controls};
+use crate::github::{MetaCache, ReviewerCandidate, cache_dir, decode_json, strip_json_controls};
 use crate::model::{PR, PrDetail};
 
 pub const HOVER_DELAY: Duration = Duration::from_millis(150);
@@ -28,32 +28,15 @@ pub const DISK_CACHE_MAX_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 pub const WARM_CONCURRENCY: usize = 2;
 pub const MAX_WARM_PRS: usize = 25;
 
-/// Streaming `Read` adapter that strips invalid ASCII control bytes (`< 0x20` except `\t\n\r`)
-/// on the fly without copying multi-megabyte JSON cache files into RAM.
-struct CleanJsonReader<R> {
-    inner: R,
-}
-
-impl<R: Read> Read for CleanJsonReader<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            let n = self.inner.read(buf)?;
-            if n == 0 {
-                return Ok(0);
-            }
-            let mut w = 0usize;
-            for r in 0..n {
-                let b = buf[r];
-                if b >= 0x20 || matches!(b, b'\t' | b'\n' | b'\r') {
-                    buf[w] = b;
-                    w += 1;
-                }
-            }
-            if w > 0 {
-                return Ok(w);
-            }
-        }
+/// A cache file with stray ASCII control bytes (all but `\t\n\r`) dropped. Read whole:
+/// serde parses a slice several times faster than it pulls bytes through a reader.
+fn read_clean_json(path: &Path) -> Option<Vec<u8>> {
+    let mut data = fs::read(path).ok()?;
+    let stray = |b: u8| (b < 0x20) & (b != b'\t') & (b != b'\n') & (b != b'\r');
+    if data.iter().fold(false, |any, &b| any | stray(b)) {
+        data.retain(|&b| !stray(b));
     }
+    Some(data)
 }
 
 /// Hints macOS `libmalloc` to return freed empty large/small pages back to the OS immediately
@@ -87,7 +70,7 @@ pub fn pr_disk_cache_path(key: &str) -> PathBuf {
 pub fn load_cached_prs() -> Option<Vec<PR>> {
     let data = fs::read(prs_cache_path()).ok()?;
     let cleaned = strip_json_controls(&data);
-    serde_json::from_slice::<Vec<PR>>(&cleaned).ok()
+    decode_json(&cleaned).ok()
 }
 
 pub fn save_cached_prs(prs: &[PR]) {
@@ -143,22 +126,50 @@ pub fn save_cached_people(owner: &str, cands: &[ReviewerCandidate]) {
     let _ = fs::write(path, data);
 }
 
-/// Hashes raw PR detail JSON after stripping `"bodyHTML":"..."` (whose signed URLs rotate every fetch).
+/// Hashes raw PR detail JSON, skipping `"bodyHTML":"..."` (whose signed URLs rotate every fetch).
 /// Storing a 64-bit hash instead of the full JSON string saves tens of megabytes across warmed PRs.
 pub fn detail_fingerprint(raw: &[u8]) -> u64 {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r#""bodyHTML":"(?:[^"\\]|\\.)*""#).unwrap());
-    let s = String::from_utf8_lossy(raw);
-    let stripped = re.replace_all(&s, "");
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    stripped.as_ref().hash(&mut h);
+    const KEY: &[u8] = br#""bodyHTML":""#;
+    let finder = memchr::memmem::Finder::new(KEY);
+    let mut h = hasher();
+    let (mut hashed, mut from) = (0, 0);
+    while let Some(at) = finder.find(&raw[from..]) {
+        let start = from + at;
+        match json_string_end(raw, start + KEY.len()) {
+            Some(end) => {
+                h.write(&raw[hashed..start]);
+                (hashed, from) = (end, end);
+            }
+            None => from = start + 1,
+        }
+    }
+    h.write(&raw[hashed..]);
     h.finish()
 }
 
+/// The index after the quote closing the string whose content starts at `i`.
+fn json_string_end(b: &[u8], mut i: usize) -> Option<usize> {
+    loop {
+        i += memchr::memchr2(b'"', b'\\', b.get(i..)?)?;
+        if b[i] == b'"' {
+            return Some(i + 1);
+        }
+        if *b.get(i + 1)? == b'\n' {
+            return None;
+        }
+        i += 2;
+    }
+}
+
 pub fn str_hash(s: &str) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = hasher();
     s.hash(&mut h);
     h.finish()
+}
+
+/// Both hashes only tell this run whether something changed; neither is stored.
+fn hasher() -> impl Hasher {
+    foldhash::quality::FixedState::default().build_hasher()
 }
 
 /// Lightweight metadata-only per-PR cache entry (~96 bytes).
@@ -228,14 +239,11 @@ struct DiskDetailOnly {
     head: String,
 }
 
-/// Streaming read of PR detail + head metadata from disk — skips allocating the multi-MB `patch` string.
+/// Reads PR detail + head metadata from disk, without building the multi-MB `patch` string.
 pub fn read_pr_disk_cache(key: &str) -> Option<LoadedDiskCache> {
-    let file = File::open(pr_disk_cache_path(key)).ok()?;
-    let reader = CleanJsonReader {
-        inner: BufReader::with_capacity(64 * 1024, file),
-    };
-    let de: DiskDetailOnly = serde_json::from_reader(reader).ok()?;
-    // The reader drops raw control bytes; escaped ones (\u001b) need the full strip.
+    let data = read_clean_json(&pr_disk_cache_path(key))?;
+    let de: DiskDetailOnly = decode_json(&data).ok()?;
+    // Raw control bytes are gone already; escaped ones (\u001b) need the full strip.
     let raw = &strip_json_controls(de.detail.as_ref().map_or(b"", |rv| rv.get().as_bytes()))[..];
     let fp = if raw.is_empty() {
         0
@@ -243,7 +251,7 @@ pub fn read_pr_disk_cache(key: &str) -> Option<LoadedDiskCache> {
         detail_fingerprint(raw)
     };
     let detail = if !raw.is_empty() {
-        serde_json::from_slice::<PrDetail>(raw).ok().map(Arc::new)
+        decode_json::<PrDetail>(raw).ok().map(Arc::new)
     } else {
         None
     };
@@ -266,13 +274,10 @@ struct DiskPatchOnly {
     head: String,
 }
 
-/// Streaming read of only the cached unified diff string and head SHA (skips `detail` completely).
+/// Reads only the cached unified diff string and head SHA (skips `detail` completely).
 pub fn read_pr_disk_patch(key: &str) -> Option<(String, String, u64)> {
-    let file = File::open(pr_disk_cache_path(key)).ok()?;
-    let reader = CleanJsonReader {
-        inner: BufReader::with_capacity(64 * 1024, file),
-    };
-    let de: DiskPatchOnly = serde_json::from_reader(reader).ok()?;
+    let data = read_clean_json(&pr_disk_cache_path(key))?;
+    let de: DiskPatchOnly = decode_json(&data).ok()?;
     if de.patch.is_empty() && de.head.is_empty() {
         return None;
     }
@@ -311,11 +316,8 @@ struct DiskMetaOnly {
 }
 
 pub fn read_pr_disk_meta(key: &str) -> Option<DiskCacheMeta> {
-    let file = File::open(pr_disk_cache_path(key)).ok()?;
-    let reader = CleanJsonReader {
-        inner: BufReader::with_capacity(64 * 1024, file),
-    };
-    let de: DiskMetaOnly = serde_json::from_reader(reader).ok()?;
+    let data = read_clean_json(&pr_disk_cache_path(key))?;
+    let de: DiskMetaOnly = decode_json(&data).ok()?;
     let has_detail = de.detail.is_some();
     let detail_updated_at = de.detail.and_then(|d| d.updated_at);
     let has_patch = !de.head.is_empty() || de.patch.is_some();
@@ -357,14 +359,8 @@ pub fn update_pr_disk_cache(
     let _guard = DISK_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
     let path = pr_disk_cache_path(key);
     let mut entry = if new_detail_raw.is_none() || new_patch.is_none() {
-        File::open(&path)
-            .ok()
-            .and_then(|f| {
-                let reader = CleanJsonReader {
-                    inner: BufReader::with_capacity(64 * 1024, f),
-                };
-                serde_json::from_reader::<_, DiskCacheRawEntry>(reader).ok()
-            })
+        read_clean_json(&path)
+            .and_then(|data| decode_json::<DiskCacheRawEntry>(&data).ok())
             .unwrap_or(DiskCacheRawEntry {
                 detail: None,
                 detail_at: None,
@@ -468,10 +464,10 @@ pub fn prune_disk_caches() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Owner, Repository};
+    use crate::model::{Owner, Pull, Repository};
 
     fn make_pr(num: i64) -> PR {
-        PR {
+        PR::from(Pull {
             number: num,
             repository: Repository {
                 name: "sup".into(),
@@ -480,7 +476,7 @@ mod tests {
                 },
             },
             ..Default::default()
-        }
+        })
     }
 
     #[test]

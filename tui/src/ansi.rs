@@ -80,21 +80,64 @@ pub fn cluster_width(g: &str) -> usize {
     g.width().min(2)
 }
 
-fn is_plain_ascii(s: &str) -> bool {
+pub fn is_plain_ascii(s: &str) -> bool {
     s.bytes().all(|b| (0x20..0x7f).contains(&b))
 }
 
 /// Cells `s` takes on screen, ignoring escape codes.
 pub fn width(s: &str) -> usize {
-    if is_plain_ascii(s) {
-        return s.len();
+    let mut rest = s;
+    let mut width = 0;
+    loop {
+        // Printable ASCII is one cell a byte, so count whole runs of it. The last byte of a
+        // run may belong to a cluster with what follows, so that is left to `pieces`.
+        let run = plain_prefix(rest.as_bytes());
+        if run == rest.len() {
+            return width + run;
+        }
+        // Borders and rules are long runs of one-cell box drawing, which needs no segmenting.
+        let (boxes, len) = box_run(&rest.as_bytes()[run..]);
+        if boxes > 0 {
+            width += run + boxes;
+            rest = &rest[run + len..];
+            continue;
+        }
+        let run = run.saturating_sub(usize::from(!rest.as_bytes()[run].is_ascii()));
+        width += run;
+        let mut tail = pieces(&rest[run..]);
+        if let Some(Piece::Text(_, w)) = tail.next() {
+            width += w;
+        }
+        rest = tail.0;
     }
-    pieces(s)
-        .map(|p| match p {
-            Piece::Escape(_) => 0,
-            Piece::Text(_, w) => w,
-        })
-        .sum()
+}
+
+/// The box drawing, block and shape characters (U+2500..U+25BF) at the start of `b` that
+/// stand alone, and their length in bytes. What follows one of them can't join it if it
+/// is ASCII or another of them; the last before anything else is left to `pieces`.
+fn box_run(b: &[u8]) -> (usize, usize) {
+    let is_box = |at: usize| matches!(b.get(at..at + 3), Some([0xe2, 0x94..=0x96, _]));
+    let mut n = 0;
+    while is_box(n * 3) {
+        n += 1;
+    }
+    if n > 0 && b.get(n * 3).is_some_and(|b| !b.is_ascii()) {
+        n -= 1;
+    }
+    (n, n * 3)
+}
+
+/// Bytes of printable ASCII at the start of `b`, sixteen at a time while they last.
+pub(crate) fn plain_prefix(b: &[u8]) -> usize {
+    let plain = |x: &u8| x.wrapping_sub(0x20) < 0x5f;
+    let mut run = 0;
+    for chunk in b.as_chunks::<16>().0 {
+        if !chunk.iter().fold(true, |all, x| all & plain(x)) {
+            break;
+        }
+        run += 16;
+    }
+    run + b[run..].iter().take_while(|x| plain(x)).count()
 }
 
 /// `s` without its escape codes.
@@ -165,6 +208,34 @@ pub fn spaces(n: usize) -> String {
     " ".repeat(n)
 }
 
+pub fn push_spaces(out: &mut String, mut n: usize) {
+    const RUN: &str = "                                                                ";
+    while n > RUN.len() {
+        out.push_str(RUN);
+        n -= RUN.len();
+    }
+    out.push_str(&RUN[..n]);
+}
+
+/// Appends `ellipsis(s, max)` and returns the cells it took.
+pub fn push_ellipsis(out: &mut String, s: &str, max: usize) -> usize {
+    // Plain ASCII, which most cells are, needs one pass and no string of its own.
+    if is_plain_ascii(s) {
+        if s.len() <= max {
+            out.push_str(s);
+            return s.len();
+        }
+        if max > 0 {
+            out.push_str(&s[..max - 1]);
+            out.push('…');
+        }
+        return max;
+    }
+    let cut = ellipsis(s, max);
+    out.push_str(&cut);
+    width(&cut)
+}
+
 /// Plain text cut to `max` cells, ending in … when shortened.
 pub fn ellipsis(s: &str, max: usize) -> String {
     if width(s) <= max {
@@ -194,13 +265,14 @@ pub fn pad_left(s: &str, w: usize) -> String {
 /// Truncates or pads `s` to exactly `w` cells.
 pub fn fit(s: &str, w: usize) -> String {
     let have = width(s);
-    if have == w {
-        return s.to_string();
-    }
     if have > w {
         return pad(&truncate(s, w, ""), w);
     }
-    pad(s, w)
+    // One measurement and one allocation: every row of a two-column pane comes through here.
+    let mut out = String::with_capacity(s.len() + (w - have));
+    out.push_str(s);
+    push_spaces(&mut out, w - have);
+    out
 }
 
 #[cfg(test)]
@@ -219,6 +291,69 @@ mod tests {
         // A kitty placeholder cell is one column whatever its diacritics.
         assert_eq!(width("\u{10EEEE}\u{305}\u{30D}\u{10EEEE}\u{305}\u{30E}"), 2);
         assert_eq!(width("\x1b_Gi=1;AAAA\x1b\\x\x1b]0;t\x07y"), 2);
+    }
+
+    #[test]
+    fn run_counting_matches_piece_by_piece() {
+        let atoms = [
+            "a",
+            "bc ",
+            " ",
+            "\x1b[31m",
+            "\x1b[0m",
+            "│",
+            "─╭■",
+            "\u{301}",
+            "日",
+            "\r\n",
+            "\t",
+            "👩‍👩‍👧",
+            "\u{FE0F}",
+            "1",
+            "\u{20E3}",
+            "\x1b",
+            "\u{200D}",
+        ];
+        for a in atoms {
+            for b in atoms {
+                for c in atoms {
+                    let s = format!("{a}{b}{c}{a}");
+                    let want: usize = pieces(&s)
+                        .map(|p| match p {
+                            Piece::Escape(_) => 0,
+                            Piece::Text(_, w) => w,
+                        })
+                        .sum();
+                    assert_eq!(width(&s), want, "{s:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pushed_cells_match_the_string_forms() {
+        for s in [
+            "",
+            "a",
+            "abcdef",
+            "日本語",
+            "e\u{301}tude",
+            "a\tb",
+            "\x1b[1mabc\x1b[0m",
+            "…x",
+        ] {
+            for max in 0..9 {
+                let mut out = String::from("|");
+                let w = push_ellipsis(&mut out, s, max);
+                assert_eq!(out[1..], ellipsis(s, max), "{s:?} {max}");
+                assert_eq!(w, width(&out[1..]), "{s:?} {max}");
+            }
+        }
+        for n in [0, 1, 64, 65, 200] {
+            let mut out = String::new();
+            push_spaces(&mut out, n);
+            assert_eq!(out, spaces(n));
+        }
     }
 
     #[test]

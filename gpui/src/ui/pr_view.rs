@@ -3010,7 +3010,7 @@ fn render_inline_badge_or_img(
     css_width: Option<u32>,
 ) -> AnyElement {
     let th = current_theme();
-    if let Some(ImageEntry::Ready(loaded)) = app.image_cache.get(url) {
+    if let Some(loaded) = app.picture(url) {
         let nat_w = (loaded.width as f32 / loaded.scale.max(0.5)).max(1.0);
         let nat_h = (loaded.height as f32 / loaded.scale.max(0.5)).max(1.0);
         // Inline badges (e.g. P1 20x20, Retrigger 85x24) sit neatly aligned with line height;
@@ -3027,15 +3027,19 @@ fn render_inline_badge_or_img(
         let disp_w = (nat_w * scale).max(14.0);
         let disp_h = (nat_h * scale).max(14.0);
         return div()
+            .relative()
             .flex_none()
             .flex()
             .items_center()
-            .child(
-                img(loaded.render.clone())
+            .child(match loaded.render {
+                Some(render) => img(render)
                     .w(px(disp_w))
                     .h(px(disp_h))
-                    .object_fit(ObjectFit::Contain),
-            )
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
+                None => div().w(px(disp_w)).h(px(disp_h)).into_any_element(),
+            })
+            .child(app.watch_image(url))
             .into_any_element();
     }
 
@@ -3051,6 +3055,8 @@ fn render_inline_badge_or_img(
         _ => (th.chip_bg, th.text_secondary),
     };
     div()
+        .relative()
+        .child(app.watch_image(url))
         .flex_none()
         .h(px(18.0))
         .px(px(5.5))
@@ -3169,8 +3175,8 @@ fn render_inline_image(
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let url_owned = url.to_string();
-    match app.image_cache.get(url) {
-        Some(ImageEntry::Ready(loaded)) => {
+    match (app.image_cache.get(url), app.picture(url)) {
+        (_, Some(loaded)) => {
             // Render inline images crisply in document order, bounded to fit both full view and split preview
             let max_w = css_width.map(|w| w.min(560) as f32).unwrap_or(560.0);
             let max_h = 300.0_f32;
@@ -3197,11 +3203,14 @@ fn render_inline_image(
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_gallery_at(&url_owned, cx);
                         }))
-                        .child(
-                            img(loaded.render.clone())
+                        .child(match loaded.render {
+                            Some(render) => img(render)
                                 .size_full()
-                                .object_fit(ObjectFit::Contain),
-                        )
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element(),
+                            None => div().size_full().into_any_element(),
+                        })
+                        .child(app.watch_image(url))
                         .child(
                             div()
                                 .absolute()
@@ -3235,13 +3244,13 @@ fn render_inline_image(
                                         .line_height(px(12.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(th.muted)
-                                        .child("g"),
+                                        .child("i"),
                                 ),
                         ),
                 )
                 .into_any_element()
         }
-        Some(ImageEntry::Failed(err)) => div()
+        (Some(ImageEntry::Failed(err)), _) => div()
             .px_3()
             .py_2()
             .bg(current_theme().bg)
@@ -3258,7 +3267,9 @@ fn render_inline_image(
                 }
             ))
             .into_any_element(),
-        Some(ImageEntry::Loading) | None => div()
+        _ => div()
+            .relative()
+            .child(app.watch_image(url))
             .px_3()
             .py_2()
             .bg(current_theme().bg)
@@ -3719,11 +3730,8 @@ fn render_commits_tab(
             .justify_center()
             .text_sm()
             .text_color(current_theme().amber)
-            .child(if loading {
-                "Loading commits…"
-            } else {
-                "No commits loaded."
-            })
+            // Blank while loading: text here only flickers in and out.
+            .when(!loading, |el| el.child("No commits loaded."))
             .into_any_element();
     };
     if d.all_commits.nodes.is_empty() {
@@ -3967,11 +3975,8 @@ fn render_checks_tab(
             .justify_center()
             .text_sm()
             .text_color(current_theme().amber)
-            .child(if loading {
-                "Loading checks…"
-            } else {
-                "No checks loaded."
-            })
+            // Blank while loading: text here only flickers in and out.
+            .when(!loading, |el| el.child("No checks loaded."))
             .into_any_element();
     };
 
@@ -4162,8 +4167,8 @@ fn render_gallery_modal(
         .cloned()
         .unwrap_or_default();
 
-    let content = match app.image_cache.get(&key) {
-        Some(ImageEntry::Ready(loaded)) => {
+    let content = match (app.image_cache.get(&key), app.picture(&key)) {
+        (_, Some(loaded)) => {
             let max_w = 1040.0_f32;
             let max_h = 640.0_f32;
             let scale = (max_w / loaded.width as f32)
@@ -4171,13 +4176,17 @@ fn render_gallery_modal(
                 .min(1.0);
             let w = (loaded.width as f32 * scale).max(120.0);
             let h = (loaded.height as f32 * scale).max(80.0);
-            img(loaded.render.clone())
-                .w(px(w))
-                .h(px(h))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element()
+            // A direct flex child: wrapped in a box, the image lands a fraction of a pixel off.
+            match loaded.render {
+                Some(render) => img(render)
+                    .w(px(w))
+                    .h(px(h))
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
+                None => div().w(px(w)).h(px(h)).into_any_element(),
+            }
         }
-        Some(ImageEntry::Failed(e)) => div()
+        (Some(ImageEntry::Failed(e)), _) => div()
             .p_6()
             .text_sm()
             .text_color(current_theme().red_bright)
@@ -4263,7 +4272,9 @@ fn render_gallery_modal(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(content),
+                        .relative()
+                        .child(content)
+                        .child(app.watch_image(&key)),
                 ),
         )
         .into_any_element()
@@ -4318,7 +4329,7 @@ fn render_pr_footer(app: &SupApp, tab: PrTab, search: Option<&DetailSearch>) -> 
             ("Back", "Esc"),
         ]
     } else if has_images {
-        vec![("Images", "g"), ("Commands", "⌘K"), ("Back", "Esc")]
+        vec![("Images", "i"), ("Commands", "⌘K"), ("Back", "Esc")]
     } else {
         vec![("Commands", "⌘K"), ("Back", "Esc")]
     };

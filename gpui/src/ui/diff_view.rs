@@ -116,6 +116,10 @@ pub struct DiffViewState {
     pub file_tree_scroll: UniformListScrollHandle,
     pub last_tree_file: Cell<usize>,
     pub last_split: bool,
+    /// The layout setting as last drawn, to tell a flip by width from a chosen one.
+    drawn_layout: DiffLayout,
+    /// Changes when the width flips the Auto layout: a new spring starts at its target.
+    thumb_epoch: usize,
 }
 
 impl DiffViewState {
@@ -136,6 +140,8 @@ impl DiffViewState {
             file_tree_scroll: UniformListScrollHandle::new(),
             last_tree_file: Cell::new(0),
             last_split: false,
+            drawn_layout: DiffLayout::Auto,
+            thumb_epoch: 0,
         }
     }
 
@@ -561,6 +567,12 @@ pub fn render_diff_tab(
         win_w
     };
     let want_split = view.diff.is_split(main_w);
+    let by_width =
+        view.diff.layout == DiffLayout::Auto && view.diff.drawn_layout == DiffLayout::Auto;
+    if by_width && !view.diff.rows.is_empty() && view.diff.last_split != want_split {
+        view.diff.thumb_epoch += 1;
+    }
+    view.diff.drawn_layout = view.diff.layout;
     if view.diff.rows.is_empty() || view.diff.last_split != want_split {
         view.diff.rebuild_rows(view.detail.as_deref(), want_split);
     }
@@ -584,7 +596,16 @@ pub fn render_diff_tab(
         .unwrap_or(&view.pr.head_ref_name)
         .to_string();
 
-    let toolbar = render_diff_toolbar(&base_ref, &head_ref, want_split, layout, wrap, cx);
+    let thumb_epoch = view.diff.thumb_epoch;
+    let toolbar = render_diff_toolbar(
+        &base_ref,
+        &head_ref,
+        want_split,
+        layout,
+        wrap,
+        thumb_epoch,
+        cx,
+    );
 
     let list_el = list(
         list_state,
@@ -657,6 +678,7 @@ fn render_diff_toolbar(
     is_split: bool,
     layout: DiffLayout,
     wrap: bool,
+    thumb_epoch: usize,
     cx: &mut Context<SupApp>,
 ) -> AnyElement {
     let t = current_theme();
@@ -691,7 +713,7 @@ fn render_diff_toolbar(
     let sliding_thumb = if animate {
         thumb_base
             .with_spring(
-                "diff-layout-pill-spring",
+                ("diff-layout-pill-spring", thumb_epoch),
                 SpringAnimation::new(SpringConfig::new(420.0, 34.0, 1.0))
                     .to(px(thumb_left))
                     .with_epsilon(0.25),
@@ -1363,20 +1385,11 @@ fn line_colors(kind: DiffLineKind) -> (Rgba, Option<Rgba>, Option<Rgba>, Rgba, &
     }
 }
 
-/// Long lines share their buffer; short ones are stored inline either way.
-fn shared_text(s: &smol_str::SmolStr) -> gpui::SharedString {
-    if s.is_heap_allocated() {
-        std::sync::Arc::<str>::from(s.clone()).into()
-    } else {
-        s.as_str().into()
-    }
-}
-
 fn render_code_styled(line: &DiffLine, emph_bg: Option<Rgba>, wrap: bool) -> AnyElement {
     let text: gpui::SharedString = if line.text.is_empty() {
         gpui::SharedString::new_static(" ")
     } else {
-        shared_text(&line.text)
+        line.text.as_str().to_owned().into()
     };
 
     let len = line.text.len();
@@ -1980,8 +1993,8 @@ fn render_diff_image_card(
     };
     let url_owned = url.to_string();
 
-    match app.image_cache.get(url) {
-        Some(ImageEntry::Ready(loaded)) => {
+    match (app.image_cache.get(url), app.picture(url)) {
+        (_, Some(loaded)) => {
             let nat_w = (loaded.width as f32 / loaded.scale.max(0.5)).max(1.0);
             let nat_h = (loaded.height as f32 / loaded.scale.max(0.5)).max(1.0);
             let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
@@ -2011,12 +2024,16 @@ fn render_diff_image_card(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(
-                            img(loaded.render.clone())
+                        .relative()
+                        .child(match loaded.render {
+                            Some(render) => img(render)
                                 .w(px(disp_w))
                                 .h(px(disp_h))
-                                .object_fit(ObjectFit::Contain),
-                        ),
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element(),
+                            None => div().w(px(disp_w)).h(px(disp_h)).into_any_element(),
+                        })
+                        .child(app.watch_image(url)),
                 )
                 .child(
                     div()
@@ -2074,7 +2091,7 @@ fn render_diff_image_card(
                 )
                 .into_any_element()
         }
-        Some(ImageEntry::Failed(err)) => {
+        (Some(ImageEntry::Failed(err)), _) => {
             let mut msg = format!("{badge_label}: image preview unavailable ({err})");
             if let Some(sz) = byte_size {
                 msg = format!("{badge_label} · {sz} — preview unavailable ({err})");
@@ -2091,7 +2108,9 @@ fn render_diff_image_card(
                 .child(msg)
                 .into_any_element()
         }
-        Some(ImageEntry::Loading) | None => div()
+        _ => div()
+            .relative()
+            .child(app.watch_image(url))
             .min_w(px(220.0))
             .h(px(120.0))
             .px_4()

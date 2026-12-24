@@ -2,6 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 
 pub type Time = DateTime<Utc>;
 
@@ -99,10 +101,52 @@ where
     pub nodes: Vec<T>,
 }
 
-/// One list row.
+/// One list row. The list, its filtered view and the warm queue hold the same rows, so
+/// this is a shared pointer: cloning is free and writing to a shared row copies it first.
+#[derive(Clone, Default, PartialEq)]
+pub struct PR(Arc<Pull>);
+
+impl Deref for PR {
+    type Target = Pull;
+    fn deref(&self) -> &Pull {
+        &self.0
+    }
+}
+
+impl DerefMut for PR {
+    fn deref_mut(&mut self) -> &mut Pull {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<Pull> for PR {
+    fn from(pull: Pull) -> Self {
+        Self(Arc::new(pull))
+    }
+}
+
+impl std::fmt::Debug for PR {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Serialize for PR {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for PR {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Pull::deserialize(d).map(PR::from)
+    }
+}
+
+/// The fields of a `PR`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
-pub struct PR {
+pub struct Pull {
     #[serde(deserialize_with = "null_as_default")]
     pub number: i64,
     #[serde(deserialize_with = "null_as_default")]
@@ -111,6 +155,7 @@ pub struct PR {
     pub head_ref_name: String,
     #[serde(deserialize_with = "null_as_default")]
     pub head_ref_oid: String,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub updated_at: Option<Time>,
     /// Discovered but its stats and review state haven't loaded yet.
     #[serde(
@@ -318,6 +363,7 @@ pub struct Comment {
     pub body: String,
     #[serde(rename = "bodyHTML", deserialize_with = "null_as_default")]
     pub body_html: String,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub created_at: Option<Time>,
     #[serde(deserialize_with = "null_as_default")]
     pub diff_hunk: String,
@@ -333,6 +379,7 @@ pub struct Review {
     pub body: String,
     #[serde(rename = "bodyHTML", deserialize_with = "null_as_default")]
     pub body_html: String,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub submitted_at: Option<Time>,
 }
 
@@ -441,6 +488,7 @@ pub struct CommitInfo {
     pub abbreviated_oid: String,
     #[serde(deserialize_with = "null_as_default")]
     pub message_headline: String,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub committed_date: Option<Time>,
     #[serde(deserialize_with = "null_as_default")]
     pub author: CommitAuthor,
@@ -577,6 +625,7 @@ pub struct PrDetail {
     pub state: String,
     #[serde(deserialize_with = "null_as_default")]
     pub is_draft: bool,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub created_at: Option<Time>,
     pub author: Option<Actor>,
     #[serde(deserialize_with = "null_as_default")]
@@ -598,6 +647,7 @@ pub struct PrDetail {
     pub id: String,
     #[serde(rename = "isCrossRepository", deserialize_with = "null_as_default")]
     pub is_cross_repo: bool,
+    #[serde(deserialize_with = "crate::timeparse::option")]
     pub updated_at: Option<Time>,
     #[serde(deserialize_with = "null_as_default")]
     pub merge_state_status: String,

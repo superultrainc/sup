@@ -1,8 +1,10 @@
 //! The PR list: columns, filter line, preview split and footer.
 
+use std::fmt::Write;
+
 use sup_core::model::{PR, StatusKind, get_reviewer};
 
-use crate::ansi::{self, ellipsis, fit, pad, pad_left, spaces};
+use crate::ansi::{self, ellipsis, fit, pad, push_ellipsis, push_spaces, spaces};
 use crate::app::{App, clip};
 use crate::style::{Painter, bold, fg, idx};
 use crate::theme::theme;
@@ -40,12 +42,21 @@ struct Columns {
     dels: usize,
 }
 
-/// Text cut to its column, with the gap kept clear.
-fn cell(text: &str, w: usize) -> String {
+/// Appends `text` cut to its column of `w`, with the gap kept clear.
+fn push_cell(row: &mut String, style: &Painter, text: &str, w: usize) {
     if w == 0 {
-        return String::new();
+        return;
     }
-    pad(&ellipsis(text, w - GAP), w)
+    style.wrap(row, |row| {
+        let used = push_ellipsis(row, text, w.saturating_sub(GAP));
+        push_spaces(row, w - used);
+    });
+}
+
+/// Characters in `n` written out.
+fn digits(n: i64) -> usize {
+    let digits = n.unsigned_abs().checked_ilog10().unwrap_or(0) + 1;
+    digits as usize + usize::from(n < 0)
 }
 
 impl App {
@@ -67,15 +78,15 @@ impl App {
         for pr in &self.filtered {
             let grow = |col: &mut usize, w: usize| *col = (*col).max(w);
             grow(&mut c.status, ansi::width(badge(self.row_kind(pr)).0));
-            grow(&mut c.num, pr.number.to_string().len() + 1);
+            grow(&mut c.num, digits(pr.number) + 1);
             grow(&mut c.repo, ansi::width(&pr.repository.name));
             grow(&mut c.title, ansi::width(&pr.title));
             grow(&mut c.author, ansi::width(pr.author_login()));
             grow(&mut c.reviewer, ansi::width(get_reviewer(pr)));
             grow(&mut c.branch, ansi::width(&pr.head_ref_name));
             if !pr.partial {
-                grow(&mut c.adds, pr.additions.to_string().len() + 1);
-                grow(&mut c.dels, pr.deletions.to_string().len() + 1);
+                grow(&mut c.adds, digits(pr.additions) + 1);
+                grow(&mut c.dels, digits(pr.deletions) + 1);
             }
         }
         c.status += GAP;
@@ -146,16 +157,10 @@ impl App {
         } else {
             width.saturating_sub(2).max(60)
         };
-        let cols = self.columns(width);
+        // The narrow form has fixed columns.
+        let cols = (!compact).then(|| self.columns(width));
         let label = |h: &str| self.sort.header_label(h);
-        let header = if compact {
-            format!(
-                "  {}{}{}",
-                pad(&label("STATUS"), COMPACT_STATUS),
-                pad(&label("#"), COMPACT_NUM),
-                label("TITLE")
-            )
-        } else {
+        let header = if let Some(cols) = &cols {
             let mut h = "  ".to_string();
             for (name, w) in [
                 ("STATUS", cols.status),
@@ -171,6 +176,13 @@ impl App {
                 }
             }
             h + &label("+/-")
+        } else {
+            format!(
+                "  {}{}{}",
+                pad(&label("STATUS"), COMPACT_STATUS),
+                pad(&label("#"), COMPACT_NUM),
+                label("TITLE")
+            )
         };
         let mut out = vec![
             String::new(),
@@ -202,10 +214,9 @@ impl App {
         let rows = self.filtered.iter().enumerate().skip(start);
         for (i, pr) in rows.take(self.visible_rows()) {
             let selected = i == self.cursor;
-            out.push(if compact {
-                self.compact_row(pr, selected, row_w)
-            } else {
-                self.full_row(pr, selected, &cols, row_w)
+            out.push(match &cols {
+                Some(cols) => self.full_row(pr, selected, cols, row_w),
+                None => self.compact_row(pr, selected, row_w),
             });
         }
         out.push(String::new());
@@ -231,29 +242,46 @@ impl App {
         };
         let main = style(252, 15);
         let author = if selected { bold(NONE) } else { fg(idx(240)) };
-        let (adds, dels) = if pr.partial {
-            (String::new(), String::new())
-        } else {
-            (format!("+{}", pr.additions), format!("-{}", pr.deletions))
-        };
-        let mut row = String::new();
+        let mut row = String::with_capacity(width + 192);
         if selected {
             bold(idx(33)).push(&mut row, "» ");
         } else {
             row.push_str("  ");
         }
         style(color, color_sel).push(&mut row, label);
-        row += &spaces(c.status.saturating_sub(ansi::width(label)));
-        main.push(&mut row, &pad(&format!("#{}", pr.number), c.num));
-        main.push(&mut row, &cell(&pr.repository.name, c.repo));
-        main.push(&mut row, &cell(&pr.title, c.title));
-        author.push(&mut row, &cell(pr.author_login(), c.author));
-        style(214, 221).push(&mut row, &cell(get_reviewer(pr), c.reviewer));
-        style(141, 183).push(&mut row, &cell(&pr.head_ref_name, c.branch));
-        style(78, 114).push(&mut row, &pad_left(&adds, c.adds));
+        push_spaces(&mut row, c.status.saturating_sub(ansi::width(label)));
+        main.wrap(&mut row, |row| {
+            let _ = write!(row, "#{}", pr.number);
+            push_spaces(row, c.num.saturating_sub(digits(pr.number) + 1));
+        });
+        push_cell(&mut row, main, &pr.repository.name, c.repo);
+        push_cell(&mut row, main, &pr.title, c.title);
+        push_cell(&mut row, author, pr.author_login(), c.author);
+        push_cell(&mut row, style(214, 221), get_reviewer(pr), c.reviewer);
+        push_cell(&mut row, style(141, 183), &pr.head_ref_name, c.branch);
+        // A count flush right in its column; a partial PR has none yet.
+        let count = |row: &mut String, style: &Painter, sign: char, n: i64, w: usize| {
+            style.wrap(row, |row| {
+                if pr.partial {
+                    push_spaces(row, w);
+                } else {
+                    push_spaces(row, w.saturating_sub(digits(n) + 1));
+                    let _ = write!(row, "{sign}{n}");
+                }
+            });
+        };
+        count(&mut row, style(78, 114), '+', pr.additions, c.adds);
         row.push(' ');
-        style(196, 203).push(&mut row, &pad_left(&dels, c.dels));
-        pad(&row, width)
+        count(&mut row, style(196, 203), '-', pr.deletions, c.dels);
+        // Every column is exactly its width, so the row needs no measuring.
+        let cells = [
+            c.status, c.num, c.repo, c.title, c.author, c.reviewer, c.branch, c.adds, c.dels,
+        ];
+        push_spaces(
+            &mut row,
+            width.saturating_sub(3 + cells.iter().sum::<usize>()),
+        );
+        row
     }
 
     /// Status, number and title.

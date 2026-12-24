@@ -251,15 +251,18 @@ const WORKERS: u64 = 4
 
 /// Hands the workers what the last event asked for; writes have their own, so a queue of
 /// loads never holds one back.
-priv fn dispatch(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>) {
+/// Queues what the app asked for. Whether there was anything.
+priv fn dispatch(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>) -> bool {
+    let sent: bool = !app.pics.jobs.is_empty() || !app.live.out.is_empty()
     let loads: Vec<ImageLoad> = std.mem.replace(mut app.pics.jobs, [])
     for load in loads { let _ = pics.try_send(Job.Image { load: load.clone() }) }
-    if app.live.out.is_empty() { return }
+    if app.live.out.is_empty() { return sent }
     let out: Vec<Job> = std.mem.replace(mut app.live.out, [])
     for j in out {
         let write: bool = if j is .Run { .. } | .Star | .SendFeedback { .. } { true } else { false }
         let _ = if write { writes.try_send(j.clone()) } else { reads.try_send(j.clone()) }
     }
+    sent
 }
 
 /// Settles a cancel against the installing worker, and shows how far it got.
@@ -331,48 +334,52 @@ pub fn run(mut app: App) -> () needs { std.sys.ProcSys, std.sys.Clock, std.sys.E
     let alive: bool = h.write(out.view_of())
     // The C library reads the zone file at the first local date; better now than on a key.
     let _ = date_text(std.sys.Clock.wall())
-    scope {
-        let c0: InstallState = control.share()
-        let c1: InstallState = control.share()
-        let c2: InstallState = control.share()
-        let c3: InstallState = control.share()
-        let c4: InstallState = control.share()
-        let c5: InstallState = control.share()
-        let c6: InstallState = control.share()
-        let w0 = fork { work(reads, done, waker, c0) }
-        let w1 = fork { work(reads, done, waker, c1) }
-        let w2 = fork { work(reads, done, waker, c2) }
-        let w3 = fork { work(reads, done, waker, c3) }
-        let writer = fork { work(writes, done, waker, c4) }
-        // Images have their own, so a slow download never holds back a PR.
-        let p0 = fork { work(pics, done, waker, c5) }
-        let p1 = fork { work(pics, done, waker, c6) }
-        ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, pics, done, control, profile, mut alive)
-        if app.pics.graphics.next_id > 1 {
-            let _ = h.write(std.bytes.of_str("\u{1b}_Ga=d,d=A,q=2\u{1b}\\").view_of())
-        }
-        let _ = h.close()
-        finish_install(app, control)
-        finish(mut app, reads, writes, pics, done)
-        // Reads still in flight aren't worth waiting for.
+    // Threads start with the first job, so a session that never needs one has none.
+    let wanted: bool = ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, pics, done, control, profile, mut alive, false)
+    // A quit can still leave a job queued.
+    if !wanted && !dispatch(mut app, reads, writes, pics) {
+        leave(move h, app, control)
         std.os.exit(after_ui(app))
-        std.sync.Channel.close(reads)
-        std.sync.Channel.close(writes)
-        std.sync.Channel.close(pics)
-        let _ = std.tasks.Task.join(move w0)
-        let _ = std.tasks.Task.join(move w1)
-        let _ = std.tasks.Task.join(move w2)
-        let _ = std.tasks.Task.join(move w3)
-        let _ = std.tasks.Task.join(move writer)
-        let _ = std.tasks.Task.join(move p0)
-        let _ = std.tasks.Task.join(move p1)
-        c0.drop_state()
-        c1.drop_state()
-        c2.drop_state()
-        c3.drop_state()
-        c4.drop_state()
-        c5.drop_state()
-        c6.drop_state()
+    } else {
+        scope {
+            let c0: InstallState = control.share()
+            let c1: InstallState = control.share()
+            let c2: InstallState = control.share()
+            let c3: InstallState = control.share()
+            let c4: InstallState = control.share()
+            let c5: InstallState = control.share()
+            let c6: InstallState = control.share()
+            let w0 = fork { work(reads, done, waker, c0) }
+            let w1 = fork { work(reads, done, waker, c1) }
+            let w2 = fork { work(reads, done, waker, c2) }
+            let w3 = fork { work(reads, done, waker, c3) }
+            let writer = fork { work(writes, done, waker, c4) }
+            // Images have their own, so a slow download never holds back a PR.
+            let p0 = fork { work(pics, done, waker, c5) }
+            let p1 = fork { work(pics, done, waker, c6) }
+            let _ = ui_loop(mut app, mut h, mut canvas, mut out, mut rx, mut buf, mut input, wake, reads, writes, pics, done, control, profile, mut alive, true)
+            leave(move h, app, control)
+            finish(mut app, reads, writes, pics, done)
+            // Reads still in flight aren't worth waiting for.
+            std.os.exit(after_ui(app))
+            std.sync.Channel.close(reads)
+            std.sync.Channel.close(writes)
+            std.sync.Channel.close(pics)
+            let _ = std.tasks.Task.join(move w0)
+            let _ = std.tasks.Task.join(move w1)
+            let _ = std.tasks.Task.join(move w2)
+            let _ = std.tasks.Task.join(move w3)
+            let _ = std.tasks.Task.join(move writer)
+            let _ = std.tasks.Task.join(move p0)
+            let _ = std.tasks.Task.join(move p1)
+            c0.drop_state()
+            c1.drop_state()
+            c2.drop_state()
+            c3.drop_state()
+            c4.drop_state()
+            c5.drop_state()
+            c6.drop_state()
+        }
     }
     terminal.WakeChannel.close(move wake)
     release(move reads, move writes, move pics, move done)
@@ -395,16 +402,18 @@ priv fn write_frame(mut h: terminal.Host, frame: [u8]) -> bool needs { terminal.
     h.write(frame)
 }
 
-priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut buf: Vec<u8>, mut input: terminal.InputStream, wake: terminal.WakeChannel, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>, done: std.sync.Channel<Done>, control: InstallState, profile: Profile, mut alive: bool) needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks } {
+priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut buf: Vec<u8>, mut input: terminal.InputStream, wake: terminal.WakeChannel, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>, done: std.sync.Channel<Done>, control: InstallState, profile: Profile, mut alive: bool, up: bool) -> bool needs { sup.github.Http, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks } {
     while alive && !app.quitting {
         // Before the dispatch, so a new install starts from a clean state.
         install_step(mut app, control)
-        dispatch(mut app, reads, writes, pics)
+        let first: bool = dispatch(mut app, reads, writes, pics)
         app.now_ns = now_ns()
         app.tick_live()
-        dispatch(mut app, reads, writes, pics)
+        let second: bool = dispatch(mut app, reads, writes, pics)
         app.settle()
-        dispatch(mut app, reads, writes, pics)
+        let third: bool = dispatch(mut app, reads, writes, pics)
+        // Back to the caller to start the threads; the loop takes up where it was.
+        if !up && (first || second || third) { return true }
         app.view(mut canvas)
         out.clear()
         // Images go out before the frame whose cells show them.
@@ -470,6 +479,16 @@ priv fn ui_loop(mut app: App, mut h: terminal.Host, mut canvas: Canvas, mut out:
         }
         terminal.compact_input(mut input, mut rx)
     }
+    false
+}
+
+/// Gives the terminal back.
+priv fn leave(move h: terminal.Host, app: App, control: InstallState) needs { terminal.HostSys, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup } {
+    if app.pics.graphics.next_id > 1 {
+        let _ = h.write(std.bytes.of_str("\u{1b}_Ga=d,d=A,q=2\u{1b}\\").view_of())
+    }
+    let _ = h.close()
+    finish_install(app, control)
 }
 
 /// Lets a file replacement that has begun finish before sup exits.
@@ -502,7 +521,7 @@ priv fn after_ui(app: App) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proces
 /// failed. Ctrl+C skips the wait, now that the terminal is back to normal.
 priv fn finish(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Channel<Job>, pics: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Stdio, std.tasks.Tasks } {
     if !app.live.on { return }
-    dispatch(mut app, reads, writes, pics)
+    let _ = dispatch(mut app, reads, writes, pics)
     if app.live.writes > 0 { say("Finishing up on GitHub…") }
     let deadline: u64 = now_ns() + 60_000_000_000
     while app.live.writes > 0 {
@@ -513,7 +532,7 @@ priv fn finish(mut app: App, reads: std.sync.Channel<Job>, writes: std.sync.Chan
                 app.receive(move d)
                 if app.live.writes < before && app.status.starts_with("Error") { say(app.status) }
                 // A finished merge may still have its branch to delete.
-                dispatch(mut app, reads, writes, pics)
+                let _ = dispatch(mut app, reads, writes, pics)
             },
             Result.Err(_) => {
                 if now_ns() > deadline {

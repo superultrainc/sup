@@ -291,15 +291,34 @@ pub struct Input {
     thread: Option<JoinHandle<()>>,
 }
 
+/// The read end of `watch_pipe`.
+static HEARD: AtomicI32 = AtomicI32::new(-1);
+
+/// Takes over the signals that end the app, which from here quits the ordinary way. Call
+/// before touching the terminal: the default action would leave it as it then is.
+pub fn catch_signals() {
+    fatal::arm();
+    // Before the handlers, so no signal goes unheard.
+    HEARD.store(watch_pipe(), Ordering::Relaxed);
+    for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+        let handler: extern "C" fn(libc::c_int) = on_signal;
+        // SAFETY: the handler only stores to an atomic and writes to a pipe.
+        unsafe { libc::signal(sig, handler as libc::sighandler_t) };
+    }
+}
+
+/// Call once the terminal is back: the checkout and any last requests run after the UI,
+/// and ctrl+c should end them.
+pub fn release_signals() {
+    for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+        // SAFETY: restores the default action.
+        unsafe { libc::signal(sig, libc::SIG_DFL) };
+    }
+}
+
 impl Input {
     pub fn start(tx: Sender<Msg>) -> Input {
-        // Before the handlers, so no signal goes unheard.
-        let pipe = watch_pipe();
-        for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
-            let handler: extern "C" fn(libc::c_int) = on_signal;
-            // SAFETY: the handler only stores to an atomic and writes to a pipe.
-            unsafe { libc::signal(sig, handler as libc::sighandler_t) };
-        }
+        let pipe = HEARD.load(Ordering::Relaxed);
         let stop = Arc::new(AtomicBool::new(false));
         // On its own thread: crossterm's read never returns once the terminal is gone.
         let (stopped, quit) = (stop.clone(), tx.clone());
@@ -362,11 +381,6 @@ impl Input {
                 unsafe { libc::raise(libc::SIGWINCH) };
                 std::thread::sleep(Duration::from_millis(2));
             }
-        }
-        // The checkout and any last requests run after the UI; ctrl+c should end them.
-        for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
-            // SAFETY: restores the default action.
-            unsafe { libc::signal(sig, libc::SIG_DFL) };
         }
     }
 }
@@ -542,7 +556,6 @@ impl Drop for Screen {
 
 impl Screen {
     pub fn open(caps: &Caps) -> io::Result<Screen> {
-        fatal::arm();
         terminal::enable_raw_mode()?;
         let default_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
@@ -560,6 +573,7 @@ impl Screen {
             height: 0,
         };
         let mut out = io::stdout();
+        fatal::took_screen();
         out.write_all(ENTER.as_bytes())?;
         if caps.grapheme_mode {
             GRAPHEMES.store(true, Ordering::Relaxed);
@@ -614,7 +628,7 @@ impl Screen {
                 continue;
             }
             // GitHub text may hold a line break where one line is expected.
-            let row = if row.contains(['\n', '\r', '\t']) {
+            let row = if row.bytes().any(|b| matches!(b, b'\n' | b'\r' | b'\t')) {
                 row.replace(['\n', '\r', '\t'], " ")
             } else {
                 row
@@ -640,7 +654,8 @@ const RESET: &str = "\x1b[0m";
 /// `row` without trailing blanks that no style colours: erasing to the end of the line does the same.
 fn without_blank_tail(mut row: String) -> String {
     let kept = row.strip_suffix(RESET).unwrap_or(&row);
-    let text = kept.trim_end_matches(' ');
+    let end = kept.bytes().rposition(|b| b != b' ').map_or(0, |i| i + 1);
+    let text = &kept[..end];
     // Fewer blanks than the erase takes are cheaper written.
     if kept.len() - text.len() > 3 && !style_is_open(text) {
         row.truncate(text.len());
@@ -788,11 +803,15 @@ fn push_changes(out: &mut String, y: usize, width: usize, old: &str, new: &str) 
 
 /// Whether the last style written is not a reset.
 fn style_is_open(out: &str) -> bool {
-    out.rmatch_indices("\x1b[")
-        .find_map(|(at, _)| {
-            let rest = &out[at..];
-            let end = rest[2..].find(|c: char| !matches!(c, '0'..='9' | ';'))?;
-            (rest.as_bytes()[2 + end] == b'm').then(|| &rest[..end + 3] != RESET)
+    let b = out.as_bytes();
+    // A byte search from the end: every changed row asks, and most end in a style.
+    memchr::memrchr_iter(b'\x1b', b)
+        .find_map(|at| {
+            let params = b[at + 1..].strip_prefix(b"[")?;
+            let end = params
+                .iter()
+                .position(|c| !matches!(c, b'0'..=b'9' | b';'))?;
+            (params[end] == b'm').then(|| &out[at..at + end + 3] != RESET)
         })
         .unwrap_or(false)
 }

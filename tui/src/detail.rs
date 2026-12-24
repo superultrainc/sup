@@ -1,7 +1,9 @@
 //! The PR view: header, tabs, scrolling panes, search, and its keys.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use sup_core::diffparse::DiffFile;
@@ -101,6 +103,15 @@ const SIDEBAR_WIDTH: usize = 34;
 const TREE_WIDTH: usize = 40;
 const FOOTER_HEIGHT: usize = 2;
 
+/// The file tree's rows, each with the file it stands for, and what they were made from.
+struct Tree {
+    files: Arc<Vec<DiffFile>>,
+    detail: Option<Arc<PrDetail>>,
+    /// Current file, width and height.
+    shape: (Option<usize>, usize, usize),
+    rows: Rc<Vec<(String, Option<usize>)>>,
+}
+
 pub struct DetailView {
     pub pr: PR,
     pub detail: Option<Arc<PrDetail>>,
@@ -126,6 +137,8 @@ pub struct DetailView {
     search: Option<Search>,
     /// Image evictions when the panes last drew images.
     pub kitty_gen: u64,
+    /// Every frame of the files tab shows the tree, and most move nothing in it.
+    tree: RefCell<Option<Tree>>,
 }
 
 impl DetailView {
@@ -150,6 +163,7 @@ impl DetailView {
             picker: None,
             search: None,
             kitty_gen: crate::kitty::evictions(),
+            tree: RefCell::default(),
         }
     }
 
@@ -634,7 +648,6 @@ impl DetailView {
             line.replace_range(..1, &bold(theme().accent).render("▶"));
         }
         let blank = String::new();
-        let at = |rows: &[String], i: usize| rows.get(i).cloned().unwrap_or_default();
         match self.tab {
             Tab::Conversation if self.sidebar_width() > 0 => (0..height)
                 .map(|i| {
@@ -644,18 +657,18 @@ impl DetailView {
                             visible.get(i).unwrap_or(&blank),
                             self.main_width(Tab::Conversation)
                         ),
-                        at(&self.sidebar, i)
+                        self.sidebar.get(i).unwrap_or(&blank)
                     )
                 })
                 .collect(),
             Tab::Files if self.tree_width() > 0 => {
-                let tree: Vec<String> = self.tree(height).into_iter().map(|r| r.0).collect();
+                let tree = self.tree(height);
                 (0..height)
                     .map(|i| {
                         format!(
                             "{} {}",
-                            fit(&at(&tree, i), self.tree_width()),
-                            at(&visible, i)
+                            fit(tree.get(i).map_or("", |r| &r.0), self.tree_width()),
+                            visible.get(i).unwrap_or(&blank)
                         )
                     })
                     .collect()
@@ -664,17 +677,29 @@ impl DetailView {
         }
     }
 
-    fn tree(&self, height: usize) -> Vec<(String, Option<usize>)> {
+    fn tree(&self, height: usize) -> Rc<Vec<(String, Option<usize>)>> {
         let Some(files) = &self.diff else {
-            return Vec::new();
+            return Rc::default();
         };
-        diffview::file_tree(
-            files,
-            self.current_file(),
-            self.detail.as_deref(),
-            self.tree_width(),
-            height,
-        )
+        let shape = (self.current_file(), self.tree_width(), height);
+        let mut kept = self.tree.borrow_mut();
+        if let Some(t) = &*kept
+            && t.shape == shape
+            && Arc::ptr_eq(&t.files, files)
+            && t.detail.as_ref().map(Arc::as_ptr) == self.detail.as_ref().map(Arc::as_ptr)
+        {
+            return t.rows.clone();
+        }
+        let (current, width, height) = shape;
+        let detail = self.detail.as_deref();
+        let rows = Rc::new(diffview::file_tree(files, current, detail, width, height));
+        *kept = Some(Tree {
+            files: files.clone(),
+            detail: self.detail.clone(),
+            shape,
+            rows: rows.clone(),
+        });
+        rows
     }
 
     /// Jumps the diff to the file on row `row` of the tree.

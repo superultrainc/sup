@@ -450,3 +450,84 @@ fn waits_quietly_for_a_write_then_leaves() {
     }
     assert!(app.ended(), "stayed after the reply");
 }
+
+/// Raw mode is on while the app waits for the terminal to describe itself, and a signal
+/// whose default action ran then left it that way. Nothing answers here, so it waits.
+#[test]
+fn a_signal_during_the_startup_query_leaves_the_terminal_as_it_was() {
+    use std::os::unix::process::ExitStatusExt;
+
+    for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT, libc::SIGQUIT] {
+        let home = tempfile::tempdir().unwrap();
+        let spawn = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
+        let (master, slave) = pty();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sup"));
+        cmd.arg("--demo").env_clear();
+        for var in ["HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"] {
+            cmd.env(var, home.path());
+        }
+        cmd.envs([
+            ("PATH", "/usr/bin:/bin"),
+            ("TERM", "xterm-256color"),
+            ("GH_TOKEN", "sup-test-no-token"),
+        ]);
+        cmd.stdin(Stdio::from(slave.try_clone().unwrap()));
+        cmd.stdout(Stdio::from(slave.try_clone().unwrap()));
+        cmd.stderr(Stdio::from(slave.try_clone().unwrap()));
+        // SAFETY: `setsid` and `signal` are async-signal-safe.
+        unsafe {
+            cmd.pre_exec(move || {
+                libc::setsid();
+                // A runner under `nohup` or started with `&` hands these down ignored.
+                libc::signal(signal, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        let mut app = App {
+            child: cmd.spawn().unwrap(),
+            master: Some(master),
+            seen: Vec::new(),
+            _home: home,
+        };
+        drop(cmd);
+        drop(spawn);
+        // Not `pump`, which would answer.
+        let end = Instant::now() + Duration::from_secs(20);
+        while !app.seen.windows(3).any(|w| w == b"\x1b[c") {
+            assert!(Instant::now() < end, "no query");
+            let mut buf = [0u8; 256];
+            // SAFETY: reads into a buffer of the length given.
+            let n = unsafe { libc::read(app.fd(), buf.as_mut_ptr().cast(), buf.len()) };
+            assert!(n > 0, "the app left before asking");
+            app.seen.extend_from_slice(&buf[..n as usize]);
+        }
+        // SAFETY: signals our own child.
+        unsafe { libc::kill(app.child.id() as libc::pid_t, signal) };
+        let end = Instant::now() + Duration::from_secs(20);
+        while !app.ended() {
+            assert!(Instant::now() < end, "signal {signal}: still running");
+            app.pump(Duration::from_millis(20));
+        }
+        app.pump(Duration::from_millis(100));
+        let status = app.child.wait().unwrap();
+        if signal == libc::SIGQUIT {
+            assert_eq!(status.signal(), Some(signal), "{status}");
+        } else {
+            assert!(status.success(), "signal {signal}: {status}");
+        }
+        // SAFETY: fills the struct from a descriptor we hold open.
+        let mode = unsafe {
+            let mut mode: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(slave.as_raw_fd(), &mut mode), 0);
+            mode
+        };
+        let cooked = libc::ICANON | libc::ECHO;
+        assert_eq!(mode.c_lflag & cooked, cooked, "signal {signal}: left raw");
+        let shown = String::from_utf8_lossy(&app.seen);
+        assert_eq!(
+            shown.matches("\x1b[?1049h").count(),
+            shown.matches("\x1b[?1049l").count(),
+            "signal {signal}: left on the other screen"
+        );
+    }
+}

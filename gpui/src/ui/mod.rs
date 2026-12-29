@@ -16,6 +16,7 @@ pub mod row_hints;
 mod shortcuts_app_tests;
 pub mod squircle;
 pub mod star_fx;
+mod sticky;
 pub mod text_input;
 pub mod threads;
 #[cfg(test)]

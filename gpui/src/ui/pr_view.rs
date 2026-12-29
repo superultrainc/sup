@@ -32,6 +32,7 @@ use crate::ui::modals::{ALL_MERGE_METHODS, MergeMethod, allowed_merge_methods};
 use crate::ui::squircle::{
     native_pane_glass, squircle_border, squircle_fill, squircle_hover_fill, squircle_surface,
 };
+use crate::ui::sticky::sticky;
 use crate::ui::text_input::{FieldStyle, InputId, TextInputState, text_field};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -1784,7 +1785,7 @@ fn render_conversation_tab(
         );
 
     if show_sidebar {
-        container = container.child(render_right_sidebar(pr, d, cx));
+        container = container.child(sticky(render_right_sidebar(pr, d, cx), SIDEBAR_W));
     }
 
     div()

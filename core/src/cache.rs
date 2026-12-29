@@ -16,7 +16,9 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::github::{MetaCache, ReviewerCandidate, cache_dir, decode_json, strip_json_controls};
+use crate::github::{
+    MetaCache, RepoLabel, ReviewerCandidate, cache_dir, decode_json, strip_json_controls,
+};
 use crate::model::{PR, PrDetail};
 
 pub const HOVER_DELAY: Duration = Duration::from_millis(150);
@@ -120,6 +122,27 @@ pub fn save_cached_people(owner: &str, cands: &[ReviewerCandidate]) {
         return;
     };
     let path = people_cache_path(owner);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, data);
+}
+
+/// The repository's labels as last fetched; `repo` is "owner/name".
+fn labels_cache_path(repo: &str) -> PathBuf {
+    let name = repo.replace('/', "_");
+    cache_dir().join("labels").join(format!("{name}.json"))
+}
+
+pub fn load_cached_labels(repo: &str) -> Option<Vec<RepoLabel>> {
+    serde_json::from_slice(&fs::read(labels_cache_path(repo)).ok()?).ok()
+}
+
+pub fn save_cached_labels(repo: &str, labels: &[RepoLabel]) {
+    let Ok(data) = serde_json::to_vec(labels) else {
+        return;
+    };
+    let path = labels_cache_path(repo);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }

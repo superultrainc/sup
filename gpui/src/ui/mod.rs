@@ -5,6 +5,8 @@ pub mod diff_view;
 #[cfg(test)]
 mod images_app_tests;
 pub mod images_on_screen;
+#[cfg(test)]
+mod labels_app_tests;
 pub mod lazy;
 pub mod list_view;
 pub mod modals;
@@ -14,6 +16,7 @@ pub mod row_hints;
 mod shortcuts_app_tests;
 pub mod squircle;
 pub mod star_fx;
+mod sticky;
 pub mod text_input;
 pub mod threads;
 #[cfg(test)]
@@ -79,28 +82,32 @@ use gpui::{
 
 use crate::cache::{
     FOCUS_REFRESH_AFTER, HOVER_DELAY, MAX_WARM_PRS, PrCacheEntry, build_warm_queue,
-    detail_fingerprint, load_cached_meta, load_cached_people, load_cached_prs, prune_disk_caches,
-    read_pr_disk_cache, read_pr_disk_meta, read_pr_disk_patch, save_cached_meta,
-    save_cached_people, save_cached_prs, str_hash, update_pr_disk_cache,
+    detail_fingerprint, load_cached_labels, load_cached_meta, load_cached_people, load_cached_prs,
+    prune_disk_caches, read_pr_disk_cache, read_pr_disk_meta, read_pr_disk_patch,
+    save_cached_labels, save_cached_meta, save_cached_people, save_cached_prs, str_hash,
+    update_pr_disk_cache,
 };
 use crate::demo;
 use crate::diffparse::{DiffFile, parse_unified_diff};
 use crate::filter::FilterState;
-use crate::github::{self, MetaCache, PR_REFRESH_BATCH, PrStub, ReviewerCandidate};
+use crate::github::{self, MetaCache, PR_REFRESH_BATCH, PrStub, RepoLabel, ReviewerCandidate};
 use crate::highlight::highlight_files;
 use crate::images::{
     ImageEntry, ImageJob, collect_detail_images, collect_diff_image_jobs, diff_file_image_urls,
     is_inline_badge_image, load_render_image, resolve_diff_refs,
 };
-use crate::model::{PR, PrDetail, RequestedReviewer, ReviewRequest, StatusKind, status_kind};
+use crate::model::{
+    Label, PR, PrDetail, RequestedReviewer, ReviewRequest, StatusKind, status_kind,
+};
 use crate::open_in::OpenIn;
 use crate::sort::{SortColumn, SortState, sort_prs};
 use crate::theme::{current_theme, set_theme_by_id};
 use crate::ui::diff_view::{DiffLayout, DiffRow};
 use crate::ui::modals::{
     CommentModalState, ConfirmModalState, ExtensionModalState, FeedbackFocus, FeedbackModalState,
-    FontModalState, FontTarget, MergeModalState, PaletteAction, PaletteState, PickerModalState,
-    ThemeModalState, UpdateModalState, UpdatePhase, allowed_merge_methods, build_palette_items,
+    FontModalState, FontTarget, MergeModalState, PaletteAction, PaletteState, PickerKind,
+    PickerModalState, ThemeModalState, UpdateModalState, UpdatePhase, allowed_merge_methods,
+    build_palette_items,
 };
 use crate::ui::pr_view::{
     DetailSearch, GalleryState, PrDetailViewState, PrTab, latest_review_states,
@@ -169,6 +176,10 @@ pub struct SupApp {
     cursor_left_row: Option<usize>,
     /// Keys of PRs on their way to another app.
     opening_in: HashSet<String>,
+    /// Labels each repository defines, by "owner/name".
+    repo_labels: HashMap<String, Vec<RepoLabel>>,
+    /// Repositories whose labels this run fetched or is fetching.
+    labels_fetched: HashSet<String>,
     pub approving_workflows: HashSet<String>,
 
     // Stage b & c: PR detail view, diff view, split preview, and bounded LRU caches
@@ -335,6 +346,8 @@ impl SupApp {
             threads: HashMap::new(),
             cursor_left_row: None,
             opening_in: HashSet::new(),
+            repo_labels: HashMap::new(),
+            labels_fetched: HashSet::new(),
             approving_workflows: HashSet::new(),
             detail: None,
             detail_open: false,
@@ -452,6 +465,11 @@ impl SupApp {
                 "picker" => {
                     if let Some(pr) = app.current_pr() {
                         app.open_picker_modal(pr, cx);
+                    }
+                }
+                "labels" => {
+                    if let Some(pr) = app.current_pr() {
+                        app.open_label_picker(pr, cx);
                     }
                 }
                 "approve-workflows" => app.approve_workflows(cx),
@@ -1453,6 +1471,7 @@ impl SupApp {
 
     pub fn open_detail(&mut self, pr: PR, tab: PrTab, cx: &mut Context<Self>) {
         let key = pr.key();
+        self.fetch_labels(&pr, cx);
         let mut detail = self.detail_cache.get(&key).cloned();
         let mut files = self.patch_cache.get(&key).cloned();
         let mut loading = false;
@@ -3716,6 +3735,11 @@ impl SupApp {
                     self.open_picker_modal(pr, cx);
                 }
             }
+            Some("l") => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_label_picker(pr, cx);
+                }
+            }
             Some("A") => {
                 if let Some(pr) = self.current_pr() {
                     self.open_confirm_modal("approve", pr, cx);
@@ -4251,6 +4275,7 @@ impl SupApp {
                         .map(|d| latest_review_states(d))
                         .unwrap_or_default();
                     if let Some(pk) = app.picker_modal.as_mut()
+                        && pk.kind == PickerKind::Reviewers
                         && pk.pr.key() == key
                     {
                         match res {
@@ -4273,6 +4298,70 @@ impl SupApp {
         }
     }
 
+    /// Opens on the labels already known; ones fetched while it is open are added to it.
+    pub fn open_label_picker(&mut self, pr: PR, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_cache.get(&pr.key()) else {
+            return;
+        };
+        let mut pk = PickerModalState::labels(pr.clone(), detail);
+        if self.demo_mode {
+            pk.set_labels(demo_labels());
+        } else if let Some(labels) = self.repo_labels.get(&repo_slug(&pr)) {
+            pk.set_labels(labels.clone());
+        }
+        self.picker_modal = Some(pk);
+        self.fetch_labels(&pr, cx);
+        cx.notify();
+    }
+
+    /// Fetches the repository's labels unless this run already did, after loading the last copy.
+    fn fetch_labels(&mut self, pr: &PR, cx: &mut Context<Self>) {
+        let repo = repo_slug(pr);
+        if self.demo_mode || !self.labels_fetched.insert(repo.clone()) {
+            return;
+        }
+        if let Some(labels) = load_cached_labels(&repo) {
+            self.repo_labels.insert(repo.clone(), labels);
+        }
+        let pr = pr.clone();
+        cx.spawn(async move |this, cx| {
+            let slug = repo.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    github::fetch_repo_labels(&pr)
+                        .inspect(|labels| save_cached_labels(&slug, labels))
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                let pk = app
+                    .picker_modal
+                    .as_mut()
+                    .filter(|pk| pk.kind == PickerKind::Labels && repo_slug(&pk.pr) == repo);
+                match res {
+                    Ok(labels) => {
+                        if app.repo_labels.get(&repo) != Some(&labels) {
+                            if let Some(pk) = pk {
+                                pk.set_labels(labels.clone());
+                                cx.notify();
+                            }
+                            app.repo_labels.insert(repo, labels);
+                        }
+                    }
+                    Err(e) => {
+                        app.labels_fetched.remove(&repo);
+                        if let Some(pk) = pk {
+                            pk.loading = false;
+                            pk.err = Some(e.to_string());
+                            cx.notify();
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn save_picker_modal(&mut self, cx: &mut Context<Self>) {
         let Some(mut pk) = self.picker_modal.take() else {
             return;
@@ -4289,19 +4378,32 @@ impl SupApp {
             cx.notify();
             return;
         }
+        let labels = pk.kind == PickerKind::Labels;
         let pr = pk.pr;
         let mut parts = Vec::new();
         if !add.is_empty() {
-            parts.push(format!("requested {}", add.join(", ")));
+            let verb = if labels { "added" } else { "requested" };
+            parts.push(format!("{verb} {}", add.join(", ")));
         }
         if !remove.is_empty() {
             parts.push(format!("removed {}", remove.join(", ")));
         }
-        self.action_status = Some(format!("Reviewers: {}", parts.join("; ")));
+        let what = if labels { "Labels" } else { "Reviewers" };
+        self.action_status = Some(format!("{what}: {}", parts.join("; ")));
 
         // Optimistic update on detail_cache & open PR
         if let Some(d) = self.detail_cache.get_mut(&pr.key()) {
-            apply_reviewer_change_to_detail(Arc::make_mut(d), &add, &remove);
+            let d_mut = Arc::make_mut(d);
+            if labels {
+                let on = &mut d_mut.labels.nodes;
+                on.retain(|l| !remove.contains(&l.name));
+                on.extend(add.iter().map(|name| Label {
+                    name: name.clone(),
+                    color: pk.colors.get(name).cloned().unwrap_or_default(),
+                }));
+            } else {
+                apply_reviewer_change_to_detail(d_mut, &add, &remove);
+            }
             if let Some(v) = self.detail.as_mut()
                 && v.pr.same(&pr)
             {
@@ -4318,7 +4420,13 @@ impl SupApp {
             let pr_bg = pr.clone();
             let res = cx
                 .background_executor()
-                .spawn(async move { github::save_reviewers(&pr_bg, &add, &remove) })
+                .spawn(async move {
+                    if labels {
+                        github::save_labels(&pr_bg, &add, &remove)
+                    } else {
+                        github::save_reviewers(&pr_bg, &add, &remove)
+                    }
+                })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 if let Err(e) = res {
@@ -4452,6 +4560,11 @@ impl SupApp {
             PaletteAction::EditReviewers => {
                 if let Some(pr) = self.current_pr() {
                     self.open_picker_modal(pr, cx);
+                }
+            }
+            PaletteAction::EditLabels => {
+                if let Some(pr) = self.current_pr() {
+                    self.open_label_picker(pr, cx);
                 }
             }
             PaletteAction::OpenInBrowser => {
@@ -6519,6 +6632,27 @@ fn demo_candidates() -> Vec<ReviewerCandidate> {
             suggested: false,
         },
     ]
+}
+
+fn repo_slug(pr: &PR) -> String {
+    format!("{}/{}", pr.repository.owner.login, pr.repository.name)
+}
+
+fn demo_labels() -> Vec<RepoLabel> {
+    [
+        ("bug", "d73a4a", "Something isn't working"),
+        ("documentation", "0075ca", "Changes to the docs"),
+        ("enhancement", "a2eeef", "New feature or request"),
+        ("good first issue", "7057ff", ""),
+        ("performance", "fbca04", "Makes something faster"),
+        ("security", "b60205", ""),
+    ]
+    .map(|(name, color, description)| RepoLabel {
+        name: name.into(),
+        color: color.into(),
+        description: description.into(),
+    })
+    .into()
 }
 
 fn apply_reviewer_change_to_detail(d: &mut PrDetail, add: &[String], remove: &[String]) {

@@ -1,5 +1,5 @@
 //! Stage d modals & actions: Command Palette (ctrl+k / cmd+k), Merge Modal (m),
-//! Confirm Modal (A/W/X), Comment/Request-Changes Modal (M/D with @-completion), and Reviewer Picker (r).
+//! Confirm Modal (A/W/X), Comment/Request-Changes Modal (M/D with @-completion), and the reviewer and label pickers (r, l).
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -11,11 +11,13 @@ use gpui::{
 };
 
 use crate::assets::{check_icon, spinner_icon};
-use crate::github::{ReviewerCandidate, format_byte_size};
+use crate::github::{RepoLabel, ReviewerCandidate, format_byte_size};
 use crate::model::{PR, PrDetail, get_requested_reviewer_names, login};
 use crate::open_in::OpenIn;
 use crate::sort::SortColumn;
-use crate::theme::{THEMES, TRANSPARENT, Theme, ThemeSpec, current_theme, hex, with_alpha};
+use crate::theme::{
+    THEMES, TRANSPARENT, Theme, ThemeSpec, current_theme, hex, label_colors, with_alpha,
+};
 use crate::ui::SupApp;
 use crate::ui::pr_view::{PrTab, latest_review_states};
 use crate::ui::squircle::{
@@ -353,11 +355,20 @@ fn is_login_byte(b: u8) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Reviewer Picker Modal (r in PR view)
+// Reviewer and label picker (r and l in PR view)
 // ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerKind {
+    Reviewers,
+    Labels,
+}
 
 #[derive(Clone, Debug)]
 pub struct PickerModalState {
+    pub kind: PickerKind,
+    /// Label colours by name.
+    pub colors: HashMap<String, String>,
     pub pr: PR,
     pub loading: bool,
     pub stale: bool,
@@ -389,6 +400,8 @@ impl PickerModalState {
         }
         let selected = initial.clone();
         let mut st = Self {
+            kind: PickerKind::Reviewers,
+            colors: HashMap::new(),
             pr: pr.clone(),
             loading: cached.is_empty(),
             stale: !cached.is_empty(),
@@ -405,6 +418,42 @@ impl PickerModalState {
             st.stale = true;
         }
         st
+    }
+
+    /// Picks among the repository's labels, starting from the ones on the PR.
+    pub fn labels(pr: PR, detail: &PrDetail) -> Self {
+        let on = &detail.labels.nodes;
+        let initial: HashSet<String> = on.iter().map(|l| l.name.clone()).collect();
+        Self {
+            kind: PickerKind::Labels,
+            colors: on
+                .iter()
+                .map(|l| (l.name.clone(), l.color.clone()))
+                .collect(),
+            pr,
+            loading: true,
+            stale: false,
+            err: None,
+            cands: Vec::new(),
+            input: TextInputState::single_line(),
+            cursor: 0,
+            selected: initial.clone(),
+            initial,
+        }
+    }
+
+    pub fn set_labels(&mut self, labels: Vec<RepoLabel>) {
+        let mut cands = Vec::new();
+        for l in labels {
+            self.colors.insert(l.name.clone(), l.color);
+            cands.push(ReviewerCandidate {
+                id: l.name,
+                name: l.description,
+                team: false,
+                suggested: false,
+            });
+        }
+        self.set_candidates(cands, "", &HashMap::new());
     }
 
     pub fn set_candidates(
@@ -425,7 +474,7 @@ impl PickerModalState {
                 filtered.push(ReviewerCandidate {
                     id: id.clone(),
                     name: String::new(),
-                    team: id.contains('/'),
+                    team: self.kind == PickerKind::Reviewers && id.contains('/'),
                     suggested: false,
                 });
             }
@@ -512,6 +561,7 @@ pub enum PaletteAction {
     ToggleDraft,
     ClosePr,
     EditReviewers,
+    EditLabels,
     OpenInBrowser,
     OpenIn(OpenIn),
     OpenAllInBrowser,
@@ -913,6 +963,12 @@ pub fn build_palette_items(app: &SupApp, query: &str) -> Vec<PaletteItem> {
                 label: "Edit reviewers".into(),
                 shortcut: "R",
                 action: PaletteAction::EditReviewers,
+            });
+            actions.push(PaletteItem {
+                section: "Actions",
+                label: "Edit labels".into(),
+                shortcut: "L",
+                action: PaletteAction::EditLabels,
             });
             actions.push(PaletteItem {
                 section: "Actions",
@@ -2372,13 +2428,20 @@ pub fn render_picker_modal(
         0
     };
     let end = (start + max_rows).min(vis.len());
+    let labels = p.kind == PickerKind::Labels;
     let (latest, _) = app
         .detail_cache
         .get(&p.pr.key())
+        .filter(|_| !labels)
         .map(|d| latest_review_states(d))
         .unwrap_or_default();
 
-    let mut list_col = div().flex().flex_col().min_h(px(220.0)).py_1();
+    // One height, so loading and filtering don't move the card.
+    let mut list_col = div()
+        .flex()
+        .flex_col()
+        .h(px(max_rows as f32 * 34.0 + 8.0))
+        .py_1();
     if p.loading {
         list_col = list_col.child(
             div()
@@ -2386,7 +2449,20 @@ pub fn render_picker_modal(
                 .py_6()
                 .text_sm()
                 .text_color(current_theme().amber)
-                .child("Loading people…"),
+                .child(if labels {
+                    "Loading labels…"
+                } else {
+                    "Loading people…"
+                }),
+        );
+    } else if let Some(err) = p.err.as_ref().filter(|_| p.cands.is_empty()) {
+        list_col = list_col.child(
+            div()
+                .px_4()
+                .py_6()
+                .text_sm()
+                .text_color(current_theme().red_bright)
+                .child(err.clone()),
         );
     } else if vis.is_empty() {
         list_col = list_col.child(
@@ -2435,9 +2511,11 @@ pub fn render_picker_modal(
                         div()
                             .flex()
                             .items_center()
+                            .min_w_0()
                             .gap_2p5()
                             .child(
                                 div()
+                                    .flex_none()
                                     .w(px(15.0))
                                     .h(px(15.0))
                                     .rounded_xs()
@@ -2460,8 +2538,18 @@ pub fn render_picker_modal(
                                     .text_color(current_theme().green_bright)
                                     .child(if checked { "✓" } else { "" }),
                             )
+                            .when_some(p.colors.get(&c.id), |s, color| {
+                                s.child(
+                                    div()
+                                        .flex_none()
+                                        .size(px(8.0))
+                                        .rounded_full()
+                                        .bg(label_colors(color).1),
+                                )
+                            })
                             .child(
                                 div()
+                                    .flex_none()
                                     .text_size(px(13.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(if is_cur {
@@ -2474,6 +2562,8 @@ pub fn render_picker_modal(
                             .when(!c.name.is_empty(), |s| {
                                 s.child(
                                     div()
+                                        .min_w_0()
+                                        .truncate()
                                         .text_xs()
                                         .text_color(current_theme().muted)
                                         .child(c.name.clone()),
@@ -2543,7 +2633,11 @@ pub fn render_picker_modal(
                         .text_size(px(15.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(t.text_bright)
-                        .child("Request reviewers"),
+                        .child(if labels {
+                            "Labels"
+                        } else {
+                            "Request reviewers"
+                        }),
                 )
                 .when(p.stale, |s| {
                     s.child(div().text_xs().text_color(t.muted).child("Updating…"))
@@ -2564,7 +2658,11 @@ pub fn render_picker_modal(
                 .child(text_field(
                     InputId::Picker,
                     &p.input,
-                    "Filter people or teams…",
+                    if labels {
+                        "Filter labels…"
+                    } else {
+                        "Filter people or teams…"
+                    },
                     FieldStyle::size(13.0),
                     true,
                     cx,

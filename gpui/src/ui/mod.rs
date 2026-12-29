@@ -10,6 +10,8 @@ pub mod list_view;
 pub mod modals;
 pub mod pr_view;
 pub mod row_hints;
+#[cfg(test)]
+mod shortcuts_app_tests;
 pub mod squircle;
 pub mod star_fx;
 pub mod text_input;

@@ -193,55 +193,6 @@ fn configure_continuous_clip(clip: &objc2_app_kit::NSView, radius: f64) {
     }
 }
 
-/// Configures GPUI's `CAMetalLayer` to double-buffered (`maximumDrawableCount = 2`),
-/// cutting full-window Retina IOSurface VRAM by 33% (e.g. −59 MB on a 5K Studio Display)
-/// while keeping input-to-photon latency lower.
-#[cfg(target_os = "macos")]
-fn tune_metal_layer_drawables(content_view: &objc2_app_kit::NSView) {
-    use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject};
-    use objc2_foundation::NSArray;
-
-    let Some(metal_cls) = AnyClass::get(c"CAMetalLayer") else {
-        return;
-    };
-    unsafe {
-        for subview in content_view.subviews().iter() {
-            if !subview
-                .class()
-                .name()
-                .to_string_lossy()
-                .contains("GPUIView")
-            {
-                continue;
-            }
-            let layer: Option<Retained<AnyObject>> = msg_send![&*subview, layer];
-            if let Some(layer) = layer {
-                let is_metal: bool = msg_send![&*layer, isKindOfClass: metal_cls];
-                if is_metal {
-                    let cur: usize = msg_send![&*layer, maximumDrawableCount];
-                    if cur > 2 {
-                        let _: () = msg_send![&*layer, setMaximumDrawableCount: 2usize];
-                    }
-                }
-                let sublayers: Option<Retained<NSArray<AnyObject>>> = msg_send![&*layer, sublayers];
-                if let Some(subs) = sublayers {
-                    for sub in subs.iter() {
-                        let is_m: bool = msg_send![&*sub, isKindOfClass: metal_cls];
-                        if is_m {
-                            let cur: usize = msg_send![&*sub, maximumDrawableCount];
-                            if cur > 2 {
-                                let _: () = msg_send![&*sub, setMaximumDrawableCount: 2usize];
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 #[cfg(target_os = "macos")]
 fn sync_window_material_views(win: &objc2_app_kit::NSWindow, mtm: objc2::MainThreadMarker) {
     use objc2::rc::Retained;
@@ -263,7 +214,6 @@ fn sync_window_material_views(win: &objc2_app_kit::NSWindow, mtm: objc2::MainThr
     if !is_gpui_window {
         return;
     }
-    tune_metal_layer_drawables(&content_view);
 
     let mat = current_material();
     let theme = current_theme();

@@ -174,12 +174,15 @@ fn the_gallery_and_merge_menu_take_the_keyboard(cx: &mut TestAppContext) {
 
 /// What the fake GitHub holds and was asked.
 #[derive(Default)]
-struct Fake {
-    ids: bool,
-    pending: bool,
-    resolved: bool,
-    replies: Vec<Value>,
-    detail_queries: usize,
+pub(super) struct Fake {
+    /// What the repository's labels are, and how often they were asked for.
+    pub labels: Value,
+    pub label_queries: usize,
+    pub ids: bool,
+    pub pending: bool,
+    pub resolved: bool,
+    pub replies: Vec<Value>,
+    pub detail_queries: usize,
 }
 
 impl Fake {
@@ -216,7 +219,7 @@ impl Fake {
 }
 
 /// Serves the fake on this machine and points this (child) process at it.
-fn serve(fake: Fake) -> Arc<Mutex<Fake>> {
+pub(super) fn serve(fake: Fake) -> Arc<Mutex<Fake>> {
     assert!(std::env::var_os("SUP_TEST_CHILD").is_some());
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let root = format!("http://{}", listener.local_addr().unwrap());
@@ -228,6 +231,9 @@ fn serve(fake: Fake) -> Arc<Mutex<Fake>> {
         for stream in listener.incoming().flatten() {
             let mut r = BufReader::new(stream);
             let (mut line, mut len) = (String::new(), 0);
+            r.read_line(&mut line).unwrap();
+            let wants_labels = line.starts_with("GET /repos/acme/sup/labels");
+            line.clear();
             while r.read_line(&mut line).is_ok_and(|n| n > 2) {
                 if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
                     len = n.trim().parse().unwrap();
@@ -238,7 +244,14 @@ fn serve(fake: Fake) -> Arc<Mutex<Fake>> {
             r.read_exact(&mut body).unwrap();
             let body: Value = serde_json::from_slice(&body).unwrap_or_default();
             let query = body["query"].as_str().unwrap_or_default();
-            let text = served.lock().unwrap().answer(query).to_string();
+            let mut fake = served.lock().unwrap();
+            let text = if wants_labels {
+                fake.label_queries += 1;
+                fake.labels.to_string()
+            } else {
+                fake.answer(query).to_string()
+            };
+            drop(fake);
             let _ = write!(
                 r.get_mut(),
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
@@ -249,7 +262,7 @@ fn serve(fake: Fake) -> Arc<Mutex<Fake>> {
     fake
 }
 
-fn pr7() -> PR {
+pub(super) fn pr7() -> PR {
     serde_json::from_value(json!({
         "number": 7, "repository": {"name": "sup", "owner": {"login": "acme"}},
     }))
@@ -257,7 +270,7 @@ fn pr7() -> PR {
 }
 
 /// Lets background work and the fake's replies land until `done`.
-fn wait(
+pub(super) fn wait(
     cx: &mut VisualTestContext,
     what: &str,
     mut done: impl FnMut(&mut VisualTestContext) -> bool,
@@ -273,7 +286,7 @@ fn wait(
 }
 
 /// Time for a request that should not happen to show up.
-fn settle(cx: &mut VisualTestContext) {
+pub(super) fn settle(cx: &mut VisualTestContext) {
     for _ in 0..30 {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));

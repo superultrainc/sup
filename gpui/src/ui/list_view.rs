@@ -2446,6 +2446,7 @@ pub fn render_help_overlay(app: &SupApp, cx: &mut Context<SupApp>) -> AnyElement
                 ("Merge Pull Request", "m", "squash rebase merge"),
                 ("Approve Pull Request", "A", "approve lgtm review"),
                 ("Comment on Pull Request", "M", "comment review"),
+                ("Edit Labels in a Pull Request", "l", "tag label add remove"),
                 ("Open in Browser", "o", "github web url"),
                 ("Open in Terminal or Agent", "e", "rex herdr t3 code claude"),
                 ("Open All in Browser", "O", "github web all"),

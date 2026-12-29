@@ -207,6 +207,7 @@ pub fn rel_time(t: Option<DateTime<Utc>>) -> String {
 /// comfortably centered on wide/ultrawide monitors with zero dead void between prose and sidebar,
 /// while the Files changed diff tab expands full-bleed across the entire viewport.
 const PR_CONTAINER_MAX_W: f32 = 1280.0;
+const SIDEBAR_W: f32 = 280.0;
 
 pub struct PrDetailParts {
     pub top_bar: AnyElement,
@@ -1772,12 +1773,18 @@ fn render_conversation_tab(
         .pb_8()
         .flex()
         .flex_row()
-        .items_start()
         .gap(px(32.0))
-        .child(div().flex_1().min_w_0().overflow_x_hidden().child(timeline));
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .self_start()
+                .overflow_x_hidden()
+                .child(timeline),
+        );
 
     if show_sidebar {
-        container = container.child(render_right_sidebar(pr, d));
+        container = container.child(render_right_sidebar(pr, d, cx));
     }
 
     div()
@@ -2616,7 +2623,7 @@ fn render_merge_box(d: &PrDetail, awaiting: Option<AnyElement>) -> AnyElement {
     card.into_any_element()
 }
 
-fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
+fn render_right_sidebar(pr: &PR, d: &PrDetail, cx: &mut Context<SupApp>) -> AnyElement {
     let (latest, order) = latest_review_states(d);
     let requested = requested_reviewers(pr, d);
 
@@ -2723,12 +2730,24 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
         }
     }
 
+    let hover = current_theme().text_bright;
     let mut label_sec = div().flex().flex_col().gap_2().child(
         div()
+            .id("edit-labels")
+            .cursor_pointer()
+            .flex()
+            .justify_between()
             .text_size(px(11.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(current_theme().muted)
-            .child("LABELS"),
+            .hover(move |s| s.text_color(hover))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(pr) = this.current_pr() {
+                    this.open_label_picker(pr, cx);
+                }
+            }))
+            .child("LABELS")
+            .child("Edit"),
     );
     if d.labels.nodes.is_empty() {
         label_sec = label_sec.child(
@@ -2757,7 +2776,7 @@ fn render_right_sidebar(pr: &PR, d: &PrDetail) -> AnyElement {
 
     // Right sidebar sits directly beside the conversation column inside the 1280px GitHub rail
     div()
-        .w(px(280.0))
+        .w(px(SIDEBAR_W))
         .flex_none()
         .pt_0p5()
         .flex()

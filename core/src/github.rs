@@ -1907,6 +1907,49 @@ pub fn save_reviewers(pr: &PR, add: &[String], remove: &[String]) -> Result<()> 
     Ok(())
 }
 
+/// A label a repository defines.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RepoLabel {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub name: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub color: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub description: String,
+}
+
+/// Every label the PR's repository defines.
+pub fn fetch_repo_labels(pr: &PR) -> Result<Vec<RepoLabel>> {
+    let mut all = Vec::new();
+    for page in 1.. {
+        let path = format!("{}/labels?per_page=100&page={page}", repo_path(pr));
+        let got: Vec<RepoLabel> = serde_json::from_slice(&github_rest("GET", &path, None)?)?;
+        let last = got.len() < 100;
+        all.extend(got);
+        if last {
+            break;
+        }
+    }
+    Ok(all)
+}
+
+pub fn save_labels(pr: &PR, add: &[String], remove: &[String]) -> Result<()> {
+    // GitHub keeps PR labels on the issue of the same number.
+    let path = format!("{}/issues/{}/labels", repo_path(pr), pr.number);
+    if !add.is_empty() {
+        github_rest("POST", &path, Some(&json!({ "labels": add })))?;
+    }
+    for name in remove {
+        let res = github_rest("DELETE", &format!("{path}/{}", urlencoding(name)), None);
+        if let Err(err) = res
+            && !err.to_string().contains("Label does not exist")
+        {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
 pub fn percent_encode_component(s: &str, preserve_slashes: bool) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -2488,6 +2531,7 @@ mod tests {
     }
 
     const PULL: &str = "/repos/superultrainc/sup/pulls/7";
+    const ISSUE: &str = "/repos/superultrainc/sup/issues/7";
 
     #[test]
     fn reviews_go_through_the_api() {
@@ -2497,6 +2541,51 @@ mod tests {
         assert_eq!(
             seen.lock().unwrap()[0],
             (format!("POST {PULL}/reviews"), want)
+        );
+    }
+
+    #[test]
+    fn labels_are_added_together_and_removed_one_by_one() {
+        let gone = format!("DELETE {ISSUE}/labels/old");
+        let seen = fake_github(&[(&gone, 404, r#"{"message":"Label does not exist"}"#)]);
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        save_labels(&pr7(), &s(&["bug", "ui"]), &s(&["old", "area: a/b"])).unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            seen[0],
+            (
+                format!("POST {ISSUE}/labels"),
+                json!({"labels": ["bug", "ui"]})
+            )
+        );
+        assert_eq!(seen[1].0, gone);
+        assert_eq!(seen[2].0, format!("DELETE {ISSUE}/labels/area%3A%20a%2Fb"));
+        assert_eq!(seen.len(), 3);
+    }
+
+    #[test]
+    fn a_refused_label_change_is_an_error() {
+        let del = format!("DELETE {ISSUE}/labels/bug");
+        fake_github(&[(&del, 403, r#"{"message":"Must have triage rights"}"#)]);
+        let err = save_labels(&pr7(), &[], &["bug".into()]).unwrap_err();
+        assert!(err.to_string().contains("triage rights"), "{err}");
+    }
+
+    #[test]
+    fn repo_labels_are_read_page_by_page() {
+        let page = |n: usize| {
+            let v: Vec<_> = (0..n)
+                .map(|i| json!({"name": format!("l{i}"), "color": "ff0000", "description": null}))
+                .collect();
+            serde_json::to_string(&v).unwrap()
+        };
+        let route = |p: u32| format!("GET /repos/superultrainc/sup/labels?per_page=100&page={p}");
+        let seen = fake_github(&[(&route(1), 200, &page(100)), (&route(2), 200, &page(3))]);
+        let labels = fetch_repo_labels(&pr7()).unwrap();
+        assert_eq!((labels.len(), seen.lock().unwrap().len()), (103, 2));
+        assert_eq!(
+            (labels[0].color.as_str(), labels[0].description.as_str()),
+            ("ff0000", "")
         );
     }
 

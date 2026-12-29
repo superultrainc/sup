@@ -16,13 +16,13 @@ use crate::ui::{LaunchConfig, SupApp};
 
 /// Runs the named test again in its own process with throwaway directories and no real token,
 /// where changing the environment can't race other tests. True in the outer run.
-fn isolated(name: &str) -> bool {
+pub(super) fn isolated(name: &str) -> bool {
     if std::env::var_os("SUP_TEST_CHILD").is_some() {
         return false;
     }
     let dir = tempfile::tempdir().unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([&format!("ui::threads_app_tests::{name}"), "--exact"])
+        .args([&format!("ui::{name}"), "--exact"])
         .args(["--nocapture", "--test-threads=1"])
         .env("SUP_TEST_CHILD", "1")
         .env("GH_TOKEN", "sup-bench-no-token")
@@ -43,7 +43,10 @@ fn isolated(name: &str) -> bool {
     true
 }
 
-fn app(demo_mode: bool, cx: &mut TestAppContext) -> (Entity<SupApp>, &mut VisualTestContext) {
+pub(super) fn app(
+    demo_mode: bool,
+    cx: &mut TestAppContext,
+) -> (Entity<SupApp>, &mut VisualTestContext) {
     cx.executor().allow_parking();
     cx.update(crate::macos_app::bind_edit_keys);
     let cfg = LaunchConfig {
@@ -100,7 +103,7 @@ fn comments(app: &Entity<SupApp>, cx: &mut VisualTestContext) -> usize {
 
 #[gpui::test]
 fn editing_keys_work_in_the_reply_field(cx: &mut TestAppContext) {
-    if isolated("editing_keys_work_in_the_reply_field") {
+    if isolated("threads_app_tests::editing_keys_work_in_the_reply_field") {
         return;
     }
     let (app, key, cx) = demo_reply(cx);
@@ -129,7 +132,7 @@ fn editing_keys_work_in_the_reply_field(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_gallery_and_merge_menu_take_the_keyboard(cx: &mut TestAppContext) {
-    if isolated("the_gallery_and_merge_menu_take_the_keyboard") {
+    if isolated("threads_app_tests::the_gallery_and_merge_menu_take_the_keyboard") {
         return;
     }
     let (app, key, cx) = demo_reply(cx);
@@ -284,7 +287,7 @@ fn cached() -> crate::model::ReviewThread {
 
 #[gpui::test]
 fn a_reply_and_a_resolve_are_refetched_into_the_cache(cx: &mut TestAppContext) {
-    if isolated("a_reply_and_a_resolve_are_refetched_into_the_cache") {
+    if isolated("threads_app_tests::a_reply_and_a_resolve_are_refetched_into_the_cache") {
         return;
     }
     let fake = serve(Fake {
@@ -372,14 +375,14 @@ fn open_id_less_cache(cx: &mut TestAppContext, ids: bool) {
 
 #[gpui::test]
 fn a_cache_without_thread_ids_is_refetched_once(cx: &mut TestAppContext) {
-    if !isolated("a_cache_without_thread_ids_is_refetched_once") {
+    if !isolated("threads_app_tests::a_cache_without_thread_ids_is_refetched_once") {
         open_id_less_cache(cx, true);
     }
 }
 
 #[gpui::test]
 fn a_reply_that_still_has_no_ids_does_not_loop(cx: &mut TestAppContext) {
-    if !isolated("a_reply_that_still_has_no_ids_does_not_loop") {
+    if !isolated("threads_app_tests::a_reply_that_still_has_no_ids_does_not_loop") {
         open_id_less_cache(cx, false);
     }
 }

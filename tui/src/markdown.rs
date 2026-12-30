@@ -1158,6 +1158,8 @@ mod tests {
     #[test]
     fn html_is_dropped_but_br_breaks() {
         assert_eq!(plain("<div>x</div>\n\na <b>b</b><br> c", 40), ["a b", "c"]);
+        assert_eq!(plain("a<br clear=\"all\"> c", 40), ["a", "c"]);
+        assert_eq!(plain("### 5/5<br clear=\"all\">", 40), plain("### 5/5", 40));
     }
 
     #[test]

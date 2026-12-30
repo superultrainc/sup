@@ -239,7 +239,7 @@ fn html_details_re() -> &'static Regex {
 
 fn html_br_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?is)<br\s*/?>").unwrap())
+    RE.get_or_init(|| Regex::new(r"(?i)<br\b[^>]*>").unwrap())
 }
 
 fn html_bold_re() -> &'static Regex {
@@ -1147,6 +1147,28 @@ Adds opt-in streaming preview.
         assert!(
             matches!(&blocks[4], MdBlock::Paragraph(p) if p == "Adds opt-in streaming preview.")
         );
+    }
+
+    #[test]
+    fn br_with_attributes_is_a_line_break() {
+        let blocks = parse_markdown(
+            r#"<h3>Confidence Score: 5/5<br clear="all"></h3>
+
+Safe to merge.<br clear="all"/>
+
+### Files<br clear="all">
+
+| a | b |
+|---|---|
+| one<BR CLEAR="all">two | x |"#,
+        );
+        assert_eq!(blocks.len(), 4, "got {blocks:?}");
+        assert!(
+            matches!(&blocks[0], MdBlock::Heading { level: 3, text } if text == "Confidence Score: 5/5")
+        );
+        assert!(matches!(&blocks[1], MdBlock::Paragraph(p) if p == "Safe to merge."));
+        assert!(matches!(&blocks[2], MdBlock::Heading { level: 3, text } if text == "Files"));
+        assert!(matches!(&blocks[3], MdBlock::Table(t) if t.rows[0][0] == "one\u{2028}two"));
     }
 
     #[test]

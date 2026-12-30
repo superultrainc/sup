@@ -22,9 +22,10 @@ const MIN_COL: usize = 12;
 
 static TABLE_SEP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$").unwrap());
-static BR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<br\s*/?>").unwrap());
+static BR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<br\b[^>]*>").unwrap());
 static CELL_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]]+)\]\([^)]+\)").unwrap());
-static CELL_MARKUP: LazyLock<Regex> = LazyLock::new(|| Regex::new("(<br\\s*/?>)|[*_`]").unwrap());
+static CELL_MARKUP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"((?i)<br\b[^>]*>)|[*_`]").unwrap());
 
 // Only tables whose rows start with "|" are found, which is how PR templates write them.
 /// Pulls out pipe tables that contain images; tables without stay markdown.
@@ -250,6 +251,15 @@ fn plain_cell(cell: &str) -> String {
 mod tests {
     use super::*;
     use crate::images::{Job, load, rich_body, store_loaded};
+
+    #[test]
+    fn br_with_attributes_reads_as_a_plain_br() {
+        assert_eq!(plain_cell("one<br clear=\"all\">two"), "one two");
+        assert_eq!(
+            cell_lines("one<BR clear=\"all\">two", 20),
+            cell_lines("one<br>two", 20)
+        );
+    }
 
     #[test]
     fn image_tables_sit_side_by_side() {

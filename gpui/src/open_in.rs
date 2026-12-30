@@ -92,13 +92,13 @@ fn find_claude() -> Result<PathBuf> {
     )
 }
 
-/// The PR isn't trusted: no title or branch, none of its Claude settings, and Claude asks first.
+/// The PR isn't trusted: no title or branch, none of its Claude settings, and auto mode vets actions.
 fn claude_args(pr: &PR) -> Vec<String> {
     vec![
         "--setting-sources".into(),
         "user".into(),
         "--permission-mode".into(),
-        "default".into(),
+        "auto".into(),
         // Undocumented, but Claude's own claude-cli:// links use it.
         "--prefill".into(),
         pr.url(),
@@ -318,7 +318,7 @@ mod tests {
                 "--setting-sources",
                 "user",
                 "--permission-mode",
-                "default",
+                "auto",
                 "--prefill",
                 "https://github.com/acme/app/pull/7"
             ]

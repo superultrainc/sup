@@ -10,12 +10,14 @@ thread_local! {
 }
 
 fn app<R>(d: &mut Driver, f: impl FnOnce(&SupApp) -> R) -> R {
-    let app = APP.with_borrow(|a| a.clone()).unwrap();
+    let app = APP.with_borrow(|a| *a).unwrap();
     f(app.read(d.cx()))
 }
 
 fn said(d: &mut Driver, s: &str) {
-    wait(d, s, |d| app(d, |a| a.status.as_deref().is_some_and(|t| t.contains(s))));
+    wait(d, s, |d| {
+        app(d, |a| a.status.as_deref().is_some_and(|t| t.contains(s)))
+    });
 }
 
 fn wait(d: &mut Driver, what: &str, ok: impl Fn(&mut Driver) -> bool) {
@@ -58,13 +60,21 @@ fn main() {
             }
         }
     }
-    std::mem::forget(tmp);
+    sup_coffee::widgets::STILL.store(true, std::sync::atomic::Ordering::Relaxed);
     coffee::run_test(
         |cx| {
-            let app = sup_coffee::open(Launch { demo: true, ..Default::default() }, 1360.0, 860.0, cx);
+            let app = sup_coffee::open(
+                Launch {
+                    demo: true,
+                    ..Default::default()
+                },
+                1360.0,
+                860.0,
+                cx,
+            );
             APP.set(Some(app));
         },
-        |cx| {
+        move |cx| {
             pages(cx);
             list(cx);
             threads(cx);
@@ -72,6 +82,8 @@ fn main() {
             reviews(cx);
             links(cx);
             println!("ok");
+            // `run_test` ends the process, so nothing else would delete it.
+            drop(tmp);
         },
     )
 }
@@ -111,7 +123,9 @@ fn pages(cx: &mut Cx) {
         ("?", "help", "Keyboard Shortcuts"),
     ] {
         d.key(key);
-        wait(&mut d, name, |d| d.anchor("modal").is_some() && has(d, says));
+        wait(&mut d, name, |d| {
+            d.anchor("modal").is_some() && has(d, says)
+        });
         shot(&mut d, name);
         d.key("escape");
         d.settle();
@@ -119,11 +133,30 @@ fn pages(cx: &mut Cx) {
     }
     d.key("escape");
     d.settle();
-    assert!(!app(&mut d, |a| a.detail_open), "escape goes back to the list");
+    assert!(
+        !app(&mut d, |a| a.detail_open),
+        "escape goes back to the list"
+    );
 }
 
 fn list(cx: &mut Cx) {
     let mut d = cx.driver(cx.windows()[0]);
+    d.key("space");
+    wait(&mut d, "preview", |d| d.anchor("preview").is_some());
+    let width = |d: &mut Driver| app(d, |a| sup_coffee::list::preview_width(a, 1360.0));
+    let was = width(&mut d);
+    let edge = 1360.0 - was;
+    d.drag(coffee::pt(edge, 400.0), coffee::pt(edge - 100.0, 400.0), 5);
+    d.settle();
+    assert!(
+        (width(&mut d) - was - 100.0).abs() < 6.0,
+        "dragging widens the preview: {was} -> {}",
+        width(&mut d)
+    );
+    d.double_click(edge - 100.0, 400.0);
+    d.settle();
+    assert_eq!(width(&mut d), was, "double-click resets it");
+    d.key("space");
     let all = app(&mut d, |a| a.filtered.len());
     assert!(all > 50, "the demo list is there");
     d.key("j");
@@ -139,7 +172,10 @@ fn list(cx: &mut Cx) {
     d.type_text("text");
     d.settle();
     let (some, text) = app(&mut d, |a| (a.filtered.len(), a.filter.filter_text.clone()));
-    assert_eq!(text, "text", "typing goes to the search field, not to shortcuts");
+    assert_eq!(
+        text, "text",
+        "typing goes to the search field, not to shortcuts"
+    );
     assert!(some > 0 && some < all, "{some} of {all} match");
     d.key("escape");
     d.key("escape");
@@ -153,11 +189,19 @@ fn list(cx: &mut Cx) {
     d.key("escape");
     d.key("p");
     d.settle();
-    let one_repo = app(&mut d, |a| a.filtered.iter().all(|p| p.repository.name == a.filtered[0].repository.name));
+    let one_repo = app(&mut d, |a| {
+        a.filtered
+            .iter()
+            .all(|p| p.repository.name == a.filtered[0].repository.name)
+    });
     assert!(one_repo, "repo filter");
     d.key("escape");
     d.settle();
-    assert_eq!(app(&mut d, |a| a.filtered.len()), all, "escape clears the filters");
+    assert_eq!(
+        app(&mut d, |a| a.filtered.len()),
+        all,
+        "escape clears the filters"
+    );
 }
 
 fn first_thread(d: &mut Driver) -> Option<(bool, usize)> {
@@ -172,7 +216,9 @@ fn threads(cx: &mut Cx) {
     // The first PR with an open thread.
     let key = loop {
         d.key("d");
-        wait(&mut d, "detail", |d| app(d, |a| a.open().is_some_and(|v| v.detail.is_some())));
+        wait(&mut d, "detail", |d| {
+            app(d, |a| a.open().is_some_and(|v| v.detail.is_some()))
+        });
         let key = app(&mut d, |a| {
             let t = a.open()?.detail.as_ref()?.review_threads.nodes.first()?;
             (!t.is_resolved).then(|| sup_coffee::diff::thread_key(t))
@@ -193,11 +239,15 @@ fn threads(cx: &mut Cx) {
     d.key("cmd-enter");
     said(&mut d, "Replied on PR #");
     assert_eq!(first_thread(&mut d).unwrap(), (false, before + 1));
-    wait(&mut d, "the reply on screen", |d| has(d, "Looks right to me"));
+    wait(&mut d, "the reply on screen", |d| {
+        has(d, "Looks right to me")
+    });
     d.key("escape");
     let go = |d: &mut Driver, on| {
-        let app = APP.with_borrow(|a| a.clone()).unwrap();
-        app.update(d.cx(), |a, cx| a.run(sup_coffee::app::Act::Resolve(key.clone(), on), cx));
+        let app = APP.with_borrow(|a| *a).unwrap();
+        app.update(d.cx(), |a, cx| {
+            a.run(sup_coffee::app::Act::Resolve(key.clone(), on), cx)
+        });
         wait(d, "resolving", |d| first_thread(d).unwrap().0 == on);
     };
     go(&mut d, true);
@@ -231,7 +281,15 @@ fn diff(cx: &mut Cx) {
     assert!(d.is_focused("find"));
     d.type_text("e");
     d.settle();
-    let at = |d: &mut Driver| app(d, |a| a.open().unwrap().search.as_ref().map(|s| (s.at, s.hits.len())));
+    let at = |d: &mut Driver| {
+        app(d, |a| {
+            a.open()
+                .unwrap()
+                .search
+                .as_ref()
+                .map(|s| (s.at, s.hits.len()))
+        })
+    };
     let (first, n) = at(&mut d).unwrap();
     assert!(n > 1 && first == 0, "find has {n} hits");
     d.key("enter");
@@ -269,7 +327,7 @@ fn links(cx: &mut Cx) {
     let pr = app(&mut d, |a| a.prs[5].clone());
     let url = format!("{}/files", pr.url().replace("https://", "sup://"));
     let link = sup_coffee::url_handler::parse_github_link(&url).expect("a sup:// link");
-    let e = APP.with_borrow(|a| a.clone()).unwrap();
+    let e = APP.with_borrow(|a| *a).unwrap();
     e.update(d.cx(), |a, cx| a.open_link(link, cx));
     d.settle();
     let at = app(&mut d, |a| a.open().map(|v| (v.pr.number, v.tab)));

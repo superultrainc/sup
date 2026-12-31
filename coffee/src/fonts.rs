@@ -15,10 +15,24 @@ pub enum FontTarget {
 }
 
 const RECOMMENDED_CODE: &[&str] = &[
-    "Menlo", "Monaco", "JetBrains Mono", "Berkeley Mono", "Fira Code", "Geist Mono", "IBM Plex Mono",
-    "Cascadia Code", "Source Code Pro", "Hack",
+    "Menlo",
+    "Monaco",
+    "JetBrains Mono",
+    "Berkeley Mono",
+    "Fira Code",
+    "Geist Mono",
+    "IBM Plex Mono",
+    "Cascadia Code",
+    "Source Code Pro",
+    "Hack",
 ];
-const RECOMMENDED_UI: &[&str] = &["Helvetica Neue", "Inter", "Geist", "Avenir Next", "SF Pro Text"];
+const RECOMMENDED_UI: &[&str] = &[
+    "Helvetica Neue",
+    "Inter",
+    "Geist",
+    "Avenir Next",
+    "SF Pro Text",
+];
 
 thread_local! {
     static CODE: Cell<Option<(Font, &'static str)>> = const { Cell::new(None) };
@@ -35,14 +49,22 @@ impl FontTarget {
 
     fn pref(self) -> (PathBuf, Option<String>) {
         match self {
-            Self::Code => (cache_dir().join("code-font"), std::env::var("SUP_CODE_FONT").ok()),
-            Self::Ui => (cache_dir().join("ui-font"), std::env::var("SUP_UI_FONT").ok()),
+            Self::Code => (
+                cache_dir().join("code-font"),
+                std::env::var("SUP_CODE_FONT").ok(),
+            ),
+            Self::Ui => (
+                cache_dir().join("ui-font"),
+                std::env::var("SUP_UI_FONT").ok(),
+            ),
         }
     }
 
     fn resolve(self, name: &str) -> (Font, &'static str) {
         let id = name.trim().to_ascii_lowercase();
-        let wanted = installed().into_iter().find(|f| f.to_ascii_lowercase() == id);
+        let wanted = installed()
+            .into_iter()
+            .find(|f| f.to_ascii_lowercase() == id);
         match wanted {
             Some(f) => {
                 let f: &'static str = Box::leak(f.into_boxed_str());
@@ -59,9 +81,15 @@ impl FontTarget {
             return f;
         }
         let (path, env) = self.pref();
-        let saved = env.or_else(|| fs::read_to_string(path).ok()).unwrap_or_default();
+        let saved = env
+            .or_else(|| fs::read_to_string(path).ok())
+            .unwrap_or_default();
         let is_default = matches!(saved.trim(), "" | "sf-mono" | "system");
-        let font = if is_default { self.resolve("") } else { self.resolve(&saved) };
+        let font = if is_default {
+            self.resolve("")
+        } else {
+            self.resolve(&saved)
+        };
         slot.set(Some(font));
         font
     }
@@ -89,9 +117,18 @@ impl FontTarget {
     /// The default, the usual picks that are installed, then every other family.
     pub fn options(self) -> Vec<String> {
         let all = installed();
-        let picks = if self == Self::Code { RECOMMENDED_CODE } else { RECOMMENDED_UI };
+        let picks = if self == Self::Code {
+            RECOMMENDED_CODE
+        } else {
+            RECOMMENDED_UI
+        };
         let mut out = vec![self.default_name().to_string()];
-        out.extend(picks.iter().filter(|p| all.iter().any(|f| f == *p)).map(|p| p.to_string()));
+        out.extend(
+            picks
+                .iter()
+                .filter(|p| all.iter().any(|f| f == *p))
+                .map(|p| p.to_string()),
+        );
         out.extend(all.into_iter().filter(|f| !picks.contains(&f.as_str())));
         out
     }
@@ -108,7 +145,11 @@ pub fn ui() -> Font {
 fn installed() -> Vec<String> {
     let mtm = objc2::MainThreadMarker::new().expect("fonts are read on the main thread");
     let families = objc2_app_kit::NSFontManager::sharedFontManager(mtm).availableFontFamilies();
-    let mut out: Vec<String> = families.iter().map(|f| f.to_string()).filter(|f| !f.starts_with('.')).collect();
+    let mut out: Vec<String> = families
+        .iter()
+        .map(|f| f.to_string())
+        .filter(|f| !f.starts_with('.'))
+        .collect();
     out.sort_by_key(|f| f.to_lowercase());
     out
 }

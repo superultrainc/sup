@@ -8,12 +8,52 @@ use crate::richtext::{Run, Span, Style, wrap};
 
 #[derive(Clone, Debug)]
 pub enum Prim {
-    Text { x: f32, y: f32, line: f32, run: Run },
-    Rect { x: f32, y: f32, w: f32, h: f32, color: Color, radius: [f32; 4], border: Option<Color> },
-    Image { key: String, x: f32, y: f32, w: f32, h: f32 },
-    Icon { name: &'static str, x: f32, y: f32, size: f32, color: Color, act: Option<Act> },
-    Button { x: f32, y: f32, w: f32, h: f32, label: String, act: Act, look: Look },
-    Reply { thread: String, x: f32, y: f32, w: f32, h: f32 },
+    Text {
+        x: f32,
+        y: f32,
+        line: f32,
+        run: Run,
+    },
+    Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: Color,
+        radius: [f32; 4],
+        border: Option<Color>,
+    },
+    Image {
+        key: String,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    },
+    Icon {
+        name: &'static str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        act: Option<Act>,
+    },
+    Button {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        label: String,
+        act: Act,
+        look: Look,
+    },
+    Reply {
+        thread: String,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,23 +74,66 @@ pub struct Piece {
 
 impl Piece {
     pub fn space(h: f32) -> Self {
-        Self { h, prims: Vec::new() }
+        Self {
+            h,
+            prims: Vec::new(),
+        }
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color) {
-        self.prims.push(Prim::Rect { x, y, w, h, color, radius: [0.0; 4], border: None });
+        self.prims.push(Prim::Rect {
+            x,
+            y,
+            w,
+            h,
+            color,
+            radius: [0.0; 4],
+            border: None,
+        });
     }
 
-    pub fn round(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color, border: Option<Color>) {
-        self.prims.push(Prim::Rect { x, y, w, h, color, radius: [r; 4], border });
+    pub fn round(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        color: Color,
+        border: Option<Color>,
+    ) {
+        self.prims.push(Prim::Rect {
+            x,
+            y,
+            w,
+            h,
+            color,
+            radius: [r; 4],
+            border,
+        });
     }
 
     pub fn icon(&mut self, name: &'static str, x: f32, y: f32, size: f32, color: Color) {
-        self.prims.push(Prim::Icon { name, x, y, size, color, act: None });
+        self.prims.push(Prim::Icon {
+            name,
+            x,
+            y,
+            size,
+            color,
+            act: None,
+        });
     }
 
     pub fn button(&mut self, x: f32, y: f32, w: f32, h: f32, label: &str, look: Look, act: Act) {
-        self.prims.push(Prim::Button { x, y, w, h, label: label.into(), act, look });
+        self.prims.push(Prim::Button {
+            x,
+            y,
+            w,
+            h,
+            label: label.into(),
+            act,
+            look,
+        });
     }
 
     /// One line of `spans`, cut with "…" at `max`. Returns where it ends.
@@ -64,8 +147,19 @@ impl Piece {
             let text = crate::richtext::fit(&s.text, &s.style, left);
             let w = crate::richtext::advance(&text, &s.style);
             let cut = text != s.text;
-            let run = Run { x: 0.0, w, text, style: s.style, link: s.link.clone() };
-            self.prims.push(Prim::Text { x: at, y, line, run });
+            let run = Run {
+                x: 0.0,
+                w,
+                text,
+                style: s.style,
+                link: s.link.clone(),
+            };
+            self.prims.push(Prim::Text {
+                x: at,
+                y,
+                line,
+                run,
+            });
             at += w;
             if cut {
                 break;
@@ -76,7 +170,10 @@ impl Piece {
 
     /// One line whose right edge is at `x`. Returns where it starts.
     pub fn line_end(&mut self, x: f32, y: f32, line: f32, spans: &[Span]) -> f32 {
-        let w: f32 = spans.iter().map(|s| crate::richtext::advance(&s.text, &s.style)).sum();
+        let w: f32 = spans
+            .iter()
+            .map(|s| crate::richtext::advance(&s.text, &s.style))
+            .sum();
         self.line(x - w, y, line, w + 1.0, spans);
         x - w
     }
@@ -129,9 +226,22 @@ pub fn paragraph(spans: &[Span], x: f32, width: f32, line: f32) -> Vec<Piece> {
             let mut p = Piece::space(line);
             for run in runs {
                 if let Some(bg) = run.style.bg {
-                    p.round(x + run.x - 1.0, pad / 2.0, run.w + 2.0, line - pad, 0.0, bg, None);
+                    p.round(
+                        x + run.x - 1.0,
+                        pad / 2.0,
+                        run.w + 2.0,
+                        line - pad,
+                        0.0,
+                        bg,
+                        None,
+                    );
                 }
-                p.prims.push(Prim::Text { x: x + run.x, y: 0.0, line, run });
+                p.prims.push(Prim::Text {
+                    x: x + run.x,
+                    y: 0.0,
+                    line,
+                    run,
+                });
             }
             p
         })
@@ -177,14 +287,19 @@ impl Mark {
     pub fn of(app: &SupApp, i: usize) -> Option<Self> {
         let s = app.open()?.search.as_ref().filter(|s| !s.hits.is_empty())?;
         let on = s.hits.get(s.at) == Some(&i);
-        Some(Self { want: s.text.trim().to_ascii_lowercase(), color: theme().amber.alpha(if on { 0.55 } else { 0.22 }) })
+        Some(Self {
+            want: s.text.trim().to_ascii_lowercase(),
+            color: theme().amber.alpha(if on { 0.55 } else { 0.22 }),
+        })
     }
 
     /// The byte ranges of `s` that match.
     pub fn ranges(&self, s: &str) -> Vec<(usize, usize)> {
         // ASCII folding keeps every byte where it was.
         let low = s.to_ascii_lowercase();
-        low.match_indices(&self.want).map(|(at, m)| (at, at + m.len())).collect()
+        low.match_indices(&self.want)
+            .map(|(at, m)| (at, at + m.len()))
+            .collect()
     }
 }
 
@@ -200,13 +315,26 @@ pub fn draw_marked(app: &SupApp, p: &Piece, mark: Option<&Mark>) -> Node {
             let w = |s: &str| crate::richtext::advance(s, &run.style);
             for (a, b) in m.ranges(&run.text) {
                 let from = w(&run.text[..a]);
-                let n = stack().absolute().left(*x + from).top(*y + 2.0).w(w(&run.text[..b]) - from).h(*line - 4.0);
+                let n = stack()
+                    .absolute()
+                    .left(*x + from)
+                    .top(*y + 2.0)
+                    .w(w(&run.text[..b]) - from)
+                    .h(*line - 4.0);
                 out = out.child(n.rounded(2).bg(m.color));
             }
         }
         out = out.child(match prim {
             Prim::Text { x, y, line, run } => text_node(*x, *y, *line, run),
-            Prim::Rect { x, y, w, h, color, radius, border } => {
+            Prim::Rect {
+                x,
+                y,
+                w,
+                h,
+                color,
+                radius,
+                border,
+            } => {
                 let r = radius;
                 stack()
                     .absolute()
@@ -228,18 +356,41 @@ pub fn draw_marked(app: &SupApp, p: &Piece, mark: Option<&Mark>) -> Node {
                         .child(image(&pic.pixels).size_full().contain()),
                     state => {
                         let failed = matches!(state, Some(ImageState::Failed(_)));
-                        let label = if failed { "Image unavailable" } else { "Loading image…" };
+                        let label = if failed {
+                            "Image unavailable"
+                        } else {
+                            "Loading image…"
+                        };
                         frame
                             .bg(t.surface)
                             .rounded(8)
                             .items_center()
                             .justify_center()
-                            .child(text(label).size(12).color(t.muted).absolute().left(12).top(*h / 2.0 - 8.0))
+                            .child(
+                                text(label)
+                                    .size(12)
+                                    .color(t.muted)
+                                    .absolute()
+                                    .left(12)
+                                    .top(*h / 2.0 - 8.0),
+                            )
                     }
                 }
             }
-            Prim::Icon { name, x, y, size, color, act } => {
-                let n = symbol(name).absolute().left(*x).top(*y).size(*size).color(*color);
+            Prim::Icon {
+                name,
+                x,
+                y,
+                size,
+                color,
+                act,
+            } => {
+                let n = symbol(name)
+                    .absolute()
+                    .left(*x)
+                    .top(*y)
+                    .size(*size)
+                    .color(*color);
                 match act.clone() {
                     Some(act) => n
                         .cursor(Cursor::Pointer)
@@ -247,7 +398,15 @@ pub fn draw_marked(app: &SupApp, p: &Piece, mark: Option<&Mark>) -> Node {
                     None => n,
                 }
             }
-            Prim::Button { x, y, w, h, label, act, look } => {
+            Prim::Button {
+                x,
+                y,
+                w,
+                h,
+                label,
+                act,
+                look,
+            } => {
                 let act = act.clone();
                 let look = *look;
                 let n = row()
@@ -268,9 +427,9 @@ pub fn draw_marked(app: &SupApp, p: &Piece, mark: Option<&Mark>) -> Node {
                 let n = match look {
                     Look::Hit => n.rounded(0).hover(move |n| n.bg(t.text_bright.alpha(0.03))),
                     Look::Quiet => n.hover(move |n| n.bg(t.surface_hover)),
-                    Look::Outline => {
-                        n.border(1.0, t.border_strong).hover(move |n| n.bg(t.surface_hover))
-                    }
+                    Look::Outline => n
+                        .border(1.0, t.border_strong)
+                        .hover(move |n| n.bg(t.surface_hover)),
                     Look::Primary => {
                         let c = crate::theme::mix(t.blue, t.bg, 0.25);
                         n.bg(c).hover(move |n| n.bg(t.blue))
@@ -286,7 +445,9 @@ pub fn draw_marked(app: &SupApp, p: &Piece, mark: Option<&Mark>) -> Node {
             }
             Prim::Reply { thread, x, y, w, h } => {
                 let id = thread.clone();
-                let value = app.open().and_then(|v| app.threads.get(&format!("{}\n{thread}", v.pr.key())));
+                let value = app
+                    .open()
+                    .and_then(|v| app.threads.get(&format!("{}\n{thread}", v.pr.key())));
                 let value = value.map_or("", |u| u.reply.as_str());
                 stack()
                     .absolute()
@@ -339,5 +500,9 @@ pub fn mono(size: f32, color: Color) -> Style {
     Style::new(crate::fonts::code(), size, color)
 }
 pub fn span(text: impl Into<String>, style: Style) -> Span {
-    Span { text: text.into(), style, link: None }
+    Span {
+        text: text.into(),
+        style,
+        link: None,
+    }
 }

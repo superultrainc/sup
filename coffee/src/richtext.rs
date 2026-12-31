@@ -20,7 +20,14 @@ pub struct Style {
 
 impl Style {
     pub fn new(font: Font, size: f32, color: Color) -> Self {
-        Self { font, size, weight: 400, italic: false, color, bg: None }
+        Self {
+            font,
+            size,
+            weight: 400,
+            italic: false,
+            color,
+            bg: None,
+        }
     }
     pub fn weight(self, weight: u16) -> Self {
         Self { weight, ..self }
@@ -102,11 +109,22 @@ fn atoms(spans: &[Span]) -> Vec<Atom<'_>> {
             let k = kind(first);
             let len = match k {
                 AtomKind::Newline => first.len_utf8(),
-                _ => s.text[start..].find(|c| kind(c) != k).unwrap_or(s.text.len() - start),
+                _ => s.text[start..]
+                    .find(|c| kind(c) != k)
+                    .unwrap_or(s.text.len() - start),
             };
             let text = &s.text[start..start + len];
-            let w = if k == AtomKind::Newline { 0.0 } else { advance(text, &s.style) };
-            out.push(Atom { text, span, kind: k, w });
+            let w = if k == AtomKind::Newline {
+                0.0
+            } else {
+                advance(text, &s.style)
+            };
+            out.push(Atom {
+                text,
+                span,
+                kind: k,
+                w,
+            });
             start += len;
         }
     }
@@ -135,13 +153,22 @@ impl Lines<'_> {
         if let Some((_, t)) = line.last_mut() {
             t.truncate(t.trim_end_matches(' ').len());
         }
-        let runs = line.into_iter().filter(|(_, t)| !t.is_empty()).map(|(i, text)| {
-            let s = &self.spans[i];
-            let w = advance(&text, &s.style);
-            let run = Run { x, w, text, style: s.style, link: s.link.clone() };
-            x += w;
-            run
-        });
+        let runs = line
+            .into_iter()
+            .filter(|(_, t)| !t.is_empty())
+            .map(|(i, text)| {
+                let s = &self.spans[i];
+                let w = advance(&text, &s.style);
+                let run = Run {
+                    x,
+                    w,
+                    text,
+                    style: s.style,
+                    link: s.link.clone(),
+                };
+                x += w;
+                run
+            });
         let runs = runs.collect();
         self.done.push(runs);
         self.w = 0.0;
@@ -151,7 +178,12 @@ impl Lines<'_> {
 /// Breaks `spans` into lines no wider than `width`, at spaces where it can.
 pub fn wrap(spans: &[Span], width: f32) -> Vec<Vec<Run>> {
     let atoms = atoms(spans);
-    let mut out = Lines { spans, done: Vec::new(), line: Vec::new(), w: 0.0 };
+    let mut out = Lines {
+        spans,
+        done: Vec::new(),
+        line: Vec::new(),
+        w: 0.0,
+    };
     let mut i = 0;
     while i < atoms.len() {
         match atoms[i].kind {
@@ -168,7 +200,10 @@ pub fn wrap(spans: &[Span], width: f32) -> Vec<Vec<Run>> {
             }
             AtomKind::Word => {
                 // A word may span styles: `code`: breaks as one.
-                let end = atoms[i..].iter().position(|a| a.kind != AtomKind::Word).map_or(atoms.len(), |n| i + n);
+                let end = atoms[i..]
+                    .iter()
+                    .position(|a| a.kind != AtomKind::Word)
+                    .map_or(atoms.len(), |n| i + n);
                 let word = &atoms[i..end];
                 let w: f32 = word.iter().map(|a| a.w).sum();
                 if !out.line.is_empty() && out.w + w > width {

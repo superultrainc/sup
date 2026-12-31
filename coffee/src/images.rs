@@ -66,14 +66,25 @@ fn decode_svg(bytes: &[u8]) -> Result<Picture> {
     let (nw, nh) = (tree.size().width().max(1.0), tree.size().height().max(1.0));
     let max = MAX_DECODE_DIM as f32;
     let scale = (max / nw).min(max / nh).min(2.0);
-    let (w, h) = ((nw * scale).round().max(1.0) as u32, (nh * scale).round().max(1.0) as u32);
+    let (w, h) = (
+        (nw * scale).round().max(1.0) as u32,
+        (nh * scale).round().max(1.0) as u32,
+    );
     let mut map = tiny_skia::Pixmap::new(w, h).ok_or_else(|| anyhow!("svg too large"))?;
     let fit = tiny_skia::Transform::from_scale(w as f32 / nw, h as f32 / nh);
     resvg::render(&tree, fit, &mut map.as_mut());
     // Already premultiplied, as Coffee wants; only the channel order differs.
     let mut bgra = map.take();
-    bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
-    Ok(Picture { bytes: bgra.len(), pixels: Pixels::new(w, h, scale, bgra), w: nw, h: nh })
+    bgra.as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .for_each(|p| p.swap(0, 2));
+    Ok(Picture {
+        bytes: bgra.len(),
+        pixels: Pixels::new(w, h, scale, bgra),
+        w: nw,
+        h: nh,
+    })
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Picture> {
@@ -86,7 +97,11 @@ pub fn decode(bytes: &[u8]) -> Result<Picture> {
         bail!("empty image");
     }
     let img = if nw.max(nh) > MAX_DECODE_DIM {
-        img.resize(MAX_DECODE_DIM, MAX_DECODE_DIM, image::imageops::FilterType::Triangle)
+        img.resize(
+            MAX_DECODE_DIM,
+            MAX_DECODE_DIM,
+            image::imageops::FilterType::Triangle,
+        )
     } else {
         img
     };
@@ -99,5 +114,10 @@ pub fn decode(bytes: &[u8]) -> Result<Picture> {
     let (w, h) = px.dimensions();
     let bytes = px.len();
     let pixels = Pixels::new(w, h, w as f32 / nw as f32, px.into_raw());
-    Ok(Picture { bytes, pixels, w: nw as f32, h: nh as f32 })
+    Ok(Picture {
+        bytes,
+        pixels,
+        w: nw as f32,
+        h: nh as f32,
+    })
 }

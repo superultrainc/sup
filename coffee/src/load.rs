@@ -45,7 +45,12 @@ fn parse(patch: &str, hash: u64) -> Parsed {
     if highlighted {
         highlight_files(&mut files);
     }
-    Parsed { files, hash, highlighted, dark }
+    Parsed {
+        files,
+        hash,
+        highlighted,
+        dark,
+    }
 }
 
 impl SupApp {
@@ -96,7 +101,10 @@ impl SupApp {
                     if !login.is_empty() {
                         this.user = login;
                     }
-                    save_cached_meta(&MetaCache { orgs: this.orgs.clone(), current_user: this.user.clone() });
+                    save_cached_meta(&MetaCache {
+                        orgs: this.orgs.clone(),
+                        current_user: this.user.clone(),
+                    });
                     this.discover(rid, cx);
                 }
                 Err(e) => this.refresh_failed(e.to_string()),
@@ -124,7 +132,10 @@ impl SupApp {
         let work = move || {
             let (mut stubs, mut err) = (Vec::<PrStub>::new(), None);
             std::thread::scope(|s| {
-                let jobs: Vec<_> = shards.iter().map(|q| s.spawn(move || github::discover_shard(q))).collect();
+                let jobs: Vec<_> = shards
+                    .iter()
+                    .map(|q| s.spawn(move || github::discover_shard(q)))
+                    .collect();
                 for j in jobs {
                     match j.join().unwrap() {
                         Ok(found) => stubs.extend(found),
@@ -145,7 +156,12 @@ impl SupApp {
                     false => this.status = Some(format!("Error: {e}")),
                 }
             }
-            let mut at: HashMap<String, usize> = this.prs.iter().enumerate().map(|(i, p)| (p.key(), i)).collect();
+            let mut at: HashMap<String, usize> = this
+                .prs
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.key(), i))
+                .collect();
             let mut found = HashSet::new();
             let mut stale = Vec::new();
             for s in stubs {
@@ -154,7 +170,10 @@ impl SupApp {
                 found.insert(key.clone());
                 if let Some(&i) = at.get(&key) {
                     let cur = &mut this.prs[i];
-                    if cur.partial || cur.updated_at != s.updated_at || cur.head_ref_oid != s.head_ref_oid {
+                    if cur.partial
+                        || cur.updated_at != s.updated_at
+                        || cur.head_ref_oid != s.head_ref_oid
+                    {
                         cur.title = s.title;
                         cur.head_ref_name = s.head_ref_name;
                         cur.is_draft = s.is_draft;
@@ -196,27 +215,35 @@ impl SupApp {
             return self.schedule_refresh(cx);
         }
         let batch: Vec<PR> = left.drain(..left.len().min(BATCH)).collect();
-        self.spawn(cx, move || github::fetch_pr_batch(&batch), move |this, res, cx| {
-            if this.refresh_id != rid {
-                return;
-            }
-            if let Ok(updated) = res {
-                let mut at: HashMap<String, usize> =
-                    this.prs.iter().enumerate().map(|(i, p)| (p.key(), i)).collect();
-                for u in updated {
-                    match at.get(&u.key()) {
-                        Some(&i) => this.prs[i] = u,
-                        None => {
-                            at.insert(u.key(), this.prs.len());
-                            this.prs.push(u);
+        self.spawn(
+            cx,
+            move || github::fetch_pr_batch(&batch),
+            move |this, res, cx| {
+                if this.refresh_id != rid {
+                    return;
+                }
+                if let Ok(updated) = res {
+                    let mut at: HashMap<String, usize> = this
+                        .prs
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| (p.key(), i))
+                        .collect();
+                    for u in updated {
+                        match at.get(&u.key()) {
+                            Some(&i) => this.prs[i] = u,
+                            None => {
+                                at.insert(u.key(), this.prs.len());
+                                this.prs.push(u);
+                            }
                         }
                     }
+                    this.prs_changed(cx);
+                    this.save_prs_soon(cx);
                 }
-                this.prs_changed(cx);
-                this.save_prs_soon(cx);
-            }
-            this.fetch_batches(rid, left, failed, cx);
-        });
+                this.fetch_batches(rid, left, failed, cx);
+            },
+        );
     }
 
     pub fn schedule_refresh(&mut self, cx: &mut Cx) {
@@ -262,7 +289,9 @@ impl SupApp {
         if !self.demo {
             let entry = self.pr_cache.entry(key.clone()).or_default();
             // Threads cached without ids can't be answered, so that copy counts as stale.
-            let no_ids = detail.as_ref().is_some_and(|d| d.review_threads.nodes.iter().any(|t| t.id.is_empty()));
+            let no_ids = detail
+                .as_ref()
+                .is_some_and(|d| d.review_threads.nodes.iter().any(|t| t.id.is_empty()));
             if no_ids && entry.detail_fetched_instant.is_none() {
                 entry.detail_at = None;
             }
@@ -278,7 +307,16 @@ impl SupApp {
             Ok("unified") => diff.split = Some(false),
             _ => {}
         }
-        self.detail = Some(Detail { pr: pr.clone(), detail, loading, err: None, tab, diff, gallery: None, search: None });
+        self.detail = Some(Detail {
+            pr: pr.clone(),
+            detail,
+            loading,
+            err: None,
+            tab,
+            diff,
+            gallery: None,
+            search: None,
+        });
         self.detail_open = true;
         self.status = None;
         cx.blur();
@@ -293,12 +331,16 @@ impl SupApp {
     }
 
     fn load_demo(&mut self, key: &str) {
-        let Some(entry) = demo::demo_entry_map().get(key).copied() else { return };
+        let Some(entry) = demo::demo_entry_map().get(key).copied() else {
+            return;
+        };
         if !self.details.contains(key) {
-            self.details.insert(key.into(), Arc::new(entry.detail.clone()));
+            self.details
+                .insert(key.into(), Arc::new(entry.detail.clone()));
         }
         if !self.patches.contains(key) {
-            self.patches.insert(key.into(), Arc::new(parse(&entry.patch, 0).files));
+            self.patches
+                .insert(key.into(), Arc::new(parse(&entry.patch, 0).files));
         }
     }
 
@@ -306,7 +348,8 @@ impl SupApp {
         if let Some(entry) = demo::demo_entry_map().get(key)
             && !self.details.contains(key)
         {
-            self.details.insert(key.into(), Arc::new(entry.detail.clone()));
+            self.details
+                .insert(key.into(), Arc::new(entry.detail.clone()));
         }
     }
 
@@ -328,7 +371,9 @@ impl SupApp {
 
     /// Images and sizes the Files tab needs, once it is on show.
     pub fn files_shown(&mut self, cx: &mut Cx) {
-        let Some(v) = self.open().filter(|v| v.tab == PrTab::Files) else { return };
+        let Some(v) = self.open().filter(|v| v.tab == PrTab::Files) else {
+            return;
+        };
         let (pr, files, detail) = (v.pr.clone(), v.diff.files.clone(), v.detail.clone());
         let (base, head) = images::resolve_diff_refs(&pr, detail.as_deref());
         let jobs = images::collect_diff_image_jobs(&pr, &base, &head, &files, self.demo);
@@ -338,10 +383,18 @@ impl SupApp {
         let specs: Vec<_> = files
             .iter()
             .filter(|f| f.binary)
-            .map(|f| (f.path().to_string(), f.old_path.clone(), f.new_path.clone(), f.status.clone()))
+            .map(|f| {
+                (
+                    f.path().to_string(),
+                    f.old_path.clone(),
+                    f.new_path.clone(),
+                    f.status.clone(),
+                )
+            })
             .collect();
         let known = self.binary_sizes.contains_key(&key) || head.is_empty();
-        if self.demo || known || specs.is_empty() || !self.binary_sizes_pending.insert(key.clone()) {
+        if self.demo || known || specs.is_empty() || !self.binary_sizes_pending.insert(key.clone())
+        {
             return;
         }
         let work = move || github::fetch_binary_file_sizes(&pr, &base, &head, &specs);
@@ -439,7 +492,11 @@ impl SupApp {
             Ok(parse(&patch, str_hash(&patch)))
         };
         self.spawn(cx, work, move |this, res, cx| {
-            let known_head = this.details.get(&key).map(|d| d.head_ref_oid.clone()).unwrap_or_default();
+            let known_head = this
+                .details
+                .get(&key)
+                .map(|d| d.head_ref_oid.clone())
+                .unwrap_or_default();
             let entry = this.pr_cache.entry(key.clone()).or_default();
             entry.patch_pending = false;
             match res {
@@ -462,11 +519,18 @@ impl SupApp {
         if self.patches.contains(key) {
             return;
         }
-        let Some(entry) = self.pr_cache.get_mut(key).filter(|e| e.has_patch && !e.parsing) else { return };
+        let Some(entry) = self
+            .pr_cache
+            .get_mut(key)
+            .filter(|e| e.has_patch && !e.parsing)
+        else {
+            return;
+        };
         entry.parsing = true;
         let key = key.to_string();
         let disk_key = key.clone();
-        let work = move || read_pr_disk_patch(&disk_key).map(|(patch, _, hash)| parse(&patch, hash));
+        let work =
+            move || read_pr_disk_patch(&disk_key).map(|(patch, _, hash)| parse(&patch, hash));
         self.spawn(cx, work, move |this, parsed, cx| {
             let entry = this.pr_cache.entry(key.clone()).or_default();
             entry.parsing = false;
@@ -504,7 +568,11 @@ impl SupApp {
             Arc::new(files)
         };
         self.spawn(cx, work, move |this, files, _| {
-            if this.pr_cache.get(&key).is_none_or(|e| e.patch_hash != p.hash) {
+            if this
+                .pr_cache
+                .get(&key)
+                .is_none_or(|e| e.patch_hash != p.hash)
+            {
                 return;
             }
             this.patches.insert(key.clone(), files.clone());
@@ -518,7 +586,9 @@ impl SupApp {
     pub fn recolor(&mut self, cx: &mut Cx) {
         crate::widgets::match_appearance();
         self.patches.clear();
-        let Some(v) = self.detail.as_ref() else { return };
+        let Some(v) = self.detail.as_ref() else {
+            return;
+        };
         let (key, files) = (v.pr.key(), v.diff.files.clone());
         let hash = self.pr_cache.get(&key).map_or(0, |e| e.patch_hash);
         let work = move || {
@@ -538,7 +608,9 @@ impl SupApp {
     }
 
     pub fn ensure_preview_loaded(&mut self, cx: &mut Cx) {
-        let Some(pr) = self.filtered.get(self.cursor).cloned() else { return };
+        let Some(pr) = self.filtered.get(self.cursor).cloned() else {
+            return;
+        };
         let key = pr.key();
         if self.demo {
             self.load_demo_detail(&key);
@@ -551,17 +623,21 @@ impl SupApp {
             return;
         }
         let disk_key = key.clone();
-        self.spawn(cx, move || read_pr_disk_cache(&disk_key), move |this, disk, cx| {
-            this.take_disk_detail(&key, disk);
-            if let Some(d) = this.details.get(&key).cloned() {
-                this.queue_images(&d, false, cx);
-            }
-            let entry = this.pr_cache.entry(key).or_default();
-            if !entry.detail_pending && !entry.detail_fresh(&pr) {
-                entry.detail_pending = true;
-                this.fetch_detail(pr, true, cx);
-            }
-        });
+        self.spawn(
+            cx,
+            move || read_pr_disk_cache(&disk_key),
+            move |this, disk, cx| {
+                this.take_disk_detail(&key, disk);
+                if let Some(d) = this.details.get(&key).cloned() {
+                    this.queue_images(&d, false, cx);
+                }
+                let entry = this.pr_cache.entry(key).or_default();
+                if !entry.detail_pending && !entry.detail_fresh(&pr) {
+                    entry.detail_pending = true;
+                    this.fetch_detail(pr, true, cx);
+                }
+            },
+        );
     }
 
     /// Fetches the PR the cursor rests on, so opening it is instant.
@@ -573,18 +649,24 @@ impl SupApp {
         let seq = self.hover_seq;
         self.after(cx, HOVER_DELAY.as_millis() as u64, move |this, cx| {
             let still = this.hover_seq == seq && !this.detail_open;
-            let Some(pr) = this.filtered.get(this.cursor).cloned().filter(|_| still) else { return };
+            let Some(pr) = this.filtered.get(this.cursor).cloned().filter(|_| still) else {
+                return;
+            };
             let key = pr.key();
             if this.details.contains(&key) {
                 return this.fetch_missing(pr, this.preview, cx);
             }
             let disk_key = key.clone();
-            this.spawn(cx, move || read_pr_disk_cache(&disk_key), move |this, disk, cx| {
-                if this.hover_seq == seq {
-                    this.take_disk_detail(&key, disk);
-                    this.fetch_missing(pr, this.preview, cx);
-                }
-            });
+            this.spawn(
+                cx,
+                move || read_pr_disk_cache(&disk_key),
+                move |this, disk, cx| {
+                    if this.hover_seq == seq {
+                        this.take_disk_detail(&key, disk);
+                        this.fetch_missing(pr, this.preview, cx);
+                    }
+                },
+            );
         });
     }
 
@@ -605,7 +687,9 @@ impl SupApp {
     fn pump_warm(&mut self, cx: &mut Cx) {
         let (concurrency, _) = power::warm_budget(power::current_power_profile());
         while self.active && self.warm_in_flight < concurrency {
-            let Some(pr) = self.warm_queue.pop_front() else { break };
+            let Some(pr) = self.warm_queue.pop_front() else {
+                break;
+            };
             let key = pr.key();
             let entry = self.pr_cache.entry(key.clone()).or_default();
             if entry.detail_pending || entry.patch_pending {
@@ -618,20 +702,39 @@ impl SupApp {
             let disk_key = key.clone();
             let work = move || {
                 let meta = read_pr_disk_meta(&disk_key);
-                let old_detail = meta.as_ref().filter(|m| m.has_detail).and_then(|m| m.detail_updated_at);
-                let old_head = meta.as_ref().filter(|m| m.has_patch).map(|m| m.head.clone()).unwrap_or_default();
+                let old_detail = meta
+                    .as_ref()
+                    .filter(|m| m.has_detail)
+                    .and_then(|m| m.detail_updated_at);
+                let old_head = meta
+                    .as_ref()
+                    .filter(|m| m.has_patch)
+                    .map(|m| m.head.clone())
+                    .unwrap_or_default();
                 let want_detail = old_detail.is_none() || old_detail != pr.updated_at;
                 let want_patch = old_head.is_empty() || old_head != pr.head_ref_oid;
                 let (detail, patch) = std::thread::scope(|s| {
                     let d = want_detail.then(|| s.spawn(|| github::fetch_pr_detail(&pr)));
                     let p = want_patch.then(|| s.spawn(|| github::fetch_pr_patch(&pr)));
-                    (d.and_then(|d| d.join().unwrap().ok()), p.and_then(|p| p.join().unwrap().ok()))
+                    (
+                        d.and_then(|d| d.join().unwrap().ok()),
+                        p.and_then(|p| p.join().unwrap().ok()),
+                    )
                 });
                 // Straight to disk; only the fingerprints come back, so memory stays flat.
                 if detail.is_some() || patch.is_some() {
                     let raw = detail.as_ref().map(|(_, raw)| raw.as_slice());
-                    let head = patch.is_some().then_some(pr.head_ref_oid.as_str()).filter(|h| !h.is_empty());
-                    update_pr_disk_cache(&disk_key, raw, raw.map(|_| Utc::now()), patch.as_deref(), head);
+                    let head = patch
+                        .is_some()
+                        .then_some(pr.head_ref_oid.as_str())
+                        .filter(|h| !h.is_empty());
+                    update_pr_disk_cache(
+                        &disk_key,
+                        raw,
+                        raw.map(|_| Utc::now()),
+                        patch.as_deref(),
+                        head,
+                    );
                 }
                 read_pr_disk_meta(&disk_key)
             };
@@ -678,7 +781,11 @@ impl SupApp {
     // ---- Images ----
 
     pub fn queue_images(&mut self, d: &PrDetail, retry: bool, cx: &mut Cx) {
-        self.queue_jobs(images::collect_detail_images(d, current_theme().is_dark), retry, cx);
+        self.queue_jobs(
+            images::collect_detail_images(d, current_theme().is_dark),
+            retry,
+            cx,
+        );
     }
 
     fn queue_jobs(&mut self, jobs: Vec<ImageJob>, retry: bool, cx: &mut Cx) {
@@ -696,26 +803,38 @@ impl SupApp {
 
     fn pump_images(&mut self, cx: &mut Cx) {
         while self.images_loading < MAX_IMAGE_LOADS {
-            let Some(job) = self.image_queue.pop_front() else { return };
+            let Some(job) = self.image_queue.pop_front() else {
+                return;
+            };
             self.images_loading += 1;
             let key = job.key.clone();
-            self.spawn(cx, move || images::load_picture(&job.key, &job.download_url), move |this, res, cx| {
-                this.images_loading -= 1;
-                this.image_gen += 1;
-                let state = match res {
-                    Ok(p) => ImageState::Ready(p),
-                    Err(e) => ImageState::Failed(e.to_string()),
-                };
-                this.images.insert(key, state);
-                this.trim_images();
-                this.pump_images(cx);
-            });
+            self.spawn(
+                cx,
+                move || images::load_picture(&job.key, &job.download_url),
+                move |this, res, cx| {
+                    this.images_loading -= 1;
+                    this.image_gen += 1;
+                    let state = match res {
+                        Ok(p) => ImageState::Ready(p),
+                        Err(e) => ImageState::Failed(e.to_string()),
+                    };
+                    this.images.insert(key, state);
+                    this.trim_images();
+                    this.pump_images(cx);
+                },
+            );
         }
     }
 
     /// Drops the pictures of PRs that aren't open once they take too much memory.
     fn trim_images(&mut self) {
-        let bytes = |s: &ImageState| if let ImageState::Ready(p) = s { p.bytes } else { 0 };
+        let bytes = |s: &ImageState| {
+            if let ImageState::Ready(p) = s {
+                p.bytes
+            } else {
+                0
+            }
+        };
         if self.images.values().map(bytes).sum::<usize>() <= MAX_IMAGE_BYTES {
             return;
         }
@@ -723,14 +842,28 @@ impl SupApp {
         let mut keep: HashSet<String> = HashSet::new();
         if let Some(v) = &self.detail {
             let (base, head) = images::resolve_diff_refs(&v.pr, v.detail.as_deref());
-            let mut jobs = images::collect_diff_image_jobs(&v.pr, &base, &head, &v.diff.files, self.demo);
-            jobs.extend(v.detail.iter().flat_map(|d| images::collect_detail_images(d, dark)));
+            let mut jobs =
+                images::collect_diff_image_jobs(&v.pr, &base, &head, &v.diff.files, self.demo);
+            jobs.extend(
+                v.detail
+                    .iter()
+                    .flat_map(|d| images::collect_detail_images(d, dark)),
+            );
             keep.extend(jobs.into_iter().map(|j| j.key));
         }
-        if let Some(d) = self.filtered.get(self.cursor).and_then(|p| self.details.get(&p.key())) {
-            keep.extend(images::collect_detail_images(d, dark).into_iter().map(|j| j.key));
+        if let Some(d) = self
+            .filtered
+            .get(self.cursor)
+            .and_then(|p| self.details.get(&p.key()))
+        {
+            keep.extend(
+                images::collect_detail_images(d, dark)
+                    .into_iter()
+                    .map(|j| j.key),
+            );
         }
-        self.images.retain(|k, s| keep.contains(k) || matches!(s, ImageState::Loading));
+        self.images
+            .retain(|k, s| keep.contains(k) || matches!(s, ImageState::Loading));
     }
 
     // ---- Labels ----
@@ -746,6 +879,8 @@ impl SupApp {
         }
         let (pr, slug) = (pr.clone(), repo.clone());
         let work = move || github::fetch_repo_labels(&pr).inspect(|l| save_cached_labels(&slug, l));
-        self.spawn(cx, work, move |this, res, _| this.labels_arrived(&repo, res));
+        self.spawn(cx, work, move |this, res, _| {
+            this.labels_arrived(&repo, res)
+        });
     }
 }

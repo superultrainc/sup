@@ -10,8 +10,15 @@ impl SupApp {
             return self.run(Act::Submit, cx);
         }
         let focused = self.open().and_then(|v| {
-            let keys = v.detail.as_ref()?.review_threads.nodes.iter().map(crate::diff::thread_key);
-            keys.into_iter().find(|k| cx.is_focused(&format!("reply:{k}")))
+            let keys = v
+                .detail
+                .as_ref()?
+                .review_threads
+                .nodes
+                .iter()
+                .map(crate::diff::thread_key);
+            keys.into_iter()
+                .find(|k| cx.is_focused(&format!("reply:{k}")))
         });
         if let Some(k) = focused {
             self.run(Act::SendReply(k), cx);
@@ -177,7 +184,9 @@ impl SupApp {
         }
         match (e.key, e.text) {
             ("escape" | "backspace" | "left", _) | (_, "q") => return self.run(Act::ClosePr, cx),
-            ("tab", _) => return self.run(Act::Tab(tab.step(if e.mods.shift { 3 } else { 1 })), cx),
+            ("tab", _) => {
+                return self.run(Act::Tab(tab.step(if e.mods.shift { 3 } else { 1 })), cx);
+            }
             ("down", _) | (_, "j") => return scroll_by(cx, key, 72.0),
             ("up", _) | (_, "k") => return scroll_by(cx, key, -72.0),
             ("space" | "pagedown", _) => return scroll_by(cx, key, page),
@@ -217,7 +226,12 @@ impl SupApp {
 
     pub fn start_find(&mut self, cx: &mut Cx) {
         let Some(v) = self.open_mut() else { return };
-        let s = v.search.get_or_insert(Search { typing: true, text: String::new(), hits: Vec::new(), at: 0 });
+        let s = v.search.get_or_insert(Search {
+            typing: true,
+            text: String::new(),
+            hits: Vec::new(),
+            at: 0,
+        });
         s.typing = true;
         cx.focus("find");
     }
@@ -227,7 +241,12 @@ impl SupApp {
         let want = q.trim().to_lowercase();
         let has = |s: &str| s.to_lowercase().contains(&want);
         let laid = |l: &crate::app::Laid| -> Vec<usize> {
-            l.pieces.iter().enumerate().filter(|(_, p)| has(&p.text())).map(|(i, _)| i).collect()
+            l.pieces
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| has(&p.text()))
+                .map(|(i, _)| i)
+                .collect()
         };
         let Some(v) = self.open() else { return };
         let hits = match v.tab {
@@ -236,7 +255,9 @@ impl SupApp {
             PrTab::Files => v.diff.find(&has),
             _ => laid(&self.tab_rows),
         };
-        let Some(s) = self.open_mut().and_then(|v| v.search.as_mut()) else { return };
+        let Some(s) = self.open_mut().and_then(|v| v.search.as_mut()) else {
+            return;
+        };
         (s.text, s.hits, s.at) = (q.to_string(), hits, 0);
         self.find_step(0, cx);
     }
@@ -244,7 +265,9 @@ impl SupApp {
     fn find_step(&mut self, by: isize, cx: &mut Cx) {
         let Some(v) = self.open_mut() else { return };
         let tab = v.tab;
-        let Some(s) = v.search.as_mut().filter(|s| !s.hits.is_empty()) else { return };
+        let Some(s) = v.search.as_mut().filter(|s| !s.hits.is_empty()) else {
+            return;
+        };
         s.at = (s.at as isize + by).rem_euclid(s.hits.len() as isize) as usize;
         let row = s.hits[s.at];
         let y = match tab {
@@ -267,5 +290,9 @@ pub fn scroller(tab: PrTab) -> &'static str {
 pub fn scroll_by(cx: &mut Cx, key: &str, by: f32) {
     let s = cx.scroll(key);
     let end = (s.content.h - s.viewport.h).max(0.0);
-    cx.scroll_to(key, pt(s.offset.x, (s.offset.y + by).clamp(0.0, end)), false);
+    cx.scroll_to(
+        key,
+        pt(s.offset.x, (s.offset.y + by).clamp(0.0, end)),
+        false,
+    );
 }

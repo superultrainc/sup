@@ -16,6 +16,10 @@ path = "src/main.rs"
 name = "ui"
 harness = false
 
+[[test]]
+name = "live"
+harness = false
+
 [dependencies]
 sup-core = { path = "../core", default-features = false, features = ["native-tls"] }
 # crates.io stops at 0.1.1; this is 0.1.2.

@@ -15,7 +15,12 @@ pub fn point(x: f32, y: f32) -> coffee::Point {
 
 /// The theme only uses greys, so hue and saturation are ignored.
 pub fn hsla(_h: f32, _s: f32, l: f32, a: f32) -> Color {
-    Color { r: l, g: l, b: l, a }
+    Color {
+        r: l,
+        g: l,
+        b: l,
+        a,
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

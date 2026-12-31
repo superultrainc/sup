@@ -20,7 +20,7 @@ pub mod open_in;
 #[allow(dead_code)]
 pub mod power;
 #[path = "../../gpui/src/theme.rs"]
-#[allow(dead_code)]
+#[allow(dead_code, clippy::if_same_then_else)]
 pub mod theme;
 #[path = "../../gpui/src/url_handler.rs"]
 #[allow(dead_code)]

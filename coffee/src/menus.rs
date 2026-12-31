@@ -10,7 +10,9 @@ use crate::sort::SortColumn;
 
 pub fn install(app: &Entity<SupApp>, cx: &mut Cx) {
     let item = |m: Menu, title: &str, chord: &str, act: Act| {
-        m.item(title, chord, app, move |this: &mut SupApp, _, cx| this.run(act.clone(), cx))
+        m.item(title, chord, app, move |this: &mut SupApp, _, cx| {
+            this.run(act.clone(), cx)
+        })
     };
     let on_pr = |m: Menu| m.enabled(app, |this: &SupApp| this.current_pr().is_some());
     let sup = Menu::app();
@@ -27,7 +29,9 @@ pub fn install(app: &Entity<SupApp>, cx: &mut Cx) {
     for (i, tab) in PrTab::ALL.into_iter().enumerate() {
         view = item(view, tab.label(), &format!("cmd-{}", i + 1), Act::Tab(tab));
         view = view.enabled(app, |this: &SupApp| this.open().is_some());
-        view = view.checked(app, move |this: &SupApp| this.open().is_some_and(|v| v.tab == tab));
+        view = view.checked(app, move |this: &SupApp| {
+            this.open().is_some_and(|v| v.tab == tab)
+        });
     }
     view = item(view.separator(), "Toggle Preview", "", Act::TogglePreview);
     view = view.checked(app, |this: &SupApp| this.preview);
@@ -36,11 +40,14 @@ pub fn install(app: &Entity<SupApp>, cx: &mut Cx) {
     for c in SortColumn::ALL {
         let name = c.name();
         let title = name[..1].to_uppercase() + &name[1..];
-        sort = item(sort, &title, "", Act::SortBy(c)).checked(app, move |this: &SupApp| this.sort.by == c);
+        sort = item(sort, &title, "", Act::SortBy(c))
+            .checked(app, move |this: &SupApp| this.sort.by == c);
     }
     view = view.submenu(sort).separator();
     view = item(view, "Code Font…", "", Act::Fonts(FontTarget::Code));
-    view = item(view, "Interface Font…", "", Act::Fonts(FontTarget::Ui)).separator().enter_full_screen();
+    view = item(view, "Interface Font…", "", Act::Fonts(FontTarget::Ui))
+        .separator()
+        .enter_full_screen();
 
     let mut pr = Menu::new("Pull Request");
     for (title, act) in [
@@ -60,11 +67,21 @@ pub fn install(app: &Entity<SupApp>, cx: &mut Cx) {
     let help = item(help, "Open GitHub Links in Sup…", "", Act::Extension);
     let credit = Act::Url("https://instant.coffee".into());
     let help = item(help.separator(), "Made with Coffee", "", credit).help_search();
-    cx.menus(vec![sup, file, Menu::edit(), view, pr, Menu::window(), help]);
+    cx.menus(vec![
+        sup,
+        file,
+        Menu::edit(),
+        view,
+        pr,
+        Menu::window(),
+        help,
+    ]);
 }
 
 fn row(m: Menu, title: &str, act: Act) -> Menu {
-    m.action(title, move |this: &mut SupApp, _, cx| this.run(act.clone(), cx))
+    m.action(title, move |this: &mut SupApp, _, cx| {
+        this.run(act.clone(), cx)
+    })
 }
 
 impl SupApp {
@@ -81,8 +98,16 @@ impl SupApp {
         m = row(m, "Merge…", Act::Merge);
         m = row(m, "Approve…", Act::Ask(Confirm::Approve)).separator();
         m = row(m, "Copy Link", Act::CopyLink);
-        m = row(m, "Copy Title", Act::Copy(pr.title.clone(), "Copied PR title"));
-        m = row(m, "Copy Branch Name", Act::Copy(pr.head_ref_name.clone(), "Copied branch name"));
+        m = row(
+            m,
+            "Copy Title",
+            Act::Copy(pr.title.clone(), "Copied PR title"),
+        );
+        m = row(
+            m,
+            "Copy Branch Name",
+            Act::Copy(pr.head_ref_name.clone(), "Copied branch name"),
+        );
         cx.context_menu(m);
     }
 
@@ -95,7 +120,9 @@ impl SupApp {
     }
 
     pub fn merge_menu(&mut self, cx: &mut Cx) {
-        let Some(d) = self.open().and_then(|v| v.detail.clone()) else { return };
+        let Some(d) = self.open().and_then(|v| v.detail.clone()) else {
+            return;
+        };
         let mut m = Menu::new("");
         for method in allowed_merge_methods(&d) {
             m = row(m, method.label, Act::MergeWith(method.id));

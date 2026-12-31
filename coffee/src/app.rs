@@ -150,18 +150,13 @@ pub enum Act {
     Quit,
 }
 
+#[derive(Default)]
 pub struct ThreadUi {
     /// `None` until clicked: resolved threads start collapsed, the rest open.
     pub collapsed: Option<bool>,
     pub reply: String,
     pub sending: bool,
     pub resolving: bool,
-}
-
-impl Default for ThreadUi {
-    fn default() -> Self {
-        Self { collapsed: None, reply: String::new(), sending: false, resolving: false }
-    }
 }
 
 pub struct Gallery {
@@ -230,6 +225,8 @@ pub struct SupApp {
     pub error: Option<String>,
     pub status: Option<String>,
     pub preview: bool,
+    /// The preview pane's width once it was dragged.
+    pub preview_w: Option<f32>,
     pub detail: Option<Detail>,
     pub detail_open: bool,
     pub details: Lru<Arc<PrDetail>>,
@@ -278,7 +275,11 @@ pub struct Lru<T> {
 
 impl<T> Lru<T> {
     pub fn new(max: usize) -> Self {
-        Self { map: HashMap::new(), order: VecDeque::new(), max }
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            max,
+        }
     }
     pub fn get(&self, key: &str) -> Option<&T> {
         self.map.get(key)
@@ -322,12 +323,20 @@ impl SupApp {
         let meta = load_cached_meta().unwrap_or_default();
         let mut orgs = meta.orgs;
         if let Ok(o) = std::env::var("SUP_ORG") {
-            let o: Vec<String> = o.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            let o: Vec<String> = o
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
             if !o.is_empty() {
                 orgs = o;
             }
         }
-        let mut prs = if cfg.demo { crate::demo::demo_prs() } else { load_cached_prs().unwrap_or_default() };
+        let mut prs = if cfg.demo {
+            crate::demo::demo_prs()
+        } else {
+            load_cached_prs().unwrap_or_default()
+        };
         let mut sort = SortState::default();
         if let Some(col) = cfg.sort {
             sort.pick(col);
@@ -337,7 +346,11 @@ impl SupApp {
         if let Some(f) = &cfg.filter {
             filter.filter_text = f.clone();
         }
-        let user = if cfg.demo { "maxhumber".to_string() } else { meta.current_user };
+        let user = if cfg.demo {
+            "maxhumber".to_string()
+        } else {
+            meta.current_user
+        };
         let loading = prs.is_empty();
         let mut app = Self {
             demo: cfg.demo,
@@ -356,6 +369,7 @@ impl SupApp {
             error: None,
             status: None,
             preview: cfg.preview,
+            preview_w: crate::list::load_preview_width(),
             detail: None,
             detail_open: false,
             details: Lru::new(12),
@@ -408,7 +422,9 @@ impl SupApp {
             std::thread::spawn(prune_disk_caches);
         }
         let tab = cfg.tab.unwrap_or(PrTab::Conversation);
-        let wanted = cfg.pr_number.and_then(|n| self.prs.iter().find(|p| p.number == n).cloned());
+        let wanted = cfg
+            .pr_number
+            .and_then(|n| self.prs.iter().find(|p| p.number == n).cloned());
         if let Some(pr) = cfg.pr.or(wanted) {
             let pr = self.prs.iter().find(|p| p.same(&pr)).cloned().unwrap_or(pr);
             self.open_detail(pr, tab, cx);
@@ -436,7 +452,9 @@ impl SupApp {
         self.active = on;
         crate::power::set_window_state(on, on);
         if on {
-            let stale = self.last_refresh.is_none_or(|t| t.elapsed() > Duration::from_secs(30));
+            let stale = self
+                .last_refresh
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(30));
             if stale && !self.refreshing && !self.demo {
                 self.start_refresh(cx);
             }
@@ -483,7 +501,9 @@ impl SupApp {
         let on = self.filtered.get(self.cursor).cloned();
         let old = self.cursor;
         self.filtered = self.filter.apply(&self.prs);
-        let at = on.filter(|_| keep).and_then(|pr| self.filtered.iter().position(|p| p.same(&pr)));
+        let at = on
+            .filter(|_| keep)
+            .and_then(|pr| self.filtered.iter().position(|p| p.same(&pr)));
         self.cursor = match at {
             Some(i) => i,
             None if keep => old.min(self.filtered.len().saturating_sub(1)),
@@ -506,7 +526,12 @@ impl SupApp {
             self.cursor = i;
             cx.scroll_to("preview", pt(0.0, 0.0), false);
         }
-        reveal(cx, "list", i as f32 * crate::list::ROW_H, crate::list::ROW_H);
+        reveal(
+            cx,
+            "list",
+            i as f32 * crate::list::ROW_H,
+            crate::list::ROW_H,
+        );
         if self.preview {
             self.ensure_preview_loaded(cx);
         }
@@ -556,7 +581,11 @@ impl View for SupApp {
         } else {
             crate::list::render(self, size, cx)
         };
-        let bg = if glass { t.shell_wash_color() } else { t.window_bg() };
+        let bg = if glass {
+            t.shell_wash_color()
+        } else {
+            t.window_bg()
+        };
         stack()
             .key("root")
             .size_full()

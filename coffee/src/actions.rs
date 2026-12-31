@@ -11,10 +11,15 @@ use coffee::*;
 use crate::app::{Act, Confirm, Gallery, PrTab, SignIn, SupApp, Write};
 use crate::cache::{load_cached_people, save_cached_people, save_cached_prs};
 use crate::github::{self, RepoLabel, ReviewerCandidate};
-use crate::images::{ImageState, collect_detail_images, collect_diff_image_jobs, is_inline_badge_image, resolve_diff_refs};
+use crate::images::{
+    ImageState, collect_detail_images, collect_diff_image_jobs, is_inline_badge_image,
+    resolve_diff_refs,
+};
 use crate::load::repo_slug;
 use crate::modals::*;
-use crate::model::{Actor, Comment, Label, PR, PrDetail, RequestedReviewer, ReviewRequest, ReviewThread};
+use crate::model::{
+    Actor, Comment, Label, PR, PrDetail, RequestedReviewer, ReviewRequest, ReviewThread,
+};
 use crate::open_in::OpenIn;
 use crate::sort::sort_prs;
 use crate::theme::{current_theme, set_material_by_id, set_theme_by_id};
@@ -188,7 +193,11 @@ impl SupApp {
             }
             Act::ToggleDraft => {
                 if let Some(pr) = pr {
-                    let what = if pr.is_draft { Confirm::Ready } else { Confirm::Draft };
+                    let what = if pr.is_draft {
+                        Confirm::Ready
+                    } else {
+                        Confirm::Draft
+                    };
                     self.show(Modal::Confirm(what, pr), cx);
                 }
             }
@@ -222,17 +231,48 @@ impl SupApp {
             Act::Help => self.show(Modal::Help(String::new()), cx),
             Act::Themes => {
                 let id = current_theme().id;
-                let at = crate::theme::THEMES.iter().position(|s| s.id == id).unwrap_or(0);
-                self.show(Modal::Theme(Picker { query: String::new(), cursor: at }, id), cx);
-                cx.scroll_to("pick", pt(0.0, (at as f32 * PICK_H - 150.0).max(0.0)), false);
+                let at = crate::theme::THEMES
+                    .iter()
+                    .position(|s| s.id == id)
+                    .unwrap_or(0);
+                self.show(
+                    Modal::Theme(
+                        Picker {
+                            query: String::new(),
+                            cursor: at,
+                        },
+                        id,
+                    ),
+                    cx,
+                );
+                cx.scroll_to(
+                    "pick",
+                    pt(0.0, (at as f32 * PICK_H - 150.0).max(0.0)),
+                    false,
+                );
             }
             Act::Fonts(target) => {
                 let options = target.options();
                 let before = target.name();
                 let at = options.iter().position(|o| o == before).unwrap_or(0);
-                let p = Picker { query: String::new(), cursor: at };
-                self.show(Modal::Font { p, target, options, before }, cx);
-                cx.scroll_to("pick", pt(0.0, (at as f32 * PICK_H - 150.0).max(0.0)), false);
+                let p = Picker {
+                    query: String::new(),
+                    cursor: at,
+                };
+                self.show(
+                    Modal::Font {
+                        p,
+                        target,
+                        options,
+                        before,
+                    },
+                    cx,
+                );
+                cx.scroll_to(
+                    "pick",
+                    pt(0.0, (at as f32 * PICK_H - 150.0).max(0.0)),
+                    false,
+                );
             }
             Act::Feedback => {
                 let f = self.feedback_draft.take().unwrap_or_default();
@@ -243,9 +283,13 @@ impl SupApp {
             Act::Submit => self.submit(cx),
             Act::Pick(i) => self.pick(i, cx),
             Act::ToggleBranchDelete => self.merge_state(|m| m.delete_branch = !m.delete_branch),
-            Act::ToggleAuto => self.merge_state(|m| (m.auto, m.admin) = (!m.auto, m.admin && m.auto)),
+            Act::ToggleAuto => {
+                self.merge_state(|m| (m.auto, m.admin) = (!m.auto, m.admin && m.auto))
+            }
             Act::ToggleAdmin => {
-                let ok = self.modal_detail().is_some_and(|d| d.viewer_can_merge_as_admin);
+                let ok = self
+                    .modal_detail()
+                    .is_some_and(|d| d.viewer_can_merge_as_admin);
                 if ok {
                     self.merge_state(|m| (m.admin, m.auto) = (!m.admin, m.auto && m.admin));
                 }
@@ -323,13 +367,23 @@ impl SupApp {
     }
 
     fn step_mark(&mut self, by: isize, threads: bool, cx: &mut Cx) {
-        let Some(d) = self.open().map(|v| &v.diff) else { return };
-        let marks = if threads { &d.thread_marks } else { &d.file_marks };
+        let Some(d) = self.open().map(|v| &v.diff) else {
+            return;
+        };
+        let marks = if threads {
+            &d.thread_marks
+        } else {
+            &d.file_marks
+        };
         let y = cx.scroll_offset("diff").y;
         // Threads stop a little below the top, so the line they are on shows.
         let lead = if threads { 63.0 } else { 0.0 };
         let mut ys = marks.iter().map(|&m| (d.tops[m] - lead).max(0.0));
-        let to = if by > 0 { ys.find(|t| *t > y + 1.0) } else { ys.rev().find(|t| *t < y - 1.0) };
+        let to = if by > 0 {
+            ys.find(|t| *t > y + 1.0)
+        } else {
+            ys.rev().find(|t| *t < y - 1.0)
+        };
         if let Some(to) = to {
             cx.scroll_to("diff", pt(0.0, to), false);
         }
@@ -347,7 +401,13 @@ impl SupApp {
             jobs.extend(collect_detail_images(d, current_theme().is_dark));
         }
         let (base, head) = resolve_diff_refs(&v.pr, v.detail.as_deref());
-        jobs.extend(collect_diff_image_jobs(&v.pr, &base, &head, &v.diff.files, demo));
+        jobs.extend(collect_diff_image_jobs(
+            &v.pr,
+            &base,
+            &head,
+            &v.diff.files,
+            demo,
+        ));
         let mut seen = HashSet::new();
         let images: Vec<(String, String)> = jobs
             .into_iter()
@@ -358,7 +418,10 @@ impl SupApp {
         if images.is_empty() {
             return self.say("No images in this pull request");
         }
-        if images.iter().any(|(k, _)| !matches!(self.images.get(k), Some(ImageState::Ready(_)))) {
+        if images
+            .iter()
+            .any(|(k, _)| !matches!(self.images.get(k), Some(ImageState::Ready(_))))
+        {
             self.files_shown(cx);
         }
         let index = images.iter().position(|(k, _)| k == target).unwrap_or(0);
@@ -372,23 +435,35 @@ impl SupApp {
 
     fn shown_thread(&self, key: &str) -> Option<(PR, ReviewThread)> {
         let v = self.detail.as_ref()?;
-        let t = v.detail.as_ref()?.review_threads.nodes.iter().find(|t| crate::diff::thread_key(t) == key)?;
+        let t = v
+            .detail
+            .as_ref()?
+            .review_threads
+            .nodes
+            .iter()
+            .find(|t| crate::diff::thread_key(t) == key)?;
         Some((v.pr.clone(), t.clone()))
     }
 
     fn thread_ui(&mut self, pr: &PR, key: &str) -> &mut crate::app::ThreadUi {
-        self.threads.entry(format!("{}\n{key}", pr.key())).or_default()
+        self.threads
+            .entry(format!("{}\n{key}", pr.key()))
+            .or_default()
     }
 
     pub fn set_reply(&mut self, key: &str, text: &str) {
-        let Some(pr) = self.detail.as_ref().map(|v| v.pr.clone()) else { return };
+        let Some(pr) = self.detail.as_ref().map(|v| v.pr.clone()) else {
+            return;
+        };
         self.thread_ui(&pr, key).reply = text.to_string();
         // The field grows with its text.
         self.thread_gen += 1;
     }
 
     fn send_reply(&mut self, key: String, cx: &mut Cx) {
-        let Some((pr, t)) = self.shown_thread(&key).filter(|(_, t)| !t.id.is_empty()) else { return };
+        let Some((pr, t)) = self.shown_thread(&key).filter(|(_, t)| !t.id.is_empty()) else {
+            return;
+        };
         let ui = self.thread_ui(&pr, &key);
         let body = ui.reply.trim().to_string();
         if ui.sending || body.is_empty() {
@@ -398,17 +473,35 @@ impl SupApp {
         self.thread_gen += 1;
         self.status = None;
         if self.demo {
-            let author = Some(Actor { login: self.user.clone() });
-            let reply = Comment { author, body, created_at: Some(chrono::Utc::now()), ..Default::default() };
+            let author = Some(Actor {
+                login: self.user.clone(),
+            });
+            let reply = Comment {
+                author,
+                body,
+                created_at: Some(chrono::Utc::now()),
+                ..Default::default()
+            };
             return self.reply_sent(pr, t.id, key, Ok((reply, false)), cx);
         }
         let id = t.id.clone();
-        self.spawn(cx, move || github::reply_to_thread(&id, &body), move |this, res, cx| {
-            this.reply_sent(pr, t.id, key, res, cx);
-        });
+        self.spawn(
+            cx,
+            move || github::reply_to_thread(&id, &body),
+            move |this, res, cx| {
+                this.reply_sent(pr, t.id, key, res, cx);
+            },
+        );
     }
 
-    fn reply_sent(&mut self, pr: PR, id: String, key: String, res: Result<(Comment, bool)>, cx: &mut Cx) {
+    fn reply_sent(
+        &mut self,
+        pr: PR,
+        id: String,
+        key: String,
+        res: Result<(Comment, bool)>,
+        cx: &mut Cx,
+    ) {
         let ui = self.thread_ui(&pr, &key);
         ui.sending = false;
         match res {
@@ -416,7 +509,9 @@ impl SupApp {
                 ui.reply.clear();
                 let n = pr.number;
                 self.say(match pending {
-                    true => format!("Reply on PR #{n} is in your pending review, not published yet"),
+                    true => {
+                        format!("Reply on PR #{n} is in your pending review, not published yet")
+                    }
                     false => format!("Replied on PR #{n}"),
                 });
                 self.change_thread(&pr, &id, |t| t.add_reply(reply), cx);
@@ -427,7 +522,9 @@ impl SupApp {
     }
 
     fn resolve(&mut self, key: String, on: bool, cx: &mut Cx) {
-        let Some((pr, t)) = self.shown_thread(&key).filter(|(_, t)| !t.id.is_empty()) else { return };
+        let Some((pr, t)) = self.shown_thread(&key).filter(|(_, t)| !t.id.is_empty()) else {
+            return;
+        };
         let ui = self.thread_ui(&pr, &key);
         if std::mem::replace(&mut ui.resolving, true) {
             return;
@@ -436,7 +533,13 @@ impl SupApp {
         self.status = None;
         let id = t.id.clone();
         let demo = self.demo;
-        let work = move || if demo { Ok(()) } else { github::set_thread_resolved(&id, on) };
+        let work = move || {
+            if demo {
+                Ok(())
+            } else {
+                github::set_thread_resolved(&id, on)
+            }
+        };
         self.spawn(cx, work, move |this, res, cx| {
             let ui = this.thread_ui(&pr, &key);
             ui.resolving = false;
@@ -453,7 +556,13 @@ impl SupApp {
     }
 
     /// Applies what GitHub accepted to every copy, then asks it for the truth.
-    fn change_thread(&mut self, pr: &PR, id: &str, change: impl FnOnce(&mut ReviewThread), cx: &mut Cx) {
+    fn change_thread(
+        &mut self,
+        pr: &PR,
+        id: &str,
+        change: impl FnOnce(&mut ReviewThread),
+        cx: &mut Cx,
+    ) {
         self.change_detail(&pr.key(), |d| {
             if let Some(t) = d.review_threads.nodes.iter_mut().find(|t| t.id == id) {
                 change(t);
@@ -467,8 +576,14 @@ impl SupApp {
     }
 
     fn change_detail(&mut self, key: &str, change: impl FnOnce(&mut PrDetail)) {
-        let open = self.detail.as_ref().filter(|v| v.pr.key() == key).and_then(|v| v.detail.clone());
-        let Some(d) = open.or_else(|| self.details.get(key).cloned()) else { return };
+        let open = self
+            .detail
+            .as_ref()
+            .filter(|v| v.pr.key() == key)
+            .and_then(|v| v.detail.clone());
+        let Some(d) = open.or_else(|| self.details.get(key).cloned()) else {
+            return;
+        };
         let mut new = (*d).clone();
         change(&mut new);
         let new = Arc::new(new);
@@ -523,12 +638,18 @@ impl SupApp {
     }
 
     pub fn confirm_merge(&mut self, cx: &mut Cx) {
-        let Some(Modal::Merge(m)) = &self.modal else { return };
-        let Some(d) = self.details.get(&m.pr.key()).cloned() else { return };
+        let Some(Modal::Merge(m)) = &self.modal else {
+            return;
+        };
+        let Some(d) = self.details.get(&m.pr.key()).cloned() else {
+            return;
+        };
         if m.blocked(Some(&d)).is_some() {
             return;
         }
-        let Some(method) = m.selected(Some(&d)) else { return };
+        let Some(method) = m.selected(Some(&d)) else {
+            return;
+        };
         let m = m.clone();
         self.modal = None;
         let pr = m.pr.clone();
@@ -539,7 +660,10 @@ impl SupApp {
             if demo {
                 // About as long as GitHub takes, so the demo shows the merge in progress.
                 std::thread::sleep(Duration::from_millis(1500));
-                return Ok(github::MergeOutcome { delete_ref: None, queued: false });
+                return Ok(github::MergeOutcome {
+                    delete_ref: None,
+                    queued: false,
+                });
             }
             github::merge_pr(&m.pr, &d, method.id, m.delete_branch, m.auto, m.admin)
         };
@@ -562,11 +686,15 @@ impl SupApp {
                     this.say(format!("Merged #{} ({label})", pr.number));
                     if let Some(branch) = o.delete_ref {
                         let of = pr.clone();
-                        this.spawn(cx, move || github::delete_branch(&of, &branch), |this, res, _| {
-                            if let Err(e) = res {
-                                this.say(format!("Error: {e}"));
-                            }
-                        });
+                        this.spawn(
+                            cx,
+                            move || github::delete_branch(&of, &branch),
+                            |this, res, _| {
+                                if let Err(e) = res {
+                                    this.say(format!("Error: {e}"));
+                                }
+                            },
+                        );
                     }
                 }
             }
@@ -605,7 +733,11 @@ impl SupApp {
                     let draft = what == Confirm::Draft;
                     this.change_pr(&pr, |p| p.is_draft = draft);
                     this.change_detail(&pr.key(), |d| d.is_draft = draft);
-                    this.say(if draft { format!("Converted #{n} to draft") } else { format!("Marked #{n} ready for review") });
+                    this.say(if draft {
+                        format!("Converted #{n} to draft")
+                    } else {
+                        format!("Marked #{n} ready for review")
+                    });
                 }
             }
             this.list_changed(&pr, cx);
@@ -615,13 +747,23 @@ impl SupApp {
     fn approve_runs(&mut self, cx: &mut Cx) {
         let Some(v) = self.open() else { return };
         let pr = v.pr.clone();
-        let ids = v.detail.as_ref().map(|d| d.runs_awaiting_approval()).unwrap_or_default();
+        let ids = v
+            .detail
+            .as_ref()
+            .map(|d| d.runs_awaiting_approval())
+            .unwrap_or_default();
         if ids.is_empty() || !self.approving.insert(pr.key()) {
             return;
         }
         self.status = None;
         let (demo, n, of) = (self.demo, ids.len(), pr.clone());
-        let work = move || if demo { Ok(()) } else { github::approve_workflow_runs(&of, &ids) };
+        let work = move || {
+            if demo {
+                Ok(())
+            } else {
+                github::approve_workflow_runs(&of, &ids)
+            }
+        };
         self.spawn(cx, work, move |this, res, cx| {
             this.approving.remove(&pr.key());
             if let Err(e) = res {
@@ -638,33 +780,58 @@ impl SupApp {
     }
 
     fn people(&self, pr: &PR) -> Vec<ReviewerCandidate> {
-        if self.demo { demo_candidates() } else { load_cached_people(&pr.repository.owner.login) }
+        if self.demo {
+            demo_candidates()
+        } else {
+            load_cached_people(&pr.repository.owner.login)
+        }
     }
 
     fn open_comment(&mut self, kind: Write, cx: &mut Cx) {
         let Some(pr) = self.current_pr() else { return };
-        let draft = self.drafts.get(&draft_key(kind, &pr)).cloned().unwrap_or_default();
+        let draft = self
+            .drafts
+            .get(&draft_key(kind, &pr))
+            .cloned()
+            .unwrap_or_default();
         let people = self.people(&pr);
         let fetch = !self.demo && people.is_empty();
-        let mut c = CommentState { kind, pr: pr.clone(), body: draft, people: Vec::new(), matches: Vec::new(), caret: 0 };
-        c.set_people(people, self.details.get(&pr.key()).map(|d| &**d), &self.user);
+        let mut c = CommentState {
+            kind,
+            pr: pr.clone(),
+            body: draft,
+            people: Vec::new(),
+            matches: Vec::new(),
+            caret: 0,
+        };
+        c.set_people(
+            people,
+            self.details.get(&pr.key()).map(|d| &**d),
+            &self.user,
+        );
         self.status = None;
         self.show(Modal::Comment(c), cx);
         if fetch {
             let of = pr.clone();
-            self.spawn(cx, move || github::fetch_reviewer_candidates(&of), move |this, res, _| {
-                let Ok(people) = res else { return };
-                save_cached_people(&pr.repository.owner.login, &people);
-                let d = this.details.get(&pr.key()).cloned();
-                if let Some(Modal::Comment(c)) = &mut this.modal {
-                    c.set_people(people, d.as_deref(), &this.user);
-                }
-            });
+            self.spawn(
+                cx,
+                move || github::fetch_reviewer_candidates(&of),
+                move |this, res, _| {
+                    let Ok(people) = res else { return };
+                    save_cached_people(&pr.repository.owner.login, &people);
+                    let d = this.details.get(&pr.key()).cloned();
+                    if let Some(Modal::Comment(c)) = &mut this.modal {
+                        c.set_people(people, d.as_deref(), &this.user);
+                    }
+                },
+            );
         }
     }
 
     pub fn send_comment(&mut self, cx: &mut Cx) {
-        let Some(Modal::Comment(c)) = &self.modal else { return };
+        let Some(Modal::Comment(c)) = &self.modal else {
+            return;
+        };
         let (kind, pr, body) = (c.kind, c.pr.clone(), c.body.trim().to_string());
         if body.is_empty() {
             return;
@@ -683,53 +850,79 @@ impl SupApp {
         // Kept until GitHub has it, so a failure doesn't lose the text.
         self.drafts.insert(draft_key(kind, &pr), body.clone());
         let of = pr.clone();
-        let action = if kind == Write::Comment { "comment" } else { "request-changes" };
-        self.spawn(cx, move || github::submit_review(action, &of, &body), move |this, res, cx| match res {
-            Ok(()) => {
-                this.drafts.remove(&draft_key(kind, &pr));
-                if kind == Write::RequestChanges {
-                    this.change_pr(&pr, |p| p.review_decision = Some("CHANGES_REQUESTED".into()));
+        let action = if kind == Write::Comment {
+            "comment"
+        } else {
+            "request-changes"
+        };
+        self.spawn(
+            cx,
+            move || github::submit_review(action, &of, &body),
+            move |this, res, cx| match res {
+                Ok(()) => {
+                    this.drafts.remove(&draft_key(kind, &pr));
+                    if kind == Write::RequestChanges {
+                        this.change_pr(&pr, |p| {
+                            p.review_decision = Some("CHANGES_REQUESTED".into())
+                        });
+                    }
+                    this.say(done);
+                    this.list_changed(&pr, cx);
                 }
-                this.say(done);
-                this.list_changed(&pr, cx);
-            }
-            Err(e) => this.say(format!("Error: {e}")),
-        });
+                Err(e) => this.say(format!("Error: {e}")),
+            },
+        );
     }
 
     // ---- Reviewers and labels ----
 
     fn open_reviewers(&mut self, cx: &mut Cx) {
         let Some(pr) = self.current_pr() else { return };
-        let mut s = PeopleState::reviewers(pr.clone(), self.details.get(&pr.key()).map(|d| &**d), self.people(&pr));
+        let mut s = PeopleState::reviewers(
+            pr.clone(),
+            self.details.get(&pr.key()).map(|d| &**d),
+            self.people(&pr),
+        );
         s.loading = !self.demo;
         self.show(Modal::People(s), cx);
         if self.demo {
             return;
         }
         let of = pr.clone();
-        self.spawn(cx, move || github::fetch_reviewer_candidates(&of), move |this, res, _| {
-            let d = this.details.get(&pr.key()).cloned();
-            let Some(Modal::People(s)) = &mut this.modal else { return };
-            if s.labels || !s.pr.same(&pr) {
-                return;
-            }
-            s.loading = false;
-            match res {
-                Ok(people) => {
-                    save_cached_people(&pr.repository.owner.login, &people);
-                    s.set_options(people, d.as_deref());
+        self.spawn(
+            cx,
+            move || github::fetch_reviewer_candidates(&of),
+            move |this, res, _| {
+                let d = this.details.get(&pr.key()).cloned();
+                let Some(Modal::People(s)) = &mut this.modal else {
+                    return;
+                };
+                if s.labels || !s.pr.same(&pr) {
+                    return;
                 }
-                Err(e) => s.err = Some(e.to_string()),
-            }
-        });
+                s.loading = false;
+                match res {
+                    Ok(people) => {
+                        save_cached_people(&pr.repository.owner.login, &people);
+                        s.set_options(people, d.as_deref());
+                    }
+                    Err(e) => s.err = Some(e.to_string()),
+                }
+            },
+        );
     }
 
     fn open_labels(&mut self, cx: &mut Cx) {
         let Some(pr) = self.current_pr() else { return };
-        let Some(d) = self.details.get(&pr.key()).cloned() else { return };
+        let Some(d) = self.details.get(&pr.key()).cloned() else {
+            return;
+        };
         let mut s = PeopleState::labels(pr.clone(), &d);
-        let known = if self.demo { Some(demo_labels()) } else { self.labels.get(&repo_slug(&pr)).cloned() };
+        let known = if self.demo {
+            Some(demo_labels())
+        } else {
+            self.labels.get(&repo_slug(&pr)).cloned()
+        };
         if let Some(l) = known {
             s.set_labels(l);
         }
@@ -759,7 +952,9 @@ impl SupApp {
     }
 
     pub fn save_people(&mut self, cx: &mut Cx) {
-        let Some(Modal::People(mut s)) = self.modal.take() else { return };
+        let Some(Modal::People(mut s)) = self.modal.take() else {
+            return;
+        };
         cx.blur();
         let (mut add, mut remove) = s.changes();
         if add.is_empty() && remove.is_empty() {
@@ -776,18 +971,29 @@ impl SupApp {
         let pr = s.pr;
         let mut parts = Vec::new();
         if !add.is_empty() {
-            parts.push(format!("{} {}", if labels { "added" } else { "requested" }, add.join(", ")));
+            parts.push(format!(
+                "{} {}",
+                if labels { "added" } else { "requested" },
+                add.join(", ")
+            ));
         }
         if !remove.is_empty() {
             parts.push(format!("removed {}", remove.join(", ")));
         }
-        self.say(format!("{}: {}", if labels { "Labels" } else { "Reviewers" }, parts.join("; ")));
+        self.say(format!(
+            "{}: {}",
+            if labels { "Labels" } else { "Reviewers" },
+            parts.join("; ")
+        ));
         self.change_detail(&pr.key(), |d| {
             if labels {
                 let on = &mut d.labels.nodes;
                 on.retain(|l| !remove.contains(&l.name));
                 let color = |n: &String| s.colors.get(n).cloned().unwrap_or_default();
-                on.extend(add.iter().map(|n| Label { name: n.clone(), color: color(n) }));
+                on.extend(add.iter().map(|n| Label {
+                    name: n.clone(),
+                    color: color(n),
+                }));
             } else {
                 change_reviewers(d, &add, &remove);
             }
@@ -819,7 +1025,9 @@ impl SupApp {
         let n = pr.number;
         if self.demo {
             let (branch, repo) = (&pr.head_ref_name, &pr.repository.name);
-            return self.say(format!("Checked out #{n} ({branch}) in ~/Development/{repo}"));
+            return self.say(format!(
+                "Checked out #{n} ({branch}) in ~/Development/{repo}"
+            ));
         }
         self.say(format!("Checking out #{n}…"));
         let work = move || {
@@ -849,17 +1057,23 @@ impl SupApp {
             return;
         }
         self.say(format!("Opening #{} in {}…", pr.number, to.name()));
-        self.spawn(cx, move || to.open(&pr).inspect(|_| to.save_preferred()), move |this, res, _| {
-            this.opening_in.remove(&key);
-            this.say(res.unwrap_or_else(|e| format!("Error: {e}")));
-        });
+        self.spawn(
+            cx,
+            move || to.open(&pr).inspect(|_| to.save_preferred()),
+            move |this, res, _| {
+                this.opening_in.remove(&key);
+                this.say(res.unwrap_or_else(|e| format!("Error: {e}")));
+            },
+        );
     }
 
     // ---- Feedback ----
 
     pub fn send_feedback(&mut self, cx: &mut Cx) {
         let demo = self.demo;
-        let Some(Modal::Feedback(f)) = &mut self.modal else { return };
+        let Some(Modal::Feedback(f)) = &mut self.modal else {
+            return;
+        };
         if f.sending {
             return;
         }
@@ -886,7 +1100,9 @@ impl SupApp {
                     return this.say("Demo mode — feedback issue simulated");
                 }
                 general().set(&[Item::Text(&url)]);
-                this.say(format!("Feedback submitted (#{n} in superultrainc/sup) — link copied"));
+                this.say(format!(
+                    "Feedback submitted (#{n} in superultrainc/sup) — link copied"
+                ));
             }
             Err(e) => match &mut this.modal {
                 Some(Modal::Feedback(f)) => (f.sending, f.err) = (false, Some(e.to_string())),
@@ -911,7 +1127,10 @@ impl SupApp {
             };
             general().set(&[Item::Text(&start.user_code)]);
             this.browse(&start.verification_uri, cx);
-            this.sign_in = Some(SignIn::Waiting { code: start.user_code, uri: start.verification_uri });
+            this.sign_in = Some(SignIn::Waiting {
+                code: start.user_code,
+                uri: start.verification_uri,
+            });
             let until = Instant::now() + Duration::from_secs(start.expires_in);
             this.poll_sign_in(id, start.device_code, start.interval.max(5), until, cx);
         });
@@ -922,29 +1141,39 @@ impl SupApp {
             if this.sign_in_id != id {
                 return;
             }
-            let expired = || Some(SignIn::Failed("Code expired — click Sign in to request a new one.".into()));
+            let expired = || {
+                Some(SignIn::Failed(
+                    "Code expired — click Sign in to request a new one.".into(),
+                ))
+            };
             if Instant::now() >= until {
                 return this.sign_in = expired();
             }
             let ask = code.clone();
-            this.spawn(cx, move || github::poll_device_flow(&ask), move |this, res, cx| {
-                use github::DevicePollResult::*;
-                if this.sign_in_id != id {
-                    return;
-                }
-                match res {
-                    Pending => this.poll_sign_in(id, code, wait, until, cx),
-                    SlowDown(next) => this.poll_sign_in(id, code, next.max(wait + 5), until, cx),
-                    Authorized(_) => {
-                        (this.sign_in, this.error, this.loading) = (None, None, true);
-                        this.say("Signed in to GitHub");
-                        this.start_refresh(cx);
+            this.spawn(
+                cx,
+                move || github::poll_device_flow(&ask),
+                move |this, res, cx| {
+                    use github::DevicePollResult::*;
+                    if this.sign_in_id != id {
+                        return;
                     }
-                    Expired => this.sign_in = expired(),
-                    Denied => this.sign_in = None,
-                    Error(e) => this.sign_in = Some(SignIn::Failed(e)),
-                }
-            });
+                    match res {
+                        Pending => this.poll_sign_in(id, code, wait, until, cx),
+                        SlowDown(next) => {
+                            this.poll_sign_in(id, code, next.max(wait + 5), until, cx)
+                        }
+                        Authorized(_) => {
+                            (this.sign_in, this.error, this.loading) = (None, None, true);
+                            this.say("Signed in to GitHub");
+                            this.start_refresh(cx);
+                        }
+                        Expired => this.sign_in = expired(),
+                        Denied => this.sign_in = None,
+                        Error(e) => this.sign_in = Some(SignIn::Failed(e)),
+                    }
+                },
+            );
         });
     }
 }
@@ -955,15 +1184,28 @@ pub fn draft_key(kind: Write, pr: &PR) -> String {
 
 fn change_reviewers(d: &mut PrDetail, add: &[String], remove: &[String]) {
     let gone = |r: &RequestedReviewer| {
-        remove.iter().any(|id| *id == r.login || (!r.slug.is_empty() && id.rsplit('/').next() == Some(&r.slug)))
+        remove.iter().any(|id| {
+            *id == r.login || (!r.slug.is_empty() && id.rsplit('/').next() == Some(&r.slug))
+        })
     };
-    d.review_requests.nodes.retain(|n| !n.requested_reviewer.as_ref().is_some_and(gone));
+    d.review_requests
+        .nodes
+        .retain(|n| !n.requested_reviewer.as_ref().is_some_and(gone));
     for id in add {
         let r = match id.split_once('/') {
-            Some((_, slug)) => RequestedReviewer { login: String::new(), name: slug.into(), slug: slug.into() },
-            None => RequestedReviewer { login: id.clone(), ..Default::default() },
+            Some((_, slug)) => RequestedReviewer {
+                login: String::new(),
+                name: slug.into(),
+                slug: slug.into(),
+            },
+            None => RequestedReviewer {
+                login: id.clone(),
+                ..Default::default()
+            },
         };
-        d.review_requests.nodes.push(ReviewRequest { requested_reviewer: Some(r) });
+        d.review_requests.nodes.push(ReviewRequest {
+            requested_reviewer: Some(r),
+        });
     }
 }
 

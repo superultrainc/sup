@@ -1,4 +1,3 @@
-
 use sup_coffee::app::{Launch, PrTab, SupApp};
 use sup_coffee::cache::{load_cached_meta, load_cached_prs};
 use sup_coffee::openarg::{completions, parse_pr_args, zsh_completion};
@@ -7,7 +6,13 @@ use sup_coffee::{demo, url_handler};
 
 fn sort_named(s: &str) -> Option<SortColumn> {
     let s = s.to_lowercase();
-    let s = if s == "+/-" { "size" } else if s == "#" { "number" } else { &s };
+    let s = if s == "+/-" {
+        "size"
+    } else if s == "#" {
+        "number"
+    } else {
+        &s
+    };
     SortColumn::ALL.into_iter().find(|c| c.name() == s)
 }
 
@@ -15,7 +20,12 @@ fn sort_named(s: &str) -> Option<SortColumn> {
 fn fix_path() {
     let mut path = std::env::var("PATH").unwrap_or_default();
     let home = std::env::var("HOME").unwrap_or_default();
-    for dir in [format!("{home}/.local/bin"), "/opt/homebrew/bin".into(), "/opt/homebrew/sbin".into(), "/usr/local/bin".into()] {
+    for dir in [
+        format!("{home}/.local/bin"),
+        "/opt/homebrew/bin".into(),
+        "/opt/homebrew/sbin".into(),
+        "/usr/local/bin".into(),
+    ] {
         if !path.split(':').any(|p| p == dir) {
             path = format!("{path}:{dir}");
         }
@@ -50,7 +60,11 @@ fn main() {
     }
     if !pr_args.is_empty() {
         let meta = load_cached_meta().unwrap_or_default();
-        let prs = if cfg.demo { demo::demo_prs() } else { load_cached_prs().unwrap_or_default() };
+        let prs = if cfg.demo {
+            demo::demo_prs()
+        } else {
+            load_cached_prs().unwrap_or_default()
+        };
         match parse_pr_args(&pr_args, &prs, &meta.orgs) {
             Ok(pr) => cfg.pr = Some(pr),
             Err(e) => {

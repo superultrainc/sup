@@ -167,10 +167,43 @@ pub fn text_node(x: f32, y: f32, line: f32, run: &Run) -> Node {
     n
 }
 
+/// What Find is looking for on the open tab, and its colour on row `i`.
+pub struct Mark {
+    want: String,
+    pub color: Color,
+}
+
+impl Mark {
+    pub fn of(app: &SupApp, i: usize) -> Option<Self> {
+        let s = app.open()?.search.as_ref().filter(|s| !s.hits.is_empty())?;
+        let on = s.hits.get(s.at) == Some(&i);
+        Some(Self { want: s.text.trim().to_ascii_lowercase(), color: theme().amber.alpha(if on { 0.55 } else { 0.22 }) })
+    }
+
+    /// The byte ranges of `s` that match.
+    pub fn ranges(&self, s: &str) -> Vec<(usize, usize)> {
+        // ASCII folding keeps every byte where it was.
+        let low = s.to_ascii_lowercase();
+        low.match_indices(&self.want).map(|(at, m)| (at, at + m.len())).collect()
+    }
+}
+
 pub fn draw(app: &SupApp, p: &Piece) -> Node {
+    draw_marked(app, p, None)
+}
+
+pub fn draw_marked(app: &SupApp, p: &Piece, mark: Option<&Mark>) -> Node {
     let t = theme();
     let mut out = stack().size_full();
     for prim in &p.prims {
+        if let (Some(m), Prim::Text { x, y, line, run }) = (mark, prim) {
+            let w = |s: &str| crate::richtext::advance(s, &run.style);
+            for (a, b) in m.ranges(&run.text) {
+                let from = w(&run.text[..a]);
+                let n = stack().absolute().left(*x + from).top(*y + 2.0).w(w(&run.text[..b]) - from).h(*line - 4.0);
+                out = out.child(n.rounded(2).bg(m.color));
+            }
+        }
         out = out.child(match prim {
             Prim::Text { x, y, line, run } => text_node(*x, *y, *line, run),
             Prim::Rect { x, y, w, h, color, radius, border } => {

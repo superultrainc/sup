@@ -59,6 +59,7 @@ pub fn open(cfg: app::Launch, w: f32, h: f32, cx: &mut coffee::Cx) -> coffee::En
     use coffee::{Material, Window};
     let app = cx.new(app::SupApp::new(&cfg));
     menus::install(&app, cx);
+    widgets::match_appearance();
     // Always see-through underneath, so the material can change while it is open.
     let window = Window::new("Sup")
         .size(w, h)

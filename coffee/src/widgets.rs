@@ -41,7 +41,7 @@ pub fn logo(h: f32) -> Node {
         let grey = grey.expect("the logo is a valid png").into_luma8();
         Pixels::new(grey.width(), grey.height(), 2.0, grey.iter().flat_map(|a| [*a; 4]).collect())
     });
-    coffee::image(mask).tint(theme().text_bright).contain().h(h).w(h * 294.0 / 136.0)
+    coffee::image(mask).tint(theme().text_bright).contain().h(h).w(h * 139.0 / 66.0)
 }
 
 pub fn github_mark(size: f32, color: Color) -> Node {
@@ -163,4 +163,13 @@ pub fn footer(left: Node, right: Node) -> Node {
         .gap(16)
         .child(left)
         .child(right)
+}
+
+/// Scrollbars, menus and carets take the theme's look, whatever the Mac is set to.
+pub fn match_appearance() {
+    use objc2_app_kit::{NSAppearance, NSApplication};
+    let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+    let name = if theme().is_dark { "NSAppearanceNameDarkAqua" } else { "NSAppearanceNameAqua" };
+    let look = NSAppearance::appearanceNamed(&objc2_foundation::NSString::from_str(name));
+    NSApplication::sharedApplication(mtm).setAppearance(look.as_deref());
 }

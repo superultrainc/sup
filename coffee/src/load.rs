@@ -516,6 +516,7 @@ impl SupApp {
 
     /// Colours the open diff again after a switch between light and dark.
     pub fn recolor(&mut self, cx: &mut Cx) {
+        crate::widgets::match_appearance();
         self.patches.clear();
         let Some(v) = self.detail.as_ref() else { return };
         let (key, files) = (v.pr.key(), v.diff.files.clone());

@@ -2,8 +2,21 @@
 
 use std::time::Duration;
 
-use coffee::{Cx, Driver, Entity, pt};
+use coffee::{Cx, Driver, Entity};
 use sup_coffee::app::{Launch, PrTab, SupApp};
+
+thread_local! {
+    static APP: std::cell::RefCell<Option<Entity<SupApp>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn app<R>(d: &mut Driver, f: impl FnOnce(&SupApp) -> R) -> R {
+    let app = APP.with_borrow(|a| a.clone()).unwrap();
+    f(app.read(d.cx()))
+}
+
+fn said(d: &mut Driver, s: &str) {
+    wait(d, s, |d| app(d, |a| a.status.as_deref().is_some_and(|t| t.contains(s))));
+}
 
 fn wait(d: &mut Driver, what: &str, ok: impl Fn(&mut Driver) -> bool) {
     for _ in 0..250 {
@@ -48,22 +61,22 @@ fn main() {
     std::mem::forget(tmp);
     coffee::run_test(
         |cx| {
-            sup_coffee::open(Launch { demo: true, ..Default::default() }, 1360.0, 860.0, cx);
+            let app = sup_coffee::open(Launch { demo: true, ..Default::default() }, 1360.0, 860.0, cx);
+            APP.set(Some(app));
         },
-        scenario,
+        |cx| {
+            pages(cx);
+            list(cx);
+            threads(cx);
+            diff(cx);
+            reviews(cx);
+            links(cx);
+            println!("ok");
+        },
     )
 }
 
-fn scenario(cx: &mut Cx) {
-    if std::env::var_os("SUP_WIDTHS").is_some() {
-        use sup_coffee::richtext::{Style, advance};
-        for w in [400, 440, 470, 500, 510, 590, 600] {
-            let s = |size: f32| Style::new(sup_coffee::fonts::ui(), size, coffee::Color::WHITE).weight(w);
-            let t = advance("feat(imk): live text streaming + AX clipboard fallback guard", &s(13.5));
-            println!("{w}: {t} {}", advance("Approved", &s(13.0)));
-        }
-        return;
-    }
+fn pages(cx: &mut Cx) {
     let mut d = cx.driver(cx.windows()[0]);
     d.settle();
     shot(&mut d, "list");
@@ -98,16 +111,167 @@ fn scenario(cx: &mut Cx) {
         ("?", "help", "Keyboard Shortcuts"),
     ] {
         d.key(key);
-        wait(&mut d, name, |d| has(d, says) || has(d, "Labels"));
+        wait(&mut d, name, |d| d.anchor("modal").is_some() && has(d, says));
         shot(&mut d, name);
         d.key("escape");
         d.settle();
         assert!(d.anchor("modal").is_none(), "{name} closed on escape");
     }
-    println!("ok");
+    d.key("escape");
+    d.settle();
+    assert!(!app(&mut d, |a| a.detail_open), "escape goes back to the list");
 }
 
-#[allow(dead_code)]
-fn unused(_: Entity<SupApp>, _: PrTab) -> coffee::Point {
-    pt(0.0, 0.0)
+fn list(cx: &mut Cx) {
+    let mut d = cx.driver(cx.windows()[0]);
+    let all = app(&mut d, |a| a.filtered.len());
+    assert!(all > 50, "the demo list is there");
+    d.key("j");
+    d.key("j");
+    assert_eq!(app(&mut d, |a| a.cursor), 2);
+    d.key("shift-g");
+    assert_eq!(app(&mut d, |a| a.cursor), all - 1);
+    d.key("g");
+
+    d.key("/");
+    d.settle();
+    assert!(d.is_focused("search"));
+    d.type_text("text");
+    d.settle();
+    let (some, text) = app(&mut d, |a| (a.filtered.len(), a.filter.filter_text.clone()));
+    assert_eq!(text, "text", "typing goes to the search field, not to shortcuts");
+    assert!(some > 0 && some < all, "{some} of {all} match");
+    d.key("escape");
+    d.key("escape");
+    d.settle();
+    assert!(!d.is_focused("search"));
+    assert_eq!(app(&mut d, |a| a.filtered.len()), all);
+
+    d.key("s");
+    d.settle();
+    assert!(app(&mut d, |a| a.filtered.len()) < all, "status filter");
+    d.key("escape");
+    d.key("p");
+    d.settle();
+    let one_repo = app(&mut d, |a| a.filtered.iter().all(|p| p.repository.name == a.filtered[0].repository.name));
+    assert!(one_repo, "repo filter");
+    d.key("escape");
+    d.settle();
+    assert_eq!(app(&mut d, |a| a.filtered.len()), all, "escape clears the filters");
+}
+
+fn first_thread(d: &mut Driver) -> Option<(bool, usize)> {
+    app(d, |a| {
+        let t = a.open()?.detail.as_ref()?.review_threads.nodes.first()?;
+        Some((t.is_resolved, t.comments.nodes.len()))
+    })
+}
+
+fn threads(cx: &mut Cx) {
+    let mut d = cx.driver(cx.windows()[0]);
+    // The first PR with an open thread.
+    let key = loop {
+        d.key("d");
+        wait(&mut d, "detail", |d| app(d, |a| a.open().is_some_and(|v| v.detail.is_some())));
+        let key = app(&mut d, |a| {
+            let t = a.open()?.detail.as_ref()?.review_threads.nodes.first()?;
+            (!t.is_resolved).then(|| sup_coffee::diff::thread_key(t))
+        });
+        if let Some(k) = key {
+            break k;
+        }
+        d.key("escape");
+        d.key("j");
+    };
+    let field = format!("reply:{key}");
+    d.key("n");
+    wait(&mut d, "the reply field", |d| d.anchor(&field).is_some());
+    let (_, before) = first_thread(&mut d).unwrap();
+    println!("{}", d.type_into(&field, "Looks right to me"));
+    d.settle();
+    shot(&mut d, "reply");
+    d.key("cmd-enter");
+    said(&mut d, "Replied on PR #");
+    assert_eq!(first_thread(&mut d).unwrap(), (false, before + 1));
+    wait(&mut d, "the reply on screen", |d| has(d, "Looks right to me"));
+    d.key("escape");
+    let go = |d: &mut Driver, on| {
+        let app = APP.with_borrow(|a| a.clone()).unwrap();
+        app.update(d.cx(), |a, cx| a.run(sup_coffee::app::Act::Resolve(key.clone(), on), cx));
+        wait(d, "resolving", |d| first_thread(d).unwrap().0 == on);
+    };
+    go(&mut d, true);
+    assert!(d.anchor(&field).is_none(), "a resolved thread folds");
+    shot(&mut d, "resolved");
+    go(&mut d, false);
+}
+
+fn diff(cx: &mut Cx) {
+    let mut d = cx.driver(cx.windows()[0]);
+    d.key("g");
+    let was = app(&mut d, |a| a.open().unwrap().diff.split);
+    d.key("s");
+    d.settle();
+    assert_ne!(app(&mut d, |a| a.open().unwrap().diff.split), was);
+    shot(&mut d, "split");
+    d.key("s");
+    d.settle();
+    shot(&mut d, "unified");
+    let rows = |d: &mut Driver| app(d, |a| a.open().unwrap().diff.tops.len());
+    let full = rows(&mut d);
+    d.key("x");
+    d.settle();
+    assert!(rows(&mut d) < full, "x folds the file");
+    d.key("x");
+    d.settle();
+    assert_eq!(rows(&mut d), full);
+
+    d.key("/");
+    d.settle();
+    assert!(d.is_focused("find"));
+    d.type_text("e");
+    d.settle();
+    let at = |d: &mut Driver| app(d, |a| a.open().unwrap().search.as_ref().map(|s| (s.at, s.hits.len())));
+    let (first, n) = at(&mut d).unwrap();
+    assert!(n > 1 && first == 0, "find has {n} hits");
+    d.key("enter");
+    assert_eq!(at(&mut d).unwrap().0, 1);
+    shot(&mut d, "find");
+    d.key("escape");
+    d.settle();
+    assert!(at(&mut d).is_none());
+    d.key("escape");
+    d.settle();
+}
+
+fn reviews(cx: &mut Cx) {
+    let mut d = cx.driver(cx.windows()[0]);
+    d.key("shift-m");
+    wait(&mut d, "comment dialog", |d| d.anchor("modal").is_some());
+    d.type_text("Nice work");
+    d.settle();
+    d.key("cmd-enter");
+    said(&mut d, "Commented on PR #");
+    let n = app(&mut d, |a| a.current_pr().unwrap().number);
+    d.key("shift-a");
+    wait(&mut d, "approve dialog", |d| d.anchor("modal").is_some());
+    d.key("enter");
+    said(&mut d, "Approved PR #");
+    let approved = app(&mut d, |a| {
+        let p = a.prs.iter().find(|p| p.number == n);
+        p.is_some_and(|p| p.review_decision.as_deref() == Some("APPROVED"))
+    });
+    assert!(approved, "the list shows the approval");
+}
+
+fn links(cx: &mut Cx) {
+    let mut d = cx.driver(cx.windows()[0]);
+    let pr = app(&mut d, |a| a.prs[5].clone());
+    let url = format!("{}/files", pr.url().replace("https://", "sup://"));
+    let link = sup_coffee::url_handler::parse_github_link(&url).expect("a sup:// link");
+    let e = APP.with_borrow(|a| a.clone()).unwrap();
+    e.update(d.cx(), |a, cx| a.open_link(link, cx));
+    d.settle();
+    let at = app(&mut d, |a| a.open().map(|v| (v.pr.number, v.tab)));
+    assert_eq!(at, Some((pr.number, PrTab::Files)), "{url}");
 }

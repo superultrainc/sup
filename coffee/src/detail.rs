@@ -9,7 +9,7 @@ use crate::markdown::parse_markdown_cached;
 use crate::modals::MergeState;
 use crate::model::PrDetail;
 use crate::open_in::OpenIn;
-use crate::piece::{Look, Piece, mono, rows, span, ui};
+use crate::piece::{Look, Piece, rows, span, ui};
 use crate::theme::current_material;
 use crate::widgets::*;
 
@@ -48,13 +48,13 @@ fn top_bar(app: &SupApp) -> Node {
         let b = icon_button("open-in", icon, "Open in a terminal or agent", Act::OpenIn(None));
         right = right.child(b.on_right_click(|this: &mut SupApp, _, cx| this.run(Act::OpenInMenu, cx)));
     }
-    right = right.child(icon_button("github", github_mark(16.0, t.muted), "Open on GitHub", Act::Browser));
+    right = right.child(icon_button("github", github_mark(18.0, t.muted), "Open on GitHub", Act::Browser));
     stack()
         .w_full()
         .h(50)
         .shrink(0.0)
         .titlebar_drag()
-        .child(row().size_full().items_center().justify_center().passthrough().child(logo(26.0)))
+        .child(row().size_full().items_center().justify_center().passthrough().child(logo(33.0).mt(1.5)))
         .child(
             row()
                 .size_full()
@@ -72,7 +72,7 @@ fn merge_button(app: &SupApp) -> Option<Node> {
     let v = app.open()?;
     let d = v.detail.as_deref()?;
     let note = |s: &str, c: Color| {
-        Some(row().h(30).px(14).rounded(15).items_center().bg(t.chip_bg).child(text(s).size(13).color(c)))
+        Some(row().h(30).px(14).rounded(9.5).items_center().bg(t.chip_bg).child(text(s).size(13).color(c)))
     };
     match d.state.as_str() {
         "MERGED" => return note("Merged", t.purple),
@@ -81,7 +81,7 @@ fn merge_button(app: &SupApp) -> Option<Node> {
     }
     if app.merging.contains(&v.pr.key()) {
         return Some(
-            row().h(30).px(14).gap(7).rounded(15).items_center().bg(t.chip_bg).child(spinner(11.0, t.accent)).child(
+            row().h(30).px(14).gap(7).rounded(9.5).items_center().bg(t.chip_bg).child(spinner(11.0, t.accent)).child(
                 text("Merging…").size(13).color(t.text),
             ),
         );
@@ -92,10 +92,10 @@ fn merge_button(app: &SupApp) -> Option<Node> {
     let method = MergeState::new(v.pr.clone(), Some(d)).selected(Some(d))?;
     let ok = matches!(d.merge_state_status.as_str(), "CLEAN" | "HAS_HOOKS" | "UNSTABLE" | "");
     let style = if ok { t.glass_green_pill() } else { t.glass_amber_pill() };
-    let more = click(row().h_full().pl(8).pr(12).items_center().child(symbol("chevron.down").size(8).weight(700).color(style.fg)), Act::MergeMenu)
+    let more = click(row().h_full().w(28).items_center().justify_center().child(symbol("chevron.down").size(8).weight(700).color(style.fg)), Act::MergeMenu)
         .label("Merge method");
-    let main = click(row().h_full().pl(14).items_center().child(text(method.label).size(13).weight(600).color(style.fg).lines(1)), Act::Merge);
-    let n = row().key("merge-pill").h(30).rounded(15).clip().border(1.0, style.border);
+    let main = click(row().h_full().pl(14).pr(8).items_center().child(text(method.label).size(12).color(style.fg).lines(1)), Act::Merge);
+    let n = row().key("merge-pill").h(30).rounded(9.5).clip().border(1.0, style.border);
     Some(shade(fill(n, &style.fill), &style.shadow).child(main).child(more))
 }
 
@@ -183,8 +183,8 @@ fn header(app: &SupApp, win: f32) -> Node {
             .px(pad)
             .child(
                 col()
-                    .pt(14)
-                    .pb(10)
+                    .pt(13)
+                    .pb(9)
                     .gap(5)
                     .child(
                         row()
@@ -236,8 +236,8 @@ fn cards(app: &mut SupApp, tab: PrTab, win: f32) -> Node {
     let Some(d) = app.open().and_then(|v| v.detail.clone()) else {
         return col().w_full().grow().items_center().justify_center().child(spinner(16.0, theme().muted));
     };
-    let w = (win - 48.0).min(920.0);
-    let x = ((win - w) / 2.0).round();
+    let w = (win.min(MAX_W) - 48.0).min(920.0);
+    let x = ((win - MAX_W).max(0.0) / 2.0).round() + 24.0;
     let key = format!("{tab:?}|{:p}|{win}|{}|{}", std::sync::Arc::as_ptr(&d), app.look_key(), app.approving.len());
     if app.tab_rows.key != key {
         let mut pieces = if tab == PrTab::Commits { commits(&d, w) } else { checks(app, &d, w) };
@@ -249,7 +249,10 @@ fn cards(app: &mut SupApp, tab: PrTab, win: f32) -> Node {
         app.tab_rows.pieces.len(),
         win,
         |this, i| this.tab_rows.pieces.get(i).map_or(1.0, |p| p.h),
-        |this, i| this.tab_rows.pieces.get(i).map_or_else(stack, |p| crate::piece::draw(this, p)),
+        |this, i| {
+            let Some(p) = this.tab_rows.pieces.get(i) else { return stack() };
+            crate::piece::draw_marked(this, p, crate::piece::Mark::of(this, i).as_ref())
+        },
     )
     .w_full()
     .grow()
@@ -261,40 +264,46 @@ fn commits(d: &PrDetail, w: f32) -> Vec<Piece> {
     let mut out = vec![Piece::space(20.0)];
     for group in d.all_commits.nodes.chunk_by(|a, b| day(a) == day(b)) {
         let when = day(&group[0]).map_or("an unknown day".to_string(), |d| d.format("%b %-d, %Y").to_string());
-        let mut head = Piece::space(30.0);
-        head.line(0.0, 0.0, 20.0, w, &[
-            span(format!("Commits on {when}"), ui(12.5, t.text_secondary)),
-            span(format!("  ·  {}", group.len()), ui(12.0, t.faint)),
+        let mut head = Piece::space(27.0);
+        head.line(4.0, 0.0, 19.0, w, &[
+            span(format!("Commits on {when}"), ui(12.0, t.muted)),
+            span(format!("  · {}", group.len()), ui(11.0, t.faint)),
         ]);
         out.push(head);
         let mut inner = Vec::new();
         for (i, c) in group.iter().enumerate() {
-            let mut p = Piece::space(62.0);
+            let mut p = Piece::space(if i > 0 { 70.0 } else { 69.0 });
+            let y = if i > 0 { 1.0 } else { 0.0 };
             if i > 0 {
-                p.rect(1.0, 0.0, w - 2.0, 1.0, t.divider);
+                p.rect(16.0, 0.0, w - 32.0, 1.0, t.divider);
             }
-            p.line(16.0, 11.0, 20.0, w - 150.0, &[span(c.commit.message_headline.clone(), ui(13.5, t.text_bright))]);
-            let said = format!(" committed {}", rel_time(c.commit.committed_date));
-            let end = p.line(16.0, 32.0, 18.0, w - 150.0, &[
+            p.line(16.0, y + 12.0, 22.0, w - 130.0, &[span(c.commit.message_headline.clone(), ui(13.5, t.text_bright))]);
+            let end = p.line(16.0, y + 38.0, 19.0, w - 130.0, &[
                 span(c.author_name(), ui(12.0, t.text_secondary)),
-                span(said, ui(12.0, t.muted)),
+                span("  ·  ", ui(12.0, t.faint)),
+                span(format!("committed {}", rel_time(c.commit.committed_date)), ui(12.0, t.muted)),
             ]);
             if let Some(r) = &c.commit.status_check_rollup {
-                let c = match check_state(&r.state) {
-                    1 => t.green_bright,
-                    -1 => t.red_bright,
-                    _ => t.amber,
-                };
-                p.round(end + 9.0, 38.0, 7.0, 7.0, 3.5, c, None);
+                p.round(end + 8.0, y + 44.0, 7.0, 7.0, 3.5, state_color(&r.state), None);
             }
             let sha = c.commit.abbreviated_oid.clone();
-            p.button(w - 16.0 - 84.0, 18.0, 84.0, 26.0, &sha, Look::Outline, Act::Copy(sha.clone(), "Copied commit SHA"));
+            let bw = 20.0 + sha.len() as f32 * 7.0;
+            p.button(w - 16.0 - bw, y + 22.0, bw, 24.0, &sha, Look::Outline, Act::Copy(sha.clone(), "Copied commit SHA"));
             inner.push(p);
         }
-        out.extend(card(inner, w, 0.0, 0.0, 0.0, t.surface, t.divider, 14.0, None));
-        out.push(Piece::space(18.0));
+        out.extend(card(inner, w, 0.0, 0.0, 0.0, t.surface, t.border, 14.0, None));
+        out.push(Piece::space(20.0));
     }
     out
+}
+
+fn state_color(result: &str) -> Color {
+    let t = theme();
+    match check_state(result) {
+        1 => t.green_bright,
+        -1 => t.red_bright,
+        _ => t.amber,
+    }
 }
 
 fn check_label(result: &str) -> String {
@@ -316,18 +325,19 @@ fn checks(app: &SupApp, d: &PrDetail, w: f32) -> Vec<Piece> {
     let t = theme();
     let (ok, bad, wait) = count_checks(d);
     let mut out = vec![Piece::space(20.0)];
-    let mut head = Piece::space(58.0);
+    let mut head = Piece::space(47.0);
     let (title, c) = match (ok + bad + wait, bad, wait) {
         (0, ..) => ("No checks on this pull request", t.muted),
         (_, 1.., _) => ("Some checks were not successful", t.red_bright),
         (_, _, 1..) => ("Some checks haven't completed yet", t.amber),
         _ => ("All checks have passed", t.green_bright),
     };
-    head.round(17.0, 17.0, 8.0, 8.0, 4.0, c, None);
-    head.line(36.0, 10.0, 22.0, w - 60.0, &[span(title, ui(14.0, t.text_bright).weight(600))]);
+    head.round(16.0, 19.0, 8.0, 8.0, 4.0, c, None);
+    head.line(34.0, 12.0, 22.0, w - 240.0, &[span(title, ui(13.5, t.text_bright).weight(600))]);
     let parts = [(bad, "failing"), (wait, "pending"), (ok, "successful")];
     let parts: Vec<_> = parts.iter().filter(|(n, _)| *n > 0).map(|(n, s)| format!("{n} {s}")).collect();
-    head.line(36.0, 32.0, 17.0, w - 60.0, &[span(parts.join(", "), ui(12.0, t.muted))]);
+    head.line_end(w - 16.0, 13.0, 19.0, &[span(parts.join(", "), ui(12.0, t.muted))]);
+    head.rect(1.0, 46.0, w - 2.0, 1.0, t.divider);
     let mut inner = vec![head];
     let mut list: Vec<_> = d.checks().iter().map(|c| (c.display_name(), c.result())).collect();
     list.sort_by_key(|(_, r)| match check_state(r) {
@@ -338,31 +348,27 @@ fn checks(app: &SupApp, d: &PrDetail, w: f32) -> Vec<Piece> {
     let runs = d.runs_awaiting_approval().len();
     if runs > 0 {
         let mut p = Piece::space(48.0);
-        p.rect(1.0, 0.0, w - 2.0, 1.0, t.divider);
-        p.icon("hand.raised", 14.0, 17.0, 12.0, t.amber);
-        p.line(36.0, 14.0, 20.0, w - 280.0, &[span(format!("{} awaiting approval", plural(runs, "workflow")), ui(13.0, t.text))]);
+        p.round(16.0, 20.5, 7.0, 7.0, 3.5, t.amber, None);
+        p.line(33.0, 14.0, 20.0, w - 280.0, &[span(format!("{} awaiting approval", plural(runs, "workflow")), ui(13.0, t.text))]);
         let busy = app.open().is_some_and(|v| app.approving.contains(&v.pr.key()));
         let (label, look) = if busy { ("Approving…", Look::Off) } else { ("Approve workflows to run", Look::Outline) };
         p.button(w - 16.0 - 184.0, 10.0, 184.0, 28.0, label, look, Act::ApproveRuns);
         inner.push(p);
     }
     for (name, result) in list {
-        let mut p = Piece::space(42.0);
-        p.rect(1.0, 0.0, w - 2.0, 1.0, t.divider);
-        let (icon, c) = match (check_state(&result), result.as_str()) {
-            (1, "SUCCESS") => ("checkmark", t.green_bright),
-            (1, _) => ("minus", t.muted),
-            (-1, _) => ("xmark", t.red_bright),
-            _ => ("clock", t.amber),
-        };
-        p.icon(icon, 16.0, 15.0, 11.0, c);
-        p.line(36.0, 11.0, 20.0, w - 180.0, &[span(name, ui(13.0, t.text))]);
-        p.line_end(w - 16.0, 11.0, 20.0, &[span(check_label(&result), ui(12.0, c))]);
+        let y = if inner.len() > 1 { 1.0 } else { 0.0 };
+        let mut p = Piece::space(41.0 + y);
+        if y > 0.0 {
+            p.rect(16.0, 0.0, w - 32.0, 1.0, t.divider);
+        }
+        let c = state_color(&result);
+        p.round(16.0, y + 17.0, 7.0, 7.0, 3.5, c, None);
+        p.line(33.0, y + 10.0, 21.0, w - 180.0, &[span(name, ui(13.0, t.text))]);
+        p.line_end(w - 16.0, y + 11.0, 19.0, &[span(check_label(&result), ui(12.0, c))]);
         inner.push(p);
     }
-    out.extend(card(inner, w, 0.0, 0.0, 0.0, t.surface, t.divider, 13.0, None));
-    out.push(Piece::space(32.0));
-    let _ = mono;
+    out.extend(card(inner, w, 0.0, 0.0, 0.0, t.surface, t.border, 14.0, None));
+    out.push(Piece::space(20.0));
     out
 }
 
@@ -371,13 +377,14 @@ fn pr_footer(app: &SupApp, tab: PrTab) -> Node {
         .open()
         .and_then(|v| v.detail.as_ref())
         .is_some_and(|d| parse_markdown_cached(&d.body).has_images);
-    let mut right = row().gap(8).items_center();
+    let hint = |l: &str, k: &str, a: Act| hint(l, k, Some(a)).px(0);
+    let mut right = row().gap(14).items_center();
     if tab == PrTab::Files {
-        right = right.child(hint("Layout", "s", Some(Act::CycleLayout))).child(hint("Thread", "n", Some(Act::StepThread(1))));
+        right = right.child(hint("Layout", "s", Act::CycleLayout)).child(hint("Thread", "n", Act::StepThread(1)));
     } else if has_images {
-        right = right.child(hint("Images", "i", Some(Act::Gallery)));
+        right = right.child(hint("Images", "i", Act::Gallery));
     }
-    right = right.child(hint("Commands", "⌘K", Some(Act::Palette))).child(hint("Back", "Esc", Some(Act::ClosePr)));
+    right = right.child(hint("Commands", "⌘K", Act::Palette)).child(hint("Back", "Esc", Act::ClosePr));
     footer(status_line(app).unwrap_or_else(row), right)
 }
 

@@ -8,7 +8,7 @@ use crate::app::{Act, Laid, PrTab, SupApp, theme};
 use crate::images::{ImageState, is_inline_badge_image};
 use crate::markdown::{InlineSpan, MdBlock, MdTable, TableAlign, parse_inline_cached, parse_markdown_cached};
 use crate::model::{PR, PrCommit, PrDetail, ReviewThread, Time, get_requested_reviewer_names, login};
-use crate::piece::{Look, Piece, Prim, mono, paragraph, rows, span, ui};
+use crate::piece::{Look, Mark, Piece, Prim, mono, paragraph, rows, span, ui};
 use crate::richtext::{Span, Style, advance, wrap};
 use crate::theme::{mix, with_alpha};
 use crate::widgets::*;
@@ -169,10 +169,11 @@ pub fn markdown(app: &SupApp, blocks: &[MdBlock], w: f32) -> Vec<Piece> {
                 let mut p = Piece::space(ih);
                 p.prims.push(Prim::Image { key: url.clone(), x: 0.0, y: 0.0, w: iw, h: ih });
                 if ih > 60.0 && iw > 120.0 {
-                    p.round(iw - 82.0, 5.0, 76.0, 20.0, 5.0, with_alpha(t.bg, 0.85), None);
-                    p.icon("arrow.up.left.and.arrow.down.right", iw - 75.0, 10.0, 8.0, t.text_secondary);
-                    p.line(iw - 61.0, 5.0, 20.0, 60.0, &[span("Expand", ui(11.0, t.text_secondary))]);
-                    p.line(iw - 16.0, 5.0, 20.0, 10.0, &[span("i", ui(10.0, t.muted))]);
+                    p.round(iw - 93.0, 4.0, 89.0, 21.0, 5.0, with_alpha(t.bg, 0.85), None);
+                    p.icon("arrow.up.left.and.arrow.down.right", iw - 86.0, 10.0, 8.0, t.text_secondary);
+                    p.line(iw - 71.0, 4.5, 20.0, 60.0, &[span("Expand", ui(11.0, t.text_secondary))]);
+                    p.round(iw - 27.0, 6.0, 17.0, 17.0, 5.0, t.keycap_fill(), Some(t.keycap_border()));
+                    p.line(iw - 20.0, 4.5, 20.0, 10.0, &[span("i", ui(10.0, t.muted))]);
                 }
                 out.push(p);
             }
@@ -285,7 +286,11 @@ pub fn card(
         all[0].prims = first.prims;
     }
     all.append(&mut inner);
-    all.push(Piece::space(bottom.max(r)));
+    // Likewise at the bottom, unless the last line is too short to hold the corner.
+    match all.last_mut() {
+        Some(p) if bottom < r && p.h + bottom >= r => p.h += bottom,
+        _ => all.push(Piece::space(bottom.max(r))),
+    }
     let last = all.len() - 1;
     for (i, p) in all.iter_mut().enumerate() {
         let (tr, br) = (if i == 0 { r } else { 0.0 }, if i == last { r } else { 0.0 });
@@ -689,21 +694,19 @@ pub fn tab(app: &mut SupApp, win: f32) -> Node {
     relayout(app, &mut laid, &d, left, w, true);
     app.conv = laid;
     let n = app.conv.pieces.len();
-    let hits = app.open().and_then(|v| v.search.as_ref()).map(|s| s.hits.clone()).unwrap_or_default();
     let scroller = rows(
         "conv",
         n,
         win,
         |this, i| this.conv.pieces.get(i).map_or(1.0, |p| p.h),
-        move |this, i| {
+        |this, i| {
             let Some(p) = this.conv.pieces.get(i) else { return stack() };
-            let n = crate::piece::draw(this, p);
-            if hits.contains(&i) { n.bg(theme().amber_bg) } else { n }
+            crate::piece::draw_marked(this, p, Mark::of(this, i).as_ref())
         },
     );
     let page = stack().w_full().grow().min_h(0).child(scroller.size_full());
     if sidebar {
-        let bar = side(&pr, &d).absolute().left(left + w + 32.0).top(20).w(crate::detail::SIDEBAR_W);
+        let bar = side(&pr, &d).absolute().left(left + w + 32.0).top(25).w(crate::detail::SIDEBAR_W);
         page.child(bar)
     } else {
         page
@@ -790,9 +793,9 @@ fn side(pr: &PR, d: &PrDetail) -> Node {
             .w_full()
             .justify_between()
             .items_center()
-            .child(text(title).size(10.5).weight(600).tracking(0.4).color(t.muted));
+            .child(text(title).size(11).weight(600).color(t.muted));
         let head = match edit {
-            Some(a) => head.child(click(text("Edit").size(11.5).color(t.muted), a).hover(move |n| n.color(t.text_bright))),
+            Some(a) => head.child(click(text("Edit").size(11).weight(600).color(t.muted), a).hover(move |n| n.color(t.text_bright))),
             None => head,
         };
         col().w_full().gap(10).pb(14).child(head)
@@ -806,15 +809,15 @@ fn side(pr: &PR, d: &PrDetail) -> Node {
             .items_center()
             .gap(8)
             .child(text(name).size(13).color(t.text_bright).truncate().shrink(1.0).min_w(0))
-            .child(text(state).size(12.5).color(c).lines(1))
+            .child(text(state).size(12.5).weight(if state == "Commented" { 400 } else { 600 }).color(c).lines(1))
     };
-    let mut reviewers = section("REVIEWERS", Some(Act::EditReviewers));
+    let mut reviewers = section("REVIEWERS", None);
     let asked = requested(pr, d);
     let done = latest_reviews(d);
     for (name, state) in done.iter().filter(|(n, _)| !asked.contains(n)) {
         let (label, c) = match state.as_str() {
             "APPROVED" => ("Approved", t.green_bright),
-            "CHANGES_REQUESTED" => ("Changes", t.red_bright),
+            "CHANGES_REQUESTED" => ("Denied", t.red_bright),
             "DISMISSED" => ("Dismissed", t.muted),
             _ => ("Commented", t.muted),
         };
@@ -828,7 +831,7 @@ fn side(pr: &PR, d: &PrDetail) -> Node {
     }
     let mut people = section("ASSIGNEES", None);
     for a in &d.assignees.nodes {
-        people = people.child(text(&a.login).size(13).color(t.text_bright));
+        people = people.child(text(&a.login).size(12.5).color(t.text));
     }
     if d.assignees.nodes.is_empty() {
         people = people.child(none("No one assigned"));
@@ -836,7 +839,7 @@ fn side(pr: &PR, d: &PrDetail) -> Node {
     let mut labels = row().w_full().wrap().gap(6);
     for l in &d.labels.nodes {
         let (bg, fg) = crate::theme::label_colors(&l.color);
-        labels = labels.child(row().h(22).px(8).items_center().rounded(4).bg(bg).child(text(&l.name).size(11.5).color(fg).lines(1)));
+        labels = labels.child(row().h(22).px(8).items_center().bg(bg).child(text(&l.name).size(11).color(fg).lines(1)));
     }
     if d.labels.nodes.is_empty() {
         labels = labels.child(none("None yet"));

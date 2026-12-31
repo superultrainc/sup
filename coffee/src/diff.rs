@@ -15,7 +15,7 @@ use crate::highlight::span_color;
 use crate::images::{ImageState, diff_file_image_urls, is_previewable_image_path, resolve_diff_refs};
 use crate::markdown::parse_markdown_cached;
 use crate::model::{PrDetail, ReviewThread, login};
-use crate::piece::{Look, Piece, Prim, mono, rows, span, text_node, ui};
+use crate::piece::{Look, Mark, Piece, Prim, mono, rows, span, text_node, ui};
 use crate::richtext::{Run, Style, advance};
 use crate::widgets::*;
 
@@ -574,20 +574,24 @@ fn picture_row(app: &SupApp, file: usize, width: f32) -> Node {
 // ---- Lines ----
 
 /// One side of a line, its colours and word changes, placed on `out`.
-fn code(mut out: Node, l: &DiffLine, x: f32, max: f32, wrap: bool, cw: &Widths) -> Node {
+fn code(mut out: Node, l: &DiffLine, x: f32, max: f32, wrap: bool, cw: &Widths, mark: Option<&Mark>) -> Node {
     let t = theme();
     let emph = if l.kind == DiffLineKind::Del { t.del_emph } else { t.add_emph };
     let s: &str = &l.text;
     let base = mono(CODE, t.text);
     let mut y = 0.0;
     let mut nodes = Vec::new();
+    let mut boxes: Vec<_> = l.emph.iter().map(|e| (e.start as usize, e.end as usize, emph)).collect();
+    if let Some(m) = mark {
+        boxes.extend(m.ranges(s).into_iter().map(|(a, b)| (a, b, m.color)));
+    }
     let mut draw = |a: usize, b: usize| {
-        for e in l.emph.iter() {
-            let (ea, eb) = ((e.start as usize).max(a), (e.end as usize).min(b));
+        for (ea, eb, color) in &boxes {
+            let (ea, eb) = ((*ea).max(a), (*eb).min(b));
             if ea < eb {
                 let ex = x + cw.measure(&s[a..ea]);
                 let w = cw.measure(&s[ea..eb]);
-                nodes.push(stack().absolute().left(ex).top(y + 2.0).w(w).h(LINE - 4.0).rounded(2).bg(emph));
+                nodes.push(stack().absolute().left(ex).top(y + 2.0).w(w).h(LINE - 4.0).rounded(2).bg(*color));
             }
         }
         let (mut at, mut px) = (a, x);
@@ -667,6 +671,8 @@ fn draw_row(app: &SupApp, i: usize) -> Node {
     let Some(r) = d.rows.get(i) else { return stack() };
     let n = stack().size_full();
     let cw = Widths::get();
+    let mark = Mark::of(app, i);
+    let mark = mark.as_ref();
     let paint = |l: &DiffLine| match l.kind {
         DiffLineKind::Add => (t.add_bg, t.add_num),
         DiffLineKind::Del => (t.del_bg, t.del_num),
@@ -674,7 +680,7 @@ fn draw_row(app: &SupApp, i: usize) -> Node {
     };
     match r {
         Row::Space => n,
-        Row::Thread { piece, .. } => crate::piece::draw(app, piece),
+        Row::Thread { piece, .. } => crate::piece::draw_marked(app, piece, mark),
         Row::Picture { file } => picture_row(app, *file, d.width),
         Row::Notice(s) => n.child(text(s).size(12.5).color(t.muted).absolute().left(24).top(13).lines(1)),
         Row::Sep { gap, header } => {
@@ -703,7 +709,7 @@ fn draw_row(app: &SupApp, i: usize) -> Node {
                 .child(number(l.old_no, NUM_W, num))
                 .child(number(l.new_no, x, num))
                 .child(sign(l.kind, x + 8.0, num));
-            code(n, l, x + 22.0, d.code_width(), d.wrap, &cw)
+            code(n, l, x + 22.0, d.code_width(), d.wrap, &cw, mark)
         }
         Row::Split { file, hunk, left, right } => {
             let half = ((d.width - 1.0) / 2.0).floor();
@@ -715,7 +721,7 @@ fn draw_row(app: &SupApp, i: usize) -> Node {
                 let (bg, num) = paint(l);
                 let no = if left { l.old_no } else { l.new_no };
                 let b = b.bg(bg).child(number(no, NUM_W, num)).child(sign(l.kind, NUM_W + 8.0, num));
-                code(b, l, NUM_W + 22.0, d.code_width(), d.wrap, &cw)
+                code(b, l, NUM_W + 22.0, d.code_width(), d.wrap, &cw, mark)
             };
             row()
                 .size_full()

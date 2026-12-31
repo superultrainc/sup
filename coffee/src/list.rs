@@ -129,7 +129,7 @@ fn top_bar(app: &SupApp, w: f32) -> Node {
         .h(50)
         .titlebar_drag()
         .border_b(1.0, if glass { Color::TRANSPARENT } else { t.border })
-        .child(row().size_full().items_center().justify_center().passthrough().child(logo(26.0)))
+        .child(row().size_full().items_center().justify_center().passthrough().child(logo(33.0).mt(1.5)))
         .child(
             row()
                 .size_full()
@@ -261,8 +261,12 @@ fn list_footer(app: &SupApp) -> Node {
     }
     let right = row()
         .items_center()
-        .gap(8)
-        .child(hint("Feedback", "", Some(Act::Feedback)))
+        .gap(10)
+        .child(
+            click(row().gap(5).items_center().child(symbol("bubble.left").size(9).color(t.muted)), Act::Feedback)
+                .child(text("Feedback").size(11.5).color(t.muted)),
+        )
+        .child(small("·", t.faint))
         .child(hint("Commands", "⌘K", Some(Act::Palette)))
         .child(hint("Preview", "Space", Some(Act::TogglePreview)))
         .child(hint("Shortcuts", "?", Some(Act::Help)));

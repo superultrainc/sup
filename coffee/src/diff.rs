@@ -1344,6 +1344,21 @@ fn tree_row(app: &SupApp, i: usize, on: usize) -> Node {
     }
 }
 
+/// Coffee frees a font once no text uses it, and setting it up again costs 3 ms of the scroll that brings
+/// a file's header back.
+fn keep_header_fonts() -> Node {
+    let code = crate::fonts::code();
+    let one = |size: f32, weight| text("0").size(size).weight(weight).font(code);
+    stack()
+        .absolute()
+        .size(0)
+        .invisible()
+        .child(one(12.0, 600))
+        .child(one(12.0, 400))
+        .child(one(11.0, 400))
+        .child(one(10.5, 700))
+}
+
 pub fn tab(app: &mut SupApp, size: Size, cx: &mut Cx) -> Node {
     let t = theme();
     let show_tree = size.w >= 900.0 && app.open().is_some_and(|v| !v.diff.files.is_empty());
@@ -1410,7 +1425,7 @@ pub fn tab(app: &mut SupApp, size: Size, cx: &mut Cx) -> Node {
             })
     };
     let lines = rows("diff", n, width, height, draw_row).w(width).h_full();
-    page.child(
+    page.child(keep_header_fonts()).child(
         row()
             .w_full()
             .grow()

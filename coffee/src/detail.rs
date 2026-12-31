@@ -18,8 +18,7 @@ pub const SIDEBAR_W: f32 = 280.0;
 
 pub fn render(app: &mut SupApp, size: Size, cx: &mut Cx) -> Node {
     let tab = app.detail.as_ref().map_or(PrTab::Conversation, |v| v.tab);
-    let bar = top_bar(app);
-    let head = header(app, size.w);
+    // First: laying it out can change what Find found, which the header counts.
     let body = match tab {
         PrTab::Conversation => crate::conversation::tab(app, size.w),
         PrTab::Files => crate::diff::tab(app, size, cx),
@@ -27,8 +26,8 @@ pub fn render(app: &mut SupApp, size: Size, cx: &mut Cx) -> Node {
     };
     col()
         .size_full()
-        .child(bar)
-        .child(head)
+        .child(top_bar(app))
+        .child(header(app, size.w))
         .child(body)
         .child(pr_footer(app, tab))
 }
@@ -63,7 +62,7 @@ fn top_bar(app: &SupApp) -> Node {
     if let Some(m) = merge_button(app) {
         right = right.child(m);
     }
-    if OpenIn::preferred().is_some() {
+    if !OpenIn::installed().is_empty() {
         let icon = symbol("apple.terminal").size(14).color(t.muted);
         let b = icon_button(
             "open-in",
@@ -426,6 +425,7 @@ fn cards(app: &mut SupApp, tab: PrTab, win: f32) -> Node {
         };
         pieces.iter_mut().for_each(|p| p.shift(x, 0.0));
         app.tab_rows = crate::app::Laid { key, pieces };
+        app.refind();
     }
     rows(
         "rows",

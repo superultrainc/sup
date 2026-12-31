@@ -28,7 +28,8 @@ pub const PICK_H: f32 = 34.0;
 pub const CATEGORIES: [&str; 3] = ["Bug", "Feature", "Feedback"];
 
 pub enum Modal {
-    Palette(Picker),
+    /// With the commands its query matches.
+    Palette(Picker, Vec<Command>),
     Merge(MergeState),
     Confirm(Confirm, PR),
     Comment(CommentState),
@@ -539,14 +540,14 @@ impl ExtensionState {
 
 // ---- The palette's commands ----
 
-struct Command {
+pub struct Command {
     section: &'static str,
     label: String,
     key: &'static str,
     act: Act,
 }
 
-fn commands(app: &SupApp, query: &str) -> Vec<Command> {
+pub fn commands(app: &SupApp, query: &str) -> Vec<Command> {
     let q = query.trim().to_lowercase();
     let pr = app.current_pr();
     let open = app.open();
@@ -810,7 +811,7 @@ impl SupApp {
     pub fn show(&mut self, m: Modal, cx: &mut Cx) {
         cx.blur();
         let focus = match &m {
-            Modal::Palette(_) | Modal::People(_) | Modal::Font { .. } | Modal::Help(_) => {
+            Modal::Palette(..) | Modal::People(_) | Modal::Font { .. } | Modal::Help(_) => {
                 Some("pick-input")
             }
             Modal::Comment(_) => Some("comment"),
@@ -865,7 +866,7 @@ impl SupApp {
     /// Return in the dialog that is open, or its main button.
     pub fn submit(&mut self, cx: &mut Cx) {
         match &self.modal {
-            Some(Modal::Palette(p)) => self.pick(p.cursor, cx),
+            Some(Modal::Palette(p, _)) => self.pick(p.cursor, cx),
             Some(Modal::Merge(_)) => self.confirm_merge(cx),
             Some(Modal::Confirm(what, pr)) => self.confirmed(*what, pr.clone(), cx),
             Some(Modal::Comment(_)) => self.send_comment(cx),
@@ -904,9 +905,8 @@ impl SupApp {
     /// A click on row `i` of the list that is open.
     pub fn pick(&mut self, i: usize, cx: &mut Cx) {
         match &mut self.modal {
-            Some(Modal::Palette(p)) => {
-                let q = std::mem::take(&mut p.query);
-                let act = commands(self, &q).into_iter().nth(i).map(|c| c.act);
+            Some(Modal::Palette(_, all)) => {
+                let act = all.get(i).map(|c| c.act.clone());
                 self.modal = None;
                 cx.blur();
                 if let Some(act) = act {
@@ -933,7 +933,7 @@ impl SupApp {
 
     fn pick_len(&self) -> (usize, usize) {
         match &self.modal {
-            Some(Modal::Palette(p)) => (p.cursor, commands(self, &p.query).len()),
+            Some(Modal::Palette(p, all)) => (p.cursor, all.len()),
             Some(Modal::People(s)) => (s.cursor, s.visible().len()),
             Some(Modal::Theme(p, _)) => (p.cursor, themes(&p.query).len()),
             Some(Modal::Font { p, options, .. }) => (p.cursor, fonts(options, &p.query).len()),
@@ -952,10 +952,9 @@ impl SupApp {
     fn move_to(&mut self, i: usize, cx: &mut Cx) {
         let mut y = i as f32 * PICK_H;
         match &mut self.modal {
-            Some(Modal::Palette(p)) => {
+            Some(Modal::Palette(p, all)) => {
                 p.cursor = i;
-                let q = p.query.clone();
-                y = palette_rows(&commands(self, &q))
+                y = palette_rows(all)
                     .iter()
                     .take_while(|(at, _)| *at < i)
                     .map(|(_, h)| h)
@@ -986,8 +985,13 @@ impl SupApp {
     }
 
     fn typed_in_picker(&mut self, text: &str, cx: &mut Cx) {
+        if matches!(self.modal, Some(Modal::Palette(..))) {
+            let (query, cursor) = (text.to_string(), 0);
+            let all = commands(self, text);
+            self.modal = Some(Modal::Palette(Picker { query, cursor }, all));
+        }
         match &mut self.modal {
-            Some(Modal::Palette(p) | Modal::Theme(p, _) | Modal::Font { p, .. }) => {
+            Some(Modal::Theme(p, _) | Modal::Font { p, .. }) => {
                 (p.query, p.cursor) = (text.to_string(), 0);
             }
             Some(Modal::People(s)) => (s.query, s.cursor) = (text.to_string(), 0),
@@ -1102,8 +1106,8 @@ impl SupApp {
             },
             Some(Modal::Help(_)) if !typing && matches!(text, "?" | "q") => self.close_modal(cx),
             Some(Modal::Extension(_)) if key == "enter" => self.close_modal(cx),
-            Some(Modal::Palette(_)) if e.mods.ctrl && key == "k" => self.close_modal(cx),
-            Some(Modal::Palette(_) | Modal::People(_) | Modal::Theme(..) | Modal::Font { .. })
+            Some(Modal::Palette(..)) if e.mods.ctrl && key == "k" => self.close_modal(cx),
+            Some(Modal::Palette(..) | Modal::People(_) | Modal::Theme(..) | Modal::Font { .. })
                 if step != 0 =>
             {
                 self.move_by(step, cx);
@@ -1117,7 +1121,7 @@ impl SupApp {
                 "/" => cx.focus("pick-input"),
                 _ => {}
             },
-            Some(Modal::Palette(_) | Modal::People(_) | Modal::Theme(..) | Modal::Font { .. })
+            Some(Modal::Palette(..) | Modal::People(_) | Modal::Theme(..) | Modal::Font { .. })
                 if key == "enter" =>
             {
                 self.submit(cx);
@@ -1133,7 +1137,7 @@ pub fn render(app: &SupApp, win: Size) -> Option<Node> {
     let t = theme();
     let modal = app.modal.as_ref()?;
     let (body, top) = match modal {
-        Modal::Palette(p) => (palette(app, p, win), Some(88.0)),
+        Modal::Palette(p, all) => (palette(p, all, win), Some(88.0)),
         Modal::Merge(m) => (merge(app, m), None),
         Modal::Confirm(what, pr) => (confirm(*what, pr), None),
         Modal::Comment(c) => (comment(c), None),
@@ -1285,23 +1289,25 @@ fn nothing(s: String, h: f32) -> Node {
         .child(text(s).size(14).color(theme().muted))
 }
 
-fn palette(app: &SupApp, p: &Picker, win: Size) -> Node {
+fn palette(p: &Picker, all: &[Command], win: Size) -> Node {
     let t = theme();
-    let all = commands(app, &p.query);
     let h = 424.0f32.min(win.h - 204.0).max(120.0);
     let count = format!("{} commands", all.len());
     let list = if all.is_empty() {
         nothing(format!("No commands match \"{}\"", p.query), h)
     } else {
-        let heights: Vec<f32> = palette_rows(&all).iter().map(|r| r.1).collect();
+        let heights: Vec<f32> = palette_rows(all).iter().map(|r| r.1).collect();
         let cursor = p.cursor;
         rows(
             "pick",
             all.len(),
             578.0,
             move |_, i| heights[i],
-            move |_, i| {
-                let c = &all[i];
+            move |app, i| {
+                let Some(Modal::Palette(_, all)) = &app.modal else {
+                    return row();
+                };
+                let Some(c) = all.get(i) else { return row() };
                 let on = i == cursor;
                 let active = matches!(&c.act, Act::SetMaterial(id) if *id == current_material().id);
                 let name = text(&c.label)

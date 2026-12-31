@@ -63,6 +63,7 @@ make coffee-test    # unit tests, and the app driven in a hidden window
 make coffee-shots   # the same, saving pictures to /tmp/sup-shots
 make coffee-app     # "Sup Coffee.app", with its own bundle id
 SUP_LIVE='owner/repo#1' cargo test -p sup-coffee --test live   # real GitHub, read-only
+SUP_WRITES=owner/sup-write-test cargo test -p sup-coffee --test live   # merges, approves, comments there
 ```
 
 "Sup Coffee.app" also claims `sup://`. With both apps installed, macOS picks which one opens a link.

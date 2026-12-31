@@ -231,13 +231,49 @@ impl SupApp {
             text: String::new(),
             hits: Vec::new(),
             at: 0,
+            laid: String::new(),
         });
         s.typing = true;
         cx.focus("find");
     }
 
-    /// Where `q` is on the tab that is open: rows of its scroller.
     pub fn find(&mut self, q: &str, cx: &mut Cx) {
+        let hits = self.hits(q);
+        let laid = self.laid_key().to_string();
+        let Some(s) = self.open_mut().and_then(|v| v.search.as_mut()) else {
+            return;
+        };
+        (s.text, s.hits, s.at, s.laid) = (q.to_string(), hits, 0, laid);
+        self.find_step(0, cx);
+    }
+
+    /// Finds again if the rows aren't the ones that were searched, staying near the hit it was on.
+    pub fn refind(&mut self) {
+        let Some(s) = self.open().and_then(|v| v.search.as_ref()) else {
+            return;
+        };
+        if s.laid == self.laid_key() {
+            return;
+        }
+        let hits = self.hits(&s.text);
+        let laid = self.laid_key().to_string();
+        if let Some(s) = self.open_mut().and_then(|v| v.search.as_mut()) {
+            s.at = s.at.min(hits.len().saturating_sub(1));
+            (s.hits, s.laid) = (hits, laid);
+        }
+    }
+
+    /// Names what is laid out in the tab that is open.
+    fn laid_key(&self) -> &str {
+        match self.open() {
+            Some(v) if v.tab == PrTab::Files => v.diff.rows_key(),
+            Some(v) if v.tab == PrTab::Conversation => &self.conv.key,
+            _ => &self.tab_rows.key,
+        }
+    }
+
+    /// Where `q` is on the tab that is open: rows of its scroller.
+    fn hits(&self, q: &str) -> Vec<usize> {
         let want = q.trim().to_lowercase();
         let has = |s: &str| s.to_lowercase().contains(&want);
         let laid = |l: &crate::app::Laid| -> Vec<usize> {
@@ -248,21 +284,16 @@ impl SupApp {
                 .map(|(i, _)| i)
                 .collect()
         };
-        let Some(v) = self.open() else { return };
-        let hits = match v.tab {
+        match self.open() {
+            None => Vec::new(),
             _ if want.is_empty() => Vec::new(),
-            PrTab::Conversation => laid(&self.conv),
-            PrTab::Files => v.diff.find(&has),
+            Some(v) if v.tab == PrTab::Files => v.diff.find(&has),
+            Some(v) if v.tab == PrTab::Conversation => laid(&self.conv),
             _ => laid(&self.tab_rows),
-        };
-        let Some(s) = self.open_mut().and_then(|v| v.search.as_mut()) else {
-            return;
-        };
-        (s.text, s.hits, s.at) = (q.to_string(), hits, 0);
-        self.find_step(0, cx);
+        }
     }
 
-    fn find_step(&mut self, by: isize, cx: &mut Cx) {
+    pub fn find_step(&mut self, by: isize, cx: &mut Cx) {
         let Some(v) = self.open_mut() else { return };
         let tab = v.tab;
         let Some(s) = v.search.as_mut().filter(|s| !s.hits.is_empty()) else {

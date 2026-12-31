@@ -79,6 +79,7 @@ fn main() {
             list(cx);
             threads(cx);
             diff(cx);
+            material(cx);
             reviews(cx);
             links(cx);
             println!("ok");
@@ -276,14 +277,15 @@ fn diff(cx: &mut Cx) {
     d.settle();
     assert_eq!(rows(&mut d), full);
 
-    let tree = |d: &mut Driver| app(d, |a| a.open().unwrap().diff.tree_file.get());
+    let tree = |d: &mut Driver| app(d, |a| a.tree.unwrap()).read(d.cx()).on;
     assert_eq!(tree(&mut d), 0);
     d.scroll(coffee::pt(800.0, 500.0), coffee::pt(0.0, -3000.0), false);
     wait(&mut d, "the tree follows a scroll down", |d| {
-        let y = d.cx().scroll_offset("diff").y;
+        let (y, on) = (d.cx().scroll_offset("diff").y, tree(d));
+        // It hears of a scroll by the row, so it may be one behind.
         app(d, |a| {
             let v = &a.open().unwrap().diff;
-            v.tree_file.get() > 0 && v.tree_file.get() == v.file_at(y + 1.0)
+            on > 0 && (v.file_at(y - 21.0)..=v.file_at(y + 21.0)).contains(&on)
         })
     });
     d.scroll(coffee::pt(800.0, 500.0), coffee::pt(0.0, 3000.0), false);
@@ -308,9 +310,71 @@ fn diff(cx: &mut Cx) {
     d.key("enter");
     assert_eq!(at(&mut d).unwrap().0, 1);
     shot(&mut d, "find");
+    // Folding takes rows away, so the hits have to be found again.
+    let last = |d: &mut Driver| {
+        app(d, |a| {
+            let v = a.open().unwrap();
+            let end = v.search.as_ref().unwrap().hits.last().copied();
+            (end, v.diff.rows.len())
+        })
+    };
+    let fold = |d: &mut Driver, by: isize| {
+        let app = APP.with_borrow(|a| *a).unwrap();
+        app.update(d.cx(), |a, cx| {
+            for i in 0..a.open().unwrap().diff.files.len() {
+                a.run(sup_coffee::app::Act::ToggleFile(i), cx);
+            }
+            a.find_step(by, cx);
+        });
+        d.settle();
+    };
+    fold(&mut d, -1);
+    d.key("enter");
+    d.settle();
+    let (end, rows) = last(&mut d);
+    assert!(end.is_none_or(|i| i < rows), "a stale hit");
+    assert!(at(&mut d).unwrap().1 < n);
+    fold(&mut d, 1);
+    assert_eq!(at(&mut d).unwrap().1, n, "unfolding finds them all again");
     d.key("escape");
     d.settle();
     assert!(at(&mut d).is_none());
+    d.key("escape");
+    d.settle();
+}
+
+/// Glass needs a see-through window and the rest an opaque one, so the window is swapped.
+fn material(cx: &mut Cx) {
+    let first = cx.windows()[0];
+    let at = cx.window_frame(first);
+    let mut d = cx.driver(first);
+    d.key("d");
+    d.settle();
+    d.scroll(coffee::pt(800.0, 500.0), coffee::pt(0.0, -600.0), false);
+    let y = d.cx().scroll_offset("diff").y;
+    assert!(y > 0.0);
+    drop(d);
+    let app = APP.with_borrow(|a| *a).unwrap();
+    for id in ["frosted-glass", "opaque"] {
+        let was = cx.windows()[0];
+        let mut d = cx.driver(was);
+        app.update(d.cx(), |a, cx| {
+            a.run(sup_coffee::app::Act::SetMaterial(id), cx);
+        });
+        drop(d);
+        std::thread::sleep(Duration::from_millis(50));
+        let now = cx.windows();
+        assert!(now.last() != Some(&was), "{id}: {now:?}");
+        let new = *now.last().unwrap();
+        assert_eq!(cx.window_frame(new), at, "{id} moved the window");
+        let mut d = cx.driver(new);
+        d.settle();
+        assert_eq!(d.cx().windows(), [new], "{id} left the old window");
+        assert_eq!(d.cx().scroll_offset("diff").y, y, "{id} lost the place");
+        shot(&mut d, id);
+    }
+    let last = cx.windows()[0];
+    let mut d = cx.driver(last);
     d.key("escape");
     d.settle();
 }

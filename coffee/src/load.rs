@@ -101,10 +101,11 @@ impl SupApp {
                     if !login.is_empty() {
                         this.user = login;
                     }
-                    save_cached_meta(&MetaCache {
+                    let meta = MetaCache {
                         orgs: this.orgs.clone(),
                         current_user: this.user.clone(),
-                    });
+                    };
+                    std::thread::spawn(move || save_cached_meta(&meta));
                     this.discover(rid, cx);
                 }
                 Err(e) => this.refresh_failed(e.to_string()),
@@ -278,9 +279,52 @@ impl SupApp {
         self.fetch_labels(&pr, cx);
         if self.demo {
             self.load_demo(&key);
-        } else if !self.details.contains(&key) || !self.pr_cache.contains_key(&key) {
-            self.take_disk_detail(&key, read_pr_disk_cache(&key));
         }
+        let mut diff = DiffState::new(None, true);
+        match std::env::var("SUP_DIFF_LAYOUT").as_deref() {
+            Ok("split") => diff.split = Some(true),
+            Ok("unified") => diff.split = Some(false),
+            _ => {}
+        }
+        self.detail = Some(Detail {
+            pr: pr.clone(),
+            detail: None,
+            loading: true,
+            err: None,
+            tab,
+            diff,
+            gallery: None,
+            search: None,
+        });
+        self.detail_open = true;
+        self.status = None;
+        cx.blur();
+        for k in ["conv", "diff", "rows", "tree"] {
+            cx.scroll_to(k, pt(0.0, 0.0), false);
+        }
+        let known = self.details.contains(&key) && self.pr_cache.contains_key(&key);
+        if self.demo || known {
+            return self.fill_detail(pr, cx);
+        }
+        let disk_key = key.clone();
+        self.spawn(
+            cx,
+            move || read_pr_disk_cache(&disk_key),
+            move |this, disk, cx| {
+                // A fetch may have landed first, and it is newer.
+                if !this.details.contains(&key) {
+                    this.take_disk_detail(&key, disk);
+                }
+                if this.detail.as_ref().is_some_and(|v| v.pr.key() == key) {
+                    this.fill_detail(pr, cx);
+                }
+            },
+        );
+    }
+
+    /// Shows what is cached of the PR that was just opened, and fetches what isn't.
+    fn fill_detail(&mut self, pr: PR, cx: &mut Cx) {
+        let key = pr.key();
         self.details.touch(&key);
         self.patches.touch(&key);
         let detail = self.details.get(&key).cloned();
@@ -288,7 +332,7 @@ impl SupApp {
         let (mut loading, mut diff_loading) = (false, false);
         if !self.demo {
             let entry = self.pr_cache.entry(key.clone()).or_default();
-            // Threads cached without ids can't be answered, so that copy counts as stale.
+            // Threads cached before ids were fetched can't be answered, so fetch those again.
             let no_ids = detail
                 .as_ref()
                 .is_some_and(|d| d.review_threads.nodes.iter().any(|t| t.id.is_empty()));
@@ -301,27 +345,11 @@ impl SupApp {
         if let Some(d) = &detail {
             self.queue_images(&d.clone(), false, cx);
         }
-        let mut diff = DiffState::new(files, diff_loading);
-        match std::env::var("SUP_DIFF_LAYOUT").as_deref() {
-            Ok("split") => diff.split = Some(true),
-            Ok("unified") => diff.split = Some(false),
-            _ => {}
-        }
-        self.detail = Some(Detail {
-            pr: pr.clone(),
-            detail,
-            loading,
-            err: None,
-            tab,
-            diff,
-            gallery: None,
-            search: None,
-        });
-        self.detail_open = true;
-        self.status = None;
-        cx.blur();
-        for k in ["conv", "diff", "rows", "tree"] {
-            cx.scroll_to(k, pt(0.0, 0.0), false);
+        if let Some(v) = self.detail.as_mut() {
+            (v.detail, v.loading, v.diff.loading) = (detail, loading, diff_loading);
+            if let Some(files) = files {
+                v.diff.set_files(files);
+            }
         }
         if !self.demo {
             self.ensure_patch_parsed(&key, cx);
@@ -351,6 +379,26 @@ impl SupApp {
             self.details
                 .insert(key.into(), Arc::new(entry.detail.clone()));
         }
+    }
+
+    /// The warm-up wrote a newer copy of the PR on screen to disk.
+    fn reread_detail(&mut self, key: String, cx: &mut Cx) {
+        let disk_key = key.clone();
+        self.spawn(
+            cx,
+            move || read_pr_disk_cache(&disk_key),
+            move |this, disk, cx| {
+                if !this.details.contains(&key) {
+                    this.take_disk_detail(&key, disk);
+                }
+                let detail = this.details.get(&key).cloned();
+                if let Some(v) = this.detail.as_mut().filter(|v| v.pr.key() == key) {
+                    v.detail = detail.or(v.detail.take());
+                    v.loading = false;
+                    this.ensure_patch_parsed(&key, cx);
+                }
+            },
+        );
     }
 
     fn take_disk_detail(&mut self, key: &str, disk: Option<LoadedDiskCache>) {
@@ -761,13 +809,7 @@ impl SupApp {
                         this.details.remove(&key);
                     }
                     if this.detail_open && this.detail.as_ref().is_some_and(|v| v.pr.key() == key) {
-                        this.take_disk_detail(&key, read_pr_disk_cache(&key));
-                        let detail = this.details.get(&key).cloned();
-                        if let Some(v) = this.detail.as_mut() {
-                            v.detail = detail.or(v.detail.take());
-                            v.loading = false;
-                        }
-                        this.ensure_patch_parsed(&key, cx);
+                        this.reread_detail(key, cx);
                     }
                 }
                 this.pump_warm(cx);
@@ -874,9 +916,16 @@ impl SupApp {
         if self.demo || !self.labels_fetched.insert(repo.clone()) {
             return;
         }
-        if let Some(labels) = load_cached_labels(&repo) {
-            self.labels.insert(repo.clone(), labels);
-        }
+        let (saved, of) = (repo.clone(), repo.clone());
+        self.spawn(
+            cx,
+            move || load_cached_labels(&saved),
+            move |this, labels, _| {
+                if let Some(labels) = labels.filter(|_| !this.labels.contains_key(&of)) {
+                    this.labels.insert(of, labels);
+                }
+            },
+        );
         let (pr, slug) = (pr.clone(), repo.clone());
         let work = move || github::fetch_repo_labels(&pr).inspect(|l| save_cached_labels(&slug, l));
         self.spawn(cx, work, move |this, res, _| {

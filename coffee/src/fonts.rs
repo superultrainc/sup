@@ -139,6 +139,10 @@ pub fn code() -> Font {
     FontTarget::Code.current().0
 }
 
+pub fn code_name() -> &'static str {
+    FontTarget::Code.name()
+}
+
 pub fn ui() -> Font {
     FontTarget::Ui.current().0
 }

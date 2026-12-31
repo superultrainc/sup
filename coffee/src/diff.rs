@@ -3,8 +3,8 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use coffee::*;
 
@@ -20,6 +20,7 @@ use crate::markdown::parse_markdown_cached;
 use crate::model::{PrDetail, ReviewThread, login};
 use crate::piece::{Look, Mark, Piece, Prim, mono, rows, span, text_node, ui};
 use crate::richtext::{Run, Style, advance};
+use crate::tree::{Tree, TreeRow};
 use crate::widgets::*;
 
 const LINE: f32 = 21.0;
@@ -59,17 +60,10 @@ pub enum Row {
         label: String,
         side: Option<bool>,
         piece: Piece,
+        /// What `piece` was laid out from.
+        key: String,
     },
     Space,
-}
-
-pub enum TreeRow {
-    Dir(String),
-    File {
-        file: usize,
-        name: String,
-        threads: usize,
-    },
 }
 
 pub struct DiffState {
@@ -85,17 +79,20 @@ pub struct DiffState {
     pub tops: Vec<f32>,
     pub file_marks: Vec<usize>,
     pub thread_marks: Vec<usize>,
-    pub tree: Vec<TreeRow>,
+    pub tree: Rc<Vec<TreeRow>>,
     pub width: f32,
     pub is_split: bool,
     rows_key: String,
     heights_key: String,
+    /// What the heights of the code rows depend on, and those heights.
+    code_key: String,
+    heights: Vec<f32>,
+    /// The threads and pictures: rows whose height can change on its own.
+    loose: Vec<usize>,
     /// The `files` whose rare characters have been looked up, by address.
     warmed: usize,
-    /// The file the tree shows as current.
-    pub tree_file: Cell<usize>,
-    /// Set while a check of `tree_file` is on its way.
-    following: Cell<bool>,
+    /// Set while the tree is about to be told of a scroll.
+    pub following: Cell<bool>,
 }
 
 /// Names a thread by what a refetch keeps, so state survives data cached without ids.
@@ -224,13 +221,15 @@ impl DiffState {
             tops: vec![0.0],
             file_marks: Vec::new(),
             thread_marks: Vec::new(),
-            tree: Vec::new(),
+            tree: Rc::default(),
             width: 0.0,
             is_split: false,
             rows_key: String::new(),
             heights_key: String::new(),
+            code_key: String::new(),
+            heights: Vec::new(),
+            loose: Vec::new(),
             warmed: 0,
-            tree_file: Cell::new(0),
             following: Cell::new(false),
         }
     }
@@ -293,8 +292,9 @@ impl DiffState {
             label,
             side,
             piece: Piece::default(),
+            key: String::new(),
         };
-        self.tree.clear();
+        let mut tree = Vec::new();
         let mut last_dir = "";
         for (fi, f) in files.iter().enumerate() {
             let mut threads = by_path.get(f.path()).cloned().unwrap_or_default();
@@ -303,10 +303,10 @@ impl DiffState {
             }
             let (dir, name) = f.path().rsplit_once('/').unwrap_or(("", f.path()));
             if !dir.is_empty() && dir != last_dir {
-                self.tree.push(TreeRow::Dir(dir.to_string()));
+                tree.push(TreeRow::Dir(dir.to_string()));
             }
             last_dir = dir;
-            self.tree.push(TreeRow::File {
+            tree.push(TreeRow::File {
                 file: fi,
                 name: name.to_string(),
                 threads: threads.len(),
@@ -467,6 +467,7 @@ impl DiffState {
         if !rows.is_empty() {
             rows.push(Row::Space);
         }
+        self.tree = Rc::new(tree);
         self.rows = rows;
         self.file_marks = file_marks;
         self.thread_marks = thread_marks;
@@ -522,7 +523,7 @@ fn relayout(app: &mut SupApp, width: f32, cx: &mut Cx) {
     diff.is_split = split;
     if diff.rows_key != rows_key {
         diff.build_rows(d.as_deref());
-        diff.rows_key = rows_key;
+        diff.rows_key = rows_key.clone();
         let shown = Arc::as_ptr(&diff.files) as usize;
         if std::mem::replace(&mut diff.warmed, shown) != shown {
             warm_rare(diff.files.clone());
@@ -530,64 +531,54 @@ fn relayout(app: &mut SupApp, width: f32, cx: &mut Cx) {
     }
     diff.heights_key = heights_key;
 
+    let code_key = format!("{rows_key}|{width}|{wrap}|{}", crate::fonts::code_name());
+    if diff.code_key != code_key {
+        diff.measure_code(width, wrap);
+        diff.code_key = code_key;
+    }
     let mut rows = std::mem::take(&mut diff.rows);
-    let half = diff.half_width();
-    let full: Vec<f32> = (0..diff.files.len()).map(|f| diff.full_width(f)).collect();
-    let files = diff.files.clone();
-    let cw = Widths::get();
-    let count = |file: usize, hunk: usize, line: Option<usize>, code_w: f32| match line {
-        Some(l) if wrap => cw.count(&files[file].hunks[hunk].lines[l].text, code_w),
-        _ => 1,
-    };
-    let mut tops = Vec::with_capacity(rows.len() + 1);
-    // f64, or a million points of rows would drift.
-    let mut y_at = 0.0f64;
-    for r in &mut rows {
-        tops.push(y_at as f32);
-        let h = match r {
-            Row::File { .. } => 32.0,
-            Row::Notice(_) => 44.0,
+    let mut heights = std::mem::take(&mut diff.heights);
+    let loose = std::mem::take(&mut diff.loose);
+    for &i in &loose {
+        heights[i] = match &mut rows[i] {
             Row::Picture { file } => picture_height(app, *file, width),
-            Row::Sep { .. } => 22.0,
-            Row::Space => 14.0,
-            Row::Unified { file, hunk, line } => {
-                count(*file, *hunk, Some(*line), full[*file]) as f32 * LINE
-            }
-            Row::Split {
-                file,
-                hunk,
-                left,
-                right,
-            } => {
-                count(*file, *hunk, *left, half).max(count(*file, *hunk, *right, half)) as f32
-                    * LINE
-            }
             Row::Thread {
                 thread,
                 label,
                 side,
                 piece,
+                key,
             } => {
                 let w = if side.is_some() {
                     ((width - 1.0) / 2.0).floor()
                 } else {
                     width
                 };
-                *piece = thread_piece(app, thread, label, w);
-                if *side == Some(false) {
-                    piece.shift(width - w, 0.0);
+                let now = format!("{w}|{image_gen}|{look}|{:?}", app.thread_state(thread));
+                if *key != now {
+                    *piece = thread_piece(app, thread, label, w);
+                    if *side == Some(false) {
+                        piece.shift(width - w, 0.0);
+                    }
+                    *key = now;
                 }
                 piece.h
             }
+            _ => continue,
         };
-        y_at += h as f64;
     }
-    tops.push(y_at as f32);
+    // f64, or a million points of rows would drift.
+    let mut end = 0.0f64;
+    let mut tops = Vec::with_capacity(rows.len() + 1);
+    tops.push(0.0);
+    tops.extend(heights.iter().map(|&h| {
+        end += h as f64;
+        end as f32
+    }));
     let Some(v) = app.detail.as_mut() else { return };
     let diff = &mut v.diff;
     let same = rows.len() == old_len;
-    diff.rows = rows;
-    diff.tops = tops;
+    (diff.rows, diff.heights, diff.loose, diff.tops) = (rows, heights, loose, tops);
     if y > 0.0 {
         let to = match same {
             true => diff.tops[row] + into,
@@ -597,16 +588,59 @@ fn relayout(app: &mut SupApp, width: f32, cx: &mut Cx) {
             cx.scroll_to("diff", pt(0.0, to), false);
         }
     }
+    app.refind();
+}
+
+impl DiffState {
+    /// The height of every row that only the code, the width and the font decide.
+    fn measure_code(&mut self, width: f32, wrap: bool) {
+        self.width = width;
+        let half = self.half_width();
+        let cw = Widths::get();
+        let count = |file: usize, hunk: usize, line: Option<usize>, w: f32| match line {
+            Some(l) if wrap => cw.count(&self.line(file, hunk, l).text, w),
+            _ => 1,
+        };
+        let mut loose = Vec::new();
+        let height = |(i, r): (usize, &Row)| match r {
+            Row::File { .. } => 32.0,
+            Row::Notice(_) => 44.0,
+            Row::Sep { .. } => 22.0,
+            Row::Space => 14.0,
+            Row::Unified { file, hunk, line } => {
+                count(*file, *hunk, Some(*line), self.full_width(*file)) as f32 * LINE
+            }
+            Row::Split {
+                file,
+                hunk,
+                left,
+                right,
+            } => {
+                let of = |line| count(*file, *hunk, line, half);
+                of(*left).max(of(*right)) as f32 * LINE
+            }
+            Row::Picture { .. } | Row::Thread { .. } => {
+                loose.push(i);
+                0.0
+            }
+        };
+        self.heights = self.rows.iter().enumerate().map(height).collect();
+        self.loose = loose;
+    }
+}
+
+impl SupApp {
+    fn thread_state(&self, th: &ReviewThread) -> Option<&ThreadUi> {
+        let pr = self.open()?.pr.key();
+        self.threads.get(&format!("{pr}\n{}", thread_key(th)))
+    }
 }
 
 fn thread_piece(app: &SupApp, th: &ReviewThread, label: &str, w: f32) -> Piece {
     let t = theme();
     let key = thread_key(th);
     let blank = ThreadUi::default();
-    let state = app
-        .open()
-        .and_then(|v| app.threads.get(&format!("{}\n{key}", v.pr.key())))
-        .unwrap_or(&blank);
+    let state = app.thread_state(th).unwrap_or(&blank);
     let n = th.comments.nodes.len();
     let toggle = Act::ToggleThread(key.clone());
     let tw = (w - 32.0).min(760.0);
@@ -979,35 +1013,12 @@ fn sign(kind: DiffLineKind, x: f32, c: Color) -> Option<Node> {
     Some(text_node(x, 0.0, LINE, &run))
 }
 
-/// Moves the tree's highlight when scrolling reaches another file. Called as rows come into view: listening to
-/// the scroll would rebuild the page every frame.
+/// Tells the tree of a scroll as rows come into view: a handler for it would redraw the page every frame.
 fn follow(app: &SupApp, d: &DiffState) {
-    let Some(me) = app.me.filter(|_| !d.following.replace(true)) else {
-        return;
-    };
-    on_main(move |cx| {
-        me.update_if(cx, SupApp::reached_file);
-    });
-}
-
-impl SupApp {
-    fn reached_file(&mut self, cx: &mut Cx) -> bool {
-        let y = cx.scroll_offset("diff").y;
-        let Some(d) = self.detail.as_ref().map(|v| &v.diff) else {
-            return false;
-        };
-        d.following.set(false);
-        if !self.detail_open
-            || d.files.is_empty()
-            || std::mem::replace(&mut self.followed_y, y) == y
-        {
-            return false;
-        }
-        let moved = d.file_at(y + 1.0) != d.tree_file.get();
-        // The last few points of a scroll may bring no new row. Its render picks the file.
-        let rest = Duration::from_millis(120);
-        self.follow_timer = Some(cx.after(rest, &cx.entity::<Self>(), |_, _| {}));
-        moved
+    if let Some(tree) = app.tree.filter(|_| !d.following.replace(true)) {
+        on_main(move |cx| {
+            tree.update_if(cx, Tree::follow);
+        });
     }
 }
 
@@ -1129,7 +1140,7 @@ fn one_sided(f: &DiffFile) -> bool {
     f.status == "added" || f.status == "deleted"
 }
 
-fn status_mark(f: &DiffFile) -> (&'static str, Color) {
+pub fn status_mark(f: &DiffFile) -> (&'static str, Color) {
     let t = theme();
     let c = match f.status.as_str() {
         "added" => t.green_bright,
@@ -1292,82 +1303,6 @@ fn toolbar(app: &SupApp) -> Node {
         )
 }
 
-fn tree_row(app: &SupApp, i: usize, on: usize) -> Node {
-    let t = theme();
-    let Some(d) = app.open().map(|v| &v.diff) else {
-        return row();
-    };
-    let n = row().w_full().h(30).px(24).gap(7).items_center();
-    match d.tree.get(i) {
-        Some(TreeRow::Dir(dir)) => n.child(
-            text(dir)
-                .size(11.5)
-                .color(t.muted)
-                .truncate()
-                .shrink(1.0)
-                .min_w(0)
-                .tooltip(dir),
-        ),
-        Some(TreeRow::File {
-            file,
-            name,
-            threads,
-        }) => {
-            let f = &d.files[*file];
-            let (letter, c) = status_mark(f);
-            let code = crate::fonts::code();
-            let on = *file == on;
-            let n = n
-                .pr(12)
-                .when(on, |n| n.bg(t.row_selected))
-                .child(
-                    text(letter)
-                        .size(10)
-                        .weight(700)
-                        .font(code)
-                        .color(c)
-                        .lines(1),
-                )
-                .child(
-                    text(name)
-                        .size(12)
-                        .color(if on { t.text_bright } else { t.text_secondary })
-                        .truncate()
-                        .grow()
-                        .min_w(0),
-                );
-            let n = if *threads > 0 {
-                n.child(
-                    row()
-                        .gap(2)
-                        .items_center()
-                        .child(symbol("bubble").size(9).color(t.muted))
-                        .child(text(threads).size(10.5).color(t.muted).lines(1)),
-                )
-            } else {
-                n
-            };
-            let n = n
-                .child((f.additions > 0).then(|| {
-                    text(format!("+{}", f.additions))
-                        .size(10.5)
-                        .font(code)
-                        .color(t.green_bright)
-                        .lines(1)
-                }))
-                .child((f.deletions > 0).then(|| {
-                    text(format!("−{}", f.deletions))
-                        .size(10.5)
-                        .font(code)
-                        .color(t.red_bright)
-                        .lines(1)
-                }));
-            click(n, Act::JumpFile(*file)).hover(move |n| n.bg(t.surface_hover))
-        }
-        None => n,
-    }
-}
-
 /// Coffee frees a font once no text uses it, and setting it up again costs 3 ms of the scroll that brings
 /// a file's header back.
 fn keep_header_fonts() -> Node {
@@ -1405,39 +1340,16 @@ pub fn tab(app: &mut SupApp, size: Size, cx: &mut Cx) -> Node {
             _ => n.child(text("No files changed").size(13).color(t.muted)),
         });
     }
-    let on = d.file_at(cx.scroll_offset("diff").y + 1.0);
-    let tree = show_tree.then(|| {
-        if d.tree_file.replace(on) != on
-            && let Some(i) = d
-                .tree
-                .iter()
-                .position(|r| matches!(r, TreeRow::File { file, .. } if *file == on))
-        {
-            crate::app::reveal(cx, "tree", i as f32 * 30.0, 30.0);
-        }
+    let tree = app.tree.filter(|_| show_tree).map(|tree| {
+        let look = app.look_key();
+        tree.update_if(cx, |tree, cx| tree.show(d, look, cx));
         col()
             .w(TREE_W)
             .h_full()
             .shrink(0.0)
             .bg(t.surface)
             .border_r(1.0, t.border)
-            .child(
-                row().h(36).px(24).items_center().child(
-                    text("FILES")
-                        .size(10.5)
-                        .weight(600)
-                        .tracking(0.4)
-                        .color(t.muted),
-                ),
-            )
-            .child(
-                list(d.tree.len())
-                    .key("tree")
-                    .w_full()
-                    .grow()
-                    .item_height(30)
-                    .item(move |this: &SupApp, i| tree_row(this, i, on)),
-            )
+            .child(view(&tree).size_full())
     });
     let n = d.rows.len();
     let height = |this: &SupApp, i: usize| {
@@ -1460,6 +1372,10 @@ pub fn tab(app: &mut SupApp, size: Size, cx: &mut Cx) -> Node {
 }
 
 impl DiffState {
+    pub fn rows_key(&self) -> &str {
+        &self.rows_key
+    }
+
     pub fn find(&self, has: &dyn Fn(&str) -> bool) -> Vec<usize> {
         let line = |f: usize, h: usize, l: usize| has(&self.line(f, h, l).text);
         let hit = |r: &Row| match r {

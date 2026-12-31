@@ -1110,6 +1110,7 @@ pub fn tab(app: &mut SupApp, win: f32) -> Node {
     let mut laid = std::mem::take(&mut app.conv);
     relayout(app, &mut laid, &pr, &d, left, w, !sidebar, true);
     app.conv = laid;
+    app.refind();
     let n = app.conv.pieces.len();
     let scroller = rows(
         "conv",

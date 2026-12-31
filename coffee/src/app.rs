@@ -150,7 +150,7 @@ pub enum Act {
     Quit,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct ThreadUi {
     /// `None` until clicked: resolved threads start collapsed, the rest open.
     pub collapsed: Option<bool>,
@@ -169,6 +169,8 @@ pub struct Search {
     pub text: String,
     pub hits: Vec<usize>,
     pub at: usize,
+    /// The layout `hits` are rows of.
+    pub laid: String,
 }
 
 pub struct Detail {
@@ -261,10 +263,8 @@ pub struct SupApp {
     pub hover_seq: u64,
     pub active: bool,
     pub refresh_timer: Option<Timer>,
-    /// This app, for code that draws and so has no `Cx`.
-    pub me: Option<Entity<SupApp>>,
-    pub follow_timer: Option<Timer>,
-    pub followed_y: f32,
+    /// The Files tab's tree.
+    pub tree: Option<Entity<crate::tree::Tree>>,
     pub conv: Laid,
     pub preview_conv: Laid,
     pub tab_rows: Laid,
@@ -406,9 +406,7 @@ impl SupApp {
             hover_seq: 0,
             active: true,
             refresh_timer: None,
-            me: None,
-            follow_timer: None,
-            followed_y: 0.0,
+            tree: None,
             conv: Laid::default(),
             preview_conv: Laid::default(),
             tab_rows: Laid::default(),

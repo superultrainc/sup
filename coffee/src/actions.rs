@@ -9,7 +9,7 @@ use coffee::pasteboard::{Item, general};
 use coffee::*;
 
 use crate::app::{Act, Confirm, Gallery, PrTab, SignIn, SupApp, Write};
-use crate::cache::{load_cached_people, save_cached_people, save_cached_prs};
+use crate::cache::{load_cached_people, save_cached_people};
 use crate::github::{self, RepoLabel, ReviewerCandidate};
 use crate::images::{
     ImageState, collect_detail_images, collect_diff_image_jobs, is_inline_badge_image,
@@ -22,7 +22,7 @@ use crate::model::{
 };
 use crate::open_in::OpenIn;
 use crate::sort::sort_prs;
-use crate::theme::{current_theme, set_material_by_id, set_theme_by_id};
+use crate::theme::{current_material, current_theme, set_material_by_id, set_theme_by_id};
 use crate::url_handler::{self, open_url_in_browser};
 
 impl SupApp {
@@ -227,7 +227,10 @@ impl SupApp {
                 }
             }
 
-            Act::Palette => self.show(Modal::Palette(Picker::default()), cx),
+            Act::Palette => {
+                let all = crate::modals::commands(self, "");
+                self.show(Modal::Palette(Picker::default(), all), cx);
+            }
             Act::Help => self.show(Modal::Help(String::new()), cx),
             Act::Themes => {
                 let id = current_theme().id;
@@ -302,7 +305,11 @@ impl SupApp {
             }
             Act::SetTheme(id) => self.set_theme(id, cx),
             Act::SetMaterial(id) => {
+                let was = current_material().is_glass();
                 set_material_by_id(id);
+                if current_material().is_glass() != was {
+                    crate::reopen_window(cx.entity::<Self>(), cx);
+                }
             }
             Act::RevealExtension => {
                 if let Some(Modal::Extension(x)) = &self.modal
@@ -609,7 +616,7 @@ impl SupApp {
         sort_prs(&mut self.prs, self.sort);
         self.refilter(true, cx);
         if !self.demo {
-            save_cached_prs(&self.prs);
+            self.save_prs_soon(cx);
             if self.detail.as_ref().is_some_and(|v| v.pr.same(pr)) {
                 self.fetch_detail(pr.clone(), true, cx);
             }
@@ -779,14 +786,6 @@ impl SupApp {
         });
     }
 
-    fn people(&self, pr: &PR) -> Vec<ReviewerCandidate> {
-        if self.demo {
-            demo_candidates()
-        } else {
-            load_cached_people(&pr.repository.owner.login)
-        }
-    }
-
     fn open_comment(&mut self, kind: Write, cx: &mut Cx) {
         let Some(pr) = self.current_pr() else { return };
         let draft = self
@@ -794,8 +793,11 @@ impl SupApp {
             .get(&draft_key(kind, &pr))
             .cloned()
             .unwrap_or_default();
-        let people = self.people(&pr);
-        let fetch = !self.demo && people.is_empty();
+        let people = if self.demo {
+            demo_candidates()
+        } else {
+            Vec::new()
+        };
         let mut c = CommentState {
             kind,
             pr: pr.clone(),
@@ -811,20 +813,23 @@ impl SupApp {
         );
         self.status = None;
         self.show(Modal::Comment(c), cx);
-        if fetch {
+        if !self.demo {
             let of = pr.clone();
-            self.spawn(
-                cx,
-                move || github::fetch_reviewer_candidates(&of),
-                move |this, res, _| {
-                    let Ok(people) = res else { return };
-                    save_cached_people(&pr.repository.owner.login, &people);
-                    let d = this.details.get(&pr.key()).cloned();
-                    if let Some(Modal::Comment(c)) = &mut this.modal {
-                        c.set_people(people, d.as_deref(), &this.user);
-                    }
-                },
-            );
+            let work = move || {
+                let known = load_cached_people(&of.repository.owner.login);
+                if known.is_empty() {
+                    fetch_people(&of)
+                } else {
+                    Ok(known)
+                }
+            };
+            self.spawn(cx, work, move |this, res, _| {
+                let Ok(people) = res else { return };
+                let d = this.details.get(&pr.key()).cloned();
+                if let Some(Modal::Comment(c)) = &mut this.modal {
+                    c.set_people(people, d.as_deref(), &this.user);
+                }
+            });
         }
     }
 
@@ -881,17 +886,34 @@ impl SupApp {
         let mut s = PeopleState::reviewers(
             pr.clone(),
             self.details.get(&pr.key()).map(|d| &**d),
-            self.people(&pr),
+            if self.demo {
+                demo_candidates()
+            } else {
+                Vec::new()
+            },
         );
         s.loading = !self.demo;
         self.show(Modal::People(s), cx);
         if self.demo {
             return;
         }
-        let of = pr.clone();
+        let (of, org) = (pr.clone(), pr.repository.owner.login.clone());
+        let saved_for = pr.clone();
         self.spawn(
             cx,
-            move || github::fetch_reviewer_candidates(&of),
+            move || load_cached_people(&org),
+            move |this, people, _| {
+                let d = this.details.get(&saved_for.key()).cloned();
+                if let Some(Modal::People(s)) = &mut this.modal
+                    && (s.loading && !s.labels && s.pr.same(&saved_for))
+                {
+                    s.set_options(people, d.as_deref());
+                }
+            },
+        );
+        self.spawn(
+            cx,
+            move || fetch_people(&of),
             move |this, res, _| {
                 let d = this.details.get(&pr.key()).cloned();
                 let Some(Modal::People(s)) = &mut this.modal else {
@@ -902,10 +924,7 @@ impl SupApp {
                 }
                 s.loading = false;
                 match res {
-                    Ok(people) => {
-                        save_cached_people(&pr.repository.owner.login, &people);
-                        s.set_options(people, d.as_deref());
-                    }
+                    Ok(people) => s.set_options(people, d.as_deref()),
                     Err(e) => s.err = Some(e.to_string()),
                 }
             },
@@ -1247,4 +1266,10 @@ fn demo_labels() -> Vec<RepoLabel> {
         description: description.into(),
     })
     .into()
+}
+
+/// Everyone who can review, kept for next time.
+fn fetch_people(pr: &PR) -> Result<Vec<ReviewerCandidate>> {
+    github::fetch_reviewer_candidates(pr)
+        .inspect(|people| save_cached_people(&pr.repository.owner.login, people))
 }

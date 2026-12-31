@@ -40,6 +40,7 @@ pub mod menus;
 pub mod modals;
 pub mod piece;
 pub mod richtext;
+pub mod tree;
 pub mod widgets;
 
 /// Where the shared modules look for these.
@@ -56,21 +57,46 @@ pub mod macos_app {
 
 /// Opens the main window and starts loading. The app and the tests both begin here.
 pub fn open(cfg: app::Launch, w: f32, h: f32, cx: &mut coffee::Cx) -> coffee::Entity<app::SupApp> {
-    use coffee::{Material, Window};
     let app = cx.new(app::SupApp::new(&cfg));
     menus::install(&app, cx);
     widgets::match_appearance();
-    // Always see-through underneath, so the material can change while it is open.
-    let window = Window::new("Sup")
-        .size(w, h)
-        .min_size(760.0, 480.0)
-        .transparent_titlebar()
-        .traffic_lights(16.0, 18.0)
-        .vibrancy(Material::UnderWindow);
-    cx.window(window, app);
+    open_window(app, coffee::Window::new("Sup").size(w, h), cx);
     app.update(cx, |this, cx| {
-        this.me = Some(app);
+        this.tree = Some(cx.new(tree::Tree::new(app)));
         this.start(cfg, cx)
     });
     app
+}
+
+/// See-through only for a glass material: Coffee redraws just what changed, but only in an opaque window.
+fn open_window(app: coffee::Entity<app::SupApp>, window: coffee::Window, cx: &mut coffee::Cx) {
+    let window = window
+        .min_size(760.0, 480.0)
+        .transparent_titlebar()
+        .traffic_lights(16.0, 18.0);
+    let window = match theme::current_material().is_glass() {
+        true => window.vibrancy(coffee::Material::UnderWindow),
+        false => window,
+    };
+    cx.window(window, app);
+}
+
+/// Swaps the window for one of the other kind, in the same place. A window can't change kind once open.
+pub fn reopen_window(app: coffee::Entity<app::SupApp>, cx: &mut coffee::Cx) {
+    let old = cx.this_window();
+    let at = cx.window_frame(old);
+    let scrolled = ["conv", "diff", "rows", "tree", "list"].map(|k| (k, cx.scroll_offset(k)));
+    open_window(
+        app,
+        coffee::Window::new("Sup")
+            .size(at.w, at.h)
+            .position(at.x, at.y),
+        cx,
+    );
+    cx.close_window(old);
+    coffee::on_main(move |cx| {
+        for (key, to) in scrolled {
+            cx.scroll_to(key, to, false);
+        }
+    });
 }

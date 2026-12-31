@@ -43,18 +43,28 @@ tui/     unchanged.
 | Static text can't be selected | right-click to copy a line, comment or path | the GPUI app has no selection either |
 | Canvas text is system font only | code uses text nodes | none so far |
 | macOS 14+, Apple Silicon only | none | GPUI build supports macOS 13 |
+| Scroll bars follow the Mac's setting, so they stay on screen with a mouse | none; the file tree has none | GPUI draws none |
+| No spring or shared-element moves between the list, preview and PR | pages switch at once | GPUI animates these |
 | Young framework (0.1.x), no outside PRs | pinned rev | bugs have to be worked around here |
 | Licence is source-available, not open source | app must say "Made with Coffee" publicly | README credit |
 
-## Stages
+## Not in the Coffee app
 
-1. Shell, theme, real PR loading, list, preview.
-2. Conversation, Commits, Checks.
-3. Diff: split and unified, wrap, tree, threads, replies, submit review.
-4. Keys, palette, dialogs, `sup://`, sign-in, open-in.
-5. Bundle, tests, measurements.
+- The in-app updater. "Check for Updates…" opens the releases page.
+- The app icon that follows the theme.
+- The Liquid Glass panes (`NSGlassEffectView`) and the star animation.
+- Terminal-only features, as in GPUI.
 
-## Comparison with GPUI
+## Run it
 
-`scripts/compare_desktop.py` runs both release builds on cardinal, on the same demo data and window size.
-Results go in [coffee-vs-gpui.md](coffee-vs-gpui.md).
+```bash
+make coffee-dev     # sample data
+make coffee-test    # unit tests, and the app driven in a hidden window
+make coffee-shots   # the same, saving pictures to /tmp/sup-shots
+make coffee-app     # "Sup Coffee.app", with its own bundle id
+SUP_LIVE='owner/repo#1' cargo test -p sup-coffee --test live   # real GitHub, read-only
+```
+
+"Sup Coffee.app" also claims `sup://`. With both apps installed, macOS picks which one opens a link.
+
+Numbers against GPUI and Blood: [coffee-vs-gpui.md](coffee-vs-gpui.md).

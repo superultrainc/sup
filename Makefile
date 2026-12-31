@@ -1,4 +1,4 @@
-.PHONY: dev build test fmt lint install clean extension-zip
+.PHONY: dev build test fmt lint install clean extension-zip coffee-dev coffee-test coffee-shots coffee-app
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 TARGET_DIR := $(or $(CARGO_TARGET_DIR),target)
@@ -39,3 +39,16 @@ extension-zip:
 	rm -f sup-extension.zip
 	cd extension && zip -rq ../sup-extension.zip manifest.json background.js content.js lib.js redirect.html redirect.js popup.html popup.css popup.js icons
 	@echo "Built sup-extension.zip"
+
+# The experimental Coffee desktop app (coffee/). macOS 14+, Apple Silicon.
+coffee-dev:
+	cargo run -p sup-coffee -- --demo
+
+coffee-test:
+	cargo test --locked -p sup-coffee
+
+coffee-shots:
+	scripts/shots.sh
+
+coffee-app:
+	coffee/scripts/bundle-macos.sh

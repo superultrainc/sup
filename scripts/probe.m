@@ -95,11 +95,34 @@ static void finish(void) {
     _exit(0);
 }
 
+static double footprint(void) {
+    task_vm_info_data_t i;
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&i, &n) ? 0 : i.phys_footprint / 1048576.0;
+}
+
+/// The list holds one long PR: open it and its diff, then scroll straight down.
+/// 20 events a second, so on a 30 Hz display no two share a frame.
+static void driveBig(void) {
+    after(2500, ^{
+        out[@"key"] = @(win.isKeyWindow);
+        step(@"open", ^{ key(@"\r", 36); }, ^{
+          step(@"files", ^{ key(@"2", 19); }, ^{
+            burst(@"diff", 160, 1000.0 / 20, ^(int i) { wheel(120); }, ^{
+                out[@"mb"] = @(footprint());
+                finish();
+            });
+          });
+        });
+    });
+}
+
 static void drive(void) {
     [NSApp activateIgnoringOtherApps:YES];
     [win makeKeyAndOrderFront:nil];
     win.level = NSFloatingWindowLevel;
     [win setFrame:NSMakeRect(0, 0, 1360, 860) display:YES];
+    if (getenv("SUP_PROBE_BIG")) return driveBig();
     // Ten down, ten up: a page that hit its end would stop drawing.
     void (^scroll)(int) = ^(int i) { wheel(i % 20 < 10 ? 60 : -60); };
     after(1000, ^{

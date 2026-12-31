@@ -4,9 +4,10 @@
   compare_desktop.py watch                         live table for a side pane
   compare_desktop.py show                          print the table once
   compare_desktop.py set METRIC SIDE VALUE [NOTE]  record a number measured elsewhere
+  compare_desktop.py big SIDE=BINARY ...           the long diff left in $SUP_LIVE_CACHE by tests/live.rs
   compare_desktop.py size|idle|launch|probe SIDE=BINARY ...  measure and record (opens windows)
 """
-import ctypes, json, os, statistics, subprocess, sys, tempfile, time
+import ctypes, json, os, shutil, statistics, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STORE = os.path.join(HERE, "..", "coffee", "bench", "numbers.json")
@@ -28,6 +29,11 @@ ROWS = [
     ("conv_ms", "conversation scroll, median", "ms", 2),
     ("diff_ms", "diff scroll, median", "ms", 2),
     ("diff_p99", "diff scroll, p99", "ms", 2),
+    ("A 12,600-ROW DIFF (sup#62)", None, None, None),
+    ("big_open", "open Files, CPU until settled", "ms", 0),
+    ("big_ms", "scroll 19,200 pt, average", "ms", 2),
+    ("big_p99", "scroll, p99", "ms", 2),
+    ("big_mb", "memory after scrolling", "MB", 0),
 ]
 
 
@@ -145,17 +151,23 @@ def idle(side, path, reps=3):
 PROBE = "/tmp/sup-probe.dylib"
 
 
-def probe_once(path, launch_only=False, shots=None):
+def probe_once(path, launch_only=False, shots=None, big=None):
     with tempfile.TemporaryDirectory() as tmp:
         out = tmp + "/out.json"
         env = clean_env(tmp, SUP_PROBE_OUT=out, DYLD_INSERT_LIBRARIES=PROBE)
         if launch_only:
             env["SUP_PROBE_LAUNCH"] = "1"
+        args = ["--demo"]
+        if big:
+            assert not os.path.exists(big + "/sup/token"), "a real token is in the cache"
+            shutil.copytree(big, tmp + "/cache")
+            env["SUP_PROBE_BIG"] = "1"
+            args = []
         if shots:
             os.makedirs(shots, exist_ok=True)
             env["SUP_PROBE_SHOTS"] = shots
         env["SUP_PROBE_START"] = str(time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) / 1e6)
-        p = subprocess.Popen([path, "--demo"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+        p = subprocess.Popen([path] + args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
         try:
             _, err = p.communicate(timeout=45)
         except subprocess.TimeoutExpired:
@@ -210,6 +222,23 @@ def probe(sides, reps=2):
         record("diff_p99", s, pct(per["diff"], 99))
 
 
+def big(sides, reps=3):
+    build_probe()
+    runs = {s: [] for s, _ in sides}
+    for _ in range(reps):
+        for s, path in sides:
+            runs[s].append(probe_once(path, big=os.environ["SUP_LIVE_CACHE"], shots="/tmp/sup-big/" + s))
+    for s, got in runs.items():
+        per = [x for g in got for x in g["diff"]["per_input"]]
+        print(s, "key", [g["key"] for g in got], "frames", [g["diff"]["frames"] for g in got], "open", [round(g["files"]["cpu"], 1) for g in got],
+              "average", [round(statistics.mean(g["diff"]["per_input"]), 2) for g in got], "mb", [round(g["mb"]) for g in got])
+        assert all(g["diff"]["frames"] >= 150 for g in got), s + ": it did not scroll, so nothing was recorded"
+        record("big_open", s, statistics.median(g["files"]["cpu"] for g in got))
+        record("big_ms", s, statistics.mean(per))
+        record("big_p99", s, pct(per, 99))
+        record("big_mb", s, statistics.median(g["mb"] for g in got))
+
+
 def main():
     cmd, args = (sys.argv[1:2] or ["show"])[0], sys.argv[2:]
     if cmd == "watch":
@@ -224,8 +253,8 @@ def main():
                 record("binary_mb", side, os.path.getsize(path) / 1e6)
             else:
                 idle(side, path)
-    elif cmd in ("launch", "probe"):
-        {"launch": launch, "probe": probe}[cmd]([a.split("=", 1) for a in args])
+    elif cmd in ("launch", "probe", "big"):
+        {"launch": launch, "probe": probe, "big": big}[cmd]([a.split("=", 1) for a in args])
     else:
         sys.exit(__doc__)
 

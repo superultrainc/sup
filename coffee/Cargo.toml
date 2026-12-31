@@ -1,0 +1,36 @@
+[package]
+name = "sup-coffee"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+name = "sup_coffee"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sup-coffee"
+path = "src/main.rs"
+
+[[test]]
+name = "ui"
+harness = false
+
+[dependencies]
+sup-core = { path = "../core", default-features = false, features = ["native-tls"] }
+# crates.io stops at 0.1.1; this is 0.1.2.
+instant-coffee = { git = "https://github.com/Cafekery/Coffee", rev = "c2c6921cd00d55f15f68b827ca121aa326b1f558" }
+anyhow.workspace = true
+chrono.workspace = true
+image.workspace = true
+regex-lite.workspace = true
+serde_json.workspace = true
+resvg = { version = "0.49", default-features = false, features = ["text"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSFontManager", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSString", "NSURL"] }
+
+[lints.clippy]
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"

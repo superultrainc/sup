@@ -4,7 +4,7 @@
   compare_desktop.py watch                         live table for a side pane
   compare_desktop.py show                          print the table once
   compare_desktop.py set METRIC SIDE VALUE [NOTE]  record a number measured elsewhere
-  compare_desktop.py size|idle SIDE=BINARY ...     measure and record
+  compare_desktop.py size|idle|launch|probe SIDE=BINARY ...  measure and record (opens windows)
 """
 import ctypes, json, os, statistics, subprocess, sys, tempfile, time
 
@@ -22,9 +22,9 @@ ROWS = [
     ("idle_mb", "memory", "MB", 0),
     ("peak_mb", "peak memory", "MB", 0),
     ("idle_cpu", "CPU over 10 s", "%", 3),
-    ("KEYS AND SCROLL (main thread per frame)", None, None, None),
+    ("KEYS AND SCROLL (main-thread CPU per input)", None, None, None),
     ("key_ms", "list: j/k, median", "ms", 2),
-    ("open_ms", "open a PR, until settled", "ms", 0),
+    ("open_ms", "open a PR, CPU until settled", "ms", 0),
     ("conv_ms", "conversation scroll, median", "ms", 2),
     ("diff_ms", "diff scroll, median", "ms", 2),
     ("diff_p99", "diff scroll, p99", "ms", 2),
@@ -142,6 +142,74 @@ def idle(side, path, reps=3):
         record(key, side, statistics.median(v))
 
 
+PROBE = "/tmp/sup-probe.dylib"
+
+
+def probe_once(path, launch_only=False, shots=None):
+    with tempfile.TemporaryDirectory() as tmp:
+        out = tmp + "/out.json"
+        env = clean_env(tmp, SUP_PROBE_OUT=out, DYLD_INSERT_LIBRARIES=PROBE)
+        if launch_only:
+            env["SUP_PROBE_LAUNCH"] = "1"
+        if shots:
+            os.makedirs(shots, exist_ok=True)
+            env["SUP_PROBE_SHOTS"] = shots
+        env["SUP_PROBE_START"] = str(time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) / 1e6)
+        p = subprocess.Popen([path, "--demo"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            _, err = p.communicate(timeout=45)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            _, err = p.communicate()
+        if not os.path.exists(out):
+            raise RuntimeError("no result from %s: %s" % (path, err.decode(errors="replace")[-500:]))
+        with open(out) as f:
+            return json.load(f)
+
+
+def pct(v, q):
+    v = sorted(v)
+    return v[min(len(v) - 1, int(len(v) * q / 100))]
+
+
+def build_probe():
+    src = os.path.join(HERE, "probe.m")
+    subprocess.run(["clang", "-dynamiclib", "-fobjc-arc", "-O2", "-Wno-deprecated-declarations", "-framework", "AppKit",
+                    "-framework", "Metal", src, "-o", PROBE], check=True)
+
+
+def launch(sides, n=15):
+    """Rounds alternate between the apps, so a slow moment on the Mac hits all of them."""
+    build_probe()
+    got = {s: [] for s, _ in sides}
+    for _ in range(n):
+        for s, path in sides:
+            got[s].append(probe_once(path, launch_only=True)["launch"])
+    for s, v in got.items():
+        print(s, "launch", sorted(round(x) for x in v))
+        record("launch_ms", s, statistics.median(v))
+
+
+def probe(sides, reps=2):
+    build_probe()
+    runs = {s: [] for s, _ in sides}
+    for _ in range(reps):
+        for s, path in sides:
+            runs[s].append(probe_once(path))
+    for s, got in runs.items():
+        for k in ("list", "open", "conv", "diff"):
+            cpu = [round(g[k].get("cpu") or statistics.median(g[k]["per_input"]), 2) for g in got]
+            print(s, "%-5s" % k, "frames", [g[k]["frames"] for g in got], "cpu ms", cpu)
+        moved = all(g[k]["frames"] >= len(g[k]["per_input"]) * 0.9 for g in got for k in ("list", "conv", "diff"))
+        assert moved and all(g["key"] for g in got), s + ": some input drew no frame, so nothing was recorded"
+        per = {k: [x for g in got for x in g[k]["per_input"]] for k in ("list", "conv", "diff")}
+        record("key_ms", s, statistics.median(per["list"]))
+        record("open_ms", s, statistics.median(g["open"]["cpu"] for g in got))
+        record("conv_ms", s, statistics.median(per["conv"]))
+        record("diff_ms", s, statistics.median(per["diff"]))
+        record("diff_p99", s, pct(per["diff"], 99))
+
+
 def main():
     cmd, args = (sys.argv[1:2] or ["show"])[0], sys.argv[2:]
     if cmd == "watch":
@@ -156,6 +224,8 @@ def main():
                 record("binary_mb", side, os.path.getsize(path) / 1e6)
             else:
                 idle(side, path)
+    elif cmd in ("launch", "probe"):
+        {"launch": launch, "probe": probe}[cmd]([a.split("=", 1) for a in args])
     else:
         sys.exit(__doc__)
 

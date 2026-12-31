@@ -45,7 +45,9 @@ fn svg_fonts() -> Arc<resvg::usvg::fontdb::Database> {
             "/System/Library/Fonts/Supplemental/Verdana.ttf",
             "/System/Library/Fonts/Supplemental/Arial.ttf",
         ] {
-            let _ = db.load_font_file(path);
+            if let Ok(data) = std::fs::read(path) {
+                db.load_font_data(data);
+            }
         }
         db.set_sans_serif_family("Helvetica");
         db.set_monospace_family("SF Mono");
@@ -71,7 +73,7 @@ fn decode_svg(bytes: &[u8]) -> Result<Picture> {
     // Already premultiplied, as Coffee wants; only the channel order differs.
     let mut bgra = map.take();
     bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
-    Ok(Picture { bytes: bgra.len(), pixels: Pixels::new(w, h, scale, &bgra), w: nw, h: nh })
+    Ok(Picture { bytes: bgra.len(), pixels: Pixels::new(w, h, scale, bgra), w: nw, h: nh })
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Picture> {
@@ -95,6 +97,7 @@ pub fn decode(bytes: &[u8]) -> Result<Picture> {
         *p = [mul(p[2]), mul(p[1]), mul(p[0]), p[3]];
     }
     let (w, h) = px.dimensions();
-    let pixels = Pixels::new(w, h, w as f32 / nw as f32, px.as_raw());
-    Ok(Picture { bytes: px.len(), pixels, w: nw as f32, h: nh as f32 })
+    let bytes = px.len();
+    let pixels = Pixels::new(w, h, w as f32 / nw as f32, px.into_raw());
+    Ok(Picture { bytes, pixels, w: nw as f32, h: nh as f32 })
 }

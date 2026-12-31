@@ -9,6 +9,8 @@ pub use sup_core::{cache, demo, diffparse, filter, github, model, openarg, sort}
 
 #[path = "../../gpui/src/agent_links.rs"]
 pub mod agent_links;
+#[path = "../../gpui/src/highlight.rs"]
+pub mod highlight;
 #[path = "../../gpui/src/markdown.rs"]
 #[allow(dead_code)]
 pub mod markdown;
@@ -50,4 +52,21 @@ pub mod macos_app {
     pub fn has_native_pane_glass() -> bool {
         false
     }
+}
+
+/// Opens the main window and starts loading. The app and the tests both begin here.
+pub fn open(cfg: app::Launch, w: f32, h: f32, cx: &mut coffee::Cx) -> coffee::Entity<app::SupApp> {
+    use coffee::{Material, Window};
+    let app = cx.new(app::SupApp::new(&cfg));
+    menus::install(&app, cx);
+    // Always see-through underneath, so the material can change while it is open.
+    let window = Window::new("Sup")
+        .size(w, h)
+        .min_size(760.0, 480.0)
+        .transparent_titlebar()
+        .traffic_lights(16.0, 18.0)
+        .vibrancy(Material::UnderWindow);
+    cx.window(window, app);
+    app.update(cx, |this, cx| this.start(cfg, cx));
+    app
 }

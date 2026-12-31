@@ -198,3 +198,22 @@ pub fn wrap(spans: &[Span], width: f32) -> Vec<Vec<Run>> {
     }
     out.done
 }
+
+/// `s`, or as much of it as fits in `max` with "…" after it.
+pub fn fit(s: &str, st: &Style, max: f32) -> String {
+    if advance(s, st) <= max + 0.5 {
+        return s.to_string();
+    }
+    let room = max - advance("…", st);
+    let mut w = 0.0;
+    let mut end = 0;
+    for (i, c) in s.char_indices() {
+        let mut buf = [0; 4];
+        w += advance(c.encode_utf8(&mut buf), st);
+        if w > room {
+            break;
+        }
+        end = i + c.len_utf8();
+    }
+    format!("{}…", s[..end].trim_end())
+}

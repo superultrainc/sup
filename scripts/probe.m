@@ -132,9 +132,9 @@ static void drive(void) {
         burst(@"list", 60, 1000.0 / 15, ^(int i) { i < 30 ? key(@"j", 38) : key(@"k", 40); }, ^{
             step(@"open", ^{ key(@"\r", 36); }, ^{
                 snap(@"conv");
-                burst(@"conv", 120, 1000.0 / 30, scroll, ^{
+                burst(@"conv", 120, 1000.0 / 20, scroll, ^{
                     step(@"files", ^{ key(@"2", 19); }, ^{
-                        burst(@"diff", 120, 1000.0 / 30, scroll, ^{ finish(); });
+                        burst(@"diff", 120, 1000.0 / 20, scroll, ^{ finish(); });
                     });
                 });
             });

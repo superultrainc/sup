@@ -29,10 +29,12 @@ ROWS = [
     ("conv_ms", "conversation scroll, median", "ms", 2),
     ("diff_ms", "diff scroll, median", "ms", 2),
     ("diff_p99", "diff scroll, p99", "ms", 2),
+    ("diff_max", "diff scroll, worst", "ms", 2),
     ("A 12,600-ROW DIFF (sup#62)", None, None, None),
     ("big_open", "open Files, CPU until settled", "ms", 0),
     ("big_ms", "scroll 19,200 pt, average", "ms", 2),
     ("big_p99", "scroll, p99", "ms", 2),
+    ("big_max", "scroll, worst", "ms", 2),
     ("big_mb", "memory after scrolling", "MB", 0),
 ]
 
@@ -220,6 +222,7 @@ def probe(sides, reps=2):
         record("conv_ms", s, statistics.median(per["conv"]))
         record("diff_ms", s, statistics.median(per["diff"]))
         record("diff_p99", s, pct(per["diff"], 99))
+        record("diff_max", s, statistics.median(max(g["diff"]["per_input"]) for g in got))
 
 
 def big(sides, reps=3):
@@ -236,6 +239,7 @@ def big(sides, reps=3):
         record("big_open", s, statistics.median(g["files"]["cpu"] for g in got))
         record("big_ms", s, statistics.mean(per))
         record("big_p99", s, pct(per, 99))
+        record("big_max", s, statistics.median(max(g["diff"]["per_input"]) for g in got))
         record("big_mb", s, statistics.median(g["mb"] for g in got))
 
 

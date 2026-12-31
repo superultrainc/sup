@@ -13,27 +13,29 @@ BUILD
  binary                                9.7 MB      5.5 MB      6.5 MB
 
 LAUNCH
- start to first frame                  164 ms      131 ms      127 ms
+ start to first frame                  162 ms      163 ms       99 ms
 
 AT REST
- memory                                 47 MB       60 MB       31 MB
- peak memory                            82 MB      107 MB       66 MB
- CPU over 10 s                        0.015 %     0.033 %     0.016 %
+ memory                                 47 MB       59 MB       28 MB
+ peak memory                            82 MB      106 MB       63 MB
+ CPU over 10 s                        0.016 %     0.032 %     0.014 %
 
 KEYS AND SCROLL (main-thread CPU per input)
- list: j/k, median                    4.26 ms     2.42 ms     1.76 ms
- open a PR, CPU until settled          128 ms       78 ms       32 ms
- conversation scroll, median          2.30 ms     1.21 ms     0.71 ms
- diff scroll, median                  2.21 ms     1.89 ms     1.24 ms
- diff scroll, p99                     4.12 ms     3.53 ms     4.74 ms
+ list: j/k, median                    3.96 ms     2.35 ms     1.77 ms
+ open a PR, CPU until settled          132 ms       89 ms       33 ms
+ conversation scroll, median          2.38 ms     1.08 ms     0.71 ms
+ diff scroll, median                  2.26 ms     1.93 ms     0.97 ms
+ diff scroll, p99                     4.16 ms     4.10 ms     1.90 ms
+ diff scroll, worst                   4.80 ms     4.31 ms     2.10 ms
 
 A 12,600-ROW DIFF (sup#62)
- open Files, CPU until settled          35 ms       30 ms       35 ms
- scroll 19,200 pt, average            3.72 ms     2.87 ms     1.77 ms
- scroll, p99                          9.00 ms    12.02 ms     3.11 ms
- memory after scrolling                 90 MB      101 MB       72 MB
+ open Files, CPU until settled          31 ms       32 ms       22 ms
+ scroll 19,200 pt, average            3.75 ms     2.89 ms     1.42 ms
+ scroll, p99                          9.17 ms    11.97 ms     4.27 ms
+ scroll, worst                       19.38 ms    12.38 ms    10.11 ms
+ memory after scrolling                 88 MB      102 MB       69 MB
 
-last measured 2026-12-31 15:35
+last measured 2026-12-31 16:22
 ```
 
 ## What was compared
@@ -60,6 +62,12 @@ PGO favours Blood: neither of the others has it. Blood's clean build wasn't time
 ## Read with care
 
 - **Opening a PR** is not like for like. GPUI and Blood animate it (16–17 frames); Coffee switches at once (2–4).
+- **Launch moves in steps of 33 ms**, one frame of this 30 Hz display. Blood's 131 → 163 ms between two sessions is
+  one such step, not a change in Blood.
+- **Coffee drew 109–114 frames for 120 scroll inputs**, the same in both runs; the others drew at least one each. The
+  cause isn't known. It is too few to move the median.
+- **PGO was tried on Coffee** (trained on the demo data): 3–8 % less CPU on keys and scrolling, nothing at launch. Not
+  used, so the build stays one step.
 - **CPU per input is not latency.** Key-to-screen time wasn't measured.
 - **GPU time and energy** weren't compared.
 - **Coffee does less**: no in-app updater, no Liquid Glass panes, no page animations

@@ -55,6 +55,15 @@ fn main() {
 }
 
 fn scenario(cx: &mut Cx) {
+    if std::env::var_os("SUP_WIDTHS").is_some() {
+        use sup_coffee::richtext::{Style, advance};
+        for w in [400, 440, 470, 500, 510, 590, 600] {
+            let s = |size: f32| Style::new(sup_coffee::fonts::ui(), size, coffee::Color::WHITE).weight(w);
+            let t = advance("feat(imk): live text streaming + AX clipboard fallback guard", &s(13.5));
+            println!("{w}: {t} {}", advance("Approved", &s(13.0)));
+        }
+        return;
+    }
     let mut d = cx.driver(cx.windows()[0]);
     d.settle();
     shot(&mut d, "list");
@@ -80,7 +89,7 @@ fn scenario(cx: &mut Cx) {
     shot(&mut d, "merge");
     d.key("escape");
     for (key, name, says) in [
-        ("cmd-k", "palette", "Search commands"),
+        ("cmd-k", "palette", " commands"),
         ("shift-a", "confirm", "Approve PR #"),
         ("shift-m", "comment", "Comment on PR #"),
         ("r", "reviewers", "Request reviewers"),

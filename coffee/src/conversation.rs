@@ -36,7 +36,7 @@ pub fn plural(n: usize, noun: &str) -> String {
 pub fn inline(text: &str, base: Style) -> Vec<Span> {
     let t = theme();
     let link = |url: &str| Some(Act::Url(url.to_string()));
-    let code = Style { bg: Some(t.chip_bg), color: t.text_bright, ..base.weight(500) };
+    let code = Style { bg: Some(t.chip_bg), color: t.text_bright, ..base };
     let mut out = Vec::new();
     for s in parse_inline_cached(text).iter() {
         out.push(match s {
@@ -128,7 +128,7 @@ pub fn markdown(app: &SupApp, blocks: &[MdBlock], w: f32) -> Vec<Piece> {
                 out.extend(lines);
             }
             MdBlock::Numbered { marker, text } => {
-                let m = ui(13.0, t.muted).weight(500);
+                let m = ui(13.0, t.muted);
                 let left = (advance(marker, &m) + 8.0).max(20.0);
                 let mut lines = flow(app, text, prose, left, w - left, 21.5);
                 if let Some(p) = lines.first_mut() {
@@ -397,7 +397,7 @@ fn thread_item(app: &SupApp, th: &ReviewThread, w: f32) -> Vec<Piece> {
     let mut head = Piece::space(32.0);
     head.rect(-15.0, 31.0, w - 2.0, 1.0, t.divider);
     let to_files = Some(Act::Tab(PrTab::Files));
-    let style = mono(12.0, t.text_secondary).weight(500);
+    let style = mono(12.0, t.text_secondary);
     head.line(0.0, 6.0, 20.0, w - 120.0, &[Span { text: loc, style, link: to_files }]);
     if th.is_outdated {
         head.round(w - 32.0 - 62.0, 7.0, 62.0, 18.0, 4.0, t.chip_bg, None);
@@ -731,7 +731,7 @@ pub fn preview(app: &mut SupApp, w: f32) -> Node {
                 .child(
                     row()
                         .gap(8)
-                        .child(text(kind.label()).size(12).medium().color(t.status_color(kind)).lines(1))
+                        .child(text(kind.label()).size(12).color(t.status_color(kind)).lines(1))
                         .child(text("·").size(12).color(t.faint))
                         .child(
                             text(format!("{} #{} · {}", pr.slug(), pr.number, pr.author_login()))
@@ -792,7 +792,7 @@ fn side(pr: &PR, d: &PrDetail) -> Node {
             .items_center()
             .child(text(title).size(10.5).weight(600).tracking(0.4).color(t.muted));
         let head = match edit {
-            Some(a) => head.child(click(text("Edit").size(11.5).medium().color(t.muted), a).hover(move |n| n.color(t.text_bright))),
+            Some(a) => head.child(click(text("Edit").size(11.5).color(t.muted), a).hover(move |n| n.color(t.text_bright))),
             None => head,
         };
         col().w_full().gap(10).pb(14).child(head)
@@ -805,8 +805,8 @@ fn side(pr: &PR, d: &PrDetail) -> Node {
             .justify_between()
             .items_center()
             .gap(8)
-            .child(text(name).size(13).medium().color(t.text_bright).truncate().shrink(1.0).min_w(0))
-            .child(text(state).size(12.5).medium().color(c).lines(1))
+            .child(text(name).size(13).color(t.text_bright).truncate().shrink(1.0).min_w(0))
+            .child(text(state).size(12.5).color(c).lines(1))
     };
     let mut reviewers = section("REVIEWERS", Some(Act::EditReviewers));
     let asked = requested(pr, d);
@@ -828,7 +828,7 @@ fn side(pr: &PR, d: &PrDetail) -> Node {
     }
     let mut people = section("ASSIGNEES", None);
     for a in &d.assignees.nodes {
-        people = people.child(text(&a.login).size(13).medium().color(t.text_bright));
+        people = people.child(text(&a.login).size(13).color(t.text_bright));
     }
     if d.assignees.nodes.is_empty() {
         people = people.child(none("No one assigned"));
@@ -836,7 +836,7 @@ fn side(pr: &PR, d: &PrDetail) -> Node {
     let mut labels = row().w_full().wrap().gap(6);
     for l in &d.labels.nodes {
         let (bg, fg) = crate::theme::label_colors(&l.color);
-        labels = labels.child(row().h(22).px(8).items_center().rounded(4).bg(bg).child(text(&l.name).size(11.5).medium().color(fg).lines(1)));
+        labels = labels.child(row().h(22).px(8).items_center().rounded(4).bg(bg).child(text(&l.name).size(11.5).color(fg).lines(1)));
     }
     if d.labels.nodes.is_empty() {
         labels = labels.child(none("None yet"));

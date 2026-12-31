@@ -36,8 +36,8 @@ fn top_bar(app: &SupApp) -> Node {
     let back = row()
         .gap(7)
         .items_center()
-        .child(icon_button("back", symbol("arrow.left").size(12).medium().color(t.muted), "Back", Act::ClosePr).w(28).h(28))
-        .child(text(pr.slug()).size(13).medium().color(t.muted).lines(1))
+        .child(icon_button("back", symbol("arrow.left").size(12).color(t.muted), "Back", Act::ClosePr).w(28).h(28))
+        .child(text(pr.slug()).size(13).color(t.muted).lines(1))
         .child(text(format!("#{}", pr.number)).size(14.5).weight(600).color(t.text_bright).lines(1));
     let mut right = row().gap(8).items_center();
     if let Some(m) = merge_button(app) {
@@ -72,7 +72,7 @@ fn merge_button(app: &SupApp) -> Option<Node> {
     let v = app.open()?;
     let d = v.detail.as_deref()?;
     let note = |s: &str, c: Color| {
-        Some(row().h(30).px(14).rounded(15).items_center().bg(t.chip_bg).child(text(s).size(13).medium().color(c)))
+        Some(row().h(30).px(14).rounded(15).items_center().bg(t.chip_bg).child(text(s).size(13).color(c)))
     };
     match d.state.as_str() {
         "MERGED" => return note("Merged", t.purple),
@@ -82,7 +82,7 @@ fn merge_button(app: &SupApp) -> Option<Node> {
     if app.merging.contains(&v.pr.key()) {
         return Some(
             row().h(30).px(14).gap(7).rounded(15).items_center().bg(t.chip_bg).child(spinner(11.0, t.accent)).child(
-                text("Merging…").size(13).medium().color(t.text),
+                text("Merging…").size(13).color(t.text),
             ),
         );
     }
@@ -118,11 +118,16 @@ fn header(app: &SupApp, win: f32) -> Node {
             .hover(move |n| n.color(t.accent))
     };
     let head_ref = d.map_or(pr.head_ref_name.as_str(), |d| &d.head_ref_name);
-    let (adds, dels) = d.map_or((pr.additions, pr.deletions), |d| (d.additions, d.deletions));
+    // The parsed patch is what the page shows, so its totals win once every file is in.
+    let patch = app.patches.get(&pr.key()).filter(|f| d.is_some_and(|d| d.files.nodes.len().max(1) <= f.len()));
+    let (adds, dels) = match patch {
+        Some(f) => (f.iter().map(|f| f.additions as i64).sum(), f.iter().map(|f| f.deletions as i64).sum()),
+        None => d.map_or((pr.additions, pr.deletions), |d| (d.additions, d.deletions)),
+    };
     let author = d.map_or(pr.author_login(), |d| crate::model::login(&d.author));
     let mut meta = row().gap(8).items_center().h(18);
     meta = meta.child(text(state).size(12).weight(600).color(state_c).lines(1)).child(dot());
-    meta = meta.child(text(author).size(12).medium().color(t.text).lines(1)).child(dot());
+    meta = meta.child(text(author).size(12).color(t.text).lines(1)).child(dot());
     if !head_ref.is_empty() {
         meta = meta.child(code(head_ref, t.text_secondary));
         if let Some(d) = d {
@@ -155,17 +160,16 @@ fn header(app: &SupApp, win: f32) -> Node {
             .h(34)
             .gap(6)
             .items_center()
-            .color(if on { t.text_bright } else { t.muted })
-            .child(text(tab.label()).size(13).medium().lines(1));
+            .child(text(tab.label()).size(13).color(if on { t.text_bright } else { t.muted }).lines(1).hover(move |n| n.color(t.text_bright)));
         if let Some((n, c)) = counts.map(|c| c[i]) {
             b = b.child(
-                row().h(18).min_w(18).px(6).rounded(9).items_center().justify_center().bg(t.badge_bg).child(text(n).size(11).medium().color(c)),
+                row().h(18).min_w(18).px(6).rounded(9).items_center().justify_center().bg(t.badge_bg).child(text(n).size(11).color(c)),
             );
         }
         if on {
             b = b.child(stack().absolute().left(0).right(0).bottom(0).h(2).bg(t.accent));
         }
-        tabs = tabs.child(click(b, Act::Tab(tab)).hover(move |n| n.color(t.text_bright)));
+        tabs = tabs.child(click(b, Act::Tab(tab)));
     }
     let mut line = row().w_full().items_center().justify_between().child(tabs);
     if let Some(s) = &v.search {
@@ -259,7 +263,7 @@ fn commits(d: &PrDetail, w: f32) -> Vec<Piece> {
         let when = day(&group[0]).map_or("an unknown day".to_string(), |d| d.format("%b %-d, %Y").to_string());
         let mut head = Piece::space(30.0);
         head.line(0.0, 0.0, 20.0, w, &[
-            span(format!("Commits on {when}"), ui(12.5, t.text_secondary).weight(500)),
+            span(format!("Commits on {when}"), ui(12.5, t.text_secondary)),
             span(format!("  ·  {}", group.len()), ui(12.0, t.faint)),
         ]);
         out.push(head);
@@ -269,10 +273,10 @@ fn commits(d: &PrDetail, w: f32) -> Vec<Piece> {
             if i > 0 {
                 p.rect(1.0, 0.0, w - 2.0, 1.0, t.divider);
             }
-            p.line(16.0, 11.0, 20.0, w - 150.0, &[span(c.commit.message_headline.clone(), ui(13.5, t.text_bright).weight(500))]);
+            p.line(16.0, 11.0, 20.0, w - 150.0, &[span(c.commit.message_headline.clone(), ui(13.5, t.text_bright))]);
             let said = format!(" committed {}", rel_time(c.commit.committed_date));
             let end = p.line(16.0, 32.0, 18.0, w - 150.0, &[
-                span(c.author_name(), ui(12.0, t.text_secondary).weight(500)),
+                span(c.author_name(), ui(12.0, t.text_secondary)),
                 span(said, ui(12.0, t.muted)),
             ]);
             if let Some(r) = &c.commit.status_check_rollup {
@@ -352,7 +356,7 @@ fn checks(app: &SupApp, d: &PrDetail, w: f32) -> Vec<Piece> {
             _ => ("clock", t.amber),
         };
         p.icon(icon, 16.0, 15.0, 11.0, c);
-        p.line(36.0, 11.0, 20.0, w - 180.0, &[span(name, ui(13.0, t.text).weight(500))]);
+        p.line(36.0, 11.0, 20.0, w - 180.0, &[span(name, ui(13.0, t.text))]);
         p.line_end(w - 16.0, 11.0, 20.0, &[span(check_label(&result), ui(12.0, c))]);
         inner.push(p);
     }

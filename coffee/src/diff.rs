@@ -20,7 +20,7 @@ use crate::richtext::{Run, Style, advance};
 use crate::widgets::*;
 
 const LINE: f32 = 21.0;
-const CODE: f32 = 12.0;
+const CODE: f32 = 13.0;
 const TREE_W: f32 = 244.0;
 const NUM_W: f32 = 38.0;
 const PAD_RIGHT: f32 = 14.0;
@@ -807,7 +807,7 @@ fn toolbar(app: &SupApp) -> Node {
         .rounded(7)
         .items_center()
         .child(symbol("checkmark").size(8).weight(700).color(if d.wrap { t.text } else { Color::TRANSPARENT }))
-        .child(text("Wrap").size(12.5).medium().color(if d.wrap { t.text } else { t.muted }));
+        .child(text("Wrap").size(12.5).color(if d.wrap { t.text } else { t.muted }));
     let layout =
         segmented(&[("Split", d.is_split, Act::SetSplit(true)), ("Unified", !d.is_split, Act::SetSplit(false))], 66.0, 24.0);
     row()

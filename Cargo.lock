@@ -5115,6 +5115,7 @@ dependencies = [
  "resvg",
  "serde_json",
  "sup-core",
+ "tempfile",
 ]
 
 [[package]]

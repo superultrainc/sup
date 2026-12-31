@@ -226,18 +226,23 @@ pub fn draw(app: &SupApp, p: &Piece) -> Node {
                     .items_center()
                     .justify_center()
                     .rounded(7)
-                    .child(text(label).size(12).medium());
+                    .child(text(label).size(12).color(match look {
+                        Look::Quiet => t.muted,
+                        Look::Primary => Color::WHITE,
+                        Look::Off => t.faint,
+                        _ => t.text,
+                    }));
                 let n = match look {
                     Look::Hit => n.rounded(0).hover(move |n| n.bg(t.text_bright.alpha(0.03))),
-                    Look::Quiet => n.color(t.muted).hover(move |n| n.bg(t.surface_hover).color(t.text_bright)),
+                    Look::Quiet => n.hover(move |n| n.bg(t.surface_hover)),
                     Look::Outline => {
-                        n.color(t.text).border(1.0, t.border_strong).hover(move |n| n.bg(t.surface_hover))
+                        n.border(1.0, t.border_strong).hover(move |n| n.bg(t.surface_hover))
                     }
                     Look::Primary => {
                         let c = crate::theme::mix(t.blue, t.bg, 0.25);
-                        n.color(Color::WHITE).bg(c).hover(move |n| n.bg(t.blue))
+                        n.bg(c).hover(move |n| n.bg(t.blue))
                     }
-                    Look::Off => n.color(t.faint).border(1.0, t.border),
+                    Look::Off => n.border(1.0, t.border),
                 };
                 if look == Look::Off {
                     n

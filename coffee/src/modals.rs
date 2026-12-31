@@ -931,7 +931,7 @@ fn button(label: &str, style: Option<GlassPillStyle>, act: Act) -> Node {
 fn pill_sized(s: &GlassPillStyle, label: &str, act: Act) -> Node {
     let hover = s.hover_fill.clone();
     let n = row().h(30).px(16).rounded(15).items_center().justify_center().border(1.0, s.border);
-    let n = shade(fill(n, &s.fill), &s.shadow).child(text(label).size(12).medium().color(s.fg).lines(1));
+    let n = shade(fill(n, &s.fill), &s.shadow).child(text(label).size(12).color(s.fg).lines(1));
     click(n, act).hover(move |n| fill(n, &hover))
 }
 
@@ -1009,10 +1009,10 @@ fn palette(app: &SupApp, p: &Picker, win: Size) -> Node {
                 let c = &all[i];
                 let on = i == cursor;
                 let active = matches!(&c.act, Act::SetMaterial(id) if *id == current_material().id);
-                let name = text(&c.label).size(13).medium().color(if on { t.text_bright } else { t.text_secondary }).truncate();
+                let name = text(&c.label).size(13).color(if on { t.text_bright } else { t.text_secondary }).truncate();
                 let line = pick_row(on, i)
                     .child(name.grow().min_w(0))
-                    .when(active, |n| n.child(small("Active", t.accent).medium()))
+                    .when(active, |n| n.child(small("Active", t.accent)))
                     .when(!c.key.is_empty(), |n| n.child(keycap(c.key)));
                 let head = i == 0 || all[i - 1].section != c.section;
                 let label = || {
@@ -1082,7 +1082,7 @@ fn merge(app: &SupApp, m: &MergeState) -> Node {
                 .bg(if on { t.row_selected } else { t.bg })
                 .border(1.0, if on { t.accent } else { t.border })
                 .child(radio)
-                .child(text(x.label).size(13).medium().color(if on { t.text_bright } else { t.text_secondary }));
+                .child(text(x.label).size(13).color(if on { t.text_bright } else { t.text_secondary }));
             list = list.child(click(n, Act::Pick(i)));
         }
         body = body.child(list);
@@ -1238,7 +1238,7 @@ fn people(app: &SupApp, s: &PeopleState) -> Node {
                 if let Some(color) = color {
                     left = left.child(stack().w(8).h(8).shrink(0.0).rounded(4).bg(*color));
                 }
-                let id = text(&c.id).size(13).medium().color(if here { t.text_bright } else { t.text_secondary });
+                let id = text(&c.id).size(13).color(if here { t.text_bright } else { t.text_secondary });
                 left = left.child(id.shrink(0.0).lines(1)).child(small(&c.name, t.muted).truncate().shrink(1.0).min_w(0));
                 let mut tags = row().gap(8).items_center();
                 if let Some(r) = review {
@@ -1327,7 +1327,7 @@ fn theme_picker(p: &Picker, win: Size) -> Node {
                 for c in s.swatch_dots() {
                     dots = dots.child(stack().w(7).h(7).rounded(3.5).bg(c));
                 }
-                let name = text(s.name).size(13).medium().color(if on { t.text_bright } else { t.text_secondary });
+                let name = text(s.name).size(13).color(if on { t.text_bright } else { t.text_secondary });
                 let kind = small(if s.is_dark { "Dark" } else { "Light" }, t.faint);
                 pick_row(on, i).child(name).child(row().gap(12).items_center().child(dots).child(kind.w(28)))
             },
@@ -1355,7 +1355,7 @@ fn font_picker(p: &Picker, target: FontTarget, options: &[String], win: Size) ->
             |_, _| PICK_H,
             move |_, i| {
                 let on = i == cursor;
-                let name = text(&list[i]).size(13).medium().color(if on { t.text_bright } else { t.text_secondary });
+                let name = text(&list[i]).size(13).color(if on { t.text_bright } else { t.text_secondary });
                 pick_row(on, i).child(name.truncate())
             },
         )
@@ -1426,14 +1426,14 @@ fn step(n: Option<usize>, head: &str, sub: &str, action: Option<(String, bool, A
         let badge = badge.bg(t.control_bg()).border(1.0, t.border);
         left = left.child(badge.child(text(n.to_string()).size(11).weight(600).color(t.muted)));
     }
-    let words = col().grow().min_w(0).gap(2).child(text(head).size(13).medium().color(t.text_bright));
+    let words = col().grow().min_w(0).gap(2).child(text(head).size(13).color(t.text_bright));
     left = left.child(words.child(text(sub).size(11.5).color(t.muted)));
     let line = row().w_full().items_center().justify_between().gap(12).child(left);
     match action {
         Some((label, done, act)) => {
             let n = row().h(26).px(12).rounded(13).items_center().bg(t.control_bg());
             let n = n.border(1.0, if done { t.blue } else { t.border });
-            let label = text(label).size(11.5).medium().color(if done { t.blue } else { t.text_secondary }).lines(1);
+            let label = text(label).size(11.5).color(if done { t.blue } else { t.text_secondary }).lines(1);
             line.child(click(n.child(label), act).hover(move |n| n.bg(t.surface_hover)))
         }
         None => line,
@@ -1519,7 +1519,7 @@ fn help(q: &str, win: Size) -> Node {
         let mut card = col().w_full().rounded(16).bg(t.chrome_surface()).border(1.0, t.border);
         for (i, (label, key, _)) in shown.into_iter().enumerate() {
             let cap = row().w(88).h(26).rounded(8).items_center().justify_center().bg(t.keycap_fill());
-            let cap = cap.border(1.0, t.keycap_border()).child(text(*key).size(11.5).medium().color(t.muted));
+            let cap = cap.border(1.0, t.keycap_border()).child(text(*key).size(11.5).color(t.muted));
             let line = row().w_full().h(42).pl(16).pr(8).items_center().justify_between();
             card = card
                 .when(i > 0, |n| n.child(stack().w(454).mx(16).h(1).bg(t.divider)))

@@ -34,8 +34,14 @@ pub fn click(n: Node, act: Act) -> Node {
 }
 
 pub fn logo(h: f32) -> Node {
-    static MASK: &[u8] = include_bytes!("../../gpui/assets/sup-logo-mask-2x.png");
-    image(MASK).tint(theme().text_bright).contain().h(h).w(h * 294.0 / 136.0)
+    static MASK: OnceLock<Pixels> = OnceLock::new();
+    let mask = MASK.get_or_init(|| {
+        // The file holds coverage as grey, and a tint wants it as alpha.
+        let grey = image::load_from_memory(include_bytes!("../../gpui/assets/sup-logo-mask-2x.png"));
+        let grey = grey.expect("the logo is a valid png").into_luma8();
+        Pixels::new(grey.width(), grey.height(), 2.0, grey.iter().flat_map(|a| [*a; 4]).collect())
+    });
+    coffee::image(mask).tint(theme().text_bright).contain().h(h).w(h * 294.0 / 136.0)
 }
 
 pub fn github_mark(size: f32, color: Color) -> Node {
@@ -43,7 +49,7 @@ pub fn github_mark(size: f32, color: Color) -> Node {
     let px = MARK.get_or_init(|| {
         crate::images::decode(include_bytes!("../assets/github.svg")).expect("the mark is a valid svg").pixels
     });
-    image(px).tint(color).contain().w(size).h(size)
+    coffee::image(px).tint(color).contain().w(size).h(size)
 }
 
 pub fn spinner(size: f32, color: Color) -> Node {
@@ -61,7 +67,7 @@ pub fn keycap(k: &str) -> Node {
         .justify_center()
         .bg(t.keycap_fill())
         .border(1.0, t.keycap_border())
-        .child(text(k).size(10).medium().color(t.muted));
+        .child(text(k).size(10).color(t.muted));
     shade(n, &t.keycap_shadow())
 }
 
@@ -74,11 +80,10 @@ pub fn hint(label: &str, key: &str, act: Option<Act>) -> Node {
         .px(6)
         .py(2)
         .rounded(6)
-        .color(t.faint)
-        .child(text(label).size(11.5))
+        .child(text(label).size(11.5).color(t.muted))
         .when(!key.is_empty(), |n| n.child(keycap(key)));
     match act {
-        Some(a) => click(n, a).hover(move |n| n.bg(t.surface_hover).color(t.text_secondary)),
+        Some(a) => click(n, a).hover(move |n| n.bg(t.surface_hover)),
         None => n,
     }
 }
@@ -101,10 +106,9 @@ pub fn segmented(items: &[(&str, bool, Act)], seg_w: f32, seg_h: f32) -> Node {
             .rounded(7)
             .items_center()
             .justify_center()
-            .color(if on { t.text_bright } else { t.muted })
             .when(on, |n| n.bg(t.pill_active_bg()).border(1.0, t.border_strong))
-            .child(text(label).size(12.5).medium());
-        bar = bar.child(click(seg, act.clone()).hover(move |n| n.color(t.text_bright)));
+            .child(text(label).size(12.5).color(if on { t.text_bright } else { t.muted }));
+        bar = bar.child(click(seg, act.clone()).when(!on, |n| n.hover(move |n| n.bg(t.surface_hover))));
     }
     bar
 }
@@ -126,7 +130,7 @@ pub fn plain_button(label: &str, h: f32, act: Act) -> Node {
         .justify_center()
         .bg(t.control_bg())
         .border(1.0, t.border_strong)
-        .child(text(label).size(12.5).medium().color(t.text_bright));
+        .child(text(label).size(12.5).color(t.text_bright));
     click(n, act).hover(move |n| n.bg(t.surface_hover))
 }
 
@@ -141,7 +145,7 @@ pub fn status_line(app: &SupApp) -> Option<Node> {
         (_, true) => spinner(11.0, color),
         _ => symbol("checkmark").size(10).color(color),
     };
-    let line = text(status).size(12).medium().color(color).truncate().max_w(620);
+    let line = text(status).size(12).color(color).truncate().max_w(620);
     Some(row().items_center().gap(6).shrink(1.0).child(icon).child(line))
 }
 

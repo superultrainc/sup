@@ -117,7 +117,7 @@ fn top_bar(app: &SupApp, w: f32) -> Node {
                     .rounded(7)
                     .items_center()
                     .bg(t.chip_bg)
-                    .child(text(l).size(11.5).medium().color(t.filter).max_w(180).truncate())
+                    .child(text(l).size(11.5).color(t.filter).max_w(180).truncate())
                     .child(symbol("xmark").size(8).color(t.muted)),
                 Act::ClearFilters,
             )
@@ -199,12 +199,12 @@ fn table_row(app: &SupApp, i: usize, cols: Cols) -> Node {
         this.select(i, cx);
         this.pr_menu(cx);
     })
-    .child(cell(94.0).child(cell_text(kind.label(), t.status_color(kind)).medium()))
+    .child(cell(94.0).child(cell_text(kind.label(), t.status_color(kind)).size(12.5)))
     .child(cell(132.0).child(cell_text(&pr.repository.name, side)))
     .child(cell(56.0).justify_end().child(cell_text(&format!("#{}", pr.number), if on { t.text } else { t.faint })))
     .child(
         row().grow().min_w(120).items_center().child(
-            text(&pr.title).size(13.5).medium().color(if on { t.text_bright } else { t.text }).truncate().max_w_full(),
+            text(&pr.title).size(13.5).color(if on { t.text_bright } else { t.text }).truncate().max_w_full(),
         ),
     )
     .when(cols.author, |n| n.child(cell(112.0).child(cell_text(pr.author_login(), side))))

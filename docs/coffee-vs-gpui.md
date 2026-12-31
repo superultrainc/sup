@@ -9,8 +9,8 @@ Sup: GPUI vs Blood vs Coffee
 lower is better                          GPUI       Blood      Coffee
 
 BUILD
- clean release build                     84 s           —        46 s
- binary                                9.7 MB      5.5 MB      6.5 MB
+ clean release build                     84 s           —        36 s
+ binary                                9.7 MB      5.5 MB      5.0 MB
 
 LAUNCH
  start to first frame                  162 ms      163 ms       99 ms
@@ -18,7 +18,7 @@ LAUNCH
 AT REST
  memory                                 47 MB       59 MB       28 MB
  peak memory                            82 MB      106 MB       63 MB
- CPU over 10 s                        0.016 %     0.032 %     0.014 %
+ CPU over 10 s                        0.016 %     0.032 %     0.015 %
 
 KEYS AND SCROLL (main-thread CPU per input)
  list: j/k, median                    3.96 ms     2.35 ms     1.77 ms
@@ -35,7 +35,7 @@ A 12,600-ROW DIFF (sup#62)
  scroll, worst                       19.86 ms    12.46 ms     4.58 ms
  memory after scrolling                 89 MB      100 MB       69 MB
 
-last measured 2026-12-31 16:47
+last measured 2026-12-31 17:17
 ```
 
 ## What was compared
@@ -77,3 +77,8 @@ PGO favours Blood: neither of the others has it. Blood's clean build wasn't time
 - **GPU time and energy** weren't compared.
 - **Coffee does less**: no in-app updater, no Liquid Glass panes, no page animations
   ([full list](coffee-rewrite.md#not-in-the-coffee-app)). Part of its lead may come from that.
+- **Coffee's binary was 6.5 MB** until macOS took over decoding pictures (ImageIO) and SVGs (`NSImage`) from the
+  `image` and `resvg` crates. Speed and memory didn't change. A 1200 × 900 PNG now takes 3 ms on a worker instead
+  of 1; pictures that need shrinking take less than half as long.
+- **macOS draws SVG text a little heavier**, ignores `textLength` and loses bold inside a line. `images.rs` rewrites the
+  text of badges, because macOS ignores where a `tspan` says it goes.

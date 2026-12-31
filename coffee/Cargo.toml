@@ -26,15 +26,15 @@ sup-core = { path = "../core", default-features = false, features = ["native-tls
 instant-coffee = { git = "https://github.com/Cafekery/Coffee", rev = "c2c6921cd00d55f15f68b827ca121aa326b1f558" }
 anyhow.workspace = true
 chrono.workspace = true
-image.workspace = true
 regex-lite.workspace = true
 serde_json.workspace = true
-resvg = { version = "0.49", default-features = false, features = ["text"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppearance", "NSApplication", "NSFont", "NSFontDescriptor", "NSFontManager", "NSResponder", "NSWorkspace", "objc2-core-foundation"] }
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppearance", "NSApplication", "NSFont", "NSFontDescriptor", "NSFontManager", "NSGraphicsContext", "NSImage", "NSResponder", "NSWorkspace", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
 objc2-core-text = { version = "0.3", default-features = false, features = ["CTFont"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSEnumerator", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSEnumerator", "NSGeometry", "NSString", "NSURL"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["CGImageProperties", "CGImageSource", "objc2-core-graphics"] }
 
 [dev-dependencies]
 tempfile = "3"

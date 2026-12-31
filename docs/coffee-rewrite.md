@@ -27,7 +27,7 @@ tui/     unchanged.
 | Preview pane, tabs, header | flexbox nodes |
 | Conversation, diff (rows of any height) | one-column `masonry` with a computed aspect per row; only visible rows are built |
 | Syntax colours, word diff, wrapping | our own line breaker (`richtext.rs`): one text node per styled run |
-| Images | `Pixels` decoded off the main thread |
+| Images | `Pixels` decoded by macOS (ImageIO, `NSImage` for SVG) off the main thread |
 | Text entry, IME, undo | Coffee `input` and `editor` |
 | Menus, shortcuts | `cx.menus`, `on_any_key` |
 | `sup://` | `cx.on_open_urls` and `CFBundleURLTypes` |

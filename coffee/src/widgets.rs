@@ -41,15 +41,13 @@ pub fn logo(h: f32) -> Node {
     static MASK: OnceLock<Pixels> = OnceLock::new();
     let mask = MASK.get_or_init(|| {
         // The file holds coverage as grey, and a tint wants it as alpha.
-        let grey =
-            image::load_from_memory(include_bytes!("../../gpui/assets/sup-logo-mask-2x.png"));
-        let grey = grey.expect("the logo is a valid png").into_luma8();
-        Pixels::new(
-            grey.width(),
-            grey.height(),
-            2.0,
-            grey.iter().flat_map(|a| [*a; 4]).collect(),
-        )
+        let png = include_bytes!("../../gpui/assets/sup-logo-mask-2x.png");
+        let (w, h, _, mut px) = crate::images::decode_raw(png).expect("the logo is a valid png");
+        px.as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .for_each(|p| *p = [p[0]; 4]);
+        Pixels::new(w, h, 2.0, px)
     });
     coffee::image(mask)
         .tint(theme().text_bright)

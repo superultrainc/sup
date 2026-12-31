@@ -90,6 +90,8 @@ pub struct DiffState {
     pub is_split: bool,
     rows_key: String,
     heights_key: String,
+    /// The `files` whose rare characters have been looked up, by address.
+    warmed: usize,
     /// The file the tree shows as current.
     pub tree_file: Cell<usize>,
     /// Set while a check of `tree_file` is on its way.
@@ -227,6 +229,7 @@ impl DiffState {
             is_split: false,
             rows_key: String::new(),
             heights_key: String::new(),
+            warmed: 0,
             tree_file: Cell::new(0),
             following: Cell::new(false),
         }
@@ -475,6 +478,23 @@ impl DiffState {
 }
 
 /// Brings the rows and their heights up to date with everything they depend on.
+/// Finds the font of each rare character in the diff, off the main thread. macOS takes about a millisecond for
+/// each the first time and then remembers, and a line full of them would hold up the scroll that reaches it.
+fn warm_rare(files: Arc<Vec<DiffFile>>) {
+    const MOST: usize = 200;
+    std::thread::spawn(move || {
+        let mut rare = std::collections::BTreeSet::new();
+        let lines = files.iter().flat_map(|f| &f.hunks).flat_map(|h| &h.lines);
+        for l in lines.filter(|l| !l.text.is_ascii()) {
+            rare.extend(l.text.chars().filter(|c| !c.is_ascii()));
+            if rare.len() >= MOST {
+                break;
+            }
+        }
+        crate::fonts::find_fallbacks(&rare.into_iter().collect::<Vec<_>>(), CODE);
+    });
+}
+
 fn relayout(app: &mut SupApp, width: f32, cx: &mut Cx) {
     let look = app.look_key();
     let (image_gen, thread_gen) = (app.image_gen, app.thread_gen);
@@ -503,6 +523,10 @@ fn relayout(app: &mut SupApp, width: f32, cx: &mut Cx) {
     if diff.rows_key != rows_key {
         diff.build_rows(d.as_deref());
         diff.rows_key = rows_key;
+        let shown = Arc::as_ptr(&diff.files) as usize;
+        if std::mem::replace(&mut diff.warmed, shown) != shown {
+            warm_rare(diff.files.clone());
+        }
     }
     diff.heights_key = heights_key;
 

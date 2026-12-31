@@ -143,6 +143,29 @@ pub fn ui() -> Font {
     FontTarget::Ui.current().0
 }
 
+/// Has macOS find what draws each of `chars` beside the default code font. Safe on any thread.
+pub fn find_fallbacks(chars: &[char], size: f32) {
+    use objc2_app_kit::{NSFont, NSFontWeightRegular};
+    use objc2_core_foundation::{CFRange, CFString};
+    use objc2_core_text::CTFont;
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: a constant AppKit exports.
+        let regular = unsafe { NSFontWeightRegular };
+        let font = NSFont::monospacedSystemFontOfSize_weight(size.into(), regular);
+        // SAFETY: NSFont and CTFont are toll-free bridged, and `font` outlives the borrow.
+        let font: &CTFont = unsafe { &*(&raw const *font).cast() };
+        for c in chars {
+            let s = CFString::from_str(c.encode_utf8(&mut [0; 4]));
+            let all = CFRange {
+                location: 0,
+                length: c.len_utf16() as isize,
+            };
+            // SAFETY: `all` is within `s`.
+            unsafe { font.for_string(&s, all) };
+        }
+    });
+}
+
 fn installed() -> Vec<String> {
     let mtm = objc2::MainThreadMarker::new().expect("fonts are read on the main thread");
     let families = objc2_app_kit::NSFontManager::sharedFontManager(mtm).availableFontFamilies();

@@ -160,12 +160,18 @@ impl Widths {
         }
     }
 
+    /// Whether `s` surely fits on one line. Looking up a rare character's font takes a millisecond, so that only
+    /// happens where it could matter: three columns each is wider than any of them.
+    fn fits(&self, s: &str, max: f32) -> bool {
+        let plain = s.bytes().filter(u8::is_ascii).count();
+        let rare = s.chars().filter(|c| !c.is_ascii()).count();
+        self.mono
+            .is_some_and(|w| (plain + rare * 3) as f32 * w <= max)
+    }
+
     /// Calls `f` with each visual line's byte range: broken after the last space that fits, else mid-word.
     pub fn lines(&self, s: &str, max: f32, mut f: impl FnMut(usize, usize)) {
-        if self
-            .mono
-            .is_some_and(|w| s.is_ascii() && s.len() as f32 * w <= max)
-        {
+        if self.fits(s, max) {
             return f(0, s.len());
         }
         let (mut start, mut w, mut space, mut w_space) = (0, 0.0, None, 0.0);
@@ -197,16 +203,6 @@ impl Widths {
     }
 
     pub fn count(&self, s: &str, max: f32) -> usize {
-        // Looking up a rare character's font takes a millisecond, so only do it where it could matter:
-        // three columns each is wider than any of them.
-        let rare = s.chars().filter(|c| !c.is_ascii()).count();
-        let plain = s.bytes().filter(u8::is_ascii).count();
-        if self
-            .mono
-            .is_some_and(|w| (plain + rare * 3) as f32 * w <= max)
-        {
-            return 1;
-        }
         let mut n = 0;
         self.lines(s, max, |_, _| n += 1);
         n
@@ -858,7 +854,11 @@ fn code(
             let part = &s[from..to];
             let body = part.trim_start_matches(' ');
             let dx = cw.measure(&part[..part.len() - body.len()]);
-            let w = cw.measure(part);
+            // Rare characters are measured in the run that draws them, so their font is looked up once.
+            let w = match part.is_ascii() {
+                true => cw.measure(part),
+                false => dx + advance(body, &style),
+            };
             if !body.trim_end().is_empty() {
                 let run = Run {
                     x: 0.0,

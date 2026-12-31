@@ -9,7 +9,7 @@ Sup: GPUI vs Blood vs Coffee
 lower is better                          GPUI       Blood      Coffee
 
 BUILD
- clean release build                     84 s           —        36 s
+ clean release build                     84 s        10 s        36 s
  binary                                9.7 MB      5.5 MB      5.0 MB
 
 LAUNCH
@@ -22,8 +22,8 @@ AT REST
 
 KEYS AND SCROLL (main-thread CPU per input)
  list: j/k, median                    3.96 ms     2.35 ms     1.77 ms
- open a PR, CPU until settled          132 ms       89 ms       33 ms
- conversation scroll, median          2.38 ms     1.08 ms     0.71 ms
+ open a PR, CPU until settled          132 ms       89 ms       35 ms
+ conversation scroll, median          2.38 ms     1.08 ms     0.57 ms
  diff scroll, median                  2.26 ms     1.93 ms     0.97 ms
  diff scroll, p99                     4.16 ms     4.10 ms     1.90 ms
  diff scroll, worst                   4.80 ms     4.31 ms     2.10 ms
@@ -35,7 +35,7 @@ A 12,600-ROW DIFF (sup#62)
  scroll, worst                       19.86 ms    12.46 ms     4.58 ms
  memory after scrolling                 89 MB      100 MB       69 MB
 
-last measured 2026-12-31 17:17
+last measured 2026-12-31 17:44
 ```
 
 ## What was compared
@@ -46,7 +46,8 @@ last measured 2026-12-31 17:17
 | Blood | the race's shipped binary, with LTO **and PGO** | race commit `3f2ce03`, Dec 23. Older than `main` |
 | Coffee | plain `cargo build --release` | this branch |
 
-PGO favours Blood: neither of the others has it. Blood's clean build wasn't timed.
+PGO favours Blood: neither of the others has it. Its clean build was timed without PGO, from an empty cache; the script that
+ships it builds several times to train the profile.
 
 ## How
 
@@ -77,8 +78,11 @@ PGO favours Blood: neither of the others has it. Blood's clean build wasn't time
 - **GPU time and energy** weren't compared.
 - **Coffee does less**: no in-app updater, no Liquid Glass panes, no page animations
   ([full list](coffee-rewrite.md#not-in-the-coffee-app)). Part of its lead may come from that.
-- **Coffee's binary was 6.5 MB** until macOS took over decoding pictures (ImageIO) and SVGs (`NSImage`) from the
+- **Coffee's binary was 6.5 MB** until macOS took over decoding pictures (ImageIO) and SVGs (WebKit) from the
   `image` and `resvg` crates. Speed and memory didn't change. A 1200 × 900 PNG now takes 3 ms on a worker instead
   of 1; pictures that need shrinking take less than half as long.
-- **macOS draws SVG text a little heavier**, ignores `textLength` and loses bold inside a line. `images.rs` rewrites the
-  text of badges, because macOS ignores where a `tspan` says it goes.
+- **WebKit draws SVGs**, because macOS's own SVG code misplaces text in badges. It is loaded the first time a PR shows
+  an SVG that isn't cached, and let go 3 s after the last one. So its cost isn't in
+  the numbers above: a PR with three badges took about 8 MB and 60 ms of CPU more in a debug test build, WebKit's own
+  helper process not counted.
+- **Laying out GitHub's HTML** made opening a PR about 3 ms dearer than our own Markdown did, and scrolling it cheaper.

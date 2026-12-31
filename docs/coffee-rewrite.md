@@ -14,7 +14,7 @@ tui/     unchanged.
 - Coffee is `instant-coffee`, pinned to git rev `c2c6921` (0.1.2). crates.io only has 0.1.1.
 - One root view, `SupApp`, holds all state. Background work goes through `cx.spawn`; results land on the main thread.
 - One key router (`keys.rs`) on the root's `on_any_key`. ⌘ shortcuts live in the menu bar.
-- GPUI-free modules are included from `gpui/src` by path (markdown, url_handler, open_in, agent_links, power), so there is one copy.
+- GPUI-free modules are included from `gpui/src` by path (url_handler, open_in, agent_links, power), so there is one copy.
 - `theme.rs` is included too. It names a few GPUI types, which `coffee/src/shim.rs` supplies.
 
 ## Capability map
@@ -27,7 +27,8 @@ tui/     unchanged.
 | Preview pane, tabs, header | flexbox nodes |
 | Conversation, diff (rows of any height) | one-column `masonry` with a computed aspect per row; only visible rows are built |
 | Syntax colours, word diff, wrapping | our own line breaker (`richtext.rs`): one text node per styled run |
-| Images | `Pixels` decoded by macOS (ImageIO, `NSImage` for SVG) off the main thread |
+| PR bodies and comments | GitHub's own `bodyHTML`, laid out to github-markdown-css sizes (`html.rs`) |
+| Images | `Pixels` decoded by ImageIO off the main thread; SVGs drawn by WebKit (`webkit.rs`); GIFs move (`player.rs`) |
 | Text entry, IME, undo | Coffee `input` and `editor` |
 | Menus, shortcuts | `cx.menus`, `on_any_key` |
 | `sup://` | `cx.on_open_urls` and `CFBundleURLTypes` |
@@ -54,6 +55,10 @@ tui/     unchanged.
 - The app icon that follows the theme.
 - The Liquid Glass panes (`NSGlassEffectView`) and the star animation.
 - Terminal-only features, as in GPUI.
+
+In PR bodies, compared with github.com: Mermaid diagrams and maps show their source, maths shows its TeX, and a video
+opens in the browser. Colours are the Sup theme's. `SUP_BODIES=dir SUP_SHOTS=dir cargo test -p sup-coffee --test bodies`
+draws each `.html` in `dir`, to hold beside a browser's.
 
 ## Run it
 

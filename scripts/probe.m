@@ -108,6 +108,7 @@ static void driveBig(void) {
         out[@"key"] = @(win.isKeyWindow);
         step(@"open", ^{ key(@"\r", 36); }, ^{
           step(@"files", ^{ key(@"2", 19); }, ^{
+            if (getenv("SUP_PROBE_OPEN")) return finish();
             burst(@"diff", 160, 1000.0 / 20, ^(int i) { wheel(120); }, ^{
                 out[@"mb"] = @(footprint());
                 finish();

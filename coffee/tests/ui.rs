@@ -276,6 +276,19 @@ fn diff(cx: &mut Cx) {
     d.settle();
     assert_eq!(rows(&mut d), full);
 
+    let tree = |d: &mut Driver| app(d, |a| a.open().unwrap().diff.tree_file.get());
+    assert_eq!(tree(&mut d), 0);
+    d.scroll(coffee::pt(800.0, 500.0), coffee::pt(0.0, -3000.0), false);
+    wait(&mut d, "the tree follows a scroll down", |d| {
+        let y = d.cx().scroll_offset("diff").y;
+        app(d, |a| {
+            let v = &a.open().unwrap().diff;
+            v.tree_file.get() > 0 && v.tree_file.get() == v.file_at(y + 1.0)
+        })
+    });
+    d.scroll(coffee::pt(800.0, 500.0), coffee::pt(0.0, 3000.0), false);
+    wait(&mut d, "and back up", |d| tree(d) == 0);
+
     d.key("/");
     d.settle();
     assert!(d.is_focused("find"));

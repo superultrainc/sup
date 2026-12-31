@@ -62,9 +62,10 @@ impl FontTarget {
 
     fn resolve(self, name: &str) -> (Font, &'static str) {
         let id = name.trim().to_ascii_lowercase();
-        let wanted = installed()
-            .into_iter()
-            .find(|f| f.to_ascii_lowercase() == id);
+        // Listing every font takes milliseconds of a launch, and the default isn't in the list.
+        let wanted = (!id.is_empty())
+            .then(installed)
+            .and_then(|all| all.into_iter().find(|f| f.to_ascii_lowercase() == id));
         match wanted {
             Some(f) => {
                 let f: &'static str = Box::leak(f.into_boxed_str());

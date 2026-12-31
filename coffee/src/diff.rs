@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use coffee::*;
 
@@ -89,7 +90,10 @@ pub struct DiffState {
     pub is_split: bool,
     rows_key: String,
     heights_key: String,
-    tree_file: Cell<usize>,
+    /// The file the tree shows as current.
+    pub tree_file: Cell<usize>,
+    /// Set while a check of `tree_file` is on its way.
+    following: Cell<bool>,
 }
 
 /// Names a thread by what a refetch keeps, so state survives data cached without ids.
@@ -193,6 +197,16 @@ impl Widths {
     }
 
     pub fn count(&self, s: &str, max: f32) -> usize {
+        // Looking up a rare character's font takes a millisecond, so only do it where it could matter:
+        // three columns each is wider than any of them.
+        let rare = s.chars().filter(|c| !c.is_ascii()).count();
+        let plain = s.bytes().filter(u8::is_ascii).count();
+        if self
+            .mono
+            .is_some_and(|w| (plain + rare * 3) as f32 * w <= max)
+        {
+            return 1;
+        }
         let mut n = 0;
         self.lines(s, max, |_, _| n += 1);
         n
@@ -218,6 +232,7 @@ impl DiffState {
             rows_key: String::new(),
             heights_key: String::new(),
             tree_file: Cell::new(0),
+            following: Cell::new(false),
         }
     }
 
@@ -940,6 +955,38 @@ fn sign(kind: DiffLineKind, x: f32, c: Color) -> Option<Node> {
     Some(text_node(x, 0.0, LINE, &run))
 }
 
+/// Moves the tree's highlight when scrolling reaches another file. Called as rows come into view: listening to
+/// the scroll would rebuild the page every frame.
+fn follow(app: &SupApp, d: &DiffState) {
+    let Some(me) = app.me.filter(|_| !d.following.replace(true)) else {
+        return;
+    };
+    on_main(move |cx| {
+        me.update_if(cx, SupApp::reached_file);
+    });
+}
+
+impl SupApp {
+    fn reached_file(&mut self, cx: &mut Cx) -> bool {
+        let y = cx.scroll_offset("diff").y;
+        let Some(d) = self.detail.as_ref().map(|v| &v.diff) else {
+            return false;
+        };
+        d.following.set(false);
+        if !self.detail_open
+            || d.files.is_empty()
+            || std::mem::replace(&mut self.followed_y, y) == y
+        {
+            return false;
+        }
+        let moved = d.file_at(y + 1.0) != d.tree_file.get();
+        // The last few points of a scroll may bring no new row. Its render picks the file.
+        let rest = Duration::from_millis(120);
+        self.follow_timer = Some(cx.after(rest, &cx.entity::<Self>(), |_, _| {}));
+        moved
+    }
+}
+
 fn draw_row(app: &SupApp, i: usize) -> Node {
     let t = theme();
     let Some(v) = app.open() else { return stack() };
@@ -947,6 +994,7 @@ fn draw_row(app: &SupApp, i: usize) -> Node {
     let Some(r) = d.rows.get(i) else {
         return stack();
     };
+    follow(app, d);
     let n = stack().size_full();
     let cw = Widths::get();
     let mark = Mark::of(app, i);
@@ -1361,10 +1409,7 @@ pub fn tab(app: &mut SupApp, size: Size, cx: &mut Cx) -> Node {
                 None => 1.0,
             })
     };
-    let lines = rows("diff", n, width, height, draw_row)
-        .w(width)
-        .h_full()
-        .on_scroll(|_: &mut SupApp, _, _| {});
+    let lines = rows("diff", n, width, height, draw_row).w(width).h_full();
     page.child(
         row()
             .w_full()

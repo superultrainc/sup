@@ -68,6 +68,9 @@ pub fn open(cfg: app::Launch, w: f32, h: f32, cx: &mut coffee::Cx) -> coffee::En
         .traffic_lights(16.0, 18.0)
         .vibrancy(Material::UnderWindow);
     cx.window(window, app);
-    app.update(cx, |this, cx| this.start(cfg, cx));
+    app.update(cx, |this, cx| {
+        this.me = Some(app);
+        this.start(cfg, cx)
+    });
     app
 }

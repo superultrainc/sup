@@ -54,16 +54,18 @@ static void burst(NSString *name, int n, double every, void (^send)(int), dispat
     int first = frames;
     __block int i = 0;
     __block double before = 0;
-    NSMutableArray *per = [NSMutableArray array];
+    NSMutableArray *per = [NSMutableArray array], *drew = [NSMutableArray array];
+    __block int seen = frames;
     dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 0), (uint64_t)(every * 1e6), 0);
     dispatch_source_set_event_handler(t, ^{
         double cpu = mainCPU();
-        if (i > 0) [per addObject:@(cpu - before)];
+        if (i > 0) [per addObject:@(cpu - before)], [drew addObject:@(frames - seen)];
+        seen = frames;
         before = cpu;
         if (i < n) return send(i++);
         dispatch_source_cancel(t);
-        out[name] = @{@"frames": @(frames - first), @"per_input": per};
+        out[name] = @{@"frames": @(frames - first), @"per_input": per, @"per_frames": drew};
         after(500, then);
     });
     dispatch_resume(t);
@@ -132,6 +134,11 @@ static void drive(void) {
         burst(@"list", 60, 1000.0 / 15, ^(int i) { i < 30 ? key(@"j", 38) : key(@"k", 40); }, ^{
             step(@"open", ^{ key(@"\r", 36); }, ^{
                 snap(@"conv");
+                if (getenv("SUP_PROBE_OPEN")) {
+                    out[@"cpu"] = @(mainCPU());
+                    out[@"mb"] = @(footprint());
+                    return finish();
+                }
                 burst(@"conv", 120, 1000.0 / 20, scroll, ^{
                     step(@"files", ^{ key(@"2", 19); }, ^{
                         burst(@"diff", 120, 1000.0 / 20, scroll, ^{ finish(); });

@@ -29,13 +29,13 @@ KEYS AND SCROLL (main-thread CPU per input)
  diff scroll, worst                   4.80 ms     4.31 ms     2.10 ms
 
 A 12,600-ROW DIFF (sup#62)
- open Files, CPU until settled          31 ms       32 ms       22 ms
- scroll 19,200 pt, average            3.75 ms     2.89 ms     1.42 ms
- scroll, p99                          9.17 ms    11.97 ms     4.27 ms
- scroll, worst                       19.38 ms    12.38 ms    10.11 ms
- memory after scrolling                 88 MB      102 MB       69 MB
+ open Files, CPU until settled          34 ms       30 ms       22 ms
+ scroll 19,200 pt, average            3.83 ms     2.95 ms     1.42 ms
+ scroll, p99                          9.43 ms    10.54 ms     4.33 ms
+ scroll, worst                       19.86 ms    12.46 ms     4.58 ms
+ memory after scrolling                 89 MB      100 MB       69 MB
 
-last measured 2026-12-31 16:22
+last measured 2026-12-31 16:47
 ```
 
 ## What was compared
@@ -64,8 +64,13 @@ PGO favours Blood: neither of the others has it. Blood's clean build wasn't time
 - **Opening a PR** is not like for like. GPUI and Blood animate it (16–17 frames); Coffee switches at once (2–4).
 - **Launch moves in steps of 33 ms**, one frame of this 30 Hz display. Blood's 131 → 163 ms between two sessions is
   one such step, not a change in Blood.
-- **Coffee drew 109–114 frames for 120 scroll inputs**, the same in both runs; the others drew at least one each. The
-  cause isn't known. It is too few to move the median.
+- **Coffee sent the GPU 109–114 frames for 120 scroll inputs.** Every one without a frame is where the demo scroll
+  turns around, back to the picture before. Coffee skips the GPU when a surface already holds the picture, which fits,
+  though the skip itself wasn't traced.
+- **The long diff's rare characters** are looked up on a background thread after Files opens. The table counts only the
+  main thread, so that work (about 20 ms, once per diff) isn't in it.
+- **Warming the page's fonts after launch was tried**: opening the first PR took 28 ms instead of 32, for 34 ms more CPU
+  overall. Not used.
 - **PGO was tried on Coffee** (trained on the demo data): 3–8 % less CPU on keys and scrolling, nothing at launch. Not
   used, so the build stays one step.
 - **CPU per input is not latency.** Key-to-screen time wasn't measured.

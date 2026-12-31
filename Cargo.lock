@@ -5116,6 +5116,7 @@ name = "sup-coffee"
 version = "1.1.5"
 dependencies = [
  "anyhow",
+ "block2 0.6.2",
  "chrono",
  "instant-coffee",
  "objc2 0.6.5",
@@ -5125,7 +5126,6 @@ dependencies = [
  "objc2-core-text",
  "objc2-foundation 0.3.2",
  "objc2-image-io",
- "regex-lite",
  "serde_json",
  "sup-core",
  "tempfile",

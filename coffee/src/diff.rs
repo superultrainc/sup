@@ -9,14 +9,13 @@ use std::sync::Arc;
 use coffee::*;
 
 use crate::app::{Act, SupApp, ThreadUi, theme};
-use crate::conversation::{markdown, plural, rel_time};
+use crate::conversation::{plural, rel_time};
 use crate::diffparse::{DiffFile, DiffLine, DiffLineKind};
 use crate::github::format_byte_size;
 use crate::highlight::span_color;
 use crate::images::{
     ImageState, diff_file_image_urls, is_previewable_image_path, resolve_diff_refs,
 };
-use crate::markdown::parse_markdown_cached;
 use crate::model::{PrDetail, ReviewThread, login};
 use crate::piece::{Look, Mark, Piece, Prim, mono, rows, span, text_node, ui};
 use crate::richtext::{Run, Style, advance};
@@ -692,7 +691,7 @@ fn thread_piece(app: &SupApp, th: &ReviewThread, label: &str, w: f32) -> Piece {
         );
         out.push(by);
         out.push(Piece::space(3.0));
-        out.extend(markdown(app, &parse_markdown_cached(&c.body).blocks, tw));
+        out.extend(crate::html::body(app, &c.body, &c.body_html, tw));
     }
     // A thread cached without its id can't be answered until it is fetched again.
     if !th.id.is_empty() {
@@ -849,6 +848,8 @@ fn picture_row(app: &SupApp, file: usize, width: f32) -> Node {
             ],
         );
         out.prims.push(Prim::Image {
+            radius: 0.0,
+            link: None,
             key: key.clone(),
             x,
             y: 38.0,

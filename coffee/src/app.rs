@@ -101,6 +101,8 @@ pub enum Act {
     StepFile(isize),
     StepThread(isize),
     ToggleThread(String),
+    /// Opens or closes a `details`.
+    Flip(String),
     SendReply(String),
     Resolve(String, bool),
     // What can be done to a PR
@@ -238,7 +240,13 @@ pub struct SupApp {
     pub image_queue: VecDeque<ImageJob>,
     pub images_loading: usize,
     /// Changes whenever something laid out from images has to be laid out again.
+    /// Counts what changes a body's layout: a picture loading, a `details` opening.
     pub image_gen: u64,
+    pub flipped: HashSet<String>,
+    pub player: Option<Entity<crate::player::Player>>,
+    pub painter: Option<crate::webkit::Painter>,
+    /// SVGs it is still drawing, and how many it has been given.
+    pub painting: (usize, usize),
     pub binary_sizes: HashMap<String, HashMap<String, FileByteSizes>>,
     pub binary_sizes_pending: HashSet<String>,
     pub threads: HashMap<String, ThreadUi>,
@@ -383,6 +391,10 @@ impl SupApp {
             image_queue: VecDeque::new(),
             images_loading: 0,
             image_gen: 0,
+            flipped: HashSet::new(),
+            player: None,
+            painter: None,
+            painting: (0, 0),
             binary_sizes: HashMap::new(),
             binary_sizes_pending: HashSet::new(),
             threads: HashMap::new(),

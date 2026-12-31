@@ -29,6 +29,26 @@ pub enum Prim {
         y: f32,
         w: f32,
         h: f32,
+        radius: f32,
+        /// Where it leads, if not to a closer look.
+        link: Option<Act>,
+    },
+    /// Part of something wider than the page. All with one key move together.
+    Scroll {
+        key: String,
+        x: f32,
+        y: f32,
+        w: f32,
+        content: f32,
+        inner: Piece,
+    },
+    /// One of GitHub's 16-unit icons, from its path.
+    Glyph {
+        path: String,
+        x: f32,
+        y: f32,
+        w: f32,
+        color: Color,
     },
     Icon {
         name: &'static str,
@@ -184,6 +204,8 @@ impl Piece {
                 Prim::Text { x, y, .. }
                 | Prim::Rect { x, y, .. }
                 | Prim::Image { x, y, .. }
+                | Prim::Scroll { x, y, .. }
+                | Prim::Glyph { x, y, .. }
                 | Prim::Icon { x, y, .. }
                 | Prim::Button { x, y, .. }
                 | Prim::Reply { x, y, .. } => (x, y),
@@ -204,12 +226,22 @@ impl Piece {
         out
     }
 
+    /// The pictures in it.
+    pub fn images(&self) -> impl Iterator<Item = &str> {
+        self.prims.iter().filter_map(|p| match p {
+            Prim::Image { key, .. } => Some(key.as_str()),
+            _ => None,
+        })
+    }
+
     /// The words in it, for search.
     pub fn text(&self) -> String {
         let mut out = String::new();
         for p in &self.prims {
-            if let Prim::Text { run, .. } = p {
-                out.push_str(&run.text);
+            match p {
+                Prim::Text { run, .. } => out.push_str(&run.text),
+                Prim::Scroll { inner, .. } => out.push_str(&inner.text()),
+                _ => {}
             }
         }
         out
@@ -267,9 +299,11 @@ pub fn text_node(x: f32, y: f32, line: f32, run: &Run) -> Node {
     }
     if let Some(act) = run.link.clone() {
         let bright = theme().text_bright;
+        n = n.w(run.w + 1.0);
+        if !matches!(act, Act::Flip(_)) {
+            n = n.border_b(1.0, s.color.alpha(0.35));
+        }
         n = n
-            .w(run.w + 1.0)
-            .border_b(1.0, s.color.alpha(0.35))
             .cursor(Cursor::Pointer)
             .hover(move |n| n.color(bright))
             .on_click(move |this: &mut SupApp, _, cx| this.run(act.clone(), cx));
@@ -346,35 +380,63 @@ pub fn draw_marked(app: &SupApp, p: &Piece, mark: Option<&Mark>) -> Node {
                     .corners(r[0], r[1], r[2], r[3])
                     .when(border.is_some(), |n| n.border(1.0, border.unwrap()))
             }
-            Prim::Image { key, x, y, w, h } => {
-                let act = Act::Image(key.clone());
+            Prim::Scroll {
+                key,
+                x,
+                y,
+                w,
+                content,
+                inner,
+            } => stack()
+                .key(key.clone())
+                .absolute()
+                .left(*x)
+                .top(*y)
+                .w(*w)
+                .h(inner.h)
+                .scroll_x()
+                .child(
+                    stack()
+                        .w(*content)
+                        .h(inner.h)
+                        .shrink(0.0)
+                        .child(draw_marked(app, inner, mark)),
+                ),
+            Prim::Glyph {
+                path,
+                x,
+                y,
+                w,
+                color,
+            } => image(&crate::images::glyph(path))
+                .tint(*color)
+                .contain()
+                .absolute()
+                .left(*x)
+                .top(*y)
+                .w(*w)
+                .h(*w),
+            Prim::Image {
+                key,
+                x,
+                y,
+                w,
+                h,
+                radius,
+                link,
+            } => {
+                let act = link.clone().unwrap_or_else(|| Act::Image(key.clone()));
                 let frame = stack().absolute().left(*x).top(*y).w(*w).h(*h);
                 match app.images.get(key) {
                     Some(ImageState::Ready(pic)) => frame
-                        .cursor(Cursor::ZoomIn)
-                        .on_click(move |this: &mut SupApp, _, cx| this.run(act.clone(), cx))
-                        .child(image(&pic.pixels).size_full().contain()),
-                    state => {
-                        let failed = matches!(state, Some(ImageState::Failed(_)));
-                        let label = if failed {
-                            "Image unavailable"
+                        .cursor(if link.is_some() {
+                            Cursor::Pointer
                         } else {
-                            "Loading image…"
-                        };
-                        frame
-                            .bg(t.surface)
-                            .rounded(8)
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                text(label)
-                                    .size(12)
-                                    .color(t.muted)
-                                    .absolute()
-                                    .left(12)
-                                    .top(*h / 2.0 - 8.0),
-                            )
-                    }
+                            Cursor::ZoomIn
+                        })
+                        .on_click(move |this: &mut SupApp, _, cx| this.run(act.clone(), cx))
+                        .child(image(&pic.pixels).size_full().stretch().rounded(*radius)),
+                    _ => frame.bg(t.surface).rounded(6),
                 }
             }
             Prim::Icon {

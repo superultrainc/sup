@@ -12,8 +12,7 @@ use crate::app::{Act, Confirm, Gallery, PrTab, SignIn, SupApp, Write};
 use crate::cache::{load_cached_people, save_cached_people};
 use crate::github::{self, RepoLabel, ReviewerCandidate};
 use crate::images::{
-    ImageState, collect_detail_images, collect_diff_image_jobs, is_inline_badge_image,
-    resolve_diff_refs,
+    ImageState, collect_diff_image_jobs, detail_images, is_inline_badge_image, resolve_diff_refs,
 };
 use crate::load::repo_slug;
 use crate::modals::*;
@@ -179,6 +178,12 @@ impl SupApp {
                     self.thread_gen += 1;
                     cx.blur();
                 }
+            }
+            Act::Flip(id) => {
+                if !self.flipped.remove(&id) {
+                    self.flipped.insert(id);
+                }
+                self.image_gen += 1;
             }
             Act::SendReply(key) => self.send_reply(key, cx),
             Act::Resolve(key, on) => self.resolve(key, on, cx),
@@ -405,7 +410,7 @@ impl SupApp {
         let Some(v) = self.open() else { return };
         let mut jobs = Vec::new();
         if let Some(d) = &v.detail {
-            jobs.extend(collect_detail_images(d, current_theme().is_dark));
+            jobs.extend(detail_images(d, current_theme().is_dark));
         }
         let (base, head) = resolve_diff_refs(&v.pr, v.detail.as_deref());
         jobs.extend(collect_diff_image_jobs(

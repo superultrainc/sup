@@ -76,6 +76,7 @@ fn main() {
         },
         move |cx| {
             pages(cx);
+            bodies(cx);
             list(cx);
             threads(cx);
             diff(cx);
@@ -138,6 +139,87 @@ fn pages(cx: &mut Cx) {
         !app(&mut d, |a| a.detail_open),
         "escape goes back to the list"
     );
+}
+
+/// GitHub's HTML, not the markdown: what a bot hides in a body stays hidden.
+fn bodies(cx: &mut Cx) {
+    let mut d = cx.driver(cx.windows()[0]);
+    d.key("enter");
+    wait(&mut d, "conversation", |d| d.anchor("conv").is_some());
+    let me = APP.with_borrow(|a| *a).unwrap();
+    let wide = "wide ".repeat(60);
+    let html = format!(
+        r#"<table><tbody><tr><td><img src="demo:stats" width="16" height="16"> <a href="https://x.y">web</a></td>
+        <td><relative-time datetime="2020-02-03T12:00:00Z">then</relative-time></td></tr></tbody></table>
+        <details><summary>More</summary><p>inside it</p></details><pre>{wide}</pre>"#
+    );
+    me.update(d.cx(), |a, cx| {
+        let v = a.detail.as_mut().unwrap();
+        let mut now = (**v.detail.as_ref().unwrap()).clone();
+        now.body = "[vc]: #secret\n<relative-time>".into();
+        now.body_html = html;
+        let now = std::sync::Arc::new(now);
+        v.detail = Some(now.clone());
+        a.queue_images(&now, true, cx);
+    });
+    wait(&mut d, "the table", |d| has(d, "on Feb 3, 2020"));
+    assert!(!has(&mut d, "secret") && !has(&mut d, "relative-time"));
+    let icon = app(&mut d, |a| {
+        let prims = a.conv.pieces.iter().flat_map(|p| &p.prims);
+        let sizes = prims.filter_map(|p| match p {
+            sup_coffee::piece::Prim::Image { w, h, .. } => Some((*w, *h)),
+            _ => None,
+        });
+        sizes.collect::<Vec<_>>()
+    });
+    assert!(icon[0].0 == 16.0 && icon[0].1 <= 16.0, "{icon:?}");
+    assert!(!has(&mut d, "inside it"), "details start closed");
+    let fold = |d: &mut Driver| {
+        let top = d.anchor("conv").unwrap().y;
+        let y = app(d, |a| {
+            let folds = |p: &sup_coffee::piece::Piece| {
+                p.prims.iter().any(|p| {
+                    matches!(
+                        p,
+                        sup_coffee::piece::Prim::Button {
+                            act: sup_coffee::app::Act::Flip(_),
+                            ..
+                        }
+                    )
+                })
+            };
+            let at = a.conv.pieces.iter().position(folds).unwrap();
+            let above: f32 = a.conv.pieces[..at].iter().map(|p| p.h).sum();
+            above + 10.0
+        });
+        d.click(100.0, top + y);
+    };
+    fold(&mut d);
+    wait(&mut d, "the details open", |d| has(d, "inside it"));
+    fold(&mut d);
+    wait(&mut d, "the details closed", |d| !has(d, "inside it"));
+    let key = app(&mut d, |a| {
+        let prims = a.conv.pieces.iter().flat_map(|p| &p.prims);
+        let mut keys = prims.filter_map(|p| match p {
+            sup_coffee::piece::Prim::Scroll { key, .. } => Some(key.clone()),
+            _ => None,
+        });
+        keys.next().expect("the wide line scrolls")
+    });
+    let r = d.anchor(&key).expect("it is on screen");
+    let at = coffee::pt(r.x + 100.0, r.y + 5.0);
+    d.scroll(at, coffee::pt(-80.0, 0.0), false);
+    d.settle();
+    assert!(
+        d.cx().scroll_offset(&key).x > 0.0,
+        "sideways moves the code"
+    );
+    assert_eq!(d.cx().scroll_offset("conv").y, 0.0);
+    d.scroll(at, coffee::pt(0.0, -80.0), false);
+    d.settle();
+    assert!(d.cx().scroll_offset("conv").y > 0.0, "down moves the page");
+    d.key("escape");
+    d.settle();
 }
 
 fn list(cx: &mut Cx) {

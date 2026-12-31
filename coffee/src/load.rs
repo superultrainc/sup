@@ -14,7 +14,7 @@ use crate::diff::DiffState;
 use crate::diffparse::{DiffFile, parse_unified_diff};
 use crate::github::{self, MetaCache, PrStub};
 use crate::highlight::highlight_files;
-use crate::images::{self, ImageJob, ImageState};
+use crate::images::{self, ImageJob, ImageState, Loaded, Picture};
 use crate::model::{PR, PrDetail};
 use crate::sort::sort_prs;
 use crate::theme::current_theme;
@@ -823,17 +823,17 @@ impl SupApp {
     // ---- Images ----
 
     pub fn queue_images(&mut self, d: &PrDetail, retry: bool, cx: &mut Cx) {
-        self.queue_jobs(
-            images::collect_detail_images(d, current_theme().is_dark),
-            retry,
-            cx,
-        );
+        self.queue_jobs(images::detail_images(d, current_theme().is_dark), retry, cx);
     }
 
     fn queue_jobs(&mut self, jobs: Vec<ImageJob>, retry: bool, cx: &mut Cx) {
         for job in jobs {
             match self.images.get(&job.key) {
                 Some(ImageState::Failed(_)) if retry => {}
+                Some(ImageState::Ready(p)) if p.reel.is_some() => {
+                    self.play(job.key, cx);
+                    continue;
+                }
                 Some(_) => continue,
                 None => {}
             }
@@ -853,19 +853,73 @@ impl SupApp {
             self.spawn(
                 cx,
                 move || images::load_picture(&job.key, &job.download_url),
-                move |this, res, cx| {
-                    this.images_loading -= 1;
-                    this.image_gen += 1;
-                    let state = match res {
-                        Ok(p) => ImageState::Ready(p),
-                        Err(e) => ImageState::Failed(e.to_string()),
-                    };
-                    this.images.insert(key, state);
-                    this.trim_images();
-                    this.pump_images(cx);
+                move |this, res, cx| match res {
+                    Ok(Loaded::Picture(p)) => this.image_loaded(key, Ok(p), cx),
+                    Ok(Loaded::Svg(svg)) => this.paint_svg(key, svg, cx),
+                    Err(e) => this.image_loaded(key, Err(e), cx),
                 },
             );
         }
+    }
+
+    fn image_loaded(&mut self, key: String, res: Result<Picture>, cx: &mut Cx) {
+        self.images_loading -= 1;
+        self.image_gen += 1;
+        let state = match res {
+            Ok(p) => ImageState::Ready(p),
+            Err(e) => ImageState::Failed(e.to_string()),
+        };
+        self.images.insert(key.clone(), state);
+        self.trim_images();
+        self.pump_images(cx);
+        self.play(key, cx);
+    }
+
+    fn paint_svg(&mut self, key: String, svg: Vec<u8>, cx: &mut Cx) {
+        if self.painter.is_none() {
+            self.painter = crate::webkit::Painter::new();
+        }
+        let me = cx.entity::<Self>();
+        let bytes = svg.clone();
+        let done = move |drawn| {
+            coffee::on_main(move |cx| {
+                me.update(cx, |this, cx| {
+                    this.painting.0 -= 1;
+                    let work = move || images::svg_picture(&svg, drawn);
+                    this.spawn(cx, work, move |this, p, cx| this.image_loaded(key, p, cx));
+                    let now = this.painting;
+                    // WebKit's processes are worth 60 MB: keep them only while there is more to draw.
+                    this.after(cx, 3000, move |this, _| {
+                        if this.painting == now && now.0 == 0 {
+                            this.painter = None;
+                        }
+                    });
+                });
+            });
+        };
+        self.painting = (self.painting.0 + 1, self.painting.1 + 1);
+        match &self.painter {
+            Some(p) => p.draw(&bytes, done),
+            None => done(Err(anyhow::anyhow!("no WebKit"))),
+        }
+    }
+
+    fn play(&mut self, key: String, cx: &mut Cx) {
+        let Some(ImageState::Ready(p)) = self.images.get(&key) else {
+            return;
+        };
+        if p.reel.is_none() {
+            return;
+        }
+        let p = p.clone();
+        let player = *self.player.get_or_insert_with(|| {
+            let me = cx.entity::<Self>();
+            cx.new(crate::player::Player::new(me))
+        });
+        player.update_if(cx, |player, cx| {
+            player.play(key, &p, cx);
+            false
+        });
     }
 
     /// Drops the pictures of PRs that aren't open once they take too much memory.
@@ -886,11 +940,7 @@ impl SupApp {
             let (base, head) = images::resolve_diff_refs(&v.pr, v.detail.as_deref());
             let mut jobs =
                 images::collect_diff_image_jobs(&v.pr, &base, &head, &v.diff.files, self.demo);
-            jobs.extend(
-                v.detail
-                    .iter()
-                    .flat_map(|d| images::collect_detail_images(d, dark)),
-            );
+            jobs.extend(v.detail.iter().flat_map(|d| images::detail_images(d, dark)));
             keep.extend(jobs.into_iter().map(|j| j.key));
         }
         if let Some(d) = self
@@ -898,11 +948,7 @@ impl SupApp {
             .get(self.cursor)
             .and_then(|p| self.details.get(&p.key()))
         {
-            keep.extend(
-                images::collect_detail_images(d, dark)
-                    .into_iter()
-                    .map(|j| j.key),
-            );
+            keep.extend(images::detail_images(d, dark).into_iter().map(|j| j.key));
         }
         self.images
             .retain(|k, s| keep.contains(k) || matches!(s, ImageState::Loading));

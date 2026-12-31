@@ -5,19 +5,14 @@ use std::sync::Arc;
 use coffee::*;
 
 use crate::app::{Act, Laid, PrTab, SupApp, theme};
-use crate::images::{ImageState, is_inline_badge_image};
-use crate::markdown::{
-    InlineSpan, MdBlock, MdTable, TableAlign, parse_inline_cached, parse_markdown_cached,
-};
+use crate::html;
 use crate::model::{
     PR, PrCommit, PrDetail, ReviewThread, Time, get_requested_reviewer_names, login,
 };
 use crate::piece::{Look, Mark, Piece, Prim, mono, paragraph, rows, span, ui};
-use crate::richtext::{Span, Style, advance, wrap};
-use crate::theme::{mix, with_alpha};
+use crate::richtext::{Span, Style, advance};
+use crate::theme::mix;
 use crate::widgets::*;
-
-const GAP: f32 = 10.0;
 
 pub fn rel_time(t: Option<Time>) -> String {
     let Some(t) = t else { return String::new() };
@@ -40,341 +35,6 @@ pub fn plural(n: usize, noun: &str) -> String {
     } else {
         format!("{n} {noun}s")
     }
-}
-
-// ---- Markdown ----
-
-pub fn inline(text: &str, base: Style) -> Vec<Span> {
-    let t = theme();
-    let link = |url: &str| Some(Act::Url(url.to_string()));
-    let code = Style {
-        bg: Some(t.chip_bg),
-        color: t.text_bright,
-        ..base
-    };
-    let mut out = Vec::new();
-    for s in parse_inline_cached(text).iter() {
-        out.push(match s {
-            InlineSpan::Text(s) => span(s.clone(), base),
-            InlineSpan::Code(s) => span(format!("\u{200a}{s}\u{200a}"), code),
-            InlineSpan::Bold(s) => span(
-                s.clone(),
-                Style {
-                    color: t.text_bright,
-                    ..base.weight(600)
-                },
-            ),
-            InlineSpan::BoldCode(s) => span(format!("\u{200a}{s}\u{200a}"), code.weight(600)),
-            InlineSpan::Italic(s) => span(
-                s.clone(),
-                Style {
-                    italic: true,
-                    ..base
-                },
-            ),
-            InlineSpan::Link { label, url } => Span {
-                text: label.clone(),
-                style: Style {
-                    color: t.accent,
-                    ..base
-                },
-                link: link(url),
-            },
-            InlineSpan::Image { .. } => continue,
-        });
-    }
-    out
-}
-
-fn picture_size(app: &SupApp, url: &str, alt: &str, width: Option<u32>, max: f32) -> (f32, f32) {
-    let badge = is_inline_badge_image(alt, url);
-    let Some(ImageState::Ready(p)) = app.images.get(url) else {
-        return if badge {
-            (90.0, 20.0)
-        } else {
-            (360f32.min(max), 120.0)
-        };
-    };
-    let (max_w, max_h) = match (badge || p.h <= 36.0, width) {
-        (true, _) => (max, 20.0),
-        (_, Some(w)) => (max.min(w as f32).min(560.0), 300.0),
-        _ => (max.min(560.0), 300.0),
-    };
-    let k = (max_w / p.w).min(max_h / p.h).min(1.0);
-    ((p.w * k).round().max(1.0), (p.h * k).round().max(1.0))
-}
-
-/// Text with the pictures inside it on rows of their own after it.
-fn flow(app: &SupApp, text: &str, base: Style, x: f32, w: f32, line: f32) -> Vec<Piece> {
-    let spans = inline(text, base);
-    let mut out = match spans.iter().any(|s| !s.text.trim().is_empty()) {
-        true => paragraph(&spans, x, w, line),
-        false => Vec::new(),
-    };
-    let mut at = Piece::default();
-    let mut right = 0.0;
-    for s in parse_inline_cached(text).iter() {
-        let InlineSpan::Image { url, alt, width } = s else {
-            continue;
-        };
-        let (iw, ih) = picture_size(app, url, alt, *width, w);
-        if right > 0.0 && right + iw > w {
-            out.push(std::mem::take(&mut at));
-            right = 0.0;
-        }
-        at.prims.push(Prim::Image {
-            key: url.clone(),
-            x: x + right,
-            y: 2.0,
-            w: iw,
-            h: ih,
-        });
-        at.h = at.h.max(ih + 4.0);
-        right += iw + 6.0;
-    }
-    if !at.prims.is_empty() {
-        out.push(at);
-    }
-    out
-}
-
-pub fn markdown(app: &SupApp, blocks: &[MdBlock], w: f32) -> Vec<Piece> {
-    let t = theme();
-    let prose = ui(14.0, t.text);
-    let mut out: Vec<Piece> = Vec::new();
-    for b in blocks {
-        if !out.is_empty() {
-            out.push(Piece::space(GAP));
-        }
-        match b {
-            MdBlock::Heading { level, text } => {
-                let (size, line, top) = match level {
-                    1 => (17.0, 23.0, 4.0),
-                    2 => (15.0, 21.0, 4.0),
-                    3 => (13.5, 19.5, 2.0),
-                    _ => (13.0, 19.0, 2.0),
-                };
-                out.push(Piece::space(top));
-                out.extend(flow(
-                    app,
-                    text,
-                    ui(size, t.text_bright).weight(700),
-                    0.0,
-                    w,
-                    line,
-                ));
-            }
-            MdBlock::Paragraph(s) => out.extend(flow(app, s, prose, 0.0, w, 21.5)),
-            MdBlock::Bullet { text, checked } => {
-                let mut lines = flow(app, text, prose, 19.0, w - 19.0, 21.5);
-                if let Some(p) = lines.first_mut() {
-                    match checked {
-                        None => p.rect(4.0, 8.0, 5.0, 5.0, t.muted),
-                        Some(on) => {
-                            let c = if *on { t.accent } else { t.border_strong };
-                            p.icon(
-                                if *on {
-                                    "checkmark.square.fill"
-                                } else {
-                                    "square"
-                                },
-                                0.0,
-                                4.0,
-                                12.0,
-                                c,
-                            );
-                        }
-                    }
-                }
-                out.extend(lines);
-            }
-            MdBlock::Numbered { marker, text } => {
-                let m = ui(13.0, t.muted);
-                let left = (advance(marker, &m) + 8.0).max(20.0);
-                let mut lines = flow(app, text, prose, left, w - left, 21.5);
-                if let Some(p) = lines.first_mut() {
-                    p.line(0.0, 0.0, 21.5, left, &[span(marker.clone(), m)]);
-                }
-                out.extend(lines);
-            }
-            MdBlock::Quote(s) => {
-                let lines = flow(app, s, ui(13.0, t.muted), 14.0, w - 14.0, 20.0);
-                out.extend(lines.into_iter().map(|mut p| {
-                    p.rect(0.0, 0.0, 2.0, p.h, t.border_strong);
-                    p
-                }));
-            }
-            MdBlock::CodeBlock { lang, code } => {
-                let style = mono(12.0, t.text);
-                let mut lines = Vec::new();
-                if !lang.is_empty() {
-                    let mut p = Piece::space(24.0);
-                    p.line(
-                        12.0,
-                        4.0,
-                        16.0,
-                        w - 24.0,
-                        &[span(lang.clone(), mono(10.5, t.faint))],
-                    );
-                    lines.push(p);
-                }
-                for l in code.trim_end_matches('\n').split('\n') {
-                    let l = [span(l.replace('\t', "    "), style)];
-                    for runs in code_wrap(&l, w - 24.0) {
-                        let mut p = Piece::space(18.0);
-                        for run in runs {
-                            p.prims.push(Prim::Text {
-                                x: 12.0 + run.x,
-                                y: 0.0,
-                                line: 18.0,
-                                run,
-                            });
-                        }
-                        lines.push(p);
-                    }
-                }
-                out.extend(card(lines, w, 0.0, 8.0, 8.0, t.bg, t.border, 6.0, None));
-            }
-            MdBlock::Table(tb) => out.extend(table(tb, w)),
-            MdBlock::Image { url, alt, width } => {
-                let (iw, ih) = picture_size(app, url, alt, *width, w);
-                let mut p = Piece::space(ih);
-                p.prims.push(Prim::Image {
-                    key: url.clone(),
-                    x: 0.0,
-                    y: 0.0,
-                    w: iw,
-                    h: ih,
-                });
-                if ih > 60.0 && iw > 120.0 {
-                    p.round(
-                        iw - 93.0,
-                        4.0,
-                        89.0,
-                        21.0,
-                        5.0,
-                        with_alpha(t.bg, 0.85),
-                        None,
-                    );
-                    p.icon(
-                        "arrow.up.left.and.arrow.down.right",
-                        iw - 86.0,
-                        10.0,
-                        8.0,
-                        t.text_secondary,
-                    );
-                    p.line(
-                        iw - 71.0,
-                        4.5,
-                        20.0,
-                        60.0,
-                        &[span("Expand", ui(11.0, t.text_secondary))],
-                    );
-                    p.round(
-                        iw - 27.0,
-                        6.0,
-                        17.0,
-                        17.0,
-                        5.0,
-                        t.keycap_fill(),
-                        Some(t.keycap_border()),
-                    );
-                    p.line(iw - 20.0, 4.5, 20.0, 10.0, &[span("i", ui(10.0, t.muted))]);
-                }
-                out.push(p);
-            }
-            MdBlock::Rule => {
-                let mut p = Piece::space(9.0);
-                p.rect(0.0, 4.0, w, 1.0, t.border);
-                out.push(p);
-            }
-        }
-    }
-    out
-}
-
-/// Wrapping for code: like prose, but the indent is kept.
-fn code_wrap(spans: &[Span], w: f32) -> Vec<Vec<crate::richtext::Run>> {
-    let text = &spans[0].text;
-    let indent = &text[..text.len() - text.trim_start().len()];
-    if indent.is_empty() {
-        return wrap(spans, w);
-    }
-    let left = advance(indent, &spans[0].style).min(w * 0.5);
-    let mut lines = wrap(&[span(text.trim_start(), spans[0].style)], w - left);
-    lines.iter_mut().flatten().for_each(|r| r.x += left);
-    lines
-}
-
-fn table(tb: &MdTable, w: f32) -> Vec<Piece> {
-    let t = theme();
-    let n = tb.headers.len().max(1);
-    let head = ui(13.0, t.text_bright).weight(600);
-    let body = ui(13.0, t.text);
-    let cell = |s: Option<&String>, st: Style| inline(s.map_or("", String::as_str), st);
-    let natural =
-        |spans: &[Span]| -> f32 { spans.iter().map(|s| advance(&s.text, &s.style)).sum() };
-    let mut want = vec![40.0f32; n];
-    for (c, want) in want.iter_mut().enumerate() {
-        *want = want.max(natural(&cell(tb.headers.get(c), head)));
-        for r in &tb.rows {
-            *want = want.max(natural(&cell(r.get(c), body)));
-        }
-    }
-    // Narrow columns keep their width; the wide ones share what is left.
-    let room = w - n as f32 * 24.0 - 2.0;
-    let mut widths = want.clone();
-    let (mut left, mut open) = (room, (0..n).collect::<Vec<_>>());
-    while !open.is_empty() {
-        let share = left / open.len() as f32;
-        let small: Vec<usize> = open.iter().copied().filter(|&c| want[c] <= share).collect();
-        if small.is_empty() {
-            open.iter().for_each(|&c| widths[c] = share.max(40.0));
-            break;
-        }
-        left -= small.iter().map(|&c| want[c]).sum::<f32>();
-        open.retain(|c| !small.contains(c));
-    }
-    let total: f32 = widths.iter().map(|w| w + 24.0).sum();
-    let row = |cells: &dyn Fn(usize) -> Vec<Span>, bg: Option<Color>| {
-        let mut p = Piece::default();
-        let mut x = 0.0;
-        for (c, &cw) in widths.iter().enumerate() {
-            let mut inner = Piece::joined(paragraph(&cells(c), 0.0, cw, 19.0));
-            let used = inner.prims.iter().fold(0.0f32, |m, p| match p {
-                Prim::Text { x, run, .. } => m.max(x + run.w),
-                _ => m,
-            });
-            let dx = match tb.alignments.get(c) {
-                Some(TableAlign::Right) => cw - used,
-                Some(TableAlign::Center) => (cw - used) / 2.0,
-                _ => 0.0,
-            };
-            inner.shift(x + 12.0 + dx, 7.0);
-            p.h = p.h.max(inner.h + 14.0);
-            p.prims.append(&mut inner.prims);
-            x += cw + 24.0;
-        }
-        if let Some(bg) = bg {
-            p.prims.insert(
-                0,
-                Prim::Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    w: total,
-                    h: p.h,
-                    color: bg,
-                    radius: [0.0; 4],
-                    border: None,
-                },
-            );
-        }
-        p.rect(0.0, p.h - 1.0, total, 1.0, t.divider);
-        p
-    };
-    let mut out = vec![row(&|c| cell(tb.headers.get(c), head), Some(t.surface_alt))];
-    out.extend(tb.rows.iter().map(|r| row(&|c| cell(r.get(c), body), None)));
-    out
 }
 
 // ---- Cards ----
@@ -484,7 +144,7 @@ fn review_item(
     app: &SupApp,
     who: &str,
     state: &str,
-    body: &str,
+    (body, html): (&str, &str),
     at: Option<Time>,
     w: f32,
 ) -> Vec<Piece> {
@@ -500,8 +160,7 @@ fn review_item(
         span(format!(" {verb}"), ui(13.0, color)),
         span(format!("  ·  {}", rel_time(at)), ui(12.0, t.muted)),
     ];
-    let md = parse_markdown_cached(body);
-    if md.blocks.is_empty() {
+    if html::doc(body, html).is_empty() {
         let mut p = Piece::space(24.0);
         p.round(12.0, 8.0, 9.0, 9.0, 4.5, color, None);
         p.line(32.0, 2.0, 20.0, w - 32.0, &line);
@@ -511,7 +170,7 @@ fn review_item(
     head.rect(-16.0 + 3.0, -1.0, w - 4.0, 34.0, t.surface_alt);
     head.line(0.0, 6.0, 20.0, w - 32.0, &line);
     let mut inner = vec![head, Piece::space(10.0)];
-    inner.extend(markdown(app, &md.blocks, w - 32.0));
+    inner.extend(html::body(app, body, html, w - 32.0));
     card(
         inner,
         w,
@@ -605,11 +264,7 @@ fn thread_item(app: &SupApp, th: &ReviewThread, w: f32) -> Vec<Piece> {
         inner.push(top);
         inner.push(byline(login(&c.author), "", c.created_at, w - 32.0, false));
         inner.push(Piece::space(4.0));
-        inner.extend(markdown(
-            app,
-            &parse_markdown_cached(&c.body).blocks,
-            w - 32.0,
-        ));
+        inner.extend(html::body(app, &c.body, &c.body_html, w - 32.0));
     }
     card(inner, w, 16.0, 1.0, 12.0, t.surface, t.divider, 12.0, None)
 }
@@ -958,8 +613,7 @@ fn timeline(
         byline(author, "opened", d.created_at, w, true),
         Piece::space(12.0),
     ]);
-    let body = parse_markdown_cached(&d.body);
-    if body.blocks.is_empty() {
+    if html::doc(&d.body, &d.body_html).is_empty() {
         let none = Style {
             italic: true,
             ..ui(14.0, t.muted)
@@ -971,7 +625,7 @@ fn timeline(
             21.5,
         ));
     }
-    out.extend(markdown(app, &body.blocks, w));
+    out.extend(html::body(app, &d.body, &d.body_html, w));
     let mut rule = Piece::space(17.0);
     rule.rect(0.0, 16.0, w, 1.0, t.divider);
     out.push(rule);
@@ -984,7 +638,7 @@ fn timeline(
             .map(|c| (c.created_at, Item::Comment(c))),
     );
     for r in &d.reviews.nodes {
-        let silent = r.state == "COMMENTED" && parse_markdown_cached(&r.body).blocks.is_empty();
+        let silent = r.state == "COMMENTED" && html::doc(&r.body, &r.body_html).is_empty();
         if r.state != "PENDING" && !silent {
             items.push((r.submitted_at, Item::Review(r)));
         }
@@ -1012,11 +666,7 @@ fn timeline(
                     byline(who, "commented", c.created_at, w - 32.0, who == author),
                     Piece::space(6.0),
                 ];
-                inner.extend(markdown(
-                    app,
-                    &parse_markdown_cached(&c.body).blocks,
-                    w - 32.0,
-                ));
+                inner.extend(html::body(app, &c.body, &c.body_html, w - 32.0));
                 out.extend(card(
                     inner, w, 16.0, 12.0, 12.0, t.surface, t.divider, 12.0, None,
                 ));
@@ -1025,7 +675,7 @@ fn timeline(
                 app,
                 login(&r.author),
                 &r.state,
-                &r.body,
+                (&r.body, &r.body_html),
                 r.submitted_at,
                 w,
             )),

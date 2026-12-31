@@ -67,8 +67,8 @@ pub fn advance(s: &str, st: &Style) -> f32 {
         return w;
     }
     let raw = |s: &str| text_advance(s, st.size, st.weight, st.font);
-    let body = s.trim_end_matches(' ');
-    let tail = s.len() - body.len();
+    let body = s.trim_end_matches([' ', '\u{a0}']);
+    let tail = s[body.len()..].chars().count();
     let mut w = if body.is_empty() { 0.0 } else { raw(body) };
     if tail > 0 {
         w += tail as f32 * (raw("a a") - raw("a") * 2.0);

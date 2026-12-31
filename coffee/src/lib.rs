@@ -11,9 +11,6 @@ pub use sup_core::{cache, demo, diffparse, filter, github, model, openarg, sort}
 pub mod agent_links;
 #[path = "../../gpui/src/highlight.rs"]
 pub mod highlight;
-#[path = "../../gpui/src/markdown.rs"]
-#[allow(dead_code)]
-pub mod markdown;
 #[path = "../../gpui/src/open_in.rs"]
 pub mod open_in;
 #[path = "../../gpui/src/power.rs"]
@@ -32,6 +29,7 @@ pub mod conversation;
 pub mod detail;
 pub mod diff;
 pub mod fonts;
+pub mod html;
 pub mod images;
 pub mod keys;
 pub mod list;
@@ -39,8 +37,10 @@ pub mod load;
 pub mod menus;
 pub mod modals;
 pub mod piece;
+pub mod player;
 pub mod richtext;
 pub mod tree;
+pub mod webkit;
 pub mod widgets;
 
 /// Where the shared modules look for these.
@@ -99,4 +99,20 @@ pub fn reopen_window(app: coffee::Entity<app::SupApp>, cx: &mut coffee::Cx) {
             cx.scroll_to(key, to, false);
         }
     });
+}
+
+/// Whether every window is covered, minimised or hidden.
+pub(crate) fn hidden_app() -> bool {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    !app.occlusionState()
+        .contains(objc2_app_kit::NSApplicationOcclusionState::Visible)
+}
+
+pub(crate) fn reduce_motion() -> bool {
+    let w = objc2_app_kit::NSWorkspace::sharedWorkspace();
+    // SAFETY: a documented property that takes nothing and returns a BOOL.
+    unsafe { objc2::msg_send![&w, accessibilityDisplayShouldReduceMotion] }
 }

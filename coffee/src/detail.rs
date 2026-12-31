@@ -5,7 +5,6 @@ use coffee::*;
 use crate::app::{Act, PrTab, SupApp, theme};
 use crate::conversation::{card, check_state, count_checks, plural, rel_time};
 use crate::images::ImageState;
-use crate::markdown::parse_markdown_cached;
 use crate::modals::MergeState;
 use crate::model::PrDetail;
 use crate::open_in::OpenIn;
@@ -661,10 +660,11 @@ fn checks(app: &SupApp, d: &PrDetail, w: f32) -> Vec<Piece> {
 }
 
 fn pr_footer(app: &SupApp, tab: PrTab) -> Node {
-    let has_images = app
-        .open()
-        .and_then(|v| v.detail.as_ref())
-        .is_some_and(|d| parse_markdown_cached(&d.body).has_images);
+    let has_images = app.open().and_then(|v| v.detail.as_ref()).is_some_and(|d| {
+        let jobs = crate::html::doc(&d.body, &d.body_html).images(theme().is_dark);
+        jobs.iter()
+            .any(|j| !crate::images::is_inline_badge_image(&j.alt, &j.key))
+    });
     let hint = |l: &str, k: &str, a: Act| hint(l, k, Some(a)).px(0);
     let mut right = row().gap(14).items_center();
     if tab == PrTab::Files {

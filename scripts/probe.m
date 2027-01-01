@@ -6,7 +6,9 @@
 #import <mach/mach.h>
 #import <objc/runtime.h>
 #include <stdatomic.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 
 static _Atomic int frames;
 static _Atomic double drawnAt, seenAt;
@@ -22,6 +24,16 @@ static double mainCPU(void) {
     mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT;
     if (thread_info(mainThread, THREAD_BASIC_INFO, (thread_info_t)&i, &n)) return 0;
     return (i.user_time.seconds + i.system_time.seconds) * 1e3 + (i.user_time.microseconds + i.system_time.microseconds) / 1e3;
+}
+
+/// Million instructions the main thread ran, from itself. Unlike its time, the same on any core at any clock speed.
+static double mainWork(void) {
+    uint64_t c[2] = {0}; // instructions, cycles
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    syscall(SYS_thread_selfcounts, 1, c, sizeof c);
+#pragma clang diagnostic pop
+    return c[0] / 1e6;
 }
 
 static void after(double ms, dispatch_block_t f) {
@@ -53,19 +65,20 @@ static void wheel(double dy) {
 static void burst(NSString *name, int n, double every, void (^send)(int), dispatch_block_t then) {
     int first = frames;
     __block int i = 0;
-    __block double before = 0;
-    NSMutableArray *per = [NSMutableArray array], *drew = [NSMutableArray array];
+    __block double before = 0, workBefore = 0;
+    NSMutableArray *per = [NSMutableArray array], *works = [NSMutableArray array], *drew = [NSMutableArray array];
     __block int seen = frames;
     dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 0), (uint64_t)(every * 1e6), 0);
     dispatch_source_set_event_handler(t, ^{
-        double cpu = mainCPU();
-        if (i > 0) [per addObject:@(cpu - before)], [drew addObject:@(frames - seen)];
+        double cpu = mainCPU(), work = mainWork();
+        if (i > 0) [per addObject:@(cpu - before)], [works addObject:@(work - workBefore)], [drew addObject:@(frames - seen)];
         seen = frames;
         before = cpu;
+        workBefore = work;
         if (i < n) return send(i++);
         dispatch_source_cancel(t);
-        out[name] = @{@"frames": @(frames - first), @"per_input": per, @"per_frames": drew};
+        out[name] = @{@"frames": @(frames - first), @"per_input": per, @"minstr": works, @"per_frames": drew};
         after(500, then);
     });
     dispatch_resume(t);
@@ -73,11 +86,11 @@ static void burst(NSString *name, int n, double every, void (^send)(int), dispat
 
 /// One input that changes the page: CPU until 1.5 s later.
 static void step(NSString *name, dispatch_block_t send, dispatch_block_t then) {
-    double cpu = mainCPU();
+    double cpu = mainCPU(), work = mainWork();
     int first = frames;
     send();
     after(1500, ^{
-        out[name] = @{@"cpu": @(mainCPU() - cpu), @"frames": @(frames - first)};
+        out[name] = @{@"cpu": @(mainCPU() - cpu), @"minstr": @(mainWork() - work), @"frames": @(frames - first)};
         then();
     });
 }

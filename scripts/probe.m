@@ -176,6 +176,7 @@ static void ready(void) {
     if (once || !drawnAt || !seenAt) return;
     once = YES;
     out[@"launch"] = @(fmax(drawnAt, seenAt) - start);
+    out[@"drawn"] = @(drawnAt - start), out[@"seen"] = @(seenAt - start);
     getenv("SUP_PROBE_LAUNCH") ? finish() : drive();
 }
 
@@ -186,6 +187,7 @@ static void watchCommits(void) {
     void (*original)(id, SEL) = (void *)method_getImplementation(m);
     IMP ours = imp_implementationWithBlock(^(id<MTLCommandBuffer> b) {
         frames++;
+        if (frames == 1) out[@"launch_cpu"] = @(mainCPU()), out[@"first_commit"] = @(now() - start), out[@"launch_minstr"] = @(mainWork());
         if (!drawnAt) [b addCompletedHandler:^(id<MTLCommandBuffer> done) {
             if (!drawnAt) drawnAt = now();
             dispatch_async(dispatch_get_main_queue(), ^{ ready(); });

@@ -221,6 +221,9 @@ Repos are automatically found in: `~/Development`, `~/dev`, `~/projects`, `~/cod
 | `core/` | GitHub client, cache, filters, diff parsing and highlighting, shared by both apps |
 | `tui/` | Terminal app (`sup`) |
 | `gpui/` | macOS desktop app |
+| `coffee/` | Experiment: the desktop app rebuilt on [Coffee](https://instant.coffee). Not released. See [docs/coffee-rewrite.md](docs/coffee-rewrite.md) |
+
+The `coffee/` app is Made with Coffee: https://instant.coffee
 
 `make dev` runs the terminal app on sample data, `make test` and `make lint` check it, and `make install` puts it in `~/.local/bin`.
 

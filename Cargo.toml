@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "gpui", "tui"]
+members = ["core", "gpui", "tui", "coffee"]
 
 [workspace.package]
 version = "1.1.5"
@@ -35,4 +35,6 @@ opt-level = "z"
 [profile.release.package.gpui]
 opt-level = 3
 [profile.release.package.sup-core]
+opt-level = 3
+[profile.release.package.instant-coffee]
 opt-level = 3

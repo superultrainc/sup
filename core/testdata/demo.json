@@ -47,7 +47,7 @@
       "detail": {
         "title": "feat(imk): live text streaming + AX clipboard fallback guard",
         "body": "Consolidates the experimental Input Method Kit streaming work onto one branch against `main`. **Off by default** behind `DirectInput.liveStreaming` in Debug settings so we can dogfood without blocking 3.9.\n\n### What's actually in here\n- `IMKLiveSession` marked-text underline + secure-field guard (won't leak partial hypotheses into 1Password / macOS password prompts)\n- `AXFallback`: check `pb.changeCount` before restoring saved pasteboard items so we stop overwriting things the user copied in the 120ms window\n- Drops the old `DirectInputDebugFlag` env var\n\n![IMK streaming latency comparison](demo:stats)\n\n### Notes / known rough edges\n- Gmail compose in Chrome still swallows `setMarkedText` occasionally when Grammarly extension is active \u2014 tracked in KES-1899\n- Depends on #1421 (already merged), replaces #1408 and #1414\n\n### Tested\n- [x] M4 Max / macOS 26.2 \u2014 Slack, Terminal, Notes, Safari, Chrome\n- [x] Secure password fields (Keychain, 1Password Quick Access)\n- [ ] Intel Mac smoke test (don't have one handy, CI builds universal fine)",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Consolidates the experimental Input Method Kit streaming work onto one branch against <code class=\"notranslate\">main</code>. <strong>Off by default</strong> behind <code class=\"notranslate\">DirectInput.liveStreaming</code> in Debug settings so we can dogfood without blocking 3.9.</p>\n<h3>What's actually in here</h3>\n<ul>\n<li><code class=\"notranslate\">IMKLiveSession</code> marked-text underline + secure-field guard (won't leak partial hypotheses into 1Password / macOS password prompts)</li>\n<li><code class=\"notranslate\">AXFallback</code>: check <code class=\"notranslate\">pb.changeCount</code> before restoring saved pasteboard items so we stop overwriting things the user copied in the 120ms window</li>\n<li>Drops the old <code class=\"notranslate\">DirectInputDebugFlag</code> env var</li>\n</ul>\n<p><img src=\"demo:stats\" alt=\"IMK streaming latency comparison\" style=\"max-width: 100%;\"></p>\n<h3>Notes / known rough edges</h3>\n<ul>\n<li>Gmail compose in Chrome still swallows <code class=\"notranslate\">setMarkedText</code> occasionally when Grammarly extension is active \u2014 tracked in KES-1899</li>\n<li>Depends on #1421 (already merged), replaces #1408 and #1414</li>\n</ul>\n<h3>Tested</h3>\n<ul class=\"contains-task-list\">\n<li class=\"task-list-item\"><input type=\"checkbox\" id=\"\" disabled=\"\" class=\"task-list-item-checkbox\" aria-label=\"Completed task\" checked=\"\"> M4 Max / macOS 26.2 \u2014 Slack, Terminal, Notes, Safari, Chrome</li>\n<li class=\"task-list-item\"><input type=\"checkbox\" id=\"\" disabled=\"\" class=\"task-list-item-checkbox\" aria-label=\"Completed task\" checked=\"\"> Secure password fields (Keychain, 1Password Quick Access)</li>\n<li class=\"task-list-item\"><input type=\"checkbox\" id=\"\" disabled=\"\" class=\"task-list-item-checkbox\" aria-label=\"Incomplete task\"> Intel Mac smoke test (don't have one handy, CI builds universal fine)</li>\n</ul>",
         "url": "https://github.com/kestrel-labs/kestrel-desktop/pull/1428",
         "state": "OPEN",
         "isDraft": false,
@@ -251,7 +251,7 @@
                 "login": "greptile-apps"
               },
               "body": "<!-- greptile_summary -->\n### Greptile Overview\n\nThis PR adds live IMK marked-text streaming and hardens the AX clipboard fallback against races.\n\n**Confidence score: 4/5** \u2014 safe to merge once the secure-field transition edge case is verified.",
-              "bodyHTML": "",
+              "bodyHTML": "<h3>Greptile Overview</h3>\n<p>This PR adds live IMK marked-text streaming and hardens the AX clipboard fallback against races.</p>\n<p><strong>Confidence score: 4/5</strong> \u2014 safe to merge once the secure-field transition edge case is verified.</p>",
               "createdAt": "2026-12-15T21:53:00-05:00"
             },
             {
@@ -259,7 +259,7 @@
                 "login": "aparker"
               },
               "body": "just tried this on slack + obsidian, feels way snappier than the clipboard path. one tiny thing: if I hit Cmd+C *immediately* after releasing hotkey does the 120ms restore still win?",
-              "bodyHTML": "",
+              "bodyHTML": "<p>just tried this on slack + obsidian, feels way snappier than the clipboard path. one tiny thing: if I hit Cmd+C <em>immediately</em> after releasing hotkey does the 120ms restore still win?</p>",
               "createdAt": "2026-12-15T22:17:00-05:00"
             },
             {
@@ -267,7 +267,7 @@
                 "login": "mchen-dev"
               },
               "body": "nope \u2014 `ourChangeCount` catches that now! pushed `c8812f0` to compare `pb.changeCount == ourChangeCount` before restoring.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>nope \u2014 <code class=\"notranslate\">ourChangeCount</code> catches that now! pushed <code class=\"notranslate\">c8812f0</code> to compare <code class=\"notranslate\">pb.changeCount == ourChangeCount</code> before restoring.</p>",
               "createdAt": "2026-12-15T22:24:00-05:00"
             }
           ]
@@ -280,7 +280,7 @@
               },
               "state": "APPROVED",
               "body": "Tested on macOS 26.2 with Safari, Slack, Cursor, and Linear. The `changeCount` check before restoring NSPasteboard fixes the clipboard clobber we saw last week. Ship it.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Tested on macOS 26.2 with Safari, Slack, Cursor, and Linear. The <code class=\"notranslate\">changeCount</code> check before restoring NSPasteboard fixes the clipboard clobber we saw last week. Ship it.</p>",
               "submittedAt": "2026-12-15T22:35:00-05:00"
             },
             {
@@ -289,7 +289,7 @@
               },
               "state": "COMMENTED",
               "body": "<!-- greptile_comment -->\nFound 1 edge case in `IMKLiveSession.swift` when switching away from a password field mid-utterance.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Found 1 edge case in <code class=\"notranslate\">IMKLiveSession.swift</code> when switching away from a password field mid-utterance.</p>",
               "submittedAt": "2026-12-15T22:35:00-05:00"
             }
           ]
@@ -311,7 +311,7 @@
                       "login": "aparker"
                     },
                     "body": "Should we also verify `ourChangeCount != changeCountBefore` in case `clearContents()` somehow failed on a locked pasteboard?",
-                    "bodyHTML": "",
+                    "bodyHTML": "<p>Should we also verify <code class=\"notranslate\">ourChangeCount != changeCountBefore</code> in case <code class=\"notranslate\">clearContents()</code> somehow failed on a locked pasteboard?</p>",
                     "createdAt": "2026-12-15T22:04:00-05:00",
                     "diffHunk": "@@ -18,9 +18,12 @@ enum AXFallback {\n+        let ourChangeCount = pb.changeCount\n+            if pb.changeCount == ourChangeCount {"
                   },
@@ -320,7 +320,7 @@
                       "login": "mchen-dev"
                     },
                     "body": "good catch, added in `c8812f0`",
-                    "bodyHTML": "",
+                    "bodyHTML": "<p>good catch, added in <code class=\"notranslate\">c8812f0</code></p>",
                     "createdAt": "2026-12-15T22:10:00-05:00",
                     "diffHunk": "@@ -18,9 +18,12 @@ enum AXFallback {\n+        let ourChangeCount = pb.changeCount\n+            if pb.changeCount == ourChangeCount {"
                   }
@@ -378,7 +378,7 @@
       "detail": {
         "title": "fix(coreaudio): stop leaking ProcessTap when AirPods flip HFP <-> A2DP",
         "body": "After ~6 hours of Zoom/Meet calls with AirPods Pro, `coreaudiod` RSS climbs to 1.4 GB and every new recording fails with `kAudioHardwareBadObjectError (-66748)` until you kill coreaudiod.\n\n![coreaudiod memory growth over 6h](demo:memory)\n\nRoot cause: when macOS switches AirPods from A2DP (48kHz) to HFP (16kHz), `start()` early-returned because `self.running` was still true, or overwrote `self.tap_id` without calling `AudioHardwareDestroyProcessTap` on the previous tap.\n\nAlso fixed a missing Acquire/Release pair in `PcmRing::push_samples` that was dropping frames on ARM64 under load.\n\n```\nthread 'audio-io' panicked at crates/audio-tap/src/ringbuf.rs:46:\noverrun counter jumped by 19200 frames after route change\n```",
-        "bodyHTML": "",
+        "bodyHTML": "<p>After ~6 hours of Zoom/Meet calls with AirPods Pro, <code class=\"notranslate\">coreaudiod</code> RSS climbs to 1.4 GB and every new recording fails with <code class=\"notranslate\">kAudioHardwareBadObjectError (-66748)</code> until you kill coreaudiod.</p>\n<p><img src=\"demo:memory\" alt=\"coreaudiod memory growth over 6h\" style=\"max-width: 100%;\"></p>\n<p>Root cause: when macOS switches AirPods from A2DP (48kHz) to HFP (16kHz), <code class=\"notranslate\">start()</code> early-returned because <code class=\"notranslate\">self.running</code> was still true, or overwrote <code class=\"notranslate\">self.tap_id</code> without calling <code class=\"notranslate\">AudioHardwareDestroyProcessTap</code> on the previous tap.</p>\n<p>Also fixed a missing Acquire/Release pair in <code class=\"notranslate\">PcmRing::push_samples</code> that was dropping frames on ARM64 under load.</p>\n<pre class=\"notranslate\"><code class=\"notranslate\">thread 'audio-io' panicked at crates/audio-tap/src/ringbuf.rs:46:\noverrun counter jumped by 19200 frames after route change\n</code></pre>",
         "url": "https://github.com/kestrel-labs/audio-engine/pull/1426",
         "state": "OPEN",
         "isDraft": false,
@@ -581,7 +581,7 @@
                 "login": "kdubois"
               },
               "body": "@mchen-dev good point \u2014 I forgot `AudioDeviceStop` is async on macOS 26. Fixing now, will also add a loom test for the ringbuf.",
-              "bodyHTML": "",
+              "bodyHTML": "<p><a class=\"user-mention notranslate\" data-hovercard-type=\"user\" data-hovercard-url=\"/users/mchen-dev/hovercard\" data-octo-click=\"hovercard-link-click\" data-octo-dimensions=\"link_type:self\" href=\"https://github.com/mchen-dev\">@mchen-dev</a> good point \u2014 I forgot <code class=\"notranslate\">AudioDeviceStop</code> is async on macOS 26. Fixing now, will also add a loom test for the ringbuf.</p>",
               "createdAt": "2026-12-15T22:15:00-05:00"
             }
           ]
@@ -594,7 +594,7 @@
               },
               "state": "CHANGES_REQUESTED",
               "body": "Calling `AudioHardwareDestroyProcessTap` inside `start()` while the IOProc callback can still be mid-flight will UAF on the real-time thread. Need to tear down IOProc + wait for quiescence first.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Calling <code class=\"notranslate\">AudioHardwareDestroyProcessTap</code> inside <code class=\"notranslate\">start()</code> while the IOProc callback can still be mid-flight will UAF on the real-time thread. Need to tear down IOProc + wait for quiescence first.</p>",
               "submittedAt": "2026-12-15T22:18:00-05:00"
             }
           ]
@@ -616,7 +616,7 @@
                       "login": "mchen-dev"
                     },
                     "body": "Wait \u2014 if the old IOProc is still running on the CoreAudio HAL thread, destroying `leaked` here before `AudioDeviceStop` + `AudioDeviceDestroyIOProcID` returns can race and crash `coreaudiod`.",
-                    "bodyHTML": "",
+                    "bodyHTML": "<p>Wait \u2014 if the old IOProc is still running on the CoreAudio HAL thread, destroying <code class=\"notranslate\">leaked</code> here before <code class=\"notranslate\">AudioDeviceStop</code> + <code class=\"notranslate\">AudioDeviceDestroyIOProcID</code> returns can race and crash <code class=\"notranslate\">coreaudiod</code>.</p>",
                     "createdAt": "2026-12-15T22:13:00-05:00",
                     "diffHunk": "@@ -112,18 +112,26 @@ impl CoreAudioTap {\n+        let prev = self.tap_id.replace(tap_id);\n+        if let Some(leaked) = prev {\n+            unsafe { AudioHardwareDestroyProcessTap(leaked) };\n+        }"
                   },
@@ -625,7 +625,7 @@
                       "login": "kdubois"
                     },
                     "body": "yep 100%, moving teardown into `stop_inner()` with `AudioDeviceStop` + atomic drain flag.",
-                    "bodyHTML": "",
+                    "bodyHTML": "<p>yep 100%, moving teardown into <code class=\"notranslate\">stop_inner()</code> with <code class=\"notranslate\">AudioDeviceStop</code> + atomic drain flag.</p>",
                     "createdAt": "2026-12-15T22:18:00-05:00",
                     "diffHunk": "@@ -112,18 +112,26 @@ impl CoreAudioTap {\n+        let prev = self.tap_id.replace(tap_id);\n+        if let Some(leaked) = prev {\n+            unsafe { AudioHardwareDestroyProcessTap(leaked) };\n+        }"
                   }
@@ -681,7 +681,7 @@
       "detail": {
         "title": "KES-1842: deduplicate stripe invoice.paid webhooks via pg tx table",
         "body": "Stripe retried `invoice.paid` 3x during Tuesday's 40s RDS failover and we double-credited 11 team seats (refunded manually, see postmortem doc).\n\nWrapping `invoice.paid` and `customer.subscription.deleted` in a single Postgres transaction with `INSERT INTO stripe_events ... ON CONFLICT DO NOTHING` so retries are strictly no-ops.\n\n![Billing webhook retry spike during RDS failover](demo:billing)\n\n**Migration note:** `CREATE TABLE IF NOT EXISTS` + index on empty table \u2014 zero locks, safe to run online before deploy.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Stripe retried <code class=\"notranslate\">invoice.paid</code> 3x during Tuesday's 40s RDS failover and we double-credited 11 team seats (refunded manually, see postmortem doc).</p>\n<p>Wrapping <code class=\"notranslate\">invoice.paid</code> and <code class=\"notranslate\">customer.subscription.deleted</code> in a single Postgres transaction with <code class=\"notranslate\">INSERT INTO stripe_events ... ON CONFLICT DO NOTHING</code> so retries are strictly no-ops.</p>\n<p><img src=\"demo:billing\" alt=\"Billing webhook retry spike during RDS failover\" style=\"max-width: 100%;\"></p>\n<p><strong>Migration note:</strong> <code class=\"notranslate\">CREATE TABLE IF NOT EXISTS</code> + index on empty table \u2014 zero locks, safe to run online before deploy.</p>",
         "url": "https://github.com/kestrel-labs/billing-v2/pull/891",
         "state": "OPEN",
         "isDraft": false,
@@ -876,7 +876,7 @@
                 "login": "dwalsh"
               },
               "body": "Should we add a weekly cron to prune `stripe_events` older than 90 days? Table is tiny now (~8k rows/mo) so probably fine for a year.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Should we add a weekly cron to prune <code class=\"notranslate\">stripe_events</code> older than 90 days? Table is tiny now (~8k rows/mo) so probably fine for a year.</p>",
               "createdAt": "2026-12-15T22:26:00-05:00"
             }
           ]
@@ -930,7 +930,7 @@
       "detail": {
         "title": "fix(windows): cancel recording startup cleanly after S3/Modern Standby wake",
         "body": "When a Windows laptop wakes from Modern Standby and the user taps the push-to-talk hotkey within the first ~1.5s, WASAPI `openDefaultInput()` hangs for 8\u201312s and then fires `started` *after* the user already let go of the key (leaving the mic stuck hot).\n\nNow passes an `AbortController` + 2.5s timeout and closes the device immediately if startup was cancelled while WASAPI was waking up.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>When a Windows laptop wakes from Modern Standby and the user taps the push-to-talk hotkey within the first ~1.5s, WASAPI <code class=\"notranslate\">openDefaultInput()</code> hangs for 8\u201312s and then fires <code class=\"notranslate\">started</code> <em>after</em> the user already let go of the key (leaving the mic stuck hot).</p>\n<p>Now passes an <code class=\"notranslate\">AbortController</code> + 2.5s timeout and closes the device immediately if startup was cancelled while WASAPI was waking up.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-win/pull/1104",
         "state": "OPEN",
         "isDraft": false,
@@ -1088,7 +1088,7 @@
                 "login": "tnguyen-eng"
               },
               "body": "repro'd 5/5 on ThinkPad X1 Carbon Gen 12 before this fix, 0/10 after.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>repro'd 5/5 on ThinkPad X1 Carbon Gen 12 before this fix, 0/10 after.</p>",
               "createdAt": "2026-12-15T21:40:00-05:00"
             }
           ]
@@ -1101,7 +1101,7 @@
               },
               "state": "COMMENTED",
               "body": "Looks clean! Minor nit: `timeoutMs: 2500` should probably be a named constant.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Looks clean! Minor nit: <code class=\"notranslate\">timeoutMs: 2500</code> should probably be a named constant.</p>",
               "submittedAt": "2026-12-15T21:41:00-05:00"
             }
           ]
@@ -1157,7 +1157,7 @@
       "detail": {
         "title": "feat(proto): regenerate gRPC v3 streaming schemas + bump tonic 0.13",
         "body": "\u26a0\ufe0f **Big diff warning:** 95% of this diff is `generated/proto/*.rs` + `Cargo.lock`. Review `proto/asr/v3/stream.proto` and `crates/api/src/grpc.rs` first.\n\nSwitches streaming endpoints to `tonic 0.13` + HTTP/2 keepalive pings every 15s to stop AWS NLB idle resets.",
-        "bodyHTML": "",
+        "bodyHTML": "<p><g-emoji class=\"g-emoji\" alias=\"warning\">\u26a0\ufe0f</g-emoji> <strong>Big diff warning:</strong> 95% of this diff is <code class=\"notranslate\">generated/proto/*.rs</code> + <code class=\"notranslate\">Cargo.lock</code>. Review <code class=\"notranslate\">proto/asr/v3/stream.proto</code> and <code class=\"notranslate\">crates/api/src/grpc.rs</code> first.</p>\n<p>Switches streaming endpoints to <code class=\"notranslate\">tonic 0.13</code> + HTTP/2 keepalive pings every 15s to stop AWS NLB idle resets.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-api/pull/742",
         "state": "OPEN",
         "isDraft": false,
@@ -1570,7 +1570,7 @@
               },
               "state": "APPROVED",
               "body": "lgtm, ship it",
-              "bodyHTML": "",
+              "bodyHTML": "<p>lgtm, ship it</p>",
               "submittedAt": "2026-12-15T20:57:00-05:00"
             }
           ]
@@ -1614,7 +1614,7 @@
       "detail": {
         "title": "chore(deps): bump rustls from 0.23.18 to 0.23.22 in /crates/sync",
         "body": "Bumps [rustls](https://github.com/rustls/rustls) from 0.23.18 to 0.23.22.\n- [Release notes](https://github.com/rustls/rustls/releases)\n- [Changelog](https://github.com/rustls/rustls/blob/main/CHANGELOG.md)\n\n<!-- dependabot-compatibility-score -->\nDependabot will resolve any conflicts with this PR as long as you don't alter it yourself.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Bumps <a href=\"https://github.com/rustls/rustls\">rustls</a> from 0.23.18 to 0.23.22.</p>\n<ul>\n<li><a href=\"https://github.com/rustls/rustls/releases\">Release notes</a></li>\n<li><a href=\"https://github.com/rustls/rustls/blob/main/CHANGELOG.md\">Changelog</a></li>\n</ul>\n\n<p>Dependabot will resolve any conflicts with this PR as long as you don't alter it yourself.</p>",
         "url": "https://github.com/kestrel-labs/sync-worker/pull/388",
         "state": "OPEN",
         "isDraft": false,
@@ -1811,7 +1811,7 @@
       "detail": {
         "title": "chore: nuke legacy v1 Whisper REST worker & dead fixtures",
         "body": "Zero traffic to `/v1/transcribe` in the last 30 days (confirmed via Datadog `asr.route.legacy_v1`). Deleting the whole `src/legacy/` tree and 14MB of stale wav fixtures.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Zero traffic to <code class=\"notranslate\">/v1/transcribe</code> in the last 30 days (confirmed via Datadog <code class=\"notranslate\">asr.route.legacy_v1</code>). Deleting the whole <code class=\"notranslate\">src/legacy/</code> tree and 14MB of stale wav fixtures.</p>",
         "url": "https://github.com/kestrel-infra/eval-harness/pull/519",
         "state": "OPEN",
         "isDraft": false,
@@ -1963,7 +1963,7 @@
               },
               "state": "APPROVED",
               "body": "\ud83c\udf89 goodbye v1",
-              "bodyHTML": "",
+              "bodyHTML": "<p>\ud83c\udf89 goodbye v1</p>",
               "submittedAt": "2026-12-15T19:54:00-05:00"
             }
           ]
@@ -2014,7 +2014,7 @@
       "detail": {
         "title": "fix(keyboard): stop swipe-left delete from eating two words on rapid flick",
         "body": "Swipe-to-delete gesture recognizer was firing both `.changed` and `.ended` deletes when the user flicked fast across the backspace key.\n\n![Updated keyboard gesture bounds](demo:keyboard)\n\nAdded a 90ms cooldown after each word deletion and clamped velocity thresholds to match Apple's stock keyboard.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Swipe-to-delete gesture recognizer was firing both <code class=\"notranslate\">.changed</code> and <code class=\"notranslate\">.ended</code> deletes when the user flicked fast across the backspace key.</p>\n<p><img src=\"demo:keyboard\" alt=\"Updated keyboard gesture bounds\" style=\"max-width: 100%;\"></p>\n<p>Added a 90ms cooldown after each word deletion and clamped velocity thresholds to match Apple's stock keyboard.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-ios/pull/612",
         "state": "OPEN",
         "isDraft": false,
@@ -2182,7 +2182,7 @@
                 "login": "lpark"
               },
               "body": "just checked iOS 18.2 w/ expanded bar \u2014 gesture rect uses `backspaceButton.bounds` directly so it tracks automatically.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>just checked iOS 18.2 w/ expanded bar \u2014 gesture rect uses <code class=\"notranslate\">backspaceButton.bounds</code> directly so it tracks automatically.</p>",
               "createdAt": "2026-12-15T19:45:00-05:00"
             }
           ]
@@ -2195,7 +2195,7 @@
               },
               "state": "COMMENTED",
               "body": "Can we test with iOS 18.2 dictation bar expanded too? Looks like the hit target shifts up by 6pt.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Can we test with iOS 18.2 dictation bar expanded too? Looks like the hit target shifts up by 6pt.</p>",
               "submittedAt": "2026-12-15T19:24:00-05:00"
             }
           ]
@@ -2252,7 +2252,7 @@
       "detail": {
         "title": "menubar: show live mic level meter + quick model switcher",
         "body": "Adds a subtle 4-bar mic meter directly in the menu bar icon while recording and moves the model picker up one level.\n\n![Menubar popover preview](demo:menubar)\n\nNeeds rebase on main after the IMK merge.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Adds a subtle 4-bar mic meter directly in the menu bar icon while recording and moves the model picker up one level.</p>\n<p><img src=\"demo:menubar\" alt=\"Menubar popover preview\" style=\"max-width: 100%;\"></p>\n<p>Needs rebase on main after the IMK merge.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-desktop/pull/1417",
         "state": "OPEN",
         "isDraft": false,
@@ -2438,7 +2438,7 @@
               },
               "state": "CHANGES_REQUESTED",
               "body": "Needs rebase onto `main` after #1421, and the NSStatusItem redraws at 60Hz even when idle \u2014 please gate on `isRecording`.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Needs rebase onto <code class=\"notranslate\">main</code> after #1421, and the NSStatusItem redraws at 60Hz even when idle \u2014 please gate on <code class=\"notranslate\">isRecording</code>.</p>",
               "submittedAt": "2026-12-15T18:29:00-05:00"
             }
           ]
@@ -2494,7 +2494,7 @@
       "detail": {
         "title": "INFRA-409: bump prod NAT gateway + NLB idle timeout for streaming gRPC",
         "body": "Bumps NLB idle timeout from 350s \u2192 900s in `us-east-1` and `eu-west-1` so quiet meeting recordings don't get RST'd mid-session.\n\n```\nPlan: 0 to add, 4 to change, 0 to destroy.\n```",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Bumps NLB idle timeout from 350s \u2192 900s in <code class=\"notranslate\">us-east-1</code> and <code class=\"notranslate\">eu-west-1</code> so quiet meeting recordings don't get RST'd mid-session.</p>\n<pre class=\"notranslate\"><code class=\"notranslate\">Plan: 0 to add, 4 to change, 0 to destroy.\n</code></pre>",
         "url": "https://github.com/kestrel-infra/terraform-prod/pull/409",
         "state": "OPEN",
         "isDraft": false,
@@ -2698,7 +2698,7 @@
       "detail": {
         "title": "feat(docs): dark mode parity + interactive pricing calculator",
         "body": "Fixes broken contrast on code blocks in dark mode and replaces the hardcoded team-tier table with an interactive seat slider.\n\n![Dark mode docs screenshot](demo:darkmode)",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Fixes broken contrast on code blocks in dark mode and replaces the hardcoded team-tier table with an interactive seat slider.</p>\n<p><img src=\"demo:darkmode\" alt=\"Dark mode docs screenshot\" style=\"max-width: 100%;\"></p>",
         "url": "https://github.com/kestrel-labs/kestrel-web/pull/934",
         "state": "OPEN",
         "isDraft": false,
@@ -2861,7 +2861,7 @@
               },
               "state": "APPROVED",
               "body": "looks crisp in both Safari and Firefox",
-              "bodyHTML": "",
+              "bodyHTML": "<p>looks crisp in both Safari and Firefox</p>",
               "submittedAt": "2026-12-15T16:44:00-05:00"
             }
           ]
@@ -2916,7 +2916,7 @@
       "detail": {
         "title": "fix(meetings): allow resuming a finished recording within 10 minutes",
         "body": "Users accidentally hit Stop when muting in Zoom and had to start a brand-new transcript. This keeps the WAV writer appendable for 10 minutes and stitches the new segments onto the same meeting timeline.\n\n![Resume meeting banner](demo:meeting)",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Users accidentally hit Stop when muting in Zoom and had to start a brand-new transcript. This keeps the WAV writer appendable for 10 minutes and stitches the new segments onto the same meeting timeline.</p>\n<p><img src=\"demo:meeting\" alt=\"Resume meeting banner\" style=\"max-width: 100%;\"></p>",
         "url": "https://github.com/kestrel-labs/kestrel-desktop/pull/1411",
         "state": "OPEN",
         "isDraft": false,
@@ -3141,7 +3141,7 @@
       "detail": {
         "title": "Revert \"feat: switch VAD threshold to adaptive RMS\" (#1402)",
         "body": "Reverts kestrel-labs/audio-engine#1402 \u2014 mechanical keyboards in open offices were tripping adaptive RMS within 200ms. Rolling back while we collect noise-floor histograms.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Reverts kestrel-labs/audio-engine#1402 \u2014 mechanical keyboards in open offices were tripping adaptive RMS within 200ms. Rolling back while we collect noise-floor histograms.</p>",
         "url": "https://github.com/kestrel-labs/audio-engine/pull/1409",
         "state": "OPEN",
         "isDraft": false,
@@ -3298,7 +3298,7 @@
               },
               "state": "APPROVED",
               "body": "yep, saw the false triggers in office background noise too",
-              "bodyHTML": "",
+              "bodyHTML": "<p>yep, saw the false triggers in office background noise too</p>",
               "submittedAt": "2026-12-15T14:39:00-05:00"
             }
           ]
@@ -3348,7 +3348,7 @@
       "detail": {
         "title": "chore(marketing): swap hero video poster + compress webp assets (-6.4MB)",
         "body": "LCP on 4G dropped from 3.8s \u2192 1.4s after re-encoding the hero poster and dropping unused 4K fallback frames.\n\n![New landing hero](demo:landing)",
-        "bodyHTML": "",
+        "bodyHTML": "<p>LCP on 4G dropped from 3.8s \u2192 1.4s after re-encoding the hero poster and dropping unused 4K fallback frames.</p>\n<p><img src=\"demo:landing\" alt=\"New landing hero\" style=\"max-width: 100%;\"></p>",
         "url": "https://github.com/kestrel-labs/kestrel-web/pull/929",
         "state": "OPEN",
         "isDraft": false,
@@ -3542,7 +3542,7 @@
       "detail": {
         "title": "fix(sparkle): don't prompt for restart while a recording is active",
         "body": "Deferring Sparkle relaunch until `RecorderState == .idle`.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Deferring Sparkle relaunch until <code class=\"notranslate\">RecorderState == .idle</code>.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-desktop/pull/1405",
         "state": "OPEN",
         "isDraft": false,
@@ -3715,7 +3715,7 @@
               },
               "state": "APPROVED",
               "body": "nice",
-              "bodyHTML": "",
+              "bodyHTML": "<p>nice</p>",
               "submittedAt": "2026-12-15T13:09:00-05:00"
             }
           ]
@@ -3765,7 +3765,7 @@
       "detail": {
         "title": "chore: drop unused x86_64 WhisperKit slices from debug builds (-180MB)",
         "body": "Cuts local `xcodebuild` archive + signing time by ~11s on Apple Silicon.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Cuts local <code class=\"notranslate\">xcodebuild</code> archive + signing time by ~11s on Apple Silicon.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-desktop/pull/1401",
         "state": "OPEN",
         "isDraft": false,
@@ -3973,7 +3973,7 @@
       "detail": {
         "title": "WIP DO NOT MERGE: Metal layer frame-drop telemetry on 120Hz external displays",
         "body": "Temporary signpost logging for investigating the ProMotion hitch on Studio Display + MacBook lid open.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Temporary signpost logging for investigating the ProMotion hitch on Studio Display + MacBook lid open.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-desktop/pull/1398",
         "state": "OPEN",
         "isDraft": true,
@@ -4190,7 +4190,7 @@
       "detail": {
         "title": "fix(tray): blurry system tray icon at 150% and 175% DPI scaling",
         "body": "Loads nearest ICO frame via `LoadImageW` instead of letting Explorer downsample 256px.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Loads nearest ICO frame via <code class=\"notranslate\">LoadImageW</code> instead of letting Explorer downsample 256px.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-win/pull/1099",
         "state": "OPEN",
         "isDraft": false,
@@ -4353,7 +4353,7 @@
               },
               "state": "APPROVED",
               "body": "crisp on 4K 150%",
-              "bodyHTML": "",
+              "bodyHTML": "<p>crisp on 4K 150%</p>",
               "submittedAt": "2026-12-15T05:33:00-05:00"
             }
           ]
@@ -4408,7 +4408,7 @@
       "detail": {
         "title": "feat(updater): delta patches via Velopack instead of full 140MB NSIS installer",
         "body": "Cuts average update download from 142MB \u2192 6.8MB.\n\n- [x] Code signing via Azure Trusted Signing\n- [x] Tested upgrade path from 3.8.1 \u2192 3.9.0-rc1\n- [ ] Verify rollback when antivirus locks `.exe`",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Cuts average update download from 142MB \u2192 6.8MB.</p>\n<ul class=\"contains-task-list\">\n<li class=\"task-list-item\"><input type=\"checkbox\" id=\"\" disabled=\"\" class=\"task-list-item-checkbox\" aria-label=\"Completed task\" checked=\"\"> Code signing via Azure Trusted Signing</li>\n<li class=\"task-list-item\"><input type=\"checkbox\" id=\"\" disabled=\"\" class=\"task-list-item-checkbox\" aria-label=\"Completed task\" checked=\"\"> Tested upgrade path from 3.8.1 \u2192 3.9.0-rc1</li>\n<li class=\"task-list-item\"><input type=\"checkbox\" id=\"\" disabled=\"\" class=\"task-list-item-checkbox\" aria-label=\"Incomplete task\"> Verify rollback when antivirus locks <code class=\"notranslate\">.exe</code></li>\n</ul>",
         "url": "https://github.com/kestrel-labs/kestrel-win/pull/1096",
         "state": "OPEN",
         "isDraft": false,
@@ -4803,7 +4803,7 @@
               },
               "state": "COMMENTED",
               "body": "Does `SetWindowsHookExW` need to run on the message pump thread here?",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Does <code class=\"notranslate\">SetWindowsHookExW</code> need to run on the message pump thread here?</p>",
               "submittedAt": "2026-12-15T00:59:00-05:00"
             }
           ]
@@ -4858,7 +4858,7 @@
       "detail": {
         "title": "feat(share-ext): transcribe voice memos directly from iOS Share Sheet",
         "body": "Adds an App Group container + `ShareViewController` for `.m4a`/`.wav`/`.mp3` files from Voice Memos and WhatsApp.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Adds an App Group container + <code class=\"notranslate\">ShareViewController</code> for <code class=\"notranslate\">.m4a</code>/<code class=\"notranslate\">.wav</code>/<code class=\"notranslate\">.mp3</code> files from Voice Memos and WhatsApp.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-ios/pull/609",
         "state": "OPEN",
         "isDraft": false,
@@ -5073,7 +5073,7 @@
       "detail": {
         "title": "fix(iap): handle StoreKit2 ask-to-buy pending state without infinite spinner",
         "body": "Was leaving the paywall modal stuck disabled forever when a family account returned `.pending`.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Was leaving the paywall modal stuck disabled forever when a family account returned <code class=\"notranslate\">.pending</code>.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-ios/pull/604",
         "state": "OPEN",
         "isDraft": false,
@@ -5246,7 +5246,7 @@
               },
               "state": "APPROVED",
               "body": "tested in Sandbox",
-              "bodyHTML": "",
+              "bodyHTML": "<p>tested in Sandbox</p>",
               "submittedAt": "2026-12-14T18:55:00-05:00"
             }
           ]
@@ -5290,7 +5290,7 @@
       "detail": {
         "title": "wip: background URLSession upload for 2h+ recordings",
         "body": "Still hitting 30s watchdog kill when compressing FLAC on the main actor, moving to detached task.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Still hitting 30s watchdog kill when compressing FLAC on the main actor, moving to detached task.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-ios/pull/598",
         "state": "OPEN",
         "isDraft": true,
@@ -5513,7 +5513,7 @@
       "detail": {
         "title": "KES-1819: rate-limit /v2/transcribe per-org token bucket instead of per-IP",
         "body": "Enterprise customers behind a single corporate VPN IP kept tripping our 60 req/min per-IP limiter.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Enterprise customers behind a single corporate VPN IP kept tripping our 60 req/min per-IP limiter.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-api/pull/739",
         "state": "OPEN",
         "isDraft": false,
@@ -5687,7 +5687,7 @@
               },
               "state": "CHANGES_REQUESTED",
               "body": "NAT'd corporate offices were hitting the IP limit, good call \u2014 but the Redis Lua script doesn't set a TTL on the hash key so it'll leak memory forever.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>NAT'd corporate offices were hitting the IP limit, good call \u2014 but the Redis Lua script doesn't set a TTL on the hash key so it'll leak memory forever.</p>",
               "submittedAt": "2026-12-14T14:21:00-05:00"
             }
           ]
@@ -5738,7 +5738,7 @@
       "detail": {
         "title": "fix(auth): reject expired refresh tokens with 401 instead of 500",
         "body": "sqlx `RowNotFound` was bubbling up into the catch-all 500 handler.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>sqlx <code class=\"notranslate\">RowNotFound</code> was bubbling up into the catch-all 500 handler.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-api/pull/735",
         "state": "OPEN",
         "isDraft": false,
@@ -5901,7 +5901,7 @@
               },
               "state": "APPROVED",
               "body": "ty",
-              "bodyHTML": "",
+              "bodyHTML": "<p>ty</p>",
               "submittedAt": "2026-12-14T12:49:00-05:00"
             }
           ]
@@ -5945,7 +5945,7 @@
       "detail": {
         "title": "chore(deps): bump sqlx from 0.8.2 to 0.8.5",
         "body": "Bumps `sqlx` from 0.8.2 to 0.8.5.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Bumps <code class=\"notranslate\">sqlx</code> from 0.8.2 to 0.8.5.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-api/pull/731",
         "state": "OPEN",
         "isDraft": false,
@@ -6160,7 +6160,7 @@
       "detail": {
         "title": "feat(webhooks): sign outbound payloads with HMAC-SHA256 + timestamp header",
         "body": "Adds `X-Kestrel-Signature: t=...,v1=...` matching Stripe's scheme.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Adds <code class=\"notranslate\">X-Kestrel-Signature: t=...,v1=...</code> matching Stripe's scheme.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-api/pull/726",
         "state": "OPEN",
         "isDraft": false,
@@ -6334,7 +6334,7 @@
               },
               "state": "COMMENTED",
               "body": "Use constant-time comparison in the test helper so nobody copy-pastes `==` into docs.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Use constant-time comparison in the test helper so nobody copy-pastes <code class=\"notranslate\">==</code> into docs.</p>",
               "submittedAt": "2026-12-14T06:45:00-05:00"
             }
           ]
@@ -6389,7 +6389,7 @@
       "detail": {
         "title": "perf(vad): SIMD-accelerate Silero mel filterbank on NEON (+3.4x)",
         "body": "Cuts mel spectrogram prep from 1.9ms \u2192 0.54ms per 30ms frame on M1/M2/M3/M4. Scalar fallback preserved for x86_64 without AVX2.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Cuts mel spectrogram prep from 1.9ms \u2192 0.54ms per 30ms frame on M1/M2/M3/M4. Scalar fallback preserved for x86_64 without AVX2.</p>",
         "url": "https://github.com/kestrel-labs/audio-engine/pull/1403",
         "state": "OPEN",
         "isDraft": false,
@@ -6601,7 +6601,7 @@
       "detail": {
         "title": "fix(cohere): raise repetition guard threshold from 14 -> 22 tokens",
         "body": "Fixes false truncation when users dictate numbered lists or repeating SKUs.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Fixes false truncation when users dictate numbered lists or repeating SKUs.</p>",
         "url": "https://github.com/kestrel-labs/audio-engine/pull/1397",
         "state": "OPEN",
         "isDraft": false,
@@ -6774,7 +6774,7 @@
               },
               "state": "APPROVED",
               "body": "eval WER improved 0.3% on medical dictation",
-              "bodyHTML": "",
+              "bodyHTML": "<p>eval WER improved 0.3% on medical dictation</p>",
               "submittedAt": "2026-12-14T02:11:00-05:00"
             }
           ]
@@ -6818,7 +6818,7 @@
       "detail": {
         "title": "wip: experimental Parakeet TDT v2 quantized int4 loader",
         "body": "Rough spike \u2014 runs at 180x realtime on M3 Pro, WER is still +0.9% worse on accented speech, don't merge yet.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Rough spike \u2014 runs at 180x realtime on M3 Pro, WER is still +0.9% worse on accented speech, don't merge yet.</p>",
         "url": "https://github.com/kestrel-labs/audio-engine/pull/1391",
         "state": "OPEN",
         "isDraft": true,
@@ -7022,7 +7022,7 @@
       "detail": {
         "title": "fix(resample): off-by-one frame drop when converting 44.1kHz -> 16kHz",
         "body": "USB mics defaulting to 44.1kHz were dropping 1 sample per 10ms chunk, causing audible clicks after 4+ minutes.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>USB mics defaulting to 44.1kHz were dropping 1 sample per 10ms chunk, causing audible clicks after 4+ minutes.</p>",
         "url": "https://github.com/kestrel-labs/audio-engine/pull/1384",
         "state": "OPEN",
         "isDraft": false,
@@ -7190,7 +7190,7 @@
               },
               "state": "APPROVED",
               "body": "good eye",
-              "bodyHTML": "",
+              "bodyHTML": "<p>good eye</p>",
               "submittedAt": "2026-12-13T21:37:00-05:00"
             }
           ]
@@ -7247,7 +7247,7 @@
       "detail": {
         "title": "fix(crdt): prevent tombstone resurrection when offline iOS client reconnects >14d",
         "body": "Clients returning from airplane mode / old builds were re-inserting deleted transcripts because GC swept tombstones at 7 days.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Clients returning from airplane mode / old builds were re-inserting deleted transcripts because GC swept tombstones at 7 days.</p>",
         "url": "https://github.com/kestrel-labs/sync-worker/pull/385",
         "state": "OPEN",
         "isDraft": false,
@@ -7416,7 +7416,7 @@
               },
               "state": "COMMENTED",
               "body": "What happens if clock skew on the iOS device is >5 min? Should we use HLC wall+logical instead of raw UTC?",
-              "bodyHTML": "",
+              "bodyHTML": "<p>What happens if clock skew on the iOS device is &gt;5 min? Should we use HLC wall+logical instead of raw UTC?</p>",
               "submittedAt": "2026-12-13T18:35:00-05:00"
             }
           ]
@@ -7460,7 +7460,7 @@
       "detail": {
         "title": "chore(deps): bump tokio from 1.42.0 to 1.43.1",
         "body": "Renovate dependency update.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Renovate dependency update.</p>",
         "url": "https://github.com/kestrel-labs/sync-worker/pull/381",
         "state": "OPEN",
         "isDraft": false,
@@ -7669,7 +7669,7 @@
       "detail": {
         "title": "feat(metrics): export per-tenant queue lag histogram to Prometheus",
         "body": "Watch cardinality \u2014 bucketed to top 25 enterprise orgs + `other`.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Watch cardinality \u2014 bucketed to top 25 enterprise orgs + <code class=\"notranslate\">other</code>.</p>",
         "url": "https://github.com/kestrel-labs/sync-worker/pull/377",
         "state": "OPEN",
         "isDraft": false,
@@ -7837,7 +7837,7 @@
               },
               "state": "APPROVED",
               "body": "lgtm",
-              "bodyHTML": "",
+              "bodyHTML": "<p>lgtm</p>",
               "submittedAt": "2026-12-13T14:01:00-05:00"
             }
           ]
@@ -7887,7 +7887,7 @@
       "detail": {
         "title": "fix(seats): prorate mid-cycle seat removals cleanly on annual plans",
         "body": "Was issuing $0 credit memos on annual plans with coupon codes attached.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Was issuing $0 credit memos on annual plans with coupon codes attached.</p>",
         "url": "https://github.com/kestrel-labs/billing-v2/pull/888",
         "state": "OPEN",
         "isDraft": false,
@@ -8270,7 +8270,7 @@
               },
               "state": "APPROVED",
               "body": "clean",
-              "bodyHTML": "",
+              "bodyHTML": "<p>clean</p>",
               "submittedAt": "2026-12-13T09:27:00-05:00"
             }
           ]
@@ -8327,7 +8327,7 @@
       "detail": {
         "title": "KES-1790: support EU VAT reverse-charge validation via VIES with cache",
         "body": "Adds EU VAT ID lookup on checkout.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Adds EU VAT ID lookup on checkout.</p>",
         "url": "https://github.com/kestrel-labs/billing-v2/pull/879",
         "state": "OPEN",
         "isDraft": false,
@@ -8509,7 +8509,7 @@
               },
               "state": "CHANGES_REQUESTED",
               "body": "VIES API goes down for hours every weekend \u2014 please fail-open with a soft warning + async retry instead of blocking checkout!",
-              "bodyHTML": "",
+              "bodyHTML": "<p>VIES API goes down for hours every weekend \u2014 please fail-open with a soft warning + async retry instead of blocking checkout!</p>",
               "submittedAt": "2026-12-13T07:55:00-05:00"
             }
           ]
@@ -8560,7 +8560,7 @@
       "detail": {
         "title": "fix(dashboard): don't re-fetch 2000 transcript rows when toggling sidebar",
         "body": "React Query key included `sidebarOpen` by accident \ud83e\udd26",
-        "bodyHTML": "",
+        "bodyHTML": "<p>React Query key included <code class=\"notranslate\">sidebarOpen</code> by accident \ud83e\udd26</p>",
         "url": "https://github.com/kestrel-labs/kestrel-web/pull/925",
         "state": "OPEN",
         "isDraft": false,
@@ -8728,7 +8728,7 @@
               },
               "state": "APPROVED",
               "body": "so much faster",
-              "bodyHTML": "",
+              "bodyHTML": "<p>so much faster</p>",
               "submittedAt": "2026-12-13T04:53:00-05:00"
             }
           ]
@@ -8772,7 +8772,7 @@
       "detail": {
         "title": "chore(deps): bump next from 15.1.3 to 15.2.0",
         "body": "Next.js minor bump \u2014 looks like 2 Playwright tests broke on async `cookies()`.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Next.js minor bump \u2014 looks like 2 Playwright tests broke on async <code class=\"notranslate\">cookies()</code>.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-web/pull/921",
         "state": "OPEN",
         "isDraft": false,
@@ -8988,7 +8988,7 @@
       "detail": {
         "title": "feat(sso): Okta SAML metadata XML upload + ACS test button",
         "body": "Lets enterprise admins self-serve Okta SSO without pinging support in Slack.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Lets enterprise admins self-serve Okta SSO without pinging support in Slack.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-web/pull/918",
         "state": "OPEN",
         "isDraft": false,
@@ -9201,7 +9201,7 @@
       "detail": {
         "title": "wip: new billing usage chart (recharts -> lightweight canvas)",
         "body": "Drops 180KB from the dashboard bundle.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Drops 180KB from the dashboard bundle.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-web/pull/912",
         "state": "OPEN",
         "isDraft": true,
@@ -9409,7 +9409,7 @@
       "detail": {
         "title": "feat(cli): `kestrel transcribe --watch ./inbox` folder watcher",
         "body": "Polls + FSEvents/inotify watcher that drops `.md` and `.srt` files next to incoming audio files.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Polls + FSEvents/inotify watcher that drops <code class=\"notranslate\">.md</code> and <code class=\"notranslate\">.srt</code> files next to incoming audio files.</p>",
         "url": "https://github.com/kestrel-labs/cli/pull/214",
         "state": "OPEN",
         "isDraft": false,
@@ -9619,7 +9619,7 @@
       "detail": {
         "title": "fix(cli): respect NO_COLOR and non-TTY stdout piping",
         "body": "`kestrel transcribe foo.wav | pbcopy` was leaking ANSI escape codes into the clipboard.",
-        "bodyHTML": "",
+        "bodyHTML": "<p><code class=\"notranslate\">kestrel transcribe foo.wav | pbcopy</code> was leaking ANSI escape codes into the clipboard.</p>",
         "url": "https://github.com/kestrel-labs/cli/pull/211",
         "state": "OPEN",
         "isDraft": false,
@@ -9792,7 +9792,7 @@
               },
               "state": "APPROVED",
               "body": "thanks!",
-              "bodyHTML": "",
+              "bodyHTML": "<p>thanks!</p>",
               "submittedAt": "2026-12-12T16:43:00-05:00"
             }
           ]
@@ -10023,7 +10023,7 @@
               },
               "state": "COMMENTED",
               "body": "Can we also emit SHA256SUMS.txt for Linux CI?",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Can we also emit SHA256SUMS.txt for Linux CI?</p>",
               "submittedAt": "2026-12-12T13:41:00-05:00"
             }
           ]
@@ -10074,7 +10074,7 @@
       "detail": {
         "title": "INFRA-398: migrate GPU inference autoscaler from g5.xlarge to g6.xlarge",
         "body": "Switching `us-east-1` inference ASG to NVIDIA L4 (`g6.xlarge`). Tested on staging for 48h.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Switching <code class=\"notranslate\">us-east-1</code> inference ASG to NVIDIA L4 (<code class=\"notranslate\">g6.xlarge</code>). Tested on staging for 48h.</p>",
         "url": "https://github.com/kestrel-infra/terraform-prod/pull/405",
         "state": "OPEN",
         "isDraft": false,
@@ -10242,7 +10242,7 @@
               },
               "state": "APPROVED",
               "body": "L4 GPUs are 28% cheaper & ~15% faster on fp16",
-              "bodyHTML": "",
+              "bodyHTML": "<p>L4 GPUs are 28% cheaper &amp; ~15% faster on fp16</p>",
               "submittedAt": "2026-12-12T12:09:00-05:00"
             }
           ]
@@ -10497,7 +10497,7 @@
       "detail": {
         "title": "wip: multi-region RDS read replica in eu-central-1 (GDPR)",
         "body": "Waiting on legal sign-off for Frankfurt KMS key policy.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Waiting on legal sign-off for Frankfurt KMS key policy.</p>",
         "url": "https://github.com/kestrel-infra/terraform-prod/pull/396",
         "state": "OPEN",
         "isDraft": true,
@@ -10700,7 +10700,7 @@
       "detail": {
         "title": "feat(eval): add 400 noisy cafe + car-cabin benchmark utterances",
         "body": "Curated dataset with SNR 0dB\u201310dB so we stop overfitting on clean studio LibriSpeech.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Curated dataset with SNR 0dB\u201310dB so we stop overfitting on clean studio LibriSpeech.</p>",
         "url": "https://github.com/kestrel-infra/eval-harness/pull/516",
         "state": "OPEN",
         "isDraft": false,
@@ -10915,7 +10915,7 @@
       "detail": {
         "title": "fix(ci): cache HuggingFace tokenizer weights in GitHub Actions runner",
         "body": "CI eval jobs were re-downloading 1.8GB on every push.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>CI eval jobs were re-downloading 1.8GB on every push.</p>",
         "url": "https://github.com/kestrel-infra/eval-harness/pull/512",
         "state": "OPEN",
         "isDraft": false,
@@ -11078,7 +11078,7 @@
               },
               "state": "APPROVED",
               "body": "saves 4m per run!",
-              "bodyHTML": "",
+              "bodyHTML": "<p>saves 4m per run!</p>",
               "submittedAt": "2026-12-12T01:31:00-05:00"
             }
           ]
@@ -11122,7 +11122,7 @@
       "detail": {
         "title": "chore: pin pytest-xdist + fix flaky GPU OOM teardown",
         "body": "`torch.cuda.empty_cache()` between worker shards.",
-        "bodyHTML": "",
+        "bodyHTML": "<p><code class=\"notranslate\">torch.cuda.empty_cache()</code> between worker shards.</p>",
         "url": "https://github.com/kestrel-infra/eval-harness/pull/507",
         "state": "OPEN",
         "isDraft": false,
@@ -11512,7 +11512,7 @@
               },
               "state": "APPROVED",
               "body": "lgtm",
-              "bodyHTML": "",
+              "bodyHTML": "<p>lgtm</p>",
               "submittedAt": "2026-12-11T20:57:00-05:00"
             }
           ]
@@ -11574,7 +11574,7 @@
       "detail": {
         "title": "feat(history): full-text SQLite FTS5 search across 50k+ transcripts",
         "body": "Replaces `LIKE '%foo%'` table scans with a contentless FTS5 virtual table + incremental triggers.\n\n- Cold migration on 50k rows: ~650ms (runs in background)\n- Query p99: 3.8ms",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Replaces <code class=\"notranslate\">LIKE '%foo%'</code> table scans with a contentless FTS5 virtual table + incremental triggers.</p>\n<ul>\n<li>Cold migration on 50k rows: ~650ms (runs in background)</li>\n<li>Query p99: 3.8ms</li>\n</ul>",
         "url": "https://github.com/kestrel-labs/kestrel-desktop/pull/1388",
         "state": "OPEN",
         "isDraft": false,
@@ -11753,7 +11753,7 @@
               },
               "state": "COMMENTED",
               "body": "Tested on my 38k-row DB \u2014 search went from 920ms to 4ms!! One question on migration time on first launch.",
-              "bodyHTML": "",
+              "bodyHTML": "<p>Tested on my 38k-row DB \u2014 search went from 920ms to 4ms!! One question on migration time on first launch.</p>",
               "submittedAt": "2026-12-11T19:25:00-05:00"
             }
           ]
@@ -11803,7 +11803,7 @@
       "detail": {
         "title": "fix(shortcuts): don't swallow Cmd+Space when Spotlight remapped to Option+Space",
         "body": "Checks `CGEventFlags` strictly instead of subset mask.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Checks <code class=\"notranslate\">CGEventFlags</code> strictly instead of subset mask.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-desktop/pull/1381",
         "state": "OPEN",
         "isDraft": false,
@@ -12006,7 +12006,7 @@
       "detail": {
         "title": "wip: local Ollama / LM Studio streaming post-processing",
         "body": "Works locally with Qwen2.5-7B-Instruct, still need error UI when Ollama daemon isn't running.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Works locally with Qwen2.5-7B-Instruct, still need error UI when Ollama daemon isn't running.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-desktop/pull/1375",
         "state": "OPEN",
         "isDraft": true,
@@ -12215,7 +12215,7 @@
       "detail": {
         "title": "perf(db): add composite index on (org_id, created_at DESC) for usage export",
         "body": "Usage CSV export was seq-scanning 18M rows.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Usage CSV export was seq-scanning 18M rows.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-api/pull/720",
         "state": "OPEN",
         "isDraft": false,
@@ -12383,7 +12383,7 @@
               },
               "state": "APPROVED",
               "body": "CONCURRENTLY looks safe",
-              "bodyHTML": "",
+              "bodyHTML": "<p>CONCURRENTLY looks safe</p>",
               "submittedAt": "2026-12-11T11:49:00-05:00"
             }
           ]
@@ -12434,7 +12434,7 @@
       "detail": {
         "title": "fix(paste): restore clipboard CF_HDROP file lists instead of dropping them",
         "body": "Users who copied files in Explorer before dictating lost their file selection on clipboard restore.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Users who copied files in Explorer before dictating lost their file selection on clipboard restore.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-win/pull/1087",
         "state": "OPEN",
         "isDraft": false,
@@ -12597,7 +12597,7 @@
               },
               "state": "APPROVED",
               "body": "tested with Explorer file copy",
-              "bodyHTML": "",
+              "bodyHTML": "<p>tested with Explorer file copy</p>",
               "submittedAt": "2026-12-11T08:47:00-05:00"
             }
           ]
@@ -12648,7 +12648,7 @@
       "detail": {
         "title": "fix(widgets): Lock Screen widget crashes when App Group container is locked",
         "body": "Switched widget state file from `.complete` to `.completeUntilFirstUserAuthentication`.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Switched widget state file from <code class=\"notranslate\">.complete</code> to <code class=\"notranslate\">.completeUntilFirstUserAuthentication</code>.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-ios/pull/593",
         "state": "OPEN",
         "isDraft": false,
@@ -12821,7 +12821,7 @@
               },
               "state": "APPROVED",
               "body": "nice catch",
-              "bodyHTML": "",
+              "bodyHTML": "<p>nice catch</p>",
               "submittedAt": "2026-12-11T07:15:00-05:00"
             }
           ]
@@ -13040,7 +13040,7 @@
               },
               "state": "APPROVED",
               "body": "looks right",
-              "bodyHTML": "",
+              "bodyHTML": "<p>looks right</p>",
               "submittedAt": "2026-12-11T04:13:00-05:00"
             }
           ]
@@ -13091,7 +13091,7 @@
       "detail": {
         "title": "fix(s3): retry 503 SlowDown with jittered exponential backoff",
         "body": "Spiky morning batch uploads were hitting S3 prefix 503s.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Spiky morning batch uploads were hitting S3 prefix 503s.</p>",
         "url": "https://github.com/kestrel-labs/sync-worker/pull/372",
         "state": "OPEN",
         "isDraft": false,
@@ -13259,7 +13259,7 @@
               },
               "state": "APPROVED",
               "body": "ship it",
-              "bodyHTML": "",
+              "bodyHTML": "<p>ship it</p>",
               "submittedAt": "2026-12-11T02:41:00-05:00"
             }
           ]
@@ -13309,7 +13309,7 @@
       "detail": {
         "title": "chore(deps): bump electron? jk bump gpui + metal-rs bindings",
         "body": "Tracking upstream GPUI Metal surface fix \u2014 still verifying zero regressions on macOS 15.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Tracking upstream GPUI Metal surface fix \u2014 still verifying zero regressions on macOS 15.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-desktop/pull/1368",
         "state": "OPEN",
         "isDraft": true,
@@ -13518,7 +13518,7 @@
       "detail": {
         "title": "fix(bluetooth): force 16kHz SCO fallback when Sony WH-1000XM5 reports 0Hz",
         "body": "Sony XM5 firmware 2.3.1 briefly reports `mSampleRate == 0.0` during multipoint handoff from iPhone to Mac.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Sony XM5 firmware 2.3.1 briefly reports <code class=\"notranslate\">mSampleRate == 0.0</code> during multipoint handoff from iPhone to Mac.</p>",
         "url": "https://github.com/kestrel-labs/audio-engine/pull/1379",
         "state": "OPEN",
         "isDraft": false,
@@ -13731,7 +13731,7 @@
       "detail": {
         "title": "chore(deps): bump serde_json from 1.0.138 to 1.0.145",
         "body": "Bumps `serde_json` from 1.0.138 to 1.0.145.",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Bumps <code class=\"notranslate\">serde_json</code> from 1.0.138 to 1.0.145.</p>",
         "url": "https://github.com/kestrel-labs/kestrel-api/pull/714",
         "state": "OPEN",
         "isDraft": false,
@@ -13933,7 +13933,7 @@
       "detail": {
         "title": "wip: direct Windows.Media.SpeechRecognition fallback for offline NPU laptops",
         "body": "Testing on Surface Laptop 7 (Snapdragon X Elite).",
-        "bodyHTML": "",
+        "bodyHTML": "<p>Testing on Surface Laptop 7 (Snapdragon X Elite).</p>",
         "url": "https://github.com/kestrel-labs/kestrel-win/pull/1082",
         "state": "OPEN",
         "isDraft": true,
@@ -14318,7 +14318,7 @@
               },
               "state": "APPROVED",
               "body": "enterprise acct asked for this",
-              "bodyHTML": "",
+              "bodyHTML": "<p>enterprise acct asked for this</p>",
               "submittedAt": "2026-12-10T14:31:00-05:00"
             }
           ]

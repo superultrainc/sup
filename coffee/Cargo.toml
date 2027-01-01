@@ -1,0 +1,49 @@
+[package]
+name = "sup-coffee"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+name = "sup_coffee"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sup-coffee"
+path = "src/main.rs"
+
+[[test]]
+name = "ui"
+harness = false
+
+[[test]]
+name = "bodies"
+harness = false
+
+[[test]]
+name = "live"
+harness = false
+
+[dependencies]
+sup-core = { path = "../core", default-features = false, features = ["native-tls"] }
+# crates.io stops at 0.1.1; this is 0.1.2.
+instant-coffee = { git = "https://github.com/Cafekery/Coffee", rev = "c2c6921cd00d55f15f68b827ca121aa326b1f558" }
+anyhow.workspace = true
+block2 = "0.6"
+chrono.workspace = true
+serde_json.workspace = true
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppearance", "NSApplication", "NSFont", "NSFontDescriptor", "NSFontManager", "NSGraphicsContext", "NSImage", "NSResponder", "NSWorkspace", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
+objc2-core-text = { version = "0.3", default-features = false, features = ["CTFont"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSDictionary", "NSEnumerator", "NSGeometry", "NSString", "NSURL", "NSValue"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["CGImageProperties", "CGImageSource", "objc2-core-graphics"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.clippy]
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
